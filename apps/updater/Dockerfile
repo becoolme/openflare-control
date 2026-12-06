@@ -17,6 +17,16 @@ LABEL org.opencontainers.image.title="openflare-updater" \
 # age seals the pre-upgrade pg_dump to OPENFLARE_BACKUP_AGE_RECIPIENTS (public
 # keys only; the identity stays offline and is never needed by the updater).
 RUN apk add --no-cache git age
+
+# Pinned cosign verifier for release-evidence sigstore verification. The pin
+# is byte-identical to scripts/release/cosign-pin.env and the updater's
+# sigstorePin.mjs; the build fails closed when the downloaded bytes do not
+# match. The runtime re-verifies the same sha256 before every execution, so
+# the embedded binary never becomes a confused-deputy escalation path even
+# if an image layer were tampered after the digest-verified pull.
+ARG OPENFLARE_COSIGN_VERSION=v3.1.6
+ARG OPENFLARE_COSIGN_LINUX_AMD64_SHA256=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+RUN wget -q -O /tmp/cosign "https://github.com/sigstore/cosign/releases/download/${OPENFLARE_COSIGN_VERSION}/cosign-linux-amd64"   && echo "${OPENFLARE_COSIGN_LINUX_AMD64_SHA256}  /tmp/cosign" | sha256sum -c -   && install -m 0755 /tmp/cosign /usr/local/bin/cosign   && rm -f /tmp/cosign
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/local/libexec/docker/cli-plugins/docker-compose
 

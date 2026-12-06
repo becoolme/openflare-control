@@ -12,11 +12,6 @@ name: Sign sigstore test fixture
 
 on:
   workflow_dispatch:
-  # BOOTSTRAP-ONLY trigger: lets the fixture bundle be generated before this
-  # workflow exists on the default branch (workflow_dispatch is only
-  # registered from the default branch). Removed before merge.
-  push:
-    branches: [sigstore-release-verification-178]
 
 permissions:
   contents: read
@@ -28,15 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Install the pinned cosign binary
-        env:
-          COSIGN_VERSION: v3.1.6
-          COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
-        run: |
-          curl -fsSL --retry 3 -o /tmp/cosign \
-            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
-          echo "${COSIGN_SHA256}  /tmp/cosign" | sha256sum -c -
-          chmod +x /tmp/cosign
-          /tmp/cosign version
+        run: bash scripts/release/install-cosign.sh /tmp/cosign
       - name: Keyless-sign the fixture artifact
         run: |
           /tmp/cosign sign-blob --yes \

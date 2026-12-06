@@ -767,6 +767,40 @@ normalize_backup_age_recipients_or_die() {
   OPENFLARE_BACKUP_AGE_RECIPIENTS=$out
 }
 
+# Release-evidence sigstore verification knobs. The hatch is a security
+# regression by deliberate operator request only: validate it as strictly as
+# every other boolean so a typo fails input validation instead of silently
+# behaving like 0. The path/url overrides exist for air-gap/mirror operators
+# and drills; they are operator-trust inputs but still shape-checked early.
+validate_sigstore_inputs_or_die() {
+  validate_bool_or_die OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS "${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0}"
+  if [[ -n ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-} ]]; then
+    [[ $OPENFLARE_SIGSTORE_TRUSTED_ROOT == /* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_SIGSTORE_TRUSTED_ROOT must be an absolute path'
+    [[ $OPENFLARE_SIGSTORE_TRUSTED_ROOT != *[[:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_SIGSTORE_TRUSTED_ROOT must not contain control characters'
+    if [[ ${INSTALLER_DRY_RUN:-0} != 1 ]]; then
+      [[ -f $OPENFLARE_SIGSTORE_TRUSTED_ROOT && ! -L $OPENFLARE_SIGSTORE_TRUSTED_ROOT ]] ||         die_input 'E_SIGSTORE_INPUT' "OPENFLARE_SIGSTORE_TRUSTED_ROOT is not a regular file: $OPENFLARE_SIGSTORE_TRUSTED_ROOT"
+    fi
+  fi
+  if [[ -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
+    [[ $OPENFLARE_COSIGN_BIN == /* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_BIN must be an absolute path'
+    [[ $OPENFLARE_COSIGN_BIN != *[[:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_BIN must not contain control characters'
+  fi
+  if [[ -n ${OPENFLARE_COSIGN_URL:-} ]]; then
+    case $OPENFLARE_COSIGN_URL in
+      https://*|file://*) ;;
+      *) die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must use https:// (or file:// for drills)' ;;
+    esac
+    [[ $OPENFLARE_COSIGN_URL != *[[:space:][:cntrl:]]* ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL must not contain whitespace or control characters'
+  fi
+  if [[ -n ${OPENFLARE_COSIGN_SHA256:-} ]]; then
+    [[ $OPENFLARE_COSIGN_SHA256 =~ ^[0-9a-f]{64}$ ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_SHA256 must be 64 lowercase hex characters'
+    [[ -n ${OPENFLARE_COSIGN_URL:-} || -n ${OPENFLARE_COSIGN_BIN:-} ]] ||       die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_SHA256 only makes sense together with OPENFLARE_COSIGN_URL or OPENFLARE_COSIGN_BIN'
+  fi
+  if [[ -n ${OPENFLARE_COSIGN_URL:-} && -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
+    die_input 'E_SIGSTORE_INPUT' 'OPENFLARE_COSIGN_URL and OPENFLARE_COSIGN_BIN are mutually exclusive'
+  fi
+}
+
 validate_input_configuration() {
   validate_modes_or_die
   validate_containers_inputs_or_die
@@ -776,6 +810,7 @@ validate_input_configuration() {
   validate_scale_zero_inputs_or_die
   validate_compose_wait_timeout_or_die
   validate_hidden_runtime_knobs_or_die
+  validate_sigstore_inputs_or_die
 
   [[ -n ${OPENFLARE_VERSION:-} ]] || die_input 'E_INPUT_REQUIRED' 'missing required input: OPENFLARE_VERSION' "$INSTALLER_EXIT_NOINPUT"
   validate_release_tag_or_die "$OPENFLARE_VERSION"

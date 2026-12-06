@@ -34,6 +34,13 @@ import {
   validateComposeImageSupplyChain,
   verifyReleaseImageDigestEntries,
 } from './releaseImageDigests.mjs'
+import {
+  assertCommitBinding,
+  fetchReleaseSignatureBundle,
+  ReleaseSignatureError,
+  sigstoreConfigFromEnv,
+  verifyReleaseEvidenceSignature,
+} from './releaseSignatureVerification.mjs'
 import { AGE_RECIPIENTS_ENV, parseAgeRecipients } from './ageRecipients.mjs'
 import { execText, execToAgeFile, execToFile } from './proc.mjs'
 import {
@@ -517,6 +524,7 @@ export async function performUpdate(job, store, config) {
     verifyTimeoutMs = 180_000,
     pollIntervalMs = 2_000,
     updateChannel = 'stable',
+    sigstore = sigstoreConfigFromEnv(),
   } = config
   const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
   const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
@@ -792,7 +800,8 @@ export async function performUpdate(job, store, config) {
     await log('preflight: fetching release tags')
     await git(['fetch', '--tags', 'origin'])
     const tagRef = `refs/tags/${target}^{commit}`
-    await git(['rev-parse', '--verify', tagRef])
+    const resolvedTag = await git(['rev-parse', '--verify', tagRef])
+    const resolvedTagCommit = resolvedTag.stdout.trim()
     // Containers (and Standalone containers on top of it) are opt-in through
     // compose overlays. A target release without one would drop the cell
     // back onto the bridge network (or strand the runner) while the env
@@ -973,6 +982,50 @@ export async function performUpdate(job, store, config) {
     await log(
       `preflight: downloaded release image digest evidence (${releaseDigestEvidence.entries.size} images)`
     )
+
+    // Sigstore verification of the release evidence, before any mutation.
+    // This is the hard fail-closed boundary of the release trust chain: the
+    // digest record is only trustworthy because the release workflow signed
+    // exactly these bytes with exactly this tag's workflow identity. The
+    // commit binding additionally ties the signed evidence to the commit the
+    // target tag resolves to in the local checkout, so a moved/clobbered tag
+    // cannot pair genuine signed evidence with different checkout content.
+    if (sigstore.allowUnsignedReleaseAssets) {
+      await log(
+        'preflight: WARNING OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 - release evidence signature verification is DISABLED by explicit operator opt-in; the digest record is unauthenticated transport-only evidence. This is a security regression: re-enable verification as soon as possible (see docs/image-pinning.md)'
+      )
+    } else {
+      try {
+        const bundle = await fetchReleaseSignatureBundle(target, {
+          fetchImpl,
+          template: releaseImageDigestsUrlTemplate,
+        })
+        const report = await verifyReleaseEvidenceSignature({
+          tag: target,
+          digestText: releaseDigestEvidence.text,
+          bundleText: bundle.text,
+          execTextImpl,
+          fetchImpl,
+          cosignUrl: sigstore.cosignUrl,
+          cosignSha256: sigstore.cosignSha256,
+          cosignBin: sigstore.cosignBin,
+          trustedRoot: sigstore.trustedRoot,
+        })
+        assertCommitBinding({
+          digestText: releaseDigestEvidence.text,
+          resolvedCommit: resolvedTagCommit,
+          tag: target,
+        })
+        await log(
+          `preflight: verified release evidence signature (identity ${report.identity}, issuer ${report.issuer}, commit binding ${resolvedTagCommit.slice(0, 12)}, verifier sha256:${report.cosignSha256.slice(0, 16)}...)`
+        )
+      } catch (error) {
+        if (error instanceof ReleaseSignatureError) {
+          throw new UpdateFailed(step, error.message, error)
+        }
+        throw error
+      }
+    }
 
     // Capture the rollback point before any mutation. This evidence is
     // inspected from the local Docker daemon rather than trusting the prior

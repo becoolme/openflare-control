@@ -303,6 +303,16 @@ services:
       OPENFLARE_ENV_FILE: ${OPENFLARE_ENV_FILE:-/var/lib/openflare/.env}
       OPENFLARE_CONFIG_ROOT: ${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
       OPENFLARE_UPDATER_TOKEN_FILE: /run/secrets/openflare_updater_token
+      # Release-evidence sigstore verification policy (docs/image-pinning.md).
+      # These are durable operator intent rendered into the env file by the
+      # installer; absent/empty means verification enabled with the embedded
+      # cosign pin. The unsigned-evidence hatch is a security regression that
+      # must never appear in a stock installation.
+      OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS: ${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0}
+      OPENFLARE_SIGSTORE_TRUSTED_ROOT: ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-}
+      OPENFLARE_COSIGN_BIN: ${OPENFLARE_COSIGN_BIN:-}
+      OPENFLARE_COSIGN_URL: ${OPENFLARE_COSIGN_URL:-}
+      OPENFLARE_COSIGN_SHA256: ${OPENFLARE_COSIGN_SHA256:-}
     secrets:
       - openflare_updater_token
     volumes:

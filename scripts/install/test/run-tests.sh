@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release config renderer compose doctor flow; do
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor flow; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
