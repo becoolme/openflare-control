@@ -92,6 +92,13 @@ function kvCellPayload(
   }
 }
 
+export const createKvNamespaceInput = z
+  .object({
+    teamId,
+    title: z.string().min(1).max(63),
+  })
+  .strict()
+
 export function registerKvService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/kv/namespaces', async (c) => {
     const team = c.req.query('teamId')
@@ -108,15 +115,7 @@ export function registerKvService(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/kv/namespaces', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          title: z.string().min(1).max(63),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createKvNamespaceInput, await readJson(c))
     const namespaceId = generatedId(randomUUID())
     const physicalId = `ofkv_${namespaceId}`
     await requireTeam(deps, body.teamId)

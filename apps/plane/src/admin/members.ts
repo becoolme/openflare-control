@@ -51,7 +51,11 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   c.set('member', member)
   const url = new URL(c.req.url)
   const read = c.req.method === 'GET'
-  if (read && ['/api/v1/identity', '/api/v1/identity/workers'].includes(url.pathname)) return
+  if (
+    read &&
+    ['/api/v1/identity', '/api/v1/identity/workers', '/api/v1/openapi.json'].includes(url.pathname)
+  )
+    return
   // The report query checks the current team grant in its own snapshot.
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
   // Alert list: the route filters to the member's own teams.

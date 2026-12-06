@@ -15,7 +15,9 @@
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "maintain": "tsx src/maintain.ts"
+    "maintain": "tsx src/maintain.ts",
+    "openapi:generate": "tsx src/openapi/cli.ts",
+    "openapi:check": "tsx src/openapi/cli.ts --check"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

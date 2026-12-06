@@ -81,7 +81,7 @@ const STATIC_TAGS = new Set([
 
 const human = (segment: string): string => segment.replaceAll('-', ' ')
 
-function operationId(method: string, path: string): string {
+export function operationId(method: string, path: string): string {
   const parts = path
     .split('/')
     .filter(Boolean)
@@ -94,7 +94,7 @@ function operationId(method: string, path: string): string {
   return [method.toLowerCase(), ...parts].join('_')
 }
 
-function parametersFor(path: string): CatalogParameter[] {
+export function parametersFor(path: string): CatalogParameter[] {
   const seen = new Set<string>()
   const result: CatalogParameter[] = []
   for (const part of path.split('/')) {
@@ -107,7 +107,7 @@ function parametersFor(path: string): CatalogParameter[] {
   return result
 }
 
-function tagsFor(path: string): string[] {
+export function tagsFor(path: string): string[] {
   const tags: string[] = []
   for (const part of path.split('/').filter(Boolean).slice(2)) {
     if (!part.startsWith(':') && STATIC_TAGS.has(part) && !tags.includes(part)) tags.push(part)
@@ -115,7 +115,7 @@ function tagsFor(path: string): string[] {
   return tags.length ? tags : ['management']
 }
 
-function summaryFor(method: string, path: string): string {
+export function summaryFor(method: string, path: string): string {
   const parts = path.split('/').filter(Boolean).slice(2)
   const staticParts = parts.filter((part) => !part.startsWith(':'))
   const lastStatic = staticParts.at(-1) ?? 'resources'

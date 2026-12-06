@@ -328,7 +328,7 @@ const deploySourceBody = versionBody
   })
   .strict()
 
-const deployBody = versionBody.extend({
+export const deployBody = versionBody.extend({
   activate: z.boolean().default(true),
   publish: z.boolean().default(false),
 })
@@ -1272,6 +1272,45 @@ function assertNotPreviewWorker(name: string): void {
     )
 }
 
+export const createWorkerInput = z
+  .object({
+    teamId,
+    name: workerName,
+    creationKey: z.string().uuid().optional(),
+    template: z.enum(templateNames).optional(),
+    git: z
+      .object({
+        installationId: z.string().regex(/^[0-9]{1,39}$/),
+        repositoryOwner: z.string().refine(isValidGitHubOwner),
+        repositoryName: z.string().refine(isValidGitHubRepositoryName),
+        branch: z.string().refine(isValidGitBranch),
+        commitSha: z.string().regex(/^(?!0{40}$)[0-9a-f]{40}$/),
+        rootDirectory: z.string().refine(isValidRootDirectory).default('.'),
+        installCommand: z.string().min(1).max(1024).optional(),
+        buildCommand: z.string().min(1).max(1024).optional(),
+        buildEnvironment: buildEnvironmentDraft.optional(),
+      })
+      .strict()
+      .optional(),
+    entrypoint: z.string().min(1).max(255).optional(),
+    compatibilityDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+  })
+  .strict()
+
+export const patchWorkerInput = z
+  .object({
+    entrypoint: z.string().min(1).max(255).optional(),
+    compatibilityDate: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .optional(),
+    status: z.enum(['ACTIVE', 'SUSPENDED', 'DELETED']).optional(),
+  })
+  .strict()
+
 export function registerWorkers(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/limits', async (c) => {
     const { cellId, teamId, name } = c.req.param()
@@ -1348,36 +1387,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/cells/:cellId/workers', async (c) => {
     const cell = c.req.param('cellId')
-    const body = parse(
-      z
-        .object({
-          teamId,
-          name: workerName,
-          creationKey: z.string().uuid().optional(),
-          template: z.enum(templateNames).optional(),
-          git: z
-            .object({
-              installationId: z.string().regex(/^[0-9]{1,39}$/),
-              repositoryOwner: z.string().refine(isValidGitHubOwner),
-              repositoryName: z.string().refine(isValidGitHubRepositoryName),
-              branch: z.string().refine(isValidGitBranch),
-              commitSha: z.string().regex(/^(?!0{40}$)[0-9a-f]{40}$/),
-              rootDirectory: z.string().refine(isValidRootDirectory).default('.'),
-              installCommand: z.string().min(1).max(1024).optional(),
-              buildCommand: z.string().min(1).max(1024).optional(),
-              buildEnvironment: buildEnvironmentDraft.optional(),
-            })
-            .strict()
-            .optional(),
-          entrypoint: z.string().min(1).max(255).optional(),
-          compatibilityDate: z
-            .string()
-            .regex(/^\d{4}-\d{2}-\d{2}$/)
-            .optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(createWorkerInput, await readJson(c))
     auditHint(c, {
       teamId: body.teamId,
       resourceKind: 'worker',
@@ -1682,19 +1692,7 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team, name } = c.req.param()
     assertNotPreviewWorker(name)
     const id = workerId(team, name)
-    const body = parse(
-      z
-        .object({
-          entrypoint: z.string().min(1).max(255).optional(),
-          compatibilityDate: z
-            .string()
-            .regex(/^\d{4}-\d{2}-\d{2}$/)
-            .optional(),
-          status: z.enum(['ACTIVE', 'SUSPENDED', 'DELETED']).optional(),
-        })
-        .strict(),
-      await readJson(c)
-    )
+    const body = parse(patchWorkerInput, await readJson(c))
     if (body.compatibilityDate !== undefined) assertWorkerCompatibility(body.compatibilityDate, [])
     const mutation = await mutateCellAndPublish(
       deps,
