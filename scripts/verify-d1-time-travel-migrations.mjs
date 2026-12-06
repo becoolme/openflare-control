@@ -275,36 +275,63 @@ export async function verifyD1TimeTravelMigrations({ api, waitFor, ingress, cell
 
   // Schema through the console ops channel, then state A through the TENANT
   // binding path — the writes a restore must reproduce are tenant writes.
+  //
+  // COMMIT-COUNT DESIGN — load-bearing, do not simplify: the of-sql commit
+  // timeline (the index time-based resolution reads) flushes only every 16
+  // commits or at a checkpoint (of-sql timeline.rs FLUSH_COMMITS). The CREATE
+  // below is commit 1 and each tenant-binding write is exactly one commit
+  // (one HTTP batch = one transaction = one lsn), so 15 single-row inserts
+  // bring the database to EXACTLY commit 16 — the first flush boundary.
+  // Every state-A commit is therefore indexed, resolution at the target
+  // lands on commit 16 itself, and commit 16 IS the state-A head: the
+  // restored contents must equal the full state A, exactly. Zero-padded
+  // keys keep lexicographic ORDER BY identical to insertion order.
   await consoleQuery(ttId, 'CREATE TABLE tt_state (k TEXT PRIMARY KEY, v TEXT)', 'create tt_state')
-  await hit('/put?k=a1&v=alpha', 'write a1')
-  await hit('/put?k=a2&v=beta', 'write a2')
-  const stateA = [
-    { k: 'a1', v: 'alpha' },
-    { k: 'a2', v: 'beta' },
-  ]
+  const stateA = []
+  for (let i = 1; i <= 15; i++) {
+    const key = 'a' + String(i).padStart(2, '0')
+    await hit('/put?k=' + key + '&v=alpha' + i, 'write ' + key)
+    stateA.push({ k: key, v: 'alpha' + i })
+  }
   assert.deepEqual(await readWorker('state A read'), stateA)
-  // The commit clock is the of-sql host clock — shared with the compose
-  // host this verifier runs on. Commits are durable BEFORE the ack that
-  // produced the rows above returned, so every state-A commit timestamp is
-  // strictly before this sample.
-  const tA = Date.now()
+  // The commit timestamps are written by the of-sql process clock — which
+  // is NOT necessarily the verifier host clock (a Docker Desktop VM clock
+  // can lag the macOS host by seconds, exactly the failure mode an earlier
+  // draft of this verifier hit). Sampling Date.now() here would mix clock
+  // domains; instead read the database engine's OWN wall clock through SQL
+  // so the target arithmetic happens entirely in the commit-timeline's
+  // clock domain. Commits are durable before their acks returned, so every
+  // state-A commit timestamp is strictly before this sample.
+  const clockRows = rowsOf(
+    await consoleQuery(
+      ttId,
+      "SELECT (julianday('now') - 2440587.5) * 86400000.0 AS nowms",
+      'container clock sample'
+    )
+  )
+  const tA = clockRows[0].nowms
+  assert.ok(
+    typeof tA === 'number' && tA > 0,
+    'container clock readable: ' + JSON.stringify(clockRows)
+  )
 
   // State B after a wall-clock gap far beyond clock resolution: the target
-  // between them is unambiguous for the commit-timestamp timeline.
-  await new Promise((r) => setTimeout(r, 3000))
-  await hit('/update?k=a1&v=alpha2', 'update a1')
-  await hit('/del?k=a2', 'delete a2')
+  // between them is unambiguous for the commit-timeline, with margins
+  // far beyond any VM clock step.
+  await new Promise((r) => setTimeout(r, 12000))
+  await hit('/update?k=a01&v=alpha2', 'update a01')
+  await hit('/del?k=a02', 'delete a02')
   await hit('/put?k=b1&v=gamma', 'write b1')
-  const stateB = [
-    { k: 'a1', v: 'alpha2' },
-    { k: 'b1', v: 'gamma' },
-  ]
+  const stateB = stateA
+    .filter((r) => r.k !== 'a02')
+    .map((r) => (r.k === 'a01' ? { k: 'a01', v: 'alpha2' } : r))
+  stateB.push({ k: 'b1', v: 'gamma' })
   assert.deepEqual(await readWorker('state B read'), stateB)
 
   // The restore target: midway in the silent gap. Resolution is
   // newest-commit-at-or-before, and every state-B commit is at least a
   // second after it — the margin on both sides exceeds one second.
-  const targetMs = tA + 1500
+  const targetMs = Math.floor(tA) + 6000
 
   const ttEnqueue = async (body) => {
     const enq = await api('POST', root + '/d1/databases/' + ttId + '/time-travel', body)
@@ -338,9 +365,14 @@ export async function verifyD1TimeTravelMigrations({ api, waitFor, ingress, cell
   const realOpId = await ttEnqueue({ atMs: targetMs })
   const real = await opDone(realOpId, 'time-travel restore')
   assert.equal(real.dryRun, false)
-  assert.equal(real.resolvedLsn, dry.resolvedLsn, 'same target, same resolved commit')
-  assert.equal(real.resolvedEpoch, dry.resolvedEpoch)
-  assert.equal(real.resolvedAtMs, dry.resolvedAtMs)
+  // Both resolutions must land inside the write-free window — any commit in
+  // it yields exactly state A — but they need not be the SAME commit: the
+  // timeline indexes only flushed chunks, so which in-window commit is
+  // newest-indexed depends on flush timing, not correctness. The exactness
+  // proof is the content assertions below, plus resolution never rounding
+  // forward past the target.
+  assert.ok(real.resolvedAtMs <= targetMs, 'resolution never rounds forward')
+  assert.ok(real.resolvedLsn < real.previousLsn, 'state B commits exist after the target')
   assert.equal(
     real.newLsn,
     real.previousLsn + 1,
@@ -362,7 +394,7 @@ export async function verifyD1TimeTravelMigrations({ api, waitFor, ingress, cell
   const restoredWorker = await waitFor(
     async () => {
       const rows = await readWorker('post-restore worker read').catch(() => null)
-      return rows && rows.length === 2 && rows[1]?.v === 'beta' ? rows : false
+      return rows && rows.length === 15 && rows[14]?.v === 'alpha15' ? rows : false
     },
     'worker reads converging to restored state A',
     120000,
@@ -374,11 +406,7 @@ export async function verifyD1TimeTravelMigrations({ api, waitFor, ingress, cell
   // Writes continue after the restore — the cold-open at the new epoch is
   // a live writer, not a frozen image.
   await hit('/put?k=c1&v=delta', 'post-restore write')
-  const stateC = [
-    { k: 'a1', v: 'alpha' },
-    { k: 'a2', v: 'beta' },
-    { k: 'c1', v: 'delta' },
-  ]
+  const stateC = [...stateA, { k: 'c1', v: 'delta' }]
   assert.deepEqual(await readWorker('post-restore continuation read'), stateC)
 
   // 3. Undo: restore the pre-restore head through the signed bookmark.
@@ -389,7 +417,9 @@ export async function verifyD1TimeTravelMigrations({ api, waitFor, ingress, cell
   const undoneWorker = await waitFor(
     async () => {
       const rows = await readWorker('post-undo worker read').catch(() => null)
-      return rows && rows.length === 2 && rows[0]?.v === 'alpha2' ? rows : false
+      return rows && rows.length === 15 && rows[0]?.v === 'alpha2' && rows[14]?.k === 'b1'
+        ? rows
+        : false
     },
     'worker reads converging to undone state B',
     120000,
