@@ -42,6 +42,9 @@ export interface OfBindingRecord {
   readonly epoch?: number
   /** D1 only: live writer endpoint injected from `plane_d1_databases`. */
   readonly writerAddr?: string
+  /** D1 only: operator-enabled Query Insights shape capture, injected
+   * from `plane_d1_databases` during publication. */
+  readonly queryInsights?: boolean
   /** SERVICE only: named `WorkerEntrypoint` export; null/absent = default. */
   readonly entrypoint?: string | null
   /** SERVICE only: canonical JSON **text** for `ctx.props` (the DB column

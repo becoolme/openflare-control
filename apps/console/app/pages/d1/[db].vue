@@ -33,6 +33,7 @@ const TABS = [
   { key: 'tables', label: 'Tables' },
   { key: 'console', label: 'Console' },
   { key: 'metrics', label: 'Metrics' },
+  { key: 'insights', label: 'Insights' },
   { key: 'migrations', label: 'Migrations' },
   { key: 'time-travel', label: 'Time Travel' },
   { key: 'transfer', label: 'Transfer' },
@@ -183,10 +184,10 @@ function exportResult(s: D1Statement & { cols: string[] }, i: number, format: 'c
   if (format === 'csv') downloadText(`${stem}.csv`, toCsv(s.rows, columnsOf(s.rows, s.rows.length)), 'text/csv')
   else downloadText(`${stem}.json`, JSON.stringify(s.rows, null, 2) + '\n', 'application/json')
 }
-function openInConsole(text: string) {
+function openInConsole(text: string, executeNow = true) {
   sql.value = text
   void navigateTo(tabTo('console'))
-  void execute()
+  if (executeNow) void execute()
 }
 
 /* query history: per database, this browser only */
@@ -476,6 +477,9 @@ async function submitCreate() {
       <D1QueryMetrics :path="`${dbPath}/stats`" />
       <ResourceMetricHistory kind="d1" :path="`${dbPath}/stats`" />
     </div>
+
+    <!-- ============ insights ============ -->
+    <D1Insights v-else-if="tab === 'insights'" :key="db.database_id" :path="dbPath" :tables="tables" @open-in-console="(shape) => openInConsole(shape, false)" @open-table="(table) => navigateTo(tabTo('tables', { table }))" />
 
     <!-- ============ migrations ============ -->
     <D1Migrations v-else-if="tab === 'migrations'" :key="db.database_id" :cell="activeCell" :database="db.database_id" />

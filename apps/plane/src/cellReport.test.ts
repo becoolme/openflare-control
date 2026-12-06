@@ -289,3 +289,60 @@ describe('d1 query counters wire field', () => {
     ).toBe(false)
   })
 })
+
+describe('D1 query shape report contract', () => {
+  it('accepts bounded opt-in minute buckets and rejects literal-sized shape spam', () => {
+    const base = report()
+    const db = '01jqqm3b4y6zq8f0v2w5x7k9ae'
+    const stats = {
+      sizeBytes: 4096,
+      pageCount: 1,
+      pageSize: 4096,
+      tableCount: 1,
+      tables: ['t'],
+      indexCount: 0,
+      userVersion: 0,
+      queryShapes: {
+        captureEnabled: true,
+        enabledUntilMs: 180_000,
+        intervalMs: 60_000,
+        buckets: [
+          {
+            bucketStartMs: 60_000,
+            complete: true,
+            droppedShapes: 0,
+            shapes: [
+              {
+                shape: 'SELECT * FROM t WHERE id IN (?)',
+                source: 'console',
+                count: 2,
+                errors: 0,
+                rowsRead: 4,
+                rowsWritten: 0,
+                totalSeconds: 0.004,
+                maxSeconds: 0.003,
+                lastSeenMs: 61_000,
+                latencyBuckets: [
+                  { le: 0.005, count: 2 },
+                  { le: 0.05, count: 2 },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    }
+    const valid = {
+      ...base,
+      resources: { ...base.resources!, d1: { [db]: stats } },
+    }
+    expect(cellReportSchema.safeParse(valid).success).toBe(true)
+    const invalid = structuredClone(valid) as {
+      resources: {
+        d1: Record<string, { queryShapes: { buckets: { shapes: { shape: string }[] }[] } }>
+      }
+    }
+    invalid.resources.d1[db]!.queryShapes.buckets[0]!.shapes[0]!.shape = 'x'.repeat(257)
+    expect(cellReportSchema.safeParse(invalid).success).toBe(false)
+  })
+})

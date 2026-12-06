@@ -498,6 +498,7 @@ export function serializeBinding(
         databaseId: resourceId,
         epoch: binding.epoch ?? 1,
         ...(binding.writerAddr !== undefined ? { writerAddr: binding.writerAddr } : {}),
+        ...(binding.queryInsights === true ? { queryInsights: true } : {}),
         permissions: { read: binding.permissionRead, write: binding.permissionWrite },
       }
     case 'QUEUE':
