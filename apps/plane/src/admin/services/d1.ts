@@ -239,7 +239,6 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
               sum(b.total_seconds)::double precision as total_seconds,
               max(b.max_seconds)::double precision as max_seconds,
               max(b.last_seen_ms)::bigint as last_seen_ms,
-              sum(b.dropped_shapes)::bigint as dropped_shapes,
               bool_or(not b.complete) as partial,
               jsonb_agg(b.latency_buckets) as latency_bucket_sets
          from plane_d1_query_shape_buckets b
@@ -258,6 +257,24 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         where cell_id=$1 and database_id=$2 and bucket_start_ms >= $3`,
       [cell, id, since]
     )
+    // dropped_shapes is a bucket-level value replicated onto every shape row
+    // of its bucket at ingestion, so it must be aggregated once per distinct
+    // bucket — never summed across shape rows, which would multiply it by the
+    // bucket's shape count. Dropped statements carry no source attribution
+    // (they were dropped before shaping), so this is intentionally not
+    // source-filtered.
+    const [dropped] = await rows(
+      deps,
+      `select coalesce(sum(dropped),0)::bigint as dropped_statements
+         from (
+           select max(dropped_shapes) as dropped
+             from plane_d1_query_shape_buckets
+            where cell_id=$1 and database_id=$2 and bucket_start_ms >= $3
+            group by bucket_start_ms
+         ) per_bucket`,
+      [cell, id, since]
+    )
+    const droppedStatements = Number(dropped?.dropped_statements ?? 0)
     const insights = list.map((row) => {
       const totals = new Map<number, number>()
       for (const setValue of row.latency_bucket_sets as unknown[]) {
@@ -313,9 +330,9 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         enabled: database.query_insights === true,
         window: query.window,
         sort: query.sort,
-        approximate: list.some((row) => Number(row.dropped_shapes) > 0),
+        approximate: droppedStatements > 0,
         partial: list.some((row) => row.partial === true),
-        droppedStatements: list.reduce((sum, row) => sum + Number(row.dropped_shapes), 0),
+        droppedStatements,
         lastIngestedAt: freshness?.last_ingested_at ?? null,
         queries: insights,
       },
