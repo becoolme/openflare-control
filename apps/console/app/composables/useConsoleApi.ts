@@ -64,10 +64,32 @@ export interface GitInstallationInfo {
   bindings?: number
 }
 
+/** Repository host a binding/job uses. Absent on older planes means GitHub. */
+export type GitProviderId = 'github' | 'gitlab' | 'gitea'
+
+/** Self-hosted forge (GitLab/Gitea) connection. Tokens are write-only. */
+export interface GitConnectionInfo {
+  connectionId: string
+  provider: Exclude<GitProviderId, 'github'>
+  displayName: string
+  baseUrl: string
+  tokenUsername: string | null
+  hasAccessToken: true
+  status: GitInstallationStatus
+  webhookPath: string
+  createdAt: string | null
+  updatedAt: string | null
+  bindings?: number
+}
+
 export interface GitRepositoryBindingInfo {
   hasBuildEnvironment?: boolean
   bindingId: string
-  installationId: string
+  provider?: GitProviderId
+  /** GitHub bindings only; null for forge bindings. */
+  installationId: string | null
+  /** GitLab/Gitea bindings only. */
+  connectionId?: string | null
   teamId: string
   cellId: string
   workerId: string
@@ -107,7 +129,9 @@ export interface GitDeploymentJobInfo {
   deploymentId: string
   bindingId: string | null
   deliveryId: string
-  installationId: string
+  provider?: GitProviderId
+  installationId: string | null
+  connectionId?: string | null
   teamId: string
   cellId: string
   workerId: string
@@ -680,7 +704,10 @@ const workerGitDeployPath = (cell: string, teamId: string, name: string) =>
   `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/workers/${enc(name)}/git-deploy`
 
 export interface GitBindingInput {
-  installationId: string
+  /** Omitted means GitHub. */
+  provider?: GitProviderId
+  installationId?: string | null
+  connectionId?: string | null
   /** Console-facing `owner/repo` form accepted by the plane. */
   repository: string
   branch: string
@@ -688,6 +715,10 @@ export interface GitBindingInput {
   installCommand?: string | null
   buildCommand?: string | null
   status?: 'ACTIVE' | 'DISABLED'
+}
+
+export function apiGitConnections() {
+  return consoleApi<{ connections: GitConnectionInfo[] }>('/api/v1/git-deploy/connections')
 }
 
 export function apiGitInstallations() {

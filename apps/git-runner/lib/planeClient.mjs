@@ -182,12 +182,22 @@ export class PlaneClient {
     return /** @type {Record<string, unknown>} */ (data)
   }
 
-  /** @param {string} runnerId */
-  async claimJob(runnerId) {
+  /**
+   * @param {string} runnerId
+   * @param {readonly string[]} [providers] git providers this runner can clone
+   *   from; the plane only hands out forge jobs (and their tokens) to runners
+   *   that advertise the forge. Omitted means GitHub only.
+   */
+  async claimJob(runnerId, providers) {
+    /** @type {Record<string, string>} */
+    const headers = { 'x-openflare-build-environment': '1' }
+    if (providers && providers.length > 0) {
+      headers['x-openflare-git-providers'] = providers.join(',')
+    }
     const payload = await this.requestRaw(
       'POST',
       '/api/internal/git-deploy/jobs/claim',
-      { json: { runnerId }, headers: { 'x-openflare-build-environment': '1' } },
+      { json: { runnerId }, headers },
       'claim'
     )
     const data = this.dataObject(payload, 'claim')

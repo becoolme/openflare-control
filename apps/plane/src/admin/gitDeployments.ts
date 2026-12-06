@@ -27,7 +27,8 @@ import {
   upsertGitInstallation,
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
-import { GIT_PROVIDER_IDS, getGitProvider } from '../gitProviders/index.js'
+import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
+import { registerGitConnections } from './gitConnections.js'
 import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
 import { registerGitDeploymentResources } from './gitDeploymentResources.js'
 import {
@@ -45,6 +46,7 @@ import {
 } from './context.js'
 
 const installationId = z.string().regex(/^[0-9]{1,39}$/)
+const connectionId = z.string().regex(/^gc[a-z0-9]{24}$/)
 const secretReference = z.string().refine(isValidSecretReference)
 const branch = z.string().refine(isValidGitBranch)
 const rootDirectory = z.string().refine(isValidRootDirectory).default('.')
@@ -70,11 +72,15 @@ const bindingBody = z
   .object({
     // Omitted means GitHub, the only provider that existed before dispatch.
     provider: z.enum(GIT_PROVIDER_IDS).default('github'),
-    installationId,
-    // Console-facing form (`owner/repo`). Owner/name remain accepted as a
-    // precise API form; supplying both shapes is rejected as ambiguous.
-    // Shapes are checked by the selected provider (superRefine / bindingRepository).
-    repository: z.string().min(3).max(141).optional(),
+    // GitHub bindings are scoped by an App installation; GitLab/Gitea
+    // bindings by a registered forge connection. Exactly one applies.
+    installationId: installationId.optional(),
+    connectionId: connectionId.optional(),
+    // Console-facing form (`owner/repo`; GitLab owners may contain `/`).
+    // Owner/name remain accepted as a precise API form; supplying both
+    // shapes is rejected as ambiguous. Shapes are checked by the selected
+    // provider (superRefine / bindingRepository).
+    repository: z.string().min(3).max(511).optional(),
     repositoryOwner: z.string().min(1).max(255).optional(),
     repositoryName: z.string().min(1).max(255).optional(),
     branch,
@@ -91,6 +97,29 @@ const bindingBody = z
     // Owner/name shapes are provider-specific; check them here so an invalid
     // part is still rejected before any installation lookup.
     const provider = getGitProvider(value.provider)
+    if (provider.connectionBased) {
+      if (value.connectionId === undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['connectionId'], message: 'required' })
+      }
+      if (value.installationId !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['installationId'],
+          message: 'not allowed for this provider',
+        })
+      }
+    } else {
+      if (value.installationId === undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['installationId'], message: 'required' })
+      }
+      if (value.connectionId !== undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['connectionId'],
+          message: 'not allowed for this provider',
+        })
+      }
+    }
     if (
       value.repositoryOwner !== undefined &&
       !provider.isValidRepositoryOwner(value.repositoryOwner)
@@ -115,10 +144,11 @@ const bindingBody = z
 function bindingRepository(body: z.output<typeof bindingBody>): { owner: string; name: string } {
   const provider = getGitProvider(body.provider)
   if (body.repository !== undefined) {
-    const parts = body.repository.split('/')
-    const [owner, name] = parts
+    // The project name is the last segment; only GitLab accepts `/` in owners.
+    const index = body.repository.lastIndexOf('/')
+    const owner = index > 0 ? body.repository.slice(0, index) : undefined
+    const name = index > 0 ? body.repository.slice(index + 1) : undefined
     if (
-      parts.length !== 2 ||
       owner === undefined ||
       name === undefined ||
       !provider.isValidRepositoryOwner(owner) ||
@@ -186,6 +216,46 @@ const listJobsQuery = z
   })
   .strict()
 
+/** Comma-separated provider ids from the runner; unknown ids are ignored. */
+function parseAdvertisedProviders(header: string | undefined): string[] {
+  if (!header || header.length > 256) return []
+  return header
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value) => isGitProviderId(value))
+}
+
+/** Status of the installation or connection a binding request names. */
+async function bindingScopeStatus(
+  deps: AdminDeps,
+  body: { provider: string; installationId?: string; connectionId?: string }
+): Promise<string> {
+  if (body.connectionId !== undefined) {
+    const [connection] = await rows(
+      deps,
+      'select status from plane_git_connections where connection_id=$1 and provider=$2',
+      [body.connectionId, body.provider]
+    )
+    if (!connection) {
+      throw new OfControlError(404, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
+    }
+    return String(connection.status)
+  }
+  const [installation] = await rows(
+    deps,
+    'select status from plane_github_installations where installation_id=$1',
+    [body.installationId]
+  )
+  if (!installation) {
+    throw new OfControlError(
+      404,
+      'GitHub installation not found',
+      'OF_GITHUB_INSTALLATION_NOT_FOUND'
+    )
+  }
+  return String(installation.status)
+}
+
 const newBindingId = (): string => `gb${randomBytes(16).toString('hex')}`.slice(0, 26)
 
 async function scopedWorkerId(
@@ -229,7 +299,8 @@ const bindingSelect = `
         from plane_git_deployments d
        where d.worker_id=b.worker_id
          and d.provider=b.provider
-         and d.installation_id=b.installation_id
+         and d.installation_id is not distinct from b.installation_id
+         and d.connection_id is not distinct from b.connection_id
          and lower(d.repo_owner)=lower(b.repo_owner)
          and lower(d.repo_name)=lower(b.repo_name)
          and d.branch=b.branch
@@ -257,6 +328,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   })
 
   registerGitCatalog(app, deps)
+  registerGitConnections(app, deps)
 
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
     const id = parse(installationId, c.req.param('installationId'))
@@ -316,28 +388,19 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const params = scopedParams(c)
     const workerIdValue = await scopedWorkerId(deps, params.cell, params.team, params.worker)
     const body = parse(bindingBody, await readJson(c, 16 * 1024))
-    const [installation] = await rows(
-      deps,
-      'select status from plane_github_installations where installation_id=$1',
-      [body.installationId]
-    )
-    if (!installation) {
-      throw new OfControlError(
-        404,
-        'GitHub installation not found',
-        'OF_GITHUB_INSTALLATION_NOT_FOUND'
-      )
-    }
-    // Disabling a binding is the disconnect path and touches no GitHub
+    const scope = await bindingScopeStatus(deps, body)
+    // Disabling a binding is the disconnect path and touches no forge
     // credential or remote repository state. It must remain available even
-    // after the installation is suspended/removed; every other mutation still
-    // requires an ACTIVE installation.
-    if (installation.status !== 'ACTIVE' && body.status !== 'DISABLED') {
-      throw new OfControlError(
-        409,
-        'GitHub installation is not active',
-        'OF_GITHUB_INSTALLATION_INACTIVE'
-      )
+    // after the installation/connection is suspended or removed; every other
+    // mutation still requires an ACTIVE scope.
+    if (scope !== 'ACTIVE' && body.status !== 'DISABLED') {
+      throw body.connectionId
+        ? new OfControlError(409, 'Git connection is not active', 'OF_GIT_CONNECTION_INACTIVE')
+        : new OfControlError(
+            409,
+            'GitHub installation is not active',
+            'OF_GITHUB_INSTALLATION_INACTIVE'
+          )
     }
     const repository = bindingRepository(body)
     const existing = await rows(
@@ -350,16 +413,17 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         `insert into plane_git_repositories
            (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
             repo_owner, repo_name, branch, root_directory,
-            install_command, build_command, status, provider)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+            install_command, build_command, status, provider, connection_id)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
          on conflict (worker_id) do update set
            build_environment=case when
-             (plane_git_repositories.provider,plane_git_repositories.installation_id,lower(plane_git_repositories.repo_owner),lower(plane_git_repositories.repo_name),plane_git_repositories.branch,plane_git_repositories.root_directory)
-             = (excluded.provider,excluded.installation_id,lower(excluded.repo_owner),lower(excluded.repo_name),excluded.branch,excluded.root_directory)
+             (plane_git_repositories.provider,plane_git_repositories.installation_id,plane_git_repositories.connection_id,lower(plane_git_repositories.repo_owner),lower(plane_git_repositories.repo_name),plane_git_repositories.branch,plane_git_repositories.root_directory)
+             is not distinct from (excluded.provider,excluded.installation_id,excluded.connection_id,lower(excluded.repo_owner),lower(excluded.repo_name),excluded.branch,excluded.root_directory)
              then plane_git_repositories.build_environment end,
            build_env_revision=excluded.binding_id,
            provider=excluded.provider,
            installation_id=excluded.installation_id,
+           connection_id=excluded.connection_id,
            repo_owner=excluded.repo_owner,
            repo_name=excluded.repo_name,
            branch=excluded.branch,
@@ -371,7 +435,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
          returning *`,
         [
           newBindingId(),
-          body.installationId,
+          body.installationId ?? null,
           params.team,
           params.cell,
           workerIdValue,
@@ -384,6 +448,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
           body.buildCommand ?? null,
           body.status,
           body.provider,
+          body.connectionId ?? null,
         ]
       )
       const bindingId = String(result.rows[0]?.binding_id ?? '')
@@ -512,6 +577,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     const job = await claimNextGitDeployment(deps.pool, body.runnerId, {
       leaseMs: deps.gitRunnerLeaseMs,
       buildCipher: c.req.header('x-openflare-build-environment') === '1' ? deps.secrets : undefined,
+      // Runners advertise the forges they can clone from; an older runner
+      // advertises nothing and keeps claiming GitHub jobs only.
+      providers: parseAdvertisedProviders(c.req.header('x-openflare-git-providers')),
+      connectionCipher: deps.secrets,
     })
     return c.json({ data: { job, stageLogs: true } })
   })
