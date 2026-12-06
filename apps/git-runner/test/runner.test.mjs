@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { UnimplementedArtifactPipeline } from '../lib/artifactPipeline.mjs'
 import { RunnerError } from '../lib/errors.mjs'
 import { Redactor } from '../lib/redaction.mjs'
+import { GitProviderRegistry } from '../lib/providers/index.mjs'
 import { GitRunnerService } from '../lib/runner.mjs'
 import {
   memoryLogger,
@@ -147,6 +148,7 @@ function serviceFixture(overrides = {}) {
     config: testConfig(),
     planeClient: /** @type {never} */ (plane),
     githubClient: /** @type {never} */ (github),
+    providers: /** @type {never} */ (overrides.providers),
     cloner: {
       /** @param {Record<string, unknown>} input */
       async cloneExactCommit(input) {
@@ -429,4 +431,94 @@ test('service stop aborts an in-flight build and still reports terminal failure 
   assert.equal(result.errorCode, 'BUILD_CANCELED')
   assert.equal(result.failureReported, true)
   assert.equal(fixture.workspace.state.cleaned, 1)
+})
+
+/** Minimal non-GitHub provider used to prove the runner dispatches by job.provider. */
+function fakeForgeProvider() {
+  /** @type {Record<string, unknown>[]} */
+  const calls = []
+  const token = 'fakeforge-token-0123456789abcdef'
+  return {
+    calls,
+    token,
+    id: 'fakeforge',
+    displayName: 'FakeForge',
+    /** @param {Record<string, unknown>} job */
+    isValidRepository(job) {
+      return job.repositoryOwner === 'group/sub' && job.repositoryName === 'app'
+    },
+    /** @param {Record<string, unknown>} job */
+    async createCloneCredential(job) {
+      calls.push({ type: 'credential', deploymentId: job.deploymentId })
+      return { token, secrets: [token, `basic:${token}`] }
+    },
+    /** @param {Record<string, unknown>} job @param {{ token: string }} credential */
+    cloneSource(job, credential) {
+      calls.push({ type: 'source', token: credential.token })
+      return {
+        remote: 'https://git.example.test/group/sub/app.git',
+        authEnv: {
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'http.https://git.example.test/.extraheader',
+          GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${credential.token}`,
+        },
+        secrets: [credential.token],
+        forbiddenConfigMarkers: [],
+      }
+    },
+    /** @param {Record<string, unknown>} _job @param {unknown} _credential @param {Record<string, unknown>} status */
+    async reportCommitStatus(_job, _credential, status) {
+      calls.push({ type: 'status', state: status.state, context: status.context })
+    },
+  }
+}
+
+const fakeForgeJob = () =>
+  testJob({
+    provider: 'fakeforge',
+    installationId: 'conn-1',
+    repositoryOwner: 'group/sub',
+    repositoryName: 'app',
+    repository: 'group/sub/app',
+  })
+
+test('runner dispatches credentials, clone source and commit status through the job provider', async () => {
+  const forge = fakeForgeProvider()
+  const plane = planeMock({ claim: fakeForgeJob() })
+  const fixture = serviceFixture({ plane, providers: new GitProviderRegistry([forge]) })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'succeeded')
+  // GitHub is never consulted for a non-GitHub job.
+  assert.deepEqual(fixture.github.calls, [])
+  assert.deepEqual(
+    forge.calls.map((call) => call.type + (call.state ? `:${call.state}` : '')),
+    ['credential', 'status:pending', 'source', 'status:success']
+  )
+  assert.equal(fixture.cloneCalls[0]?.installationToken, forge.token)
+  const source = /** @type {Record<string, unknown>} */ (fixture.cloneCalls[0]?.source)
+  assert.equal(source.remote, 'https://git.example.test/group/sub/app.git')
+  assert.equal(fixture.redactor.redact(`x basic:${forge.token} y`).includes(forge.token), false)
+})
+
+test('runner fails a job whose provider is not registered without contacting any forge', async () => {
+  const plane = planeMock({ claim: fakeForgeJob() })
+  const fixture = serviceFixture({ plane })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'GIT_PROVIDER_UNSUPPORTED')
+  assert.deepEqual(fixture.github.calls, [])
+  assert.equal(fixture.cloneCalls.length, 0)
+})
+
+test('the default registry routes legacy jobs without a provider field to GitHub', async () => {
+  const plane = planeMock({ claim: testJob({ provider: 'github' }) })
+  const fixture = serviceFixture({ plane })
+  const result = await fixture.service.runOnce()
+  assert.equal(result.outcome, 'succeeded')
+  assert.deepEqual(
+    fixture.github.calls.map((call) => call.type),
+    ['token', 'status', 'status']
+  )
+  const source = /** @type {Record<string, unknown>} */ (fixture.cloneCalls[0]?.source)
+  assert.equal(source.remote, 'https://github.com/octo-org/worker-repo.git')
 })

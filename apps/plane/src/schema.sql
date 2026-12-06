@@ -534,6 +534,39 @@ create table if not exists plane_git_webhook_deliveries (
 -- receipts have NULL here and callers fall back to their single deployment_id.
 alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
 
+-- Git provider dispatch. Every row written before this column existed is a
+-- GitHub row, so the additive default keeps existing bindings, queued jobs and
+-- receipts working unchanged. The database only pins the id shape; the set of
+-- supported providers is the plane's provider registry (gitProviders/), so a
+-- new provider never needs a constraint rewrite.
+alter table plane_git_repositories add column if not exists provider text not null default 'github';
+alter table plane_git_deployments add column if not exists provider text not null default 'github';
+alter table plane_git_webhook_deliveries add column if not exists provider text not null default 'github';
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_repositories_provider_check'
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_provider_check
+      check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_deployments_provider_check'
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_provider_check
+      check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_webhook_deliveries_provider_check'
+  ) then
+    alter table plane_git_webhook_deliveries
+      add constraint plane_git_webhook_deliveries_provider_check
+      check (provider ~ '^[a-z][a-z0-9-]{1,31}$');
+  end if;
+end $$;
+
 create table if not exists plane_asset_objects (
   team_id text not null,
   digest text not null,

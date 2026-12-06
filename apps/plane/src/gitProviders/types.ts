@@ -1,0 +1,79 @@
+/**
+ * Provider-neutral shapes for git auto-deploy.
+ *
+ * The plane owns the webhook half of a git provider (signature verification
+ * and event parsing); the trusted git-runner owns the credential half (clone
+ * source, short-lived clone credential, commit status, repository catalog)
+ * behind the mirror interface in `apps/git-runner/lib/providers`. Everything
+ * downstream of a provider — receipts, bindings, the deployment queue — only
+ * ever sees the neutral {@link GitWebhookEvent}.
+ */
+import type { JsonObject } from '../gitDeployments.js'
+
+/** Providers the plane can dispatch to. Stored in the `provider` columns. */
+export const GIT_PROVIDER_IDS = ['github'] as const
+export type GitProviderId = (typeof GIT_PROVIDER_IDS)[number]
+
+export const DEFAULT_GIT_PROVIDER: GitProviderId = 'github'
+
+/** Header accessor; names are matched case-insensitively by the caller. */
+export type GitWebhookHeaders = (name: string) => string | undefined
+
+/** Minimal provider-neutral pull/merge request summary (not yet acted upon). */
+export interface GitPullRequestSummary {
+  number: number
+  action: string | null
+  headBranch: string | null
+  headCommitSha: string | null
+  baseBranch: string | null
+}
+
+/**
+ * Provider-neutral webhook event. A push carries the full set of repository
+ * coordinates; any other event type is recorded as a receipt and ignored.
+ */
+export interface GitWebhookEvent {
+  /** Defaults to `github` for callers that predate the provider field. */
+  provider?: GitProviderId
+  deliveryId: string
+  eventType: string
+  /** GitHub App installation that scopes the repository (GitHub only). */
+  installationId: string | null
+  repositoryOwner: string | null
+  repositoryName: string | null
+  ref: string | null
+  branch: string | null
+  commitSha: string | null
+  beforeCommitSha?: string | null
+  actorLogin?: string | null
+  metadata?: JsonObject
+  /** Parsed pull/merge request facts; informational only. */
+  pullRequest?: GitPullRequestSummary
+}
+
+/** Raw inbound delivery handed to a provider after the body is size-bounded. */
+export interface GitWebhookDelivery {
+  rawBody: Uint8Array
+  header: GitWebhookHeaders
+}
+
+/**
+ * The plane-side contract every git provider implements.
+ *
+ * - `verifyWebhookSignature` must be constant-time over the exact raw body and
+ *   must return false (never throw) for a missing or malformed header.
+ * - `parseWebhookEvent` runs only after verification and throws a 400
+ *   `VrtControlError` for a payload that cannot be trusted as the event it
+ *   claims to be.
+ */
+export interface GitProvider {
+  readonly id: GitProviderId
+  /** Human-readable name used in operator-facing errors. */
+  readonly displayName: string
+  /** Fixed public ingress path for this provider's webhooks. */
+  readonly webhookPath: string
+  isValidRepositoryOwner(owner: string): boolean
+  isValidRepositoryName(name: string): boolean
+  verifyWebhookSignature(secret: string, delivery: GitWebhookDelivery): boolean
+  parseWebhookEvent(delivery: GitWebhookDelivery): GitWebhookEvent
+}

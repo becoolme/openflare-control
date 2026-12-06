@@ -1,0 +1,190 @@
+/** GitHub implementation of the plane-side git provider contract. */
+import { createHmac, timingSafeEqual } from 'node:crypto'
+import { z } from 'zod'
+import { VrtControlError } from 'openflare-control'
+import {
+  isValidGitBranch,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+} from '../gitDeployments.js'
+import {
+  objectOrNull,
+  parseJsonObject,
+  printableHeader,
+  shaHex,
+  summarizePullRequest,
+} from './shared.js'
+import type {
+  GitProvider,
+  GitWebhookDelivery,
+  GitWebhookEvent,
+  GitPullRequestSummary,
+} from './types.js'
+
+const installationIdValue = z.union([
+  z.string().regex(/^[0-9]{1,39}$/),
+  z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+])
+
+const pushPayloadSchema = z
+  .object({
+    ref: z.string().min(1).max(512),
+    before: z.string().regex(shaHex).nullable().optional(),
+    after: z.string().regex(shaHex),
+    repository: z
+      .object({
+        name: z.string().min(1).max(100),
+        full_name: z.string().min(3).max(202),
+        owner: z
+          .object({
+            login: z.string().min(1).max(100).optional(),
+            name: z.string().min(1).max(100).optional(),
+          })
+          .passthrough()
+          .optional(),
+      })
+      .passthrough(),
+    installation: z.object({ id: installationIdValue }).passthrough(),
+    sender: z
+      .object({ login: z.string().min(1).max(100) })
+      .passthrough()
+      .nullable()
+      .optional(),
+    head_commit: z
+      .object({ id: z.string().regex(shaHex) })
+      .passthrough()
+      .nullable()
+      .optional(),
+  })
+  .passthrough()
+
+/** Constant-time comparison of GitHub's hex HMAC with the exact raw body bytes. */
+export function isValidGitHubSignature(
+  secret: string,
+  rawBody: Uint8Array,
+  signatureHeader: string | undefined
+): boolean {
+  if (!signatureHeader || !/^sha256=[0-9a-f]{64}$/.test(signatureHeader)) return false
+  const expected = createHmac('sha256', secret).update(rawBody).digest()
+  const actual = Buffer.from(signatureHeader.slice('sha256:'.length), 'hex')
+  return actual.length === expected.length && timingSafeEqual(actual, expected)
+}
+
+function invalidPushPayload(): VrtControlError {
+  return new VrtControlError(400, 'Invalid GitHub push webhook payload')
+}
+
+function parseRepository(fullName: string): { owner: string; name: string } {
+  const parts = fullName.split('/')
+  if (parts.length !== 2) throw invalidPushPayload()
+  const [owner, name] = parts as [string, string]
+  if (!isValidGitHubOwner(owner) || !isValidGitHubRepositoryName(name)) {
+    throw invalidPushPayload()
+  }
+  return { owner, name }
+}
+
+function pullRequestSummary(payload: Record<string, unknown>): GitPullRequestSummary | undefined {
+  const pr = objectOrNull(payload.pull_request)
+  if (!pr) return undefined
+  const head = objectOrNull(pr.head)
+  const base = objectOrNull(pr.base)
+  return summarizePullRequest({
+    number: payload.number ?? pr.number,
+    action: payload.action,
+    headBranch: head?.ref,
+    headCommitSha: head?.sha,
+    baseBranch: base?.ref,
+  })
+}
+
+/**
+ * Non-push events are recorded as receipts and ignored. Their fields are read
+ * leniently (best effort, bounded) because nothing is enqueued from them.
+ */
+function lenientWebhookEvent(
+  deliveryId: string,
+  eventType: string,
+  payload: Record<string, unknown>
+): GitWebhookEvent {
+  const repository = objectOrNull(payload.repository)
+  const fullName = typeof repository?.full_name === 'string' ? repository.full_name : ''
+  const parts = fullName.split('/')
+  const installation = objectOrNull(payload.installation)
+  const rawInstallationId = installation?.id
+  const installationId =
+    typeof rawInstallationId === 'number' && Number.isSafeInteger(rawInstallationId)
+      ? String(rawInstallationId)
+      : typeof rawInstallationId === 'string' && /^[0-9]{1,39}$/.test(rawInstallationId)
+        ? rawInstallationId
+        : null
+  const pullRequest = eventType === 'pull_request' ? pullRequestSummary(payload) : undefined
+  return {
+    provider: 'github',
+    deliveryId,
+    eventType,
+    installationId,
+    repositoryOwner: parts.length === 2 ? (parts[0] ?? null) : null,
+    repositoryName: parts.length === 2 ? (parts[1] ?? null) : null,
+    ref: typeof payload.ref === 'string' ? payload.ref.slice(0, 512) : null,
+    branch: null,
+    commitSha: typeof payload.after === 'string' ? payload.after.slice(0, 40) : null,
+    ...(pullRequest ? { pullRequest } : {}),
+  }
+}
+
+function parsePushWebhookEvent(deliveryId: string, payload: unknown): GitWebhookEvent {
+  const parsed = pushPayloadSchema.safeParse(payload)
+  if (!parsed.success) throw invalidPushPayload()
+  const body = parsed.data
+  const repository = parseRepository(body.repository.full_name)
+  if (body.repository.name.toLowerCase() !== repository.name.toLowerCase()) {
+    throw invalidPushPayload()
+  }
+  const ownerLogin = body.repository.owner?.login ?? body.repository.owner?.name
+  if (ownerLogin !== undefined && ownerLogin.toLowerCase() !== repository.owner.toLowerCase()) {
+    throw invalidPushPayload()
+  }
+  if (body.head_commit?.id !== undefined && body.head_commit.id !== body.after) {
+    throw invalidPushPayload()
+  }
+  const branch = body.ref.startsWith('refs/heads/') ? body.ref.slice('refs/heads/'.length) : null
+  return {
+    provider: 'github',
+    deliveryId,
+    eventType: 'push',
+    installationId: String(body.installation.id),
+    repositoryOwner: repository.owner,
+    repositoryName: repository.name,
+    ref: body.ref,
+    branch: branch && isValidGitBranch(branch) ? branch : null,
+    commitSha: body.after,
+    beforeCommitSha: body.before ?? null,
+    actorLogin: body.sender?.login ?? null,
+    // Webhook-controlled free-form content is deliberately not copied into the
+    // job. Audit metadata can be added here later after an explicit allowlist.
+    metadata: {},
+  }
+}
+
+export const gitHubProvider: GitProvider = {
+  id: 'github',
+  displayName: 'GitHub',
+  webhookPath: '/api/integrations/github/webhook',
+  isValidRepositoryOwner: isValidGitHubOwner,
+  isValidRepositoryName: isValidGitHubRepositoryName,
+  verifyWebhookSignature(secret: string, delivery: GitWebhookDelivery): boolean {
+    return isValidGitHubSignature(secret, delivery.rawBody, delivery.header('x-hub-signature-256'))
+  },
+  parseWebhookEvent(delivery: GitWebhookDelivery): GitWebhookEvent {
+    const deliveryId = printableHeader(delivery.header('x-github-delivery'), 255)
+    const eventType = printableHeader(delivery.header('x-github-event'), 100)
+    if (!deliveryId || !eventType) {
+      throw new VrtControlError(400, 'Missing or invalid GitHub webhook headers')
+    }
+    const payload = parseJsonObject(delivery.rawBody)
+    return eventType === 'push'
+      ? parsePushWebhookEvent(deliveryId, payload)
+      : lenientWebhookEvent(deliveryId, eventType, payload)
+  },
+}
