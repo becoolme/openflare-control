@@ -64,6 +64,8 @@ services:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/of
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/of:ro
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/cc-data:/data
+      # Shared with of-provider for scoped Vectorize index-file purges.
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/vectorize-data:/vectorize-data
     depends_on:
       of-host:
         condition: service_healthy
@@ -87,6 +89,9 @@ services:
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/run:/run/of
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/config:/etc/of:ro
       - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/data:/data:ro
+      # sqlite-vec indexes are provider-owned mutable state, separate from
+      # the read-only static-assets/host-state mount.
+      - ${OPENFLARE_NODE_ROOT:-/var/lib/openflare-node}/vectorize-data:/vectorize-data
     depends_on:
       of-host:
         condition: service_healthy
