@@ -111,11 +111,17 @@ maybe('d1 time travel e2e', () => {
     const conflict = await tt({ bookmark: 'bm' })
     expect(conflict.status).toBe(409)
 
-    // The op is visible in the database ops listing.
+    // The op is visible in the database ops listing — with its payload, so a
+    // console restore history can show the target of pending/failed ops that
+    // have no outcome yet.
     const ops = await call('GET', `${base}/d1/databases/${databaseId}/ops`)
     expect(ops.status).toBe(200)
     const mine = ops.body.data.ops.find((o: any) => o.id === opId)
-    expect(mine).toMatchObject({ kind: 'TIME_TRAVEL', status: 'PENDING' })
+    expect(mine).toMatchObject({
+      kind: 'TIME_TRAVEL',
+      status: 'PENDING',
+      payload: { atMs: 1700000000000, dryRun: true },
+    })
 
     // Acking it terminal (simulating the cell) unblocks further restores.
     const dispatch = await call('GET', `/api/internal/clusters/${cell}/vrt/d1-ops`)
@@ -138,5 +144,25 @@ maybe('d1 time travel e2e', () => {
       after.body.data.opId,
     ])
     expect(row2.rows[0].payload).toEqual({ bookmark: 'pb' })
+  })
+
+  it('keeps user-SQL op payloads out of the ops listing', async () => {
+    // EXECUTE/MIGRATIONS_APPLY payloads carry user SQL: unlike TIME_TRAVEL
+    // target metadata they must stay server-side.
+    const query = await call('POST', `${base}/d1/databases/${databaseId}/query`, {
+      sql: 'select 1',
+    })
+    expect(query.status).toBe(202)
+    const ops = await call('GET', `${base}/d1/databases/${databaseId}/ops`)
+    const mine = ops.body.data.ops.find((o: any) => o.id === query.body.data.opId)
+    expect(mine).toMatchObject({ kind: 'EXECUTE' })
+    expect(mine).not.toHaveProperty('payload')
+    // clean up: never leave a PENDING op behind — it would 409 the next test's restores
+    const dispatch = await call('GET', `/api/internal/clusters/${cell}/vrt/d1-ops`)
+    const seq = dispatch.body.data.ops.find((o: any) => o.id === query.body.data.opId)?.seq
+    expect(seq).toBeGreaterThan(0)
+    await call('POST', `/api/internal/clusters/${cell}/vrt/d1-ops/ack`, {
+      acks: [{ seq, status: 'DONE', result: { results: [] } }],
+    })
   })
 })

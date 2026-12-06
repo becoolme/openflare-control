@@ -865,6 +865,13 @@ visible through the database ops listing and the unified op lookup. Requires
 `timeTravelRetentionMs` on the writer persistence config; targets outside the
 retention window fail closed.
 
+In the database ops listing (`GET .../d1/databases/{id}/ops`), TIME_TRAVEL
+rows additionally carry their enqueue `payload` (`atMs`/`bookmark`/`dryRun` —
+server-validated target metadata, never user data) so a restore history can
+show the target of pending/failed ops that have no outcome yet. Other kinds
+omit it: EXECUTE/MIGRATIONS_APPLY payloads carry user SQL and stay
+server-side.
+
 The cell channel pulls pending ops and ACKs them by `seq`:
 
 - `GET /api/internal/clusters/{cell}/vrt/d1-ops` / `POST .../d1-ops/ack`

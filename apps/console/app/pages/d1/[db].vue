@@ -34,6 +34,7 @@ const TABS = [
   { key: 'console', label: 'Console' },
   { key: 'metrics', label: 'Metrics' },
   { key: 'migrations', label: 'Migrations' },
+  { key: 'time-travel', label: 'Time Travel' },
   { key: 'settings', label: 'Settings' },
 ] as const
 type TabKey = (typeof TABS)[number]['key']
@@ -435,6 +436,9 @@ async function submitCreate() {
 
     <!-- ============ migrations ============ -->
     <D1Migrations v-else-if="tab === 'migrations'" :key="db.database_id" :cell="activeCell" :database="db.database_id" />
+
+    <!-- ============ time travel ============ -->
+    <D1TimeTravel v-else-if="tab === 'time-travel'" :key="db.database_id" :cell="activeCell" :db="db" @restored="loadSchema(); loadStats()" />
 
     <!-- ============ settings ============ -->
     <D1Settings v-else-if="tab === 'settings'" :cell="activeCell" :db="db" :workers="workers" :workers-error="workersError" @deleted="navigateTo('/d1')" />
