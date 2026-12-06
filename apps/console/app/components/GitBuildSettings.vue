@@ -86,9 +86,6 @@ function toggle(event: Event) {
   </details>
 </template>
 <style scoped>
-.build-settings {
-  padding: 14px 16px;
-}
 .gbs-form {
   display: flex;
   flex-direction: column;

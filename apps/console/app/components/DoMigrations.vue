@@ -204,7 +204,7 @@ async function submit(apply: boolean) {
   <details class="card migrations" @toggle="toggle">
     <summary
       ><span>{{ focusClass ? 'Migrations & deletion' : 'Durable Object migrations' }}</span
-      ><span class="pnl-sub dm-hint">{{
+      ><span class="pnl-sub">{{
         focusClass
           ? 'Migration history of this class; delete it'
           : 'Create, rename, transfer or delete classes'
@@ -340,12 +340,6 @@ async function submit(apply: boolean) {
   </details>
 </template>
 <style scoped>
-.migrations {
-  padding: 14px 16px;
-}
-.dm-hint {
-  margin-left: 2px;
-}
 .dm-body {
   display: flex;
   flex-direction: column;

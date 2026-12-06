@@ -82,7 +82,10 @@ async function revoke(id: string) {
 </script>
 <template>
   <details class="card pnl tokens" @toggle="toggle"
-    ><summary>Worker API tokens</summary>
+    ><summary
+      ><span>Worker API tokens</span
+      ><span class="pnl-sub">Scoped tokens for logs, metrics and deploys</span></summary
+    >
     <form class="pnl-form" @submit.prevent="issue"
       ><fieldset :disabled="pending || !!secret" class="control-row tok-fields">
         <label class="control-field"

@@ -168,12 +168,12 @@ async function submitToggleDrain() {
             </td>
             <td class="sm">{{ cell.workerCount ?? 0 }}</td>
             <td class="sm mono">{{ cell.revision }}</td>
-            <td style="text-align: right; white-space: nowrap">
-              <UiButton variant="secondary" style="margin-right: 6px" @click="openEndpoints(cell)">Endpoints</UiButton>
-              <UiButton variant="secondary" @click="askToggleDrain(cell)">{{
+            <td><div class="tbl-acts">
+              <UiButton variant="secondary" size="sm" @click="openEndpoints(cell)">Endpoints</UiButton>
+              <UiButton variant="secondary" size="sm" @click="askToggleDrain(cell)">{{
                 cell.status === 'DRAINING' ? 'Activate' : 'Drain'
               }}</UiButton>
-            </td>
+            </div></td>
           </tr>
         </tbody>
       </table>

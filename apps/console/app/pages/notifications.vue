@@ -292,13 +292,13 @@ async function copySecret(secret: string) {
                 </template>
                 <span v-else class="muted">—</span>
               </td>
-              <td style="text-align: right; white-space: nowrap">
+              <td><div class="tbl-acts">
                 <UiButton size="sm" @click="sendTest(channel)">Send test</UiButton>
                 <UiButton size="sm" @click="showDeliveries(channel)">History</UiButton>
                 <UiButton size="sm" @click="toggle(channel)">{{ channel.enabled ? 'Disable' : 'Enable' }}</UiButton>
                 <UiButton v-if="channel.kind === 'webhook'" size="sm" @click="rotate(channel)">Rotate secret</UiButton>
                 <UiButton size="sm" class="danger" @click="remove(channel)">Delete</UiButton>
-              </td>
+              </div></td>
             </tr>
             <tr v-if="openDeliveries === channel.id">
               <td colspan="5" style="padding: 0 12px 12px">

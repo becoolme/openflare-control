@@ -169,11 +169,10 @@ async function runAdhoc() {
 
 <template>
   <section class="card" style="padding: 0">
-    <div style="display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--b1)">
-      <span class="sec-t" style="font-size: 14px">Cron triggers</span>
+    <div class="card-h">
+      <span class="sec-t">Cron triggers</span>
       <span class="mono dim" style="font-size: 12px">{{ triggers.length }} schedule{{ triggers.length === 1 ? '' : 's' }}</span>
-      <div style="flex: 1"></div>
-      <UiButton variant="secondary" size="sm" :to="logsLink()">View cron events in Logs →</UiButton>
+      <UiButton class="card-h-acts" variant="secondary" size="sm" :to="logsLink()">View cron events in Logs →</UiButton>
     </div>
     <div v-if="!activeVersion" class="muted" style="padding: 16px">No active version — deploy the worker to schedule cron triggers.</div>
     <div v-else-if="!triggers.length" class="muted" style="padding: 16px">
@@ -186,7 +185,7 @@ async function runAdhoc() {
           <th style="width: 160px">Expression</th>
           <th>Next run (UTC schedule)</th>
           <th>Last run</th>
-          <th style="width: 200px"></th>
+          <th style="width: 1%"><span class="sr-only">Actions</span></th>
         </tr>
       </thead>
       <tbody>
@@ -194,29 +193,31 @@ async function runAdhoc() {
           <tr>
             <td class="mono sm">{{ t.scheduleId }}</td>
             <td class="mono sm">{{ t.expression }}</td>
-            <td class="sm">{{ fmt(nextRun[t.expression]) }}</td>
+            <td class="mono sm">{{ fmt(nextRun[t.expression]) }}</td>
             <td class="sm">
-              <template v-if="lastRun[t.expression]">
+              <span v-if="lastRun[t.expression]" class="inline-row">
                 <UiBadge :tone="lastRun[t.expression]!.outcome === 'ok' ? 'ok' : 'err'" dot>{{ lastRun[t.expression]!.outcome }}</UiBadge>
-                <span class="dim" style="margin-left: 8px">{{ fmt(lastRun[t.expression]!.at) }}</span>
-              </template>
+                <span class="mono dim">{{ fmt(lastRun[t.expression]!.at) }}</span>
+              </span>
               <span v-else class="dim">never</span>
             </td>
-            <td style="text-align: right; white-space: nowrap">
+            <td><div class="tbl-acts">
               <UiButton
                 variant="secondary"
                 size="sm"
                 :aria-label="`Run ${t.scheduleId} now`"
                 @click="runNow(t.scheduleId, { scheduleId: t.scheduleId })"
               >Run now</UiButton>
-              <NuxtLink :to="logsLink(t.expression)" class="sm" style="color: var(--link); margin-left: 10px">View runs →</NuxtLink>
-            </td>
+              <UiButton variant="secondary" size="sm" :to="logsLink(t.expression)">View runs →</UiButton>
+            </div></td>
           </tr>
           <tr v-if="runs[t.scheduleId]">
-            <td colspan="5" class="sm" style="padding-top: 0; border-top: none">
-              <UiBadge :tone="runs[t.scheduleId]!.tone" dot>{{ runs[t.scheduleId]!.phase }}</UiBadge>
-              <span style="margin-left: 8px">{{ runs[t.scheduleId]!.message }}</span>
-              <NuxtLink v-if="runs[t.scheduleId]!.phase === 'done'" :to="logsLink(t.expression)" class="sm" style="color: var(--link); margin-left: 8px">view in logs →</NuxtLink>
+            <td colspan="5" class="sm cron-run">
+              <span class="inline-row">
+                <UiBadge :tone="runs[t.scheduleId]!.tone" dot>{{ runs[t.scheduleId]!.phase }}</UiBadge>
+                <span class="muted">{{ runs[t.scheduleId]!.message }}</span>
+                <NuxtLink v-if="runs[t.scheduleId]!.phase === 'done'" :to="logsLink(t.expression)" class="lnk">view in logs →</NuxtLink>
+              </span>
             </td>
           </tr>
         </template>
@@ -236,12 +237,21 @@ async function runAdhoc() {
         />
         <UiButton variant="secondary" size="sm" type="submit" :disabled="!adhocExpression.trim() || adhocBusy" :loading="adhocBusy">Run expression</UiButton>
       </form>
-      <div v-if="runs['adhoc']" class="sm" style="margin-top: 8px">
+      <div v-if="runs['adhoc']" class="sm inline-row" style="margin-top: 8px">
         <UiBadge :tone="runs['adhoc']!.tone" dot>{{ runs['adhoc']!.phase }}</UiBadge>
-        <span style="margin-left: 8px">{{ runs['adhoc']!.message }}</span>
-        <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="sm" style="color: var(--link); margin-left: 8px">view in logs →</NuxtLink>
+        <span class="muted">{{ runs['adhoc']!.message }}</span>
+        <NuxtLink v-if="runs['adhoc']!.phase === 'done'" :to="logsLink()" class="lnk">view in logs →</NuxtLink>
       </div>
     </div>
     <div v-if="loadError" role="status" class="sm" style="padding: 8px 16px; color: var(--err)">Last-run lookup failed: {{ loadError }}</div>
   </section>
 </template>
+
+<style scoped>
+.cron-run {
+  padding-top: 0;
+}
+tr:has(+ tr > .cron-run) > td {
+  border-bottom: none;
+}
+</style>

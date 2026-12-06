@@ -303,7 +303,7 @@ async function submitCreate() {
     <div v-if="notFound" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Database not found</h1>
       <p class="muted" style="font-size: 13.5px">No D1 database named <span class="mono">{{ dbName }}</span> on this cell.</p>
-      <NuxtLink to="/d1" style="color: var(--link); font-size: 13.5px">← Back to D1</NuxtLink>
+      <NuxtLink class="lnk" to="/d1" style="font-size: 13.5px">← Back to D1</NuxtLink>
     </div>
     <template v-else>
     <div>
@@ -429,13 +429,13 @@ async function submitCreate() {
           <UiButton variant="primary" size="sm" :disabled="running" @click="execute">{{ running ? 'Running…' : 'Run query' }}</UiButton>
           <span class="muted" style="font-size: 12px">⌘⏎ to run · separate statements with <span class="mono">;</span></span>
           <div style="flex: 1"></div>
-          <a v-if="lastRawResult" href="#" style="font-size: 12px; color: var(--link)" @click.prevent="openRawResult">raw json</a>
+          <a class="lnk" v-if="lastRawResult" href="#" style="font-size: 12px" @click.prevent="openRawResult">raw json</a>
           <UiButton variant="secondary" size="sm" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">History<span class="dim" style="margin-left: 4px">{{ history.length }}</span></UiButton>
         </div>
         <div v-if="historyOpen" class="d1-hist" role="list" aria-label="Query history">
           <div v-if="history.length === 0" class="muted" style="padding: 10px; font-size: 12.5px">No queries yet — they are kept in this browser.</div>
           <button v-for="(h, i) in history" :key="i" type="button" role="listitem" class="mono d1-hist-i" :title="h" @click="pickHistory(h)">{{ h }}</button>
-          <div v-if="history.length" style="padding: 6px 10px; text-align: right"><a href="#" style="font-size: 12px; color: var(--link)" @click.prevent="clearHistory">Clear history</a></div>
+          <div v-if="history.length" style="padding: 6px 10px; text-align: right"><a class="lnk" href="#" style="font-size: 12px" @click.prevent="clearHistory">Clear history</a></div>
         </div>
         <div v-if="queryError" style="color: var(--err); font-size: 12.5px">{{ queryError }}</div>
       </div>
@@ -585,7 +585,10 @@ async function submitCreate() {
   font-size: 14px;
 }
 .d1-more {
-  color: var(--link);
+  color: var(--t1);
+  text-decoration: underline;
+  text-decoration-color: var(--b2);
+  text-underline-offset: 3px;
   font-size: 12.5px;
 }
 .d1-pad {

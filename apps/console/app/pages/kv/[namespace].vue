@@ -560,7 +560,7 @@ watch([activeCell, nsId], () => {
     <div v-if="nsState === 'notfound'" style="padding: 30px 0">
       <h1 style="font-size: 20px; margin: 0 0 8px">Namespace not found</h1>
       <p class="muted" style="font-size: 13.5px">No KV namespace <span class="mono">{{ nsId }}</span> on this cell.</p>
-      <NuxtLink to="/kv" style="color: var(--link); font-size: 13.5px">← Back to KV</NuxtLink>
+      <NuxtLink class="lnk" to="/kv" style="font-size: 13.5px">← Back to KV</NuxtLink>
     </div>
     <template v-else>
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
@@ -788,17 +788,5 @@ watch([activeCell, nsId], () => {
   padding: 12px 14px;
   border-top: 1px solid var(--b1);
   font-size: 13px;
-}
-.kv-ops {
-  padding: 0;
-}
-.kv-ops > summary {
-  cursor: pointer;
-  padding: 12px 14px;
-  font-size: 13.5px;
-  font-weight: 500;
-}
-.kv-ops-body {
-  padding: 0 14px 14px;
 }
 </style>

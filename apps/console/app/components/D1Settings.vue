@@ -325,7 +325,10 @@ const fmtTime = (iso: string | null | undefined) =>
   padding: 14px;
 }
 .d1s-link {
-  color: var(--link);
+  color: var(--t1);
+  text-decoration: underline;
+  text-decoration-color: var(--b2);
+  text-underline-offset: 3px;
   font-size: 12.5px;
 }
 .d1s-danger {
