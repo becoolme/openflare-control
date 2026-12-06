@@ -127,6 +127,7 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
 - Untrusted git builds now run inside the already isolated builder container as the numeric non-root identity `1000:1000` by default. Build-spec validation rejects missing, named or malformed users; bind-mounted build inputs are ownership-mapped without following symlinks; and `0:0` remains only an explicit operator opt-out.
 - Backup artifacts now carry sha256 sidecars, including S3 uploads. `restore.sh` verifies the checksum before decrypting or extracting, refuses mismatches even when `--skip-verify` is present, and requires an explicit escape hatch only for pre-change archives without sidecar evidence.
 - Hostname lifecycle and edge rendering are hardened against takeover and stale routing: deleted hostnames leave short-lived release tombstones, route indexes include only verified/route-enabled hostnames on live cells, standalone containers block deletion of their cell, and TLS materializer convergence failures fail the compose healthcheck instead of silently serving stale state forever.
+- Email delivery upgrades Nodemailer from the vulnerable 6.x line to 10.6.0; the production dependency audit is clean at the high-severity gate used by the release workflow.
 
 ### Operations
 
