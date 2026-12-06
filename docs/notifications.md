@@ -6,6 +6,8 @@ deploys, backups, certificates, cells and quotas. Events go to **channels**:
 - **webhook**: an HTTPS `POST` of a JSON body, signed with HMAC-SHA256;
 - **slack**: an HTTPS `POST` to a Slack incoming-webhook URL, rendered in
   Slack Block Kit;
+- **discord**: an HTTPS `POST` to a Discord webhook URL, rendered as a
+  mention-safe embed;
 - **email**: a plain-text message sent through an SMTP relay that you
   configure.
 
@@ -57,7 +59,8 @@ The key names the condition, for example:
 ## Payload
 
 This JSON object is the generic webhook body and the content of the email.
-Slack channels render the same redacted fields into Slack blocks instead.
+Slack and Discord channels render the same redacted fields into their own
+message formats instead.
 
 ```json
 {
@@ -129,8 +132,8 @@ To verify a signature:
 
 ### Outbound network policy
 
-A webhook or Slack URL is chosen by a tenant or an operator. The plane therefore
-treats every webhook request as untrusted egress, through the plane's single SSRF
+A webhook, Slack or Discord URL is chosen by a tenant or an operator. The plane
+therefore treats every webhook request as untrusted egress, through the plane's single SSRF
 guard `apps/plane/src/outboundUrl.ts`. MCP client metadata fetches use the
 same `public` policy; self-hosted GitLab/Gitea base URLs use its
 `private-network` policy, which additionally admits RFC 1918, CGNAT and ULA
@@ -194,6 +197,46 @@ already-redacted JSON:
       "elements": [
         { "type": "plain_text", "text": "deploy.failed · severity: error · team: acme · …" }
       ]
+    }
+  ]
+}
+```
+
+## Discord delivery
+
+Discord channels use a Discord webhook URL. Like a Slack incoming-webhook URL,
+that URL is the credential: the plane seals it with `PLANE_SECRETS_KEY`, masks
+the entire path in list/read responses, never returns it in audit details, and
+rotates it by `PATCH`ing a replacement URL rather than by OpenFlare HMAC secret
+rotation.
+
+Discord deliveries are not OpenFlare-HMAC-signed. The plane adds Discord's
+`wait=true` query parameter when delivering, so a 2xx is confirmation that the
+message was accepted after being saved rather than only accepted for later
+processing; any `thread_id` or other existing query parameters are preserved.
+They keep `x-openflare-event` and `x-openflare-delivery`, use the same egress policy,
+retry lifecycle and delivery log as generic webhooks, and never follow
+redirects.
+
+The body is Discord webhook JSON: a bounded fallback `content`, one color-coded
+embed, and `allowed_mentions: { "parse": [] }`. The empty parse list is the
+security boundary — tenant-controlled event text cannot turn a delivery into an
+`@everyone`, user or role mention. Markdown control characters are escaped so
+notification text cannot become a disguised link or formatted block. Details are
+included as bounded, already-redacted JSON in the embed description:
+
+```json
+{
+  "content": "OpenFlare deploy.failed: Deploy failed: api — Build step exited with code 1",
+  "username": "OpenFlare",
+  "allowed_mentions": { "parse": [] },
+  "embeds": [
+    {
+      "title": "OpenFlare: Deploy failed: api",
+      "description": "Build step exited with code 1\n\nDetails:\n{\n  \"deploymentId\": \"…\"\n}",
+      "color": 14427686,
+      "timestamp": "2026-12-06T04:30:58.905Z",
+      "footer": { "text": "deploy.failed · severity: error · team: acme · …" }
     }
   ]
 }
@@ -280,6 +323,7 @@ These are the create bodies:
 ```json
 { "kind": "webhook", "name": "ops", "url": "https://hooks.example.com/x", "events": ["deploy.failed"] }
 { "kind": "slack", "name": "slack-ops", "url": "https://hooks.slack.com/services/T…/B…/…", "events": ["deploy.failed"] }
+{ "kind": "discord", "name": "discord-ops", "url": "https://discord.com/api/webhooks/…/…", "events": ["deploy.failed"] }
 { "kind": "email", "name": "oncall", "recipients": ["oncall@example.com"], "events": ["backup.failed"] }
 ```
 

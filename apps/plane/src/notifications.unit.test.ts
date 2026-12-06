@@ -42,6 +42,12 @@ import {
   maskSlackWebhookUrl,
   renderSlackMessage,
 } from './notifications/slack.js'
+import {
+  discordWebhookDeliveryUrl,
+  escapeDiscordMarkdown,
+  maskDiscordWebhookUrl,
+  renderDiscordMessage,
+} from './notifications/discord.js'
 import { quotaLevel } from './notifications/evaluators.js'
 
 const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
@@ -277,6 +283,60 @@ describe('slack rendering', () => {
         expect(block.text.text.length).toBeLessThanOrEqual(2900)
       }
     }
+  })
+})
+
+describe('discord rendering', () => {
+  it('renders a bounded embed and disables all mention parsing', () => {
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: '@everyone Deploy failed',
+      summary: 'Build failed with <https://evil.example|click here>',
+      data: { deploymentId: 'dep_1', exitCode: 1 },
+    })
+    const message = renderDiscordMessage(payload)
+    expect(message.username).toBe('OpenFlare')
+    expect(message.allowed_mentions).toEqual({ parse: [] })
+    expect(message.content).toContain('@everyone Deploy failed')
+    expect(message.embeds).toHaveLength(1)
+    expect(message.embeds[0]).toMatchObject({
+      title: 'OpenFlare: @everyone Deploy failed',
+      color: 0xdc2626,
+      timestamp: payload.createdAt,
+    })
+    expect(message.embeds[0].description).toContain('deploymentId')
+    expect(message.embeds[0].description).toContain('\\<https://evil.example\\|click here\\>')
+    expect(message.embeds[0].description).not.toContain('<https://evil.example|click here>')
+    expect(escapeDiscordMarkdown('[x](https://evil.example) *`#`_')).toBe(
+      '\\[x\\]\\(https://evil.example\\) \\*\\`#\\`\\_'
+    )
+    expect(message.embeds[0].footer.text).toContain('team: acme')
+    expect(maskDiscordWebhookUrl('https://discord.com/api/webhooks/123/secret')).toBe(
+      'https://discord.com/…'
+    )
+    expect(maskDiscordWebhookUrl('https://discord.example/hooks/123/secret?x=1')).toBe(
+      'https://discord.example/…?…'
+    )
+    expect(
+      discordWebhookDeliveryUrl('https://discord.com/api/webhooks/123/secret?thread_id=9')
+    ).toBe('https://discord.com/api/webhooks/123/secret?thread_id=9&wait=true')
+  })
+
+  it('bounds Discord content and embed sizes', () => {
+    const message = renderDiscordMessage(
+      buildPayload({
+        type: 'test',
+        teamId: null,
+        title: ` ${'t'.repeat(500)} `,
+        summary: 's'.repeat(5000),
+        data: { details: 'd'.repeat(5000) },
+      })
+    )
+    expect(message.content.length).toBeLessThanOrEqual(1000)
+    expect(message.embeds[0].title.length).toBeLessThanOrEqual(256)
+    expect(message.embeds[0].description.length).toBeLessThanOrEqual(3900)
+    expect(message.embeds[0].footer.text.length).toBeLessThanOrEqual(300)
   })
 })
 
