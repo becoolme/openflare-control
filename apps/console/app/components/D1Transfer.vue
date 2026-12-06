@@ -30,6 +30,7 @@ const exportBusy = ref(false)
 const exportError = ref('')
 const exportDone = ref<{ bytes: number; sha256: string; tables: number; opId: string } | null>(null)
 const exportPending = ref(false)
+const downloadNote = ref('')
 
 function parseTables(raw: string): string[] | null {
   const tables = raw
@@ -89,6 +90,7 @@ async function runExport() {
 async function downloadExport() {
   if (!exportDone.value) return
   exportError.value = ''
+  downloadNote.value = ''
   try {
     const minted = await consoleApi<{ path: string }>(
       `${base.value}/exports/${encodeURIComponent(exportDone.value.opId)}/download-url`,
@@ -99,11 +101,25 @@ async function downloadExport() {
     const res = await fetch(minted.path)
     if (!res.ok) throw new Error(`download failed: HTTP ${res.status}`)
     const bytes = new Uint8Array(await res.arrayBuffer())
-    const digest = await sha256hex(bytes)
-    if (digest !== exportDone.value.sha256 || bytes.byteLength !== exportDone.value.bytes) {
+    if (bytes.byteLength !== exportDone.value.bytes) {
       throw new Error(
-        'downloaded bytes do not match the cell-generated digest — refusing torn output'
+        'downloaded byte count does not match the export outcome — refusing torn output'
       )
+    }
+    // crypto.subtle exists only in secure contexts; a plain-HTTP self-hosted
+    // console cannot run the browser-side digest check. Degrade honestly:
+    // the plane already verified the digest when the cell uploaded, so the
+    // download stays attested — just say what was and was not verified.
+    if (crypto.subtle) {
+      const digest = await sha256hex(bytes)
+      if (digest !== exportDone.value.sha256) {
+        throw new Error(
+          'downloaded bytes do not match the cell-generated digest — refusing torn output'
+        )
+      }
+    } else {
+      downloadNote.value =
+        'browser-side sha256 verification unavailable on plain HTTP — byte count verified, plane attestation trusted'
     }
     const blob = new Blob([bytes], { type: 'application/sql' })
     const url = URL.createObjectURL(blob)
@@ -244,6 +260,7 @@ const fmtBytes = (n: number) => {
           sha256 <code>{{ exportDone.sha256.slice(0, 16) }}…</code>
         </p>
         <button class="primary" @click="downloadExport">Download .sql</button>
+        <p v-if="downloadNote" class="pending">{{ downloadNote }}</p>
       </div>
       <p v-if="exportError" class="error">{{ exportError }}</p>
     </section>
