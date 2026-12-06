@@ -363,6 +363,14 @@ maybe('cell report e2e', () => {
       `${base}/d1/databases/${databaseId}/insights?window=1h&source=worker`
     )
     expect(filteredOut.body.data.queries).toEqual([])
+    for (const sort of ['duration', 'rows_read', 'count', 'rows_written']) {
+      const sorted = await call(
+        'GET',
+        `${base}/d1/databases/${databaseId}/insights?window=24h&sort=${sort}`
+      )
+      expect(sorted.status).toBe(200)
+      expect(sorted.body.data.queries).toHaveLength(1)
+    }
 
     // Cell metrics: deltas + CPU + cold starts + latency.
     const metrics = await call('GET', `${base}/metrics`)
