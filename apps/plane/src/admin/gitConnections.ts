@@ -40,7 +40,7 @@ const tokenUsername = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/)
   .nullable()
 
-const createBody = z
+export const createGitConnectionInput = z
   .object({
     provider: z.enum(CONNECTION_GIT_PROVIDER_IDS),
     displayName,
@@ -53,7 +53,7 @@ const createBody = z
   })
   .strict()
 
-const patchBody = z
+export const patchGitConnectionInput = z
   .object({
     displayName: displayName.optional(),
     status: z.enum(['ACTIVE', 'SUSPENDED', 'REMOVED']).optional(),
@@ -125,7 +125,7 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
   })
 
   app.post('/api/v1/git-deploy/connections', async (c) => {
-    const body = parse(createBody, await readJson(c, 16 * 1024))
+    const body = parse(createGitConnectionInput, await readJson(c, 16 * 1024))
     const base = validateForgeBaseUrl(body.baseUrl)
     if (!base.ok) {
       throw new OfControlError(
@@ -173,7 +173,7 @@ export function registerGitConnections(app: Hono, deps: AdminDeps): void {
 
   app.patch('/api/v1/git-deploy/connections/:connectionId', async (c) => {
     const id = parse(connectionId, c.req.param('connectionId'))
-    const body = parse(patchBody, await readJson(c, 16 * 1024))
+    const body = parse(patchGitConnectionInput, await readJson(c, 16 * 1024))
     const sets: string[] = []
     const values: unknown[] = [id]
     const set = (column: string, value: unknown) => {

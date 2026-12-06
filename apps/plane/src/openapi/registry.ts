@@ -1,8 +1,19 @@
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
+import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
+import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
+import {
+  approvePreviewInput,
+  previewListQuery,
+  previewSettingsInput,
+} from '../admin/gitPreviews.js'
+import {
+  createNotificationChannelInput,
+  patchNotificationChannelInput,
+} from '../admin/notifications.js'
 import {
   createEnvironmentInput,
   createProjectInput,
@@ -99,6 +110,7 @@ export const Team = named(
         requestsMonth: z.number().nullable(),
         cpuMsMonth: z.number().nullable(),
         workersMax: z.number().nullable(),
+        previewsMax: z.number().nullable().optional(),
       })
       .optional(),
   })
@@ -279,6 +291,121 @@ export const Op = named(
   'An asynchronous cell or D1 operation. Poll until `status` is terminal.'
 )
 
+export const AuditEvent = named(
+  'AuditEvent',
+  z.looseObject({
+    id: z.string(),
+    occurredAt: z.string(),
+    actor: z.looseObject({ kind: z.string(), id: z.string() }),
+    teamId: z.string().nullable(),
+    action: z.string(),
+    resource: z.looseObject({ kind: z.string(), id: z.string() }),
+    outcome: z.string(),
+    requestId: z.string().nullable(),
+    sourceIp: z.string().nullable(),
+    details: z.looseObject({}),
+  }),
+  'One append-only audit log entry.'
+)
+
+export const GitConnection = named(
+  'GitConnection',
+  z.looseObject({
+    connectionId: z.string(),
+    provider: z.string(),
+    displayName: z.string(),
+    baseUrl: z.string(),
+    tokenUsername: z.string().nullable(),
+    hasAccessToken: z.literal(true),
+    status: z.string(),
+    webhookPath: z.string(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    bindings: z.number().int().optional(),
+  }),
+  'A self-hosted forge connection (GitLab, Gitea). The access token is write-only.'
+)
+
+export const NotificationChannel = named(
+  'NotificationChannel',
+  z.looseObject({
+    id: z.string(),
+    teamId: z.string().nullable(),
+    kind: z.enum(['webhook', 'email']),
+    name: z.string(),
+    enabled: z.boolean(),
+    events: z.array(z.string()),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    lastDelivery: z
+      .looseObject({ status: z.string(), at: z.string(), error: z.string().nullable() })
+      .nullable(),
+    url: z.string().optional().describe('Webhook channels only; masked.'),
+    recipients: z.array(z.string()).optional().describe('Email channels only.'),
+  }),
+  'A notification channel. `teamId` is null for installation-wide channels.'
+)
+
+export const NotificationDelivery = named(
+  'NotificationDelivery',
+  z.looseObject({
+    id: z.string(),
+    eventType: z.string(),
+    eventId: z.string(),
+    status: z.string(),
+    attempts: z.number().int(),
+    maxAttempts: z.number().int(),
+    lastStatusCode: z.number().int().nullable(),
+    lastError: z.string().nullable(),
+    nextAttemptAt: timestamp,
+    createdAt: timestamp,
+    deliveredAt: timestamp,
+  })
+)
+
+export const PreviewSettings = named(
+  'PreviewSettings',
+  z.looseObject({
+    enabled: z.boolean(),
+    ttlSeconds: z.number().int(),
+    approvalLabel: z.string().nullable(),
+    accessMode: z.enum(['TOKEN', 'PUBLIC']),
+    allowResourceBindings: z.boolean(),
+    environment: z.array(z.looseObject({ name: z.string() })),
+    previewDomain: z.string().nullable(),
+  }),
+  'Pull request preview settings of a repository-bound Worker. Secret values are never returned.'
+)
+
+export const Preview = named(
+  'Preview',
+  z.looseObject({
+    previewId: z.string(),
+    bindingId: z.string().nullable(),
+    baseWorkerId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    provider: z.string(),
+    prNumber: z.number().int(),
+    isFork: z.boolean(),
+    headBranch: z.string().nullable(),
+    headSha: z.string(),
+    approvedSha: z.string().nullable(),
+    workerName: z.string(),
+    hostname: z.string(),
+    url: z.string(),
+    accessMode: z.enum(['TOKEN', 'PUBLIC']),
+    status: z.string(),
+    statusReason: z.string().nullable(),
+    lastDeploymentId: z.string().nullable(),
+    expiresAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    closedAt: timestamp,
+  }),
+  'A pull request preview: a short-lived Worker deployed from a pull request head.'
+)
+
 const deleted = z.looseObject({ deleted: z.literal(true) })
 const deletedWithRevision = z.looseObject({ deleted: z.literal(true), revision })
 const asyncOp = z.looseObject({ opId: z.string(), channel: z.enum(['cell', 'd1']) })
@@ -306,6 +433,8 @@ export interface OperationContract {
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
 const C = '/api/v1/cells/:cellId/teams/:teamId/containers'
 const P = '/api/v1/teams/:teamId/projects'
+const GN = '/api/v1/notifications/channels'
+const TN = '/api/v1/teams/:teamId/notifications/channels'
 
 /** Keyed by `METHOD <hono route path>`. */
 export const contracts: Record<string, OperationContract> = {
@@ -643,6 +772,184 @@ export const contracts: Record<string, OperationContract> = {
         .describe('Long-poll for up to this many milliseconds (max 30000).'),
     }),
     response: Op,
+  },
+  // ------------------------------------------------------------ audit log
+  'GET /api/v1/audit-events': {
+    summary: 'List audit events',
+    description:
+      'Master token only. Newest first, paged by `cursor`. With `format=csv|json` the response is instead a streamed file attachment (not the JSON envelope).',
+    query: auditEventsQuery,
+    response: z.looseObject({ events: z.array(AuditEvent), nextCursor: z.string().nullable() }),
+  },
+  'POST /api/v1/audit-events': {
+    summary: 'Report a console-side audit event',
+    description: 'Master token only. Restricted to `console.*` and `update.*` actions.',
+    body: reportAuditEventInput,
+    status: 201,
+    response: z.looseObject({ recorded: z.literal(true) }),
+  },
+  // ------------------------------------------------------ forge connections
+  'GET /api/v1/git-deploy/connections': {
+    summary: 'List GitLab/Gitea connections',
+    response: z.looseObject({ connections: z.array(GitConnection) }),
+  },
+  'POST /api/v1/git-deploy/connections': {
+    summary: 'Create a GitLab/Gitea connection',
+    description:
+      'A generated `webhookSecret` is returned once, by this call only; it is omitted when the caller supplied one.',
+    body: createGitConnectionInput,
+    status: 201,
+    response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
+  },
+  'GET /api/v1/git-deploy/connections/:connectionId': {
+    summary: 'Get a GitLab/Gitea connection',
+    response: z.looseObject({ connection: GitConnection }),
+  },
+  'PATCH /api/v1/git-deploy/connections/:connectionId': {
+    summary: 'Update a GitLab/Gitea connection',
+    description: 'With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
+    body: patchGitConnectionInput,
+    response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
+  },
+  // -------------------------------------------------------- notifications
+  'GET /api/v1/notifications/event-types': {
+    summary: 'List notification event types',
+    response: z.looseObject({
+      smtpConfigured: z.boolean(),
+      eventTypes: z.array(
+        z.looseObject({
+          type: z.string(),
+          scope: z.string(),
+          severity: z.string(),
+          emitted: z.boolean(),
+          description: z.string(),
+        })
+      ),
+    }),
+  },
+  [`GET ${GN}`]: {
+    summary: 'List global notification channels',
+    response: z.array(NotificationChannel),
+  },
+  [`POST ${GN}`]: {
+    summary: 'Create a global notification channel',
+    description: 'Webhook channels return their signing `secret` once, by this call only.',
+    body: createNotificationChannelInput,
+    status: 201,
+    response: NotificationChannel.extend({ secret: z.string().optional() }),
+  },
+  [`GET ${GN}/:channelId`]: {
+    summary: 'Get a global notification channel',
+    response: NotificationChannel,
+  },
+  [`PATCH ${GN}/:channelId`]: {
+    summary: 'Update a global notification channel',
+    body: patchNotificationChannelInput,
+    response: NotificationChannel,
+  },
+  [`DELETE ${GN}/:channelId`]: {
+    summary: 'Delete a global notification channel',
+    response: z.looseObject({ id: z.string(), deleted: z.literal(true) }),
+  },
+  [`POST ${GN}/:channelId/rotate-secret`]: {
+    summary: 'Rotate a global webhook channel signing secret',
+    description: 'The new secret is returned once, by this call only.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${GN}/:channelId/test`]: {
+    summary: 'Send a test notification on a global channel',
+    description: 'Rate-limited to 5 calls per channel per minute.',
+    response: z.looseObject({
+      deliveryId: z.string(),
+      ok: z.boolean(),
+      statusCode: z.number().int().nullable(),
+      error: z.string().nullable(),
+    }),
+  },
+  [`GET ${GN}/:channelId/deliveries`]: {
+    summary: 'List recent deliveries of a global notification channel',
+    response: z.array(NotificationDelivery),
+  },
+  [`GET ${TN}`]: {
+    summary: 'List team notification channels',
+    response: z.array(NotificationChannel),
+  },
+  [`POST ${TN}`]: {
+    summary: 'Create a team notification channel',
+    description: 'Webhook channels return their signing `secret` once, by this call only.',
+    body: createNotificationChannelInput,
+    status: 201,
+    response: NotificationChannel.extend({ secret: z.string().optional() }),
+  },
+  [`GET ${TN}/:channelId`]: {
+    summary: 'Get a team notification channel',
+    response: NotificationChannel,
+  },
+  [`PATCH ${TN}/:channelId`]: {
+    summary: 'Update a team notification channel',
+    body: patchNotificationChannelInput,
+    response: NotificationChannel,
+  },
+  [`DELETE ${TN}/:channelId`]: {
+    summary: 'Delete a team notification channel',
+    response: z.looseObject({ id: z.string(), deleted: z.literal(true) }),
+  },
+  [`POST ${TN}/:channelId/rotate-secret`]: {
+    summary: 'Rotate a team webhook channel signing secret',
+    description: 'The new secret is returned once, by this call only.',
+    response: z.looseObject({ id: z.string(), secret: z.string() }),
+  },
+  [`POST ${TN}/:channelId/test`]: {
+    summary: 'Send a test notification on a team channel',
+    description: 'Rate-limited to 5 calls per channel per minute.',
+    response: z.looseObject({
+      deliveryId: z.string(),
+      ok: z.boolean(),
+      statusCode: z.number().int().nullable(),
+      error: z.string().nullable(),
+    }),
+  },
+  [`GET ${TN}/:channelId/deliveries`]: {
+    summary: 'List recent deliveries of a team notification channel',
+    response: z.array(NotificationDelivery),
+  },
+  // ------------------------------------------------------ PR previews
+  [`GET ${W}/git-deploy/preview-settings`]: {
+    summary: 'Get pull request preview settings',
+    response: z.looseObject({ settings: PreviewSettings }),
+  },
+  [`PUT ${W}/git-deploy/preview-settings`]: {
+    summary: 'Update pull request preview settings',
+    description: 'Disabling previews tears down every live preview of the Worker.',
+    body: previewSettingsInput,
+    response: z.looseObject({ settings: PreviewSettings, tornDown: z.number().int() }),
+  },
+  [`GET ${W}/git-deploy/previews`]: {
+    summary: 'List pull request previews',
+    query: previewListQuery,
+    response: z.looseObject({ previews: z.array(Preview) }),
+  },
+  [`GET ${W}/git-deploy/previews/:previewId`]: {
+    summary: 'Get a pull request preview',
+    response: z.looseObject({ preview: Preview }),
+  },
+  [`DELETE ${W}/git-deploy/previews/:previewId`]: {
+    summary: 'Tear down a pull request preview',
+    response: z.looseObject({ preview: Preview.nullable() }),
+  },
+  [`POST ${W}/git-deploy/previews/:previewId/link`]: {
+    summary: 'Get a shareable pull request preview link',
+    description: 'For `TOKEN` previews the link carries the preview access token.',
+    response: z.looseObject({ preview: Preview, accessUrl: z.string().nullable() }),
+  },
+  [`POST ${W}/git-deploy/previews/:previewId/approve`]: {
+    summary: 'Approve a fork pull request preview at a head commit',
+    body: approvePreviewInput,
+    response: z.looseObject({
+      outcome: z.string(),
+      deploymentId: z.string().nullable(),
+      preview: Preview.nullable(),
+    }),
   },
   // ----------------------------------------------------------- containers
   [`GET ${C}`]: {

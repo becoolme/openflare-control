@@ -54,7 +54,8 @@ stable `/api/v1` operation. The running plane serves the same bytes at
 
 - **Exclusions.** Only `/api/v1` is described, so `/api/internal/*` is out:
   that covers the cell API ([api.md](api.md)) and the git-runner queue
-  (`/api/internal/git-deploy/*`). Two `/api/v1` routes are also left out, each
+  (`/api/internal/git-deploy/*`), as are the forge webhook receivers under
+  `/api/integrations/*`. Two `/api/v1` routes are also left out, each
   listed in `OPENAPI_EXCLUSIONS` with its reason:
   - `/api/v1/cli-auth/*` (the `of login` handshake)
   - `GET /api/v1/cells/{cellId}/render-inputs` (the cell-controller's
