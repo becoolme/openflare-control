@@ -122,7 +122,16 @@ export async function verifyEnrollNode({ api, plane, adminToken, localCell, name
   for (const file of readdirSync(outDir)) {
     const rendered = readFileSync(join(outDir, file), 'utf8')
     assert.equal(rendered.match(/__[A-Z0-9_]+__/), null, `${file}: unresolved placeholders`)
-    assert.ok(rendered.includes(cell), `${file} does not carry the enrolled cell id`)
+  }
+  // Cell identity lands only in the templates that carry it: of-sql.toml is
+  // identity-free by design (a stateless query engine keyed by auth secrets,
+  // not cell id) — asserting it there is a false premise, as the first lane
+  // run proved.
+  for (const file of ['of-host.toml', 'of-provider.toml', 'cell-controller.toml']) {
+    assert.ok(
+      readFileSync(join(outDir, file), 'utf8').includes(cell),
+      `${file} does not carry the enrolled cell id`
+    )
   }
   const hostToml = readFileSync(join(outDir, 'of-host.toml'), 'utf8')
   assert.ok(
