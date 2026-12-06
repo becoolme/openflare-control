@@ -26,6 +26,15 @@ import { buildManagementCatalog } from './mcp/catalog.js'
 import { createOAuthApp, type McpOauthConfig } from './mcp/oauth.js'
 import { createMcpApp } from './mcp/server.js'
 import { readBody, withAdvisoryLocks } from './admin/context.js'
+import {
+  BROWSER_RUN_ARTIFACT_BYTES_HEADER,
+  BROWSER_RUN_ARTIFACT_CONTENT_TYPE_HEADER,
+  BROWSER_RUN_ARTIFACT_SHA256_HEADER,
+  DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES,
+  browserArtifactSha256,
+  browserRunArtifactRef,
+  contentTypeMatchesAction,
+} from './browserRunArtifacts.js'
 import { registerGitHubWebhook, resolveGitHubWebhookSecret } from './githubWebhook.js'
 import { resolveGitRunnerToken } from './gitRunnerAuth.js'
 
@@ -91,6 +100,10 @@ export interface AppDeps {
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Plane-private quick-action artifact bytes (large browser-run results). */
+  browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
+  /** Decoded-byte cap for one browser-run artifact. */
+  browserRunArtifactMaxBytes?: number
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('./imageResolver.js').ResolveImageDigest
@@ -994,6 +1007,117 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
+  // Browser Run artifact side channel: the cell uploads decoded output bytes
+  // before its op ack may carry a reference. Keeping these bytes out of op
+  // JSON preserves the journal/ledger contract without truncating truthful
+  // screenshots, PDFs, or rendered HTML.
+  app.put('/api/internal/clusters/:clusterId/vrt/browser-run-artifacts/:opId', async (c) => {
+    try {
+      const cellId = await auth(c, deps)
+      const store = deps.browserRunArtifactStore
+      if (!store) {
+        throw new VrtControlError(501, 'Browser Run artifact store is not configured')
+      }
+      const opId = c.req.param('opId')
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(opId)) {
+        throw new VrtControlError(400, 'Invalid browser artifact op id')
+      }
+      const maxBytes = deps.browserRunArtifactMaxBytes ?? DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES
+      const digest = c.req.header(BROWSER_RUN_ARTIFACT_SHA256_HEADER) ?? ''
+      const contentType = c.req.header(BROWSER_RUN_ARTIFACT_CONTENT_TYPE_HEADER) ?? ''
+      const declaredBytesHeader = c.req.header(BROWSER_RUN_ARTIFACT_BYTES_HEADER) ?? ''
+      const declaredBytes = Number(declaredBytesHeader)
+      if (
+        !/^[0-9a-f]{64}$/.test(digest) ||
+        !/^[0-9]+$/.test(declaredBytesHeader) ||
+        !Number.isSafeInteger(declaredBytes) ||
+        declaredBytes < 0 ||
+        declaredBytes > maxBytes ||
+        !/^[\x20-\x7e]{1,128}$/.test(contentType)
+      ) {
+        throw new VrtControlError(400, 'Invalid browser artifact metadata')
+      }
+      const [op] = (
+        await deps.pool.query(
+          `select id, worker_id, kind, status, payload, expires_at
+               from plane_cell_ops where cell_id=$1 and id=$2`,
+          [cellId, opId]
+        )
+      ).rows as {
+        id: string
+        worker_id: string | null
+        kind: string
+        status: string
+        payload: { action?: unknown }
+        expires_at: unknown
+      }[]
+      if (!op || op.kind !== 'BROWSER_RUN' || !op.worker_id) {
+        throw new VrtControlError(404, 'Browser Run op not found', 'VRT_OP_NOT_FOUND')
+      }
+      if (op.status !== 'PENDING') {
+        throw new VrtControlError(409, 'Browser Run op is already terminal')
+      }
+      if (op.expires_at && new Date(String(op.expires_at)).getTime() <= Date.now()) {
+        throw new VrtControlError(410, 'Browser Run op has expired')
+      }
+      if (!contentTypeMatchesAction(String(op.payload?.action ?? ''), contentType)) {
+        throw new VrtControlError(400, 'Browser artifact content type does not match the op action')
+      }
+
+      // Serialize retries of the same op while the bounded bytes are read,
+      // written content-addressed, and registered. Concurrent replicas thus
+      // cannot interleave a new file with older metadata.
+      const uploaded = await withAdvisoryLocks(
+        deps,
+        [`browser-run-artifact:${opId}`],
+        async (client) => {
+          const bytes = new Uint8Array(await readBody(c, maxBytes))
+          if (bytes.byteLength !== declaredBytes) {
+            throw new VrtControlError(400, 'Browser artifact byte count mismatch')
+          }
+          if (browserArtifactSha256(bytes) !== digest) {
+            throw new VrtControlError(400, 'Browser artifact digest mismatch')
+          }
+          await store.put(cellId, opId, digest, bytes)
+          try {
+            await client.query('begin')
+            const current = await client.query(
+              `select status, expires_at from plane_cell_ops
+                   where cell_id=$1 and id=$2 and kind='BROWSER_RUN' for update`,
+              [cellId, opId]
+            )
+            const row = current.rows[0] as { status: string; expires_at: unknown } | undefined
+            if (!row || row.status !== 'PENDING') {
+              throw new VrtControlError(409, 'Browser Run op is already terminal')
+            }
+            if (row.expires_at && new Date(String(row.expires_at)).getTime() <= Date.now()) {
+              throw new VrtControlError(410, 'Browser Run op has expired')
+            }
+            await client.query(
+              `insert into plane_browser_run_artifacts
+                   (op_id, cell_id, worker_id, sha256, bytes, content_type)
+                 values ($1,$2,$3,$4,$5,$6)
+                 on conflict (op_id) do update set
+                   sha256=excluded.sha256,
+                   bytes=excluded.bytes,
+                   content_type=excluded.content_type,
+                   created_at=now()`,
+              [opId, cellId, op.worker_id, digest, bytes.byteLength, contentType]
+            )
+            await client.query('commit')
+            return { bytes: bytes.byteLength }
+          } catch (error) {
+            await client.query('rollback').catch(() => undefined)
+            throw error
+          }
+        }
+      )
+      return c.json({ data: { opId, sha256: digest, bytes: uploaded.bytes } })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
   app.post('/api/internal/clusters/:clusterId/vrt/cell-ops/ack', async (c) => {
     try {
       const cellId = await auth(c, deps)
@@ -1017,11 +1141,11 @@ export function createApp(deps: AppDeps): Hono {
         }
         const [pendingLifecycle] = (
           await deps.pool.query(
-            `select kind, payload, resource_key from plane_cell_ops
+            `select id, kind, payload, resource_key from plane_cell_ops
               where cell_id=$1 and seq=$2 and status='PENDING'`,
             [cellId, seq]
           )
-        ).rows as { kind: string; payload: unknown; resource_key: string }[]
+        ).rows as { id: string; kind: string; payload: unknown; resource_key: string }[]
         const lifecyclePayload = (pendingLifecycle?.payload ?? null) as Record<
           string,
           unknown
@@ -1041,10 +1165,43 @@ export function createApp(deps: AppDeps): Hono {
         ) {
           lifecycleKeys.push(`vectorize:${pendingLifecycle.resource_key}`)
         }
-        acked += await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
+        const artifactMaxBytes =
+          deps.browserRunArtifactMaxBytes ?? DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES
+        const artifactRef =
+          pendingLifecycle?.kind === 'BROWSER_RUN' && status === 'DONE'
+            ? browserRunArtifactRef(
+                ack.result,
+                pendingLifecycle.id,
+                (pendingLifecycle.payload as { action?: unknown })?.action,
+                artifactMaxBytes
+              )
+            : 'none'
+        if (artifactRef === 'invalid') {
+          malformed++
+          continue
+        }
+        const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
           try {
             await tx.query('begin')
+            if (artifactRef !== 'none') {
+              const [artifact] = (
+                await tx.query(
+                  `select sha256, bytes, content_type from plane_browser_run_artifacts
+                     where cell_id=$1 and op_id=$2`,
+                  [cellId, artifactRef.opId]
+                )
+              ).rows as { sha256: string; bytes: number | string; content_type: string }[]
+              if (
+                !artifact ||
+                artifact.sha256 !== artifactRef.sha256 ||
+                Number(artifact.bytes) !== artifactRef.bytes ||
+                artifact.content_type !== artifactRef.contentType
+              ) {
+                await tx.query('rollback')
+                return -1
+              }
+            }
             const r = await tx.query(
               `update plane_cell_ops
                  set status=$1, result=$2, error=$3,
@@ -1185,6 +1342,8 @@ export function createApp(deps: AppDeps): Hono {
             throw error
           }
         })
+        if (written < 0) malformed++
+        else acked += written
       }
       return c.json({ data: { acked, malformed } })
     } catch (error) {

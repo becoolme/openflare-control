@@ -320,6 +320,9 @@ export interface BrowserRunQuickActionResult {
   contentType?: string
   encoding?: string
   body?: string
+  bodyBytes?: number
+  bodySha256?: string
+  bodyRef?: { kind?: string; opId?: string }
 }
 
 export interface WorkerMetricsInfo {
@@ -859,6 +862,17 @@ export function apiProvisionBrowserRunRunner(cell: string, teamId: string) {
 export function apiListBrowserRuns(cell: string, teamId: string) {
   return consoleApi<{ scope: string; runs: BrowserRunListItem[] }>(
     `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/browser-run/runs`
+  )
+}
+
+export async function apiDownloadBrowserRunArtifact(
+  cell: string,
+  teamId: string,
+  opId: string
+): Promise<Blob> {
+  return await $fetch<Blob>(
+    `/api/v1/cells/${enc(cell)}/teams/${enc(teamId)}/browser-run/runs/${enc(opId)}/artifact`,
+    { responseType: 'blob' }
   )
 }
 

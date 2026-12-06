@@ -132,6 +132,18 @@ async function provisionRunner() {
   })
   if (done !== undefined) await refresh()
 }
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onerror = () => reject(reader.error ?? new Error('artifact decode failed'))
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : ''
+      resolve(dataUrl.slice(dataUrl.indexOf(',') + 1))
+    }
+    reader.readAsDataURL(blob)
+  })
+}
+
 async function runQuickAction() {
   quickError.value = null
   quickStatus.value = null
@@ -153,7 +165,22 @@ async function runQuickAction() {
     const op = await waitForOp(activeCell.value, started.opId, 30_000)
     quickStatus.value = op.status
     if (op.status === 'DONE') {
-      quickResult.value = (op.result ?? {}) as BrowserRunQuickActionResult
+      const result = (op.result ?? {}) as BrowserRunQuickActionResult
+      if (!result.body && result.bodyRef?.opId && result.contentType) {
+        const blob = await apiDownloadBrowserRunArtifact(
+          activeCell.value,
+          activeTeam.value,
+          result.bodyRef.opId
+        )
+        if (result.contentType === 'text/html') {
+          result.body = await blob.text()
+          result.encoding = 'utf8'
+        } else {
+          result.body = await blobToBase64(blob)
+          result.encoding = 'base64'
+        }
+      }
+      quickResult.value = result
     } else {
       quickError.value = op.error || `Browser Run action ended as ${op.status}`
     }

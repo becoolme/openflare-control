@@ -40,6 +40,10 @@ export interface AdminDeps {
   assetStore?: import('../assetStore.js').AssetStore
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** Plane-private quick-action artifact bytes (large browser-run results). */
+  browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
+  /** Decoded-byte cap for one browser-run artifact. */
+  browserRunArtifactMaxBytes?: number
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest
