@@ -56,6 +56,12 @@ describe('new binding kinds (control-plane parity)', () => {
       type: 'browser',
       name: 'B',
     })
+    expect(binding({ type: 'AI', resourceId: 'ai' })).toEqual({
+      type: 'ai',
+      name: 'B',
+      permissions: { read: true, write: false },
+    })
+    expect(() => binding({ type: 'AI', resourceId: 'nope' })).toThrow(/ai/)
     expect(() => binding({ type: 'BROWSER', resourceId: 'nope' })).toThrow(/browser/)
     expect(() => binding({ type: 'WORKER_LOADER', resourceId: 'nope' })).toThrow(/workerLoader/)
     expect(() => binding({ type: 'UNSAFE_EVAL', resourceId: 'nope' })).toThrow(/unsafeEval/)
@@ -288,5 +294,6 @@ describe('capability gating for the new binding kinds', () => {
     expect(types('UNSAFE_EVAL')).toEqual(['unsafeEval'])
     expect(types('WORKER_LOADER')).toEqual(['workerLoader'])
     expect(types('BROWSER')).toEqual(['browser'])
+    expect(types('AI')).toEqual(['ai'])
   })
 })

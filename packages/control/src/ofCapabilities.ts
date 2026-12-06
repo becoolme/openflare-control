@@ -80,6 +80,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * `facade-browser` system worker (Browser Rendering `/v1/*` over the
    * vendored kitesurf engine). */
   'browser',
+  /** `{"type":"ai"}` bindings render a wrapped `cloudflare-internal:ai-api`
+   * binding over facade-ai; inference relays to the cell's configured
+   * upstream provider. */
+  'ai',
   /** `BROWSER_RUN` control-plane quick-action ops are wired through the
    * tenant-local runner bridge. Separate from browser binding serving. */
   'browserRun',
@@ -225,6 +229,9 @@ export function requiredCapabilities(needs: OfCapabilityNeeds): OfCellCapability
     // BROWSER renders a service binding to facade-browser — a cell
     // predating it fails the snapshot parse or the manifest parse.
     if (t === 'BROWSER') out.add('browser')
+    // AI renders a wrapped binding into cloudflare-internal:ai-api over
+    // facade-ai — an old cell fails the whole config load.
+    if (t === 'AI') out.add('ai')
   }
   if (needs.workflowCount > 0) out.add('workflows')
   if (needs.crossWorkerWorkflowCount > 0) out.add('workflowsCrossWorker')

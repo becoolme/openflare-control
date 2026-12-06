@@ -139,6 +139,14 @@ export const bindingRecordSchema = z.discriminatedUnion('type', [
   z
     .object({
       ...base,
+      type: z.literal('AI'),
+      resourceId: z.string().optional().default('ai'),
+      ...permissions,
+    })
+    .strict(),
+  z
+    .object({
+      ...base,
       type: z.literal('SECRETS_STORE'),
       resourceId: z.string().min(1).max(256),
       storeId: z.string().regex(/^[A-Za-z0-9_.-]{1,100}$/),

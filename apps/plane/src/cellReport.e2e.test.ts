@@ -117,7 +117,10 @@ maybe('cell report e2e', () => {
         {
           bucketStartMs: minute,
           complete: false,
-          droppedShapes: 0,
+          // Bucket-level overflow count deliberately nonzero with two shapes
+          // present: the API must report it once per bucket, never multiplied
+          // by the bucket's shape count.
+          droppedShapes: 5,
           shapes: [
             {
               shape: 'SELECT * FROM t WHERE id IN (?)',
@@ -133,6 +136,18 @@ maybe('cell report e2e', () => {
                 { le: 0.005, count: 2 },
                 { le: 0.05, count: 2 },
               ],
+            },
+            {
+              shape: 'INSERT INTO t VALUES (?)',
+              source: 'migration',
+              count: 3,
+              errors: 0,
+              rowsRead: 0,
+              rowsWritten: 3,
+              totalSeconds: 0.002,
+              maxSeconds: 0.001,
+              lastSeenMs: now,
+              latencyBuckets: [{ le: 0.005, count: 3 }],
             },
           ],
         },
@@ -325,7 +340,7 @@ maybe('cell report e2e', () => {
          from plane_d1_query_shape_buckets where cell_id=$1 and database_id=$2`,
       [cell, databaseId]
     )
-    expect(shapeRows.rows[0]).toMatchObject({ n: 1, max_count: 2 })
+    expect(shapeRows.rows[0]).toMatchObject({ n: 2, max_count: 3 })
     const beforeToggle = await call('GET', `${base}/d1/databases/${databaseId}/insights?window=1h`)
     expect(beforeToggle.status).toBe(200)
     expect(beforeToggle.body.data.enabled).toBe(false)
@@ -338,8 +353,17 @@ maybe('cell report e2e', () => {
         avgDurationMs: 3,
         p99Ms: 4,
       }),
+      expect.objectContaining({
+        shape: 'INSERT INTO t VALUES (?)',
+        source: 'migration',
+        count: 3,
+        rowsWritten: 3,
+      }),
     ])
     expect(beforeToggle.body.data.partial).toBe(true)
+    // Bucket-level overflow is counted once per bucket, not once per shape.
+    expect(beforeToggle.body.data.droppedStatements).toBe(5)
+    expect(beforeToggle.body.data.approximate).toBe(true)
     const toggle = await call('PUT', `${base}/d1/databases/${databaseId}/insights/settings`, {
       enabled: true,
     })
@@ -369,7 +393,7 @@ maybe('cell report e2e', () => {
         `${base}/d1/databases/${databaseId}/insights?window=24h&sort=${sort}`
       )
       expect(sorted.status).toBe(200)
-      expect(sorted.body.data.queries).toHaveLength(1)
+      expect(sorted.body.data.queries).toHaveLength(2)
     }
 
     // Cell metrics: deltas + CPU + cold starts + latency.
