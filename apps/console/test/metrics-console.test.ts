@@ -146,6 +146,41 @@ describe('MetricChart', () => {
     expect(w.findAll('path[data-series]')).toHaveLength(2)
     expect(w.findAll('path[data-series][stroke-dasharray]')).toHaveLength(1)
   })
+
+  it('starts the time axis at the first sample instead of the empty range start', () => {
+    // 10 buckets, only the last 3 sampled: the line spans the full width.
+    const points = Array.from({ length: 10 }, (_, i) => ({ t: i * 60_000, v: i < 7 ? null : 0.5 }))
+    const w = mount(MetricChart, { props: { title: 'CPU', series: [{ label: 'a', points }] } })
+    const xs = [...path(w).matchAll(/[ML](-?[\d.]+) /g)].map((m) => Number(m[1]))
+    expect(Math.min(...xs)).toBeLessThan(10)
+    expect(Math.max(...xs)).toBeGreaterThan(590)
+    expect(w.get('[data-since]').text()).toMatch(/^since /)
+  })
+
+  it('shows a crosshair and every series value at the hovered bucket', async () => {
+    const points = [0.1, 0.2, 0.3].map((v, i) => ({ t: i * 60_000, v }))
+    const w = mount(MetricChart, {
+      props: {
+        title: 'CPU',
+        series: [
+          { label: 'cell-1', points },
+          { label: 'plane', points: points.map((p) => ({ ...p, v: p.t ? null : 0.9 })) },
+        ],
+        format: (v: number) => `${Math.round(v * 100)}%`,
+      },
+    })
+    const plot = w.get('[data-plot]')
+    plot.element.getBoundingClientRect = () => ({ left: 0, width: 600 }) as DOMRect
+    expect(w.find('[data-tooltip]').exists()).toBe(false)
+    await plot.trigger('pointermove', { clientX: 300 })
+    expect(w.find('[data-crosshair]').exists()).toBe(true)
+    const tip = w.get('[data-tooltip]').text()
+    expect(tip).toContain('cell-1')
+    expect(tip).toContain('20%')
+    expect(tip).toContain('—')
+    await plot.trigger('pointerleave')
+    expect(w.find('[data-tooltip]').exists()).toBe(false)
+  })
 })
 
 const pts = (vals: (number | null)[]) => vals.map((v, i) => ({ t: NOW - 60_000 * (3 - i), v }))

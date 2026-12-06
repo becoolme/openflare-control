@@ -93,7 +93,7 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
       No host samples yet. Cells report host metrics every minute; the plane host only when
       <span class="mono">PLANE_HOST_METRICS=on</span>.
     </p>
-    <template v-else-if="data">
+    <div v-else-if="data" class="mc-grid-wrap">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :max="1" :format="percent" />
       <MetricChart data-chart="memory" title="Memory" :series="memory" :max="1" :format="percent" />
       <MetricChart
@@ -103,6 +103,6 @@ const percent = (v: number) => `${(v * 100).toFixed(1)}%`
         :max="1"
         :format="percent"
       />
-    </template>
+    </div>
   </div>
 </template>
