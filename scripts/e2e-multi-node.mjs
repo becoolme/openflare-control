@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { request } from 'node:http'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 /**
@@ -208,11 +209,24 @@ await waitFor(
 )
 console.log('multi-node: node cell acked the publication APPLIED (independent pull proven)')
 
-const throughRouter = (host) =>
-  fetch(`${CELL_ROUTER}/`, { headers: { host } }).then(async (res) => ({
-    status: res.status,
-    body: await res.text(),
-  }))
+// Raw-Host probing through the edge router. This MUST be node:http, never
+// fetch: undici silently drops the caller-set Host header (a forbidden
+// header in the fetch spec), which is exactly what happened on the first
+// lane run — every probe left with Host 127.0.0.1:8791, missed the index
+// and fell through to the fallback cell, making a healthy node look like
+// a routing failure.
+const rawHostRequest = (base, host) =>
+  new Promise((resolve, reject) => {
+    const req = request(new URL('/', base), { headers: { host, connection: 'close' } }, (res) => {
+      let body = ''
+      res.on('data', (c) => (body += c))
+      res.on('end', () => resolve({ status: res.statusCode, body }))
+    })
+    req.setTimeout(10_000, () => req.destroy(new Error('request timed out')))
+    req.on('error', reject)
+    req.end()
+  })
+const throughRouter = (host) => rawHostRequest(CELL_ROUTER, host)
 
 // Proof 2: the edge data path. The router must resolve the hostname to the
 // node cell through the live route index and proxy to its ingress; the
@@ -235,12 +249,11 @@ console.log('multi-node: 200 through the cell-router with the worker canary')
 // cell's direct ingress must keep answering unknown-worker for this host —
 // it never received the placement.
 {
-  const res = await fetch(`${INGRESS}/`, { headers: { host: hostname } })
-  const body = await res.text()
+  const res = await rawHostRequest(INGRESS, hostname)
   assert.equal(
     res.status,
     404,
-    `local cell must not serve a node-placed worker (got ${res.status}: ${body.slice(0, 120)})`
+    `local cell must not serve a node-placed worker (got ${res.status}: ${res.body.slice(0, 120)})`
   )
 }
 console.log('multi-node: local ingress still 404 for the same host — serving is node-only')

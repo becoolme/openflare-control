@@ -199,6 +199,12 @@ services:
       - node-cell-run:/run/of:ro
       - node-cell-config:/etc/of:ro
       - node-cell-sql-data:/data
+    depends_on:
+      # The config is rendered by cell-init-node; without the ordering the
+      # service crash-loops on a missing /etc/of/of-sql.toml until it lands
+      # (restart-self-healing, but noisy).
+      cell-init-node:
+        condition: service_completed_successfully
     networks:
       default:
         ipv4_address: ${OF_NODE_SQL_IP:-172.31.42.232}
