@@ -1,0 +1,52 @@
+name: Sign sigstore test fixture
+
+# Maintenance utility, never part of the release train: re-signs the committed
+# scripts/test/fixtures/sigstore/image-digests.fixture.txt with this
+# repository's GitHub Actions keyless identity and uploads the resulting
+# sigstore bundle as a workflow artifact. A maintainer downloads that artifact
+# and commits it next to the fixture when the bundle must be regenerated (for
+# example after a cosign format migration). The identity embedded in the
+# fixture certificate is this workflow's own ref — never the release
+# workflow — so fixture signatures are useless for forging release evidence.
+# See scripts/test/sigstore-verification.test.mjs and docs/image-pinning.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install the pinned cosign binary
+        env:
+          COSIGN_VERSION: v3.1.6
+          COSIGN_SHA256: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+        run: |
+          curl -fsSL --retry 3 -o /tmp/cosign \
+            "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "${COSIGN_SHA256}  /tmp/cosign" | sha256sum -c -
+          chmod +x /tmp/cosign
+          /tmp/cosign version
+      - name: Keyless-sign the fixture artifact
+        run: |
+          /tmp/cosign sign-blob --yes \
+            --bundle scripts/test/fixtures/sigstore/image-digests.fixture.sigstore.json \
+            scripts/test/fixtures/sigstore/image-digests.fixture.txt
+      - name: Record the signing identity metadata
+        run: |
+          identity=$(/tmp/cosign verify-blob \
+            --bundle scripts/test/fixtures/sigstore/image-digests.fixture.sigstore.json \
+            --certificate-identity-regexp '.*' \
+            --certificate-oidc-issuer-regexp '.*' \
+            scripts/test/fixtures/sigstore/image-digests.fixture.txt 2>&1 || true)
+          printf '%s\n' "$identity"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sigstore-fixture-bundle
+          path: scripts/test/fixtures/sigstore/image-digests.fixture.sigstore.json
+          retention-days: 30
