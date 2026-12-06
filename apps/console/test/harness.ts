@@ -86,23 +86,57 @@ export async function bootHarness(git?: {
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
   })
+  // PLANE_WRITE_DELAY_MS (tests only, unset in CI): inject latency into the
+  // plane's write path only, emulating a plane whose writes lose races
+  // against reads under load (contended postgres in the CI lane). Exists so
+  // timing-sensitivity regressions can be verified deterministically — e.g.
+  // the D1 time-travel op-gate race of #299 reproduces byte-identically with
+  // PLANE_WRITE_DELAY_MS=400 against the pre-fix test. Unset: zero cost, the
+  // request passes straight through.
+  const writeDelayMs = Number(process.env.PLANE_WRITE_DELAY_MS ?? 0)
   const planeServer = createServer((req, res) => {
-    app
-      .fetch(
-        new Request(`http://x${req.url}`, {
-          method: req.method,
-          headers: req.headers as never,
-          ...(req.method !== 'GET' && req.method !== 'HEAD'
-            ? { body: req, duplex: 'half' as const }
-            : {}),
-        })
-      )
-      .then(async (r: Response) => {
+    const writeDelay = req.method !== 'GET' && req.method !== 'HEAD' ? writeDelayMs : 0
+    const respond = (r: Response) =>
+      r.arrayBuffer().then((buf) => {
         res.writeHead(r.status, Object.fromEntries(r.headers.entries()))
-        if (r.body) res.end(Buffer.from(await r.arrayBuffer()))
-        else res.end()
+        res.end(Buffer.from(buf))
       })
-      .catch(() => res.writeHead(500).end())
+    const fail = () => res.writeHead(500).end()
+    if (writeDelay <= 0) {
+      app
+        .fetch(
+          new Request(`http://x${req.url}`, {
+            method: req.method,
+            headers: req.headers as never,
+            ...(req.method !== 'GET' && req.method !== 'HEAD'
+              ? { body: req, duplex: 'half' as const }
+              : {}),
+          })
+        )
+        .then(respond)
+        .catch(fail)
+      return
+    }
+    // delayed path: the body must be buffered first — the delayed dispatch
+    // can no longer consume the request stream lazily
+    const chunks: Buffer[] = []
+    req.on('data', (c) => chunks.push(c))
+    req.on('end', () => {
+      setTimeout(() => {
+        const method = req.method ?? 'GET'
+        app
+          .fetch(
+            new Request(`http://x${req.url}`, {
+              method,
+              headers: req.headers as never,
+              body: Buffer.concat(chunks),
+              duplex: 'half',
+            })
+          )
+          .then(respond)
+          .catch(fail)
+      }, writeDelay)
+    })
   })
   await new Promise<void>((r) => planeServer.listen(0, '127.0.0.1', r))
   const planePort = (planeServer.address() as { port: number }).port
