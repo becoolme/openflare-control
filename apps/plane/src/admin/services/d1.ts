@@ -1,5 +1,5 @@
 import type { Hono } from 'hono'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -17,6 +17,13 @@ import {
 } from '../context.js'
 import { filterOpsForApiKey } from '../apiKeys.js'
 import { enqueueOfSqlDrop } from './ofSqlDrop.js'
+import {
+  D1_TRANSFER_ARTIFACT_ID_SHAPE,
+  D1_TRANSFER_SHA256_HEADER,
+  D1_TRANSFER_BYTES_HEADER,
+  DEFAULT_D1_TRANSFER_MAX_BYTES,
+  mintD1TransferArtifactId,
+} from '../../d1TransferArtifacts.js'
 import { orderD1MigrationRows } from './d1MigrationOrder.js'
 
 // Submission order is significant: reordering the same migrations is a different op.
@@ -549,6 +556,291 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
     )
     return c.json({ data: { opId, channel: 'd1' } }, 202)
+  })
+
+  // ---------- D1 transfer (EXPORT/IMPORT). Both directions ride the
+  // generic cell-ops channel (resource_key = databaseId): the kinds are
+  // new, so there is no legacy plane_d1_ops fallback to honor, and the
+  // capability gate fails closed onto cells that cannot stream artifacts.
+
+  const transferCaps = async (cell: string): Promise<void> => {
+    const [capabilityRow] = await rows(
+      deps,
+      'select capabilities from plane_cells where cluster_id=$1',
+      [cell]
+    )
+    const caps = capabilityRow?.capabilities as {
+      d1?: boolean
+      d1CellOps?: boolean
+      d1Transfer?: boolean
+    } | null
+    if (!caps?.d1 || !caps.d1CellOps || !caps.d1Transfer) {
+      throw new OfControlError(409, 'Cell does not support D1 transfer')
+    }
+  }
+
+  // Serialization mirrors the TIME_TRAVEL gate but honestly covers both
+  // op channels: a transfer must never race migrations/execute on the
+  // legacy channel nor drop/transfer ops on the generic one.
+  const assertNoPendingD1Work = async (cell: string, database: string): Promise<void> => {
+    const [legacy] = await rows(
+      deps,
+      `select id from plane_d1_ops
+        where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
+      [cell, database]
+    )
+    if (legacy) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
+    const [generic] = await rows(
+      deps,
+      `select id from plane_cell_ops
+        where cell_id=$1 and resource_key=$2 and status='PENDING'
+          and kind in ('EXPORT','IMPORT','DROP') limit 1`,
+      [cell, database]
+    )
+    if (generic) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
+  }
+
+  app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/export', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = c.req.param('databaseId')
+    parse(databaseId, id)
+    await requireDatabase(deps, cell, id)
+    await transferCaps(cell)
+    const body = parse(
+      z
+        .object({
+          mode: z.enum(['full', 'schema', 'data']).optional(),
+          tables: z.array(z.string().min(1).max(256)).min(1).max(256).optional(),
+          expiresAt: opExpiresAt,
+        })
+        .strict(),
+      await readJson(c)
+    )
+    if (body.tables && new Set(body.tables).size !== body.tables.length) {
+      throw new OfControlError(400, 'duplicate table names')
+    }
+    await assertNoPendingD1Work(cell, id)
+    const opId = randomUUID()
+    const payload: Record<string, unknown> = {}
+    if (body.mode !== undefined) payload.mode = body.mode
+    if (body.tables !== undefined) payload.tables = body.tables
+    await deps.pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+       values ($1,$2,'',$3,'EXPORT',$4,$5)`,
+      [opId, cell, id, payload, body.expiresAt ? new Date(body.expiresAt * 1000) : null]
+    )
+    return c.json({ data: { opId, channel: 'cell' } }, 202)
+  })
+
+  // Import asset upload: the script bytes stream into the artifact store
+  // (never buffered wholesale — the cap is 256 MiB), the row attests the
+  // digest the op payload will carry. team/database binding is fixed at
+  // upload so an asset can never be replayed into another database.
+  app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/import-assets', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = c.req.param('databaseId')
+    parse(databaseId, id)
+    const store = deps.d1TransferArtifactStore
+    if (!store) {
+      throw new OfControlError(501, 'D1 transfer artifact store is not configured')
+    }
+    const [dbRow] = await rows(
+      deps,
+      'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
+      [id, cell]
+    )
+    if (!dbRow) throw new OfControlError(404, 'D1 database not found')
+    await transferCaps(cell)
+    const maxBytes = deps.d1TransferArtifactMaxBytes ?? DEFAULT_D1_TRANSFER_MAX_BYTES
+    const declaredLength = Number(c.req.header('content-length') ?? '0')
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      throw new OfControlError(413, 'Payload too large')
+    }
+    if (!c.req.raw.body) {
+      throw new OfControlError(400, 'import script body is empty')
+    }
+    const { Readable } = await import('node:stream')
+    const source = Readable.fromWeb(c.req.raw.body as never)
+    const artifactId = mintD1TransferArtifactId()
+    let stored: { sha256: string; bytes: number }
+    try {
+      stored = await store.putStream(cell, artifactId, source, maxBytes)
+    } catch {
+      throw new OfControlError(413, 'import script stream failed or exceeds the byte cap')
+    }
+    if (stored.bytes === 0) {
+      await store.delete(cell, artifactId)
+      throw new OfControlError(400, 'import script is empty')
+    }
+    await deps.pool.query(
+      `insert into plane_d1_transfer_artifacts
+           (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+         values ($1,$2,$3,$4,'import',null,$5,$6)`,
+      [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
+    )
+    return c.json(
+      { data: { assetId: artifactId, sha256: stored.sha256, bytes: stored.bytes } },
+      201
+    )
+  })
+
+  app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/import', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = c.req.param('databaseId')
+    parse(databaseId, id)
+    await requireDatabase(deps, cell, id)
+    await transferCaps(cell)
+    const body = parse(
+      z
+        .object({
+          assetId: z.string().regex(D1_TRANSFER_ARTIFACT_ID_SHAPE),
+          expiresAt: opExpiresAt,
+        })
+        .strict(),
+      await readJson(c)
+    )
+    // The op payload carries the digest attestation from the artifact row
+    // minted at upload — never client-supplied metadata.
+    const [asset] = await rows(
+      deps,
+      `select artifact_id, sha256, bytes, op_id from plane_d1_transfer_artifacts
+        where cell_id=$1 and artifact_id=$2 and database_id=$3 and direction='import'`,
+      [cell, body.assetId, id]
+    )
+    if (!asset) throw new OfControlError(404, 'import asset not found', 'OF_ARTIFACT_NOT_FOUND')
+    if (asset.op_id) {
+      throw new OfControlError(409, 'import asset is already bound to an op')
+    }
+    await assertNoPendingD1Work(cell, id)
+    const opId = randomUUID()
+    const payload = {
+      assetId: body.assetId,
+      sha256: asset.sha256,
+      bytes: Number(asset.bytes),
+    }
+    // Bind the asset to its op atomically with the op insert: a crash
+    // between the two leaves the asset unbound (retryable) rather than
+    // double-bound.
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await client.query(
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+         values ($1,$2,'',$3,'IMPORT',$4,$5)`,
+        [opId, cell, id, payload, body.expiresAt ? new Date(body.expiresAt * 1000) : null]
+      )
+      const bound = await client.query(
+        `update plane_d1_transfer_artifacts set op_id=$1
+           where artifact_id=$2 and op_id is null`,
+        [opId, body.assetId]
+      )
+      if (bound.rowCount !== 1) {
+        throw new OfControlError(409, 'import asset is already bound to an op')
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    return c.json({ data: { opId, channel: 'cell' } }, 202)
+  })
+
+  // Mint a short-lived signed download URL for a DONE export. The URL
+  // carries no bearer credential — the expiring HMAC signature is the
+  // credential — so it can be handed to a browser or curl directly. The
+  // op must belong to this database and its artifact row must still exist.
+  app.post(
+    '/api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url',
+    async (c) => {
+      const cell = c.req.param('cellId')
+      const id = c.req.param('databaseId')
+      parse(databaseId, id)
+      const opIdParam = c.req.param('opId')
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(opIdParam)) {
+        throw new OfControlError(400, 'invalid op id')
+      }
+      const [artifact] = await rows(
+        deps,
+        `select a.artifact_id from plane_d1_transfer_artifacts a
+         join plane_cell_ops o on o.id = a.op_id
+        where a.cell_id=$1 and a.database_id=$2 and a.op_id=$3
+          and o.kind='EXPORT' and o.status='DONE'`,
+        [cell, id, opIdParam]
+      )
+      if (!artifact) {
+        throw new OfControlError(404, 'export artifact not found', 'OF_ARTIFACT_NOT_FOUND')
+      }
+      const exp = Math.floor(Date.now() / 1000) + 3600
+      const sig = deps.secrets.hmacSha256Hex(
+        'd1-transfer-download',
+        `${artifact.artifact_id}|${exp}`
+      )
+      return c.json({
+        data: {
+          path: `/api/d1-transfer-download/${artifact.artifact_id}?exp=${exp}&sig=${sig}`,
+          expiresAt: exp,
+        },
+      })
+    }
+  )
+
+  // Signed download — deliberately OUTSIDE /api/v1: the expiring signature
+  // is the whole credential, no bearer token is consulted or accepted.
+  // Bytes stream; the digest headers echo the attestation so clients verify
+  // what they receive against what the cell generated.
+  app.get('/api/d1-transfer-download/:artifactId', async (c) => {
+    {
+      const artifactId = c.req.param('artifactId')
+      if (!D1_TRANSFER_ARTIFACT_ID_SHAPE.test(artifactId)) {
+        throw new OfControlError(400, 'invalid artifact id')
+      }
+      const exp = Number(c.req.query('exp') ?? '0')
+      const sig = c.req.query('sig') ?? ''
+      if (
+        !Number.isSafeInteger(exp) ||
+        exp <= Math.floor(Date.now() / 1000) ||
+        !/^[0-9a-f]{64}$/.test(sig)
+      ) {
+        throw new OfControlError(403, 'download URL is invalid or expired')
+      }
+      const expected = deps.secrets.hmacSha256Hex('d1-transfer-download', `${artifactId}|${exp}`)
+      const aBuf = Buffer.from(sig)
+      const bBuf = Buffer.from(expected)
+      if (aBuf.length !== bBuf.length || !timingSafeEqual(aBuf, bBuf)) {
+        throw new OfControlError(403, 'download URL is invalid or expired')
+      }
+      const store = deps.d1TransferArtifactStore
+      if (!store) {
+        throw new OfControlError(501, 'D1 transfer artifact store is not configured')
+      }
+      const [artifact] = await rows(
+        deps,
+        `select cell_id, sha256, bytes from plane_d1_transfer_artifacts
+          where artifact_id=$1`,
+        [artifactId]
+      )
+      if (!artifact) {
+        throw new OfControlError(404, 'artifact not found', 'OF_ARTIFACT_NOT_FOUND')
+      }
+      const stat = await store.stat(String(artifact.cell_id), artifactId)
+      const stream = store.createReadStream(String(artifact.cell_id), artifactId)
+      if (!stat || !stream || stat.bytes !== Number(artifact.bytes)) {
+        throw new OfControlError(410, 'artifact bytes are no longer available')
+      }
+      const { Readable } = await import('node:stream')
+      const nodeStream = stream as InstanceType<typeof Readable>
+      return new Response(Readable.toWeb(nodeStream) as never, {
+        status: 200,
+        headers: {
+          'content-type': 'application/sql',
+          'cache-control': 'no-store',
+          [D1_TRANSFER_SHA256_HEADER]: String(artifact.sha256),
+          [D1_TRANSFER_BYTES_HEADER]: String(artifact.bytes),
+        },
+      })
+    }
   })
 
   app.get('/api/v1/cells/:cellId/d1/databases/:databaseId/ops', async (c) => {

@@ -11,7 +11,7 @@
  * this change carry no prefix and decrypt as themselves; the read path
  * re-seals them so upgrading actually encrypts existing values.
  */
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from 'node:crypto'
 
 const PREFIX = 'enc:v1:'
 
@@ -21,6 +21,11 @@ export interface SecretsCipher {
   decrypt(stored: string): string
   /** True when a stored value already carries the sealed shape. */
   isEncrypted(stored: string): boolean
+  /** Domain-separated HMAC-SHA256 over `message`, keyed from the same root
+   * as the cipher but never reuse of the encryption key itself — the
+   * `domain` label is the HKDF info, so two features can never
+   * cross-verify each other's tags. Used for signed download URLs. */
+  hmacSha256Hex(domain: string, message: string): string
 }
 
 export function createSecretsCipher(secretsKey: string): SecretsCipher {
@@ -37,6 +42,18 @@ export function createSecretsCipher(secretsKey: string): SecretsCipher {
     )
   )
   return {
+    hmacSha256Hex(domain, message) {
+      const hk = Buffer.from(
+        hkdfSync(
+          'sha256',
+          Buffer.from(secretsKey),
+          Buffer.from('openflare-hmac-v1'),
+          Buffer.from(domain),
+          32
+        )
+      )
+      return createHmac('sha256', hk).update(message, 'utf8').digest('hex')
+    },
     encrypt(plaintext) {
       const iv = randomBytes(12)
       const cipher = createCipheriv('aes-256-gcm', key, iv)

@@ -21,6 +21,10 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'workflowsOps',
   'workflowsCrossWorker',
   'd1CellOps',
+  /** D1 EXPORT/IMPORT transfer executor wired end-to-end on the cell:
+   * of-sql transfer endpoints plus the control-plane artifact channel.
+   * Transfer ops dispatch only onto cells that claim it (fail closed). */
+  'd1Transfer',
   'storagePurge',
   /** `[storage_purge.vectorize]` wired: a cell may purge Vectorize index files. */
   'vectorizePurge',

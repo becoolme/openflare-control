@@ -1823,3 +1823,24 @@ create index if not exists plane_notification_deliveries_due
   on plane_notification_deliveries(status, next_attempt_at);
 create index if not exists plane_notification_deliveries_channel
   on plane_notification_deliveries(channel_id, created_at desc);
+
+-- D1 transfer (EXPORT/IMPORT) artifact metadata. Byte objects live in the
+-- transfer artifact store keyed by artifact id; this table is the
+-- digest/size attestation every consumer verifies against. Export rows are
+-- bound to their op (cascade); import assets are uploaded before any op
+-- exists and bind the op at dispatch, so op_id is nullable.
+create table if not exists plane_d1_transfer_artifacts (
+  artifact_id text primary key check (artifact_id ~ '^[0-9a-z]{26}$'),
+  cell_id text not null,
+  team_id text not null,
+  database_id text not null,
+  direction text not null check (direction in ('export','import')),
+  op_id text references plane_cell_ops(id) on delete cascade,
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  bytes bigint not null check (bytes > 0),
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_d1_transfer_artifacts_op
+  on plane_d1_transfer_artifacts (op_id);
+create index if not exists plane_d1_transfer_artifacts_cell
+  on plane_d1_transfer_artifacts (cell_id, created_at);

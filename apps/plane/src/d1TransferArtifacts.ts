@@ -1,0 +1,288 @@
+/** D1 transfer (EXPORT/IMPORT) artifact side channel.
+ *
+ * Scripts and dumps are control-plane artifacts, never cell-op JSON. Every
+ * byte path streams: artifacts are bounded by the 256 MiB transfer cap, far
+ * beyond anything that may be buffered wholesale. Files are content-addressed
+ * per artifact id so a failed retry can never corrupt bytes an earlier
+ * metadata row points at, and every consumer — the cell, the signed download
+ * route, the ack verifier — checks the sha256 attestation in
+ * plane_d1_transfer_artifacts before trusting a byte.
+ */
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createReadStream, createWriteStream } from 'node:fs'
+import { mkdir, readdir, rename, rm, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+
+export const D1_TRANSFER_ARTIFACT_KIND = 'plane-d1-transfer-artifact'
+export const D1_TRANSFER_SHA256_HEADER = 'x-openflare-d1-transfer-sha256'
+export const D1_TRANSFER_BYTES_HEADER = 'x-openflare-d1-transfer-bytes'
+/** Default both-directions cap, matched by of-sql's transferMaxBytes. */
+export const DEFAULT_D1_TRANSFER_MAX_BYTES = 256 * 1024 * 1024
+
+const cellShape = /^[a-z0-9][a-z0-9-]{0,62}$/
+export const D1_TRANSFER_ARTIFACT_ID_SHAPE = /^[0-9a-z]{26}$/
+const digestShape = /^[0-9a-f]{64}$/
+
+export function mintD1TransferArtifactId(): string {
+  return randomBytes(13).toString('hex')
+}
+
+export function d1TransferArtifactSha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
+/** Parse the exact export result reference shape minted by the cell.
+ * Anything else is malformed and must fail the ack — the artifact digest is
+ * what makes the compact reference trustworthy. */
+export function d1TransferExportRef(
+  result: unknown,
+  expectedOpId: string,
+  maxBytes: number
+): { bytes: number; sha256: string; tables: number; mode: string } | 'invalid' {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return 'invalid'
+  const r = result as Record<string, unknown>
+  const ref = r.artifactRef as Record<string, unknown> | undefined
+  if (
+    !Number.isSafeInteger(r.bytes) ||
+    Number(r.bytes) <= 0 ||
+    Number(r.bytes) > maxBytes ||
+    typeof r.sha256 !== 'string' ||
+    !digestShape.test(r.sha256) ||
+    typeof r.mode !== 'string' ||
+    !['full', 'schema', 'data'].includes(r.mode) ||
+    (r.tables !== undefined && (!Number.isSafeInteger(r.tables) || Number(r.tables) < 0)) ||
+    !ref ||
+    ref.kind !== D1_TRANSFER_ARTIFACT_KIND ||
+    ref.opId !== expectedOpId ||
+    Object.keys(ref).some((key) => key !== 'kind' && key !== 'opId')
+  ) {
+    return 'invalid'
+  }
+  return {
+    bytes: Number(r.bytes),
+    sha256: r.sha256,
+    tables: Number.isSafeInteger(r.tables) ? Number(r.tables) : 0,
+    mode: r.mode,
+  }
+}
+
+export interface D1TransferArtifactStore {
+  /** Stream bytes into the content-addressed object, returning the observed
+   * digest and byte count. Fails closed past maxBytes. */
+  putStream(
+    cellId: string,
+    artifactId: string,
+    source: Readable,
+    maxBytes: number
+  ): Promise<{ sha256: string; bytes: number }>
+  createReadStream(cellId: string, artifactId: string): NodeJS.ReadableStream | null
+  stat(cellId: string, artifactId: string): Promise<{ bytes: number } | null>
+  delete(cellId: string, artifactId: string): Promise<void>
+  list(): Promise<{ cellId: string; artifactId: string }[]>
+}
+
+function validKey(cellId: string, artifactId: string): boolean {
+  return cellShape.test(cellId) && D1_TRANSFER_ARTIFACT_ID_SHAPE.test(artifactId)
+}
+
+/** Bounded local artifact store, plane-private operational state deliberately
+ * separate from browser-run artifacts so either side's prune scan can never
+ * collect the other's bytes. */
+export class DirD1TransferArtifactStore implements D1TransferArtifactStore {
+  constructor(private readonly root: string) {}
+
+  private path(cellId: string, artifactId: string): string {
+    if (!validKey(cellId, artifactId)) throw new Error('invalid d1 transfer artifact key')
+    return join(this.root, cellId, artifactId)
+  }
+
+  async putStream(
+    cellId: string,
+    artifactId: string,
+    source: Readable,
+    maxBytes: number
+  ): Promise<{ sha256: string; bytes: number }> {
+    const path = this.path(cellId, artifactId)
+    await mkdir(join(this.root, cellId), { recursive: true, mode: 0o700 })
+    const tmp = `${path}.${randomUUID()}.tmp`
+    const hash = createHash('sha256')
+    let bytes = 0
+    let overflow = false
+    const counting = async function* (): AsyncGenerator<Uint8Array> {
+      for await (const chunk of source) {
+        const buf = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
+        bytes += buf.byteLength
+        if (bytes > maxBytes) {
+          overflow = true
+          throw new Error('d1 transfer artifact exceeds the byte cap')
+        }
+        hash.update(buf)
+        yield buf
+      }
+    }
+    const out = createWriteStream(tmp, { mode: 0o600 })
+    try {
+      await pipeline(counting(), out)
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => undefined)
+      throw error
+    }
+    if (overflow) {
+      await rm(tmp, { force: true }).catch(() => undefined)
+      throw new Error('d1 transfer artifact exceeds the byte cap')
+    }
+    await rename(tmp, path)
+    return { sha256: hash.digest('hex'), bytes }
+  }
+
+  createReadStream(cellId: string, artifactId: string): NodeJS.ReadableStream | null {
+    if (!validKey(cellId, artifactId)) return null
+    try {
+      return createReadStream(this.path(cellId, artifactId))
+    } catch {
+      return null
+    }
+  }
+
+  async stat(cellId: string, artifactId: string): Promise<{ bytes: number } | null> {
+    if (!validKey(cellId, artifactId)) return null
+    try {
+      const s = await stat(this.path(cellId, artifactId))
+      return { bytes: s.size }
+    } catch {
+      return null
+    }
+  }
+
+  async delete(cellId: string, artifactId: string): Promise<void> {
+    if (!validKey(cellId, artifactId)) return
+    await rm(this.path(cellId, artifactId), { force: true }).catch(() => undefined)
+  }
+
+  async list(): Promise<{ cellId: string; artifactId: string }[]> {
+    const out: { cellId: string; artifactId: string }[] = []
+    let cells: string[] = []
+    try {
+      cells = await readdir(this.root)
+    } catch {
+      return out
+    }
+    for (const cellId of cells) {
+      if (!cellShape.test(cellId)) continue
+      const dir = join(this.root, cellId)
+      let files: string[] = []
+      try {
+        if (!(await stat(dir)).isDirectory()) continue
+        files = await readdir(dir)
+      } catch {
+        continue
+      }
+      for (const file of files) {
+        if (D1_TRANSFER_ARTIFACT_ID_SHAPE.test(file)) {
+          out.push({ cellId, artifactId: file })
+        }
+      }
+    }
+    return out
+  }
+}
+
+/** In-memory store for tests — same contract, no filesystem. */
+export class MemoryD1TransferArtifactStore implements D1TransferArtifactStore {
+  private readonly files = new Map<string, Uint8Array>()
+
+  async putStream(
+    cellId: string,
+    artifactId: string,
+    source: Readable,
+    maxBytes: number
+  ): Promise<{ sha256: string; bytes: number }> {
+    const chunks: Uint8Array[] = []
+    let bytes = 0
+    const hash = createHash('sha256')
+    for await (const chunk of source) {
+      const buf = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
+      bytes += buf.byteLength
+      if (bytes > maxBytes) throw new Error('d1 transfer artifact exceeds the byte cap')
+      hash.update(buf)
+      chunks.push(buf)
+    }
+    this.files.set(`${cellId}/${artifactId}`, concatBytes(chunks, bytes))
+    return { sha256: hash.digest('hex'), bytes }
+  }
+
+  createReadStream(cellId: string, artifactId: string): NodeJS.ReadableStream | null {
+    const bytes = this.files.get(`${cellId}/${artifactId}`)
+    if (!bytes) return null
+    return Readable.from([bytes])
+  }
+
+  async stat(cellId: string, artifactId: string): Promise<{ bytes: number } | null> {
+    const bytes = this.files.get(`${cellId}/${artifactId}`)
+    return bytes ? { bytes: bytes.byteLength } : null
+  }
+
+  async delete(cellId: string, artifactId: string): Promise<void> {
+    this.files.delete(`${cellId}/${artifactId}`)
+  }
+
+  async list(): Promise<{ cellId: string; artifactId: string }[]> {
+    const out: { cellId: string; artifactId: string }[] = []
+    for (const key of this.files.keys()) {
+      const idx = key.indexOf('/')
+      if (idx > 0) out.push({ cellId: key.slice(0, idx), artifactId: key.slice(idx + 1) })
+    }
+    return out
+  }
+}
+
+function concatBytes(chunks: Uint8Array[], total: number): Uint8Array {
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
+
+/** Retention sweep. Export artifacts and op-bound import assets piggyback the
+ * op lifecycle: the ops-retention DELETE cascades the metadata row (op_id
+ * references plane_cell_ops on delete cascade), after which the byte object
+ * is provably orphaned and collected here. Unbound import assets — uploaded,
+ * never dispatched — would otherwise leak forever, so they expire on their
+ * own bounded TTL. Byte objects are deleted ONLY when no metadata row
+ * references them, never the other way around. */
+export const D1_TRANSFER_UNBOUND_ASSET_TTL_MS = 7 * 24 * 60 * 60 * 1000
+
+export async function pruneD1TransferArtifacts(
+  pool: {
+    query: (
+      text: string,
+      values?: unknown[]
+    ) => Promise<{ rows: Record<string, unknown>[]; rowCount?: number | null }>
+  },
+  store: D1TransferArtifactStore
+): Promise<number> {
+  // Expire unbound import assets first so their objects become orphans in
+  // the same sweep.
+  await pool.query(
+    `delete from plane_d1_transfer_artifacts
+       where direction='import' and op_id is null
+         and created_at < now() - ($1::bigint * interval '1 millisecond')`,
+    [D1_TRANSFER_UNBOUND_ASSET_TTL_MS]
+  )
+  const files = await store.list()
+  if (files.length === 0) return 0
+  const { rows } = await pool.query('select cell_id, artifact_id from plane_d1_transfer_artifacts')
+  const live = new Set(rows.map((r) => `${r.cell_id}/${r.artifact_id}`))
+  let deleted = 0
+  for (const file of files) {
+    if (live.has(`${file.cellId}/${file.artifactId}`)) continue
+    await store.delete(file.cellId, file.artifactId)
+    deleted++
+  }
+  return deleted
+}

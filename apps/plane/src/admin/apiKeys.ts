@@ -140,6 +140,13 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'workers:write'
     case 'BROWSER_RUN':
       return 'browser-run:write'
+    // D1 bulk transfer rides the generic cell-ops channel. IMPORT obviously
+    // rewrites the database; EXPORT reads every row in it, and the channel
+    // cannot prove a narrower need before execution — the same reasoning
+    // that puts read-only SQL under d1:write applies a fortiori here.
+    case 'EXPORT':
+    case 'IMPORT':
+      return 'd1:write'
     case 'CACHE_PURGE':
       return 'teams:write'
     case 'AE_QUERY':

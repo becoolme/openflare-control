@@ -9,6 +9,7 @@ import { createSecretsCipher } from './secretsCipher.js'
 import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
+import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
@@ -279,6 +280,19 @@ const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
 const browserRunArtifactStore = new DirBrowserRunArtifactStore(
   env('PLANE_BROWSER_ARTIFACT_DIR', './data/browser-artifacts')
 )
+const d1TransferArtifactStore = new DirD1TransferArtifactStore(
+  env('PLANE_D1_TRANSFER_ARTIFACT_DIR', './data/d1-transfer-artifacts')
+)
+const d1TransferArtifactMaxBytes = Number(
+  process.env.PLANE_D1_TRANSFER_MAX_BYTES ?? 256 * 1024 * 1024
+)
+if (
+  !Number.isSafeInteger(d1TransferArtifactMaxBytes) ||
+  d1TransferArtifactMaxBytes < 1024 * 1024 ||
+  d1TransferArtifactMaxBytes > 1024 * 1024 * 1024
+) {
+  throw new Error('PLANE_D1_TRANSFER_MAX_BYTES must be an integer between 1048576 and 1073741824')
+}
 const browserRunArtifactMaxBytes = Number(
   process.env.PLANE_BROWSER_ARTIFACT_MAX_BYTES ?? 8 * 1024 * 1024
 )
@@ -347,6 +361,8 @@ const app = createApp({
   assetStore,
   browserRunArtifactStore,
   browserRunArtifactMaxBytes,
+  d1TransferArtifactStore,
+  d1TransferArtifactMaxBytes,
   maxBundleBytes,
   retention,
   // Optional integration: GITHUB_WEBHOOK_SECRET_FILE is preferred by
@@ -415,11 +431,16 @@ const hostSampler =
 
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
-    void pruneRetention(pool, store, retention, assetStore, browserRunArtifactStore).catch(
-      (error) => {
-        console.error('[openflare-plane] retention sweep failed:', error)
-      }
-    )
+    void pruneRetention(
+      pool,
+      store,
+      retention,
+      assetStore,
+      browserRunArtifactStore,
+      d1TransferArtifactStore
+    ).catch((error) => {
+      console.error('[openflare-plane] retention sweep failed:', error)
+    })
   }, retention.sweepMs)
   timer.unref()
 }
