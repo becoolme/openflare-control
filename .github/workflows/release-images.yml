@@ -58,7 +58,7 @@ jobs:
       cli_commit: ${{ steps.cli.outputs.commit }}
       cli_repository: ${{ steps.cli.outputs.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Resolve release coordinates
         id: coords
         env:
@@ -126,8 +126,8 @@ jobs:
       CONTRACT_REV: ${{ needs.prepare.outputs.contract_rev }}
       CACHE_REF: ${{ needs.prepare.outputs.registry }}/openflare-buildcache
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
         if: matrix.leg == 'cells'
         with:
           repository: becoolme/openflare
@@ -136,8 +136,8 @@ jobs:
           # happens to be — image contents must match the control plane's
           # vendored wire contract byte for byte.
           ref: ${{ needs.prepare.outputs.contract_rev }}
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -198,7 +198,7 @@ jobs:
           docker buildx build "${args[@]}" .
           node -e 'const m=require("/tmp/meta.json");process.stdout.write(`IMAGE ${process.env.VRT_REGISTRY}/openflare-${{ matrix.leg }}@${m["containerimage.digest"]}\n`)' > release-digests/${{ matrix.leg }}.txt
       - name: Upload the digest evidence
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digests-${{ matrix.leg }}
           path: release-digests/
@@ -212,7 +212,7 @@ jobs:
     outputs:
       record: ${{ steps.assemble.outputs.record }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: digests-*
           path: digest-parts
@@ -272,7 +272,7 @@ jobs:
     # clobber it.
     if: github.ref_type == 'tag' && needs.prepare.outputs.tag == github.ref_name && needs.prepare.outputs.platform == 'linux/amd64' && needs.prepare.outputs.registry == 'ghcr.io/becoolme'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Gate on the release asset channel contract
         id: gate
         env:
