@@ -151,6 +151,41 @@ describe('BrowserRunQuickActions run errors', () => {
     expect(w.emitted('refresh-overview')).toBeTruthy()
   })
 
+  it('keeps the Run button busy and disabled for the whole execution, not just submission', async () => {
+    runQuickAction.mockResolvedValue({ opId: 'op-busy', channel: 'cell', action: 'content' })
+    let resolveOp: ((op: unknown) => void) | undefined
+    waitForOp.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveOp = resolve
+        })
+    )
+    const w = mountSection({ supported: true, runnerReady: true })
+    const submit = w.get('form').trigger('submit')
+    await flushPromises()
+    /* The op was minted instantly, but the action is still executing — the
+     * button must stay disabled and busy through the wait, or the operator
+     * can double-submit. */
+    const runButton = () => w.findAll('button').find((b) => b.text().includes('Run'))
+    expect(runButton()?.text()).toContain('Running…')
+    expect(runButton()?.attributes('disabled')).toBeDefined()
+    resolveOp?.({
+      id: 'op-busy',
+      status: 'DONE',
+      result: {
+        ok: true,
+        action: 'content',
+        contentType: 'text/html',
+        encoding: 'utf8',
+        body: '<p>x</p>',
+      },
+    })
+    await submit
+    await flushPromises()
+    expect(runButton()?.text()).toContain('Run action')
+    expect(runButton()?.attributes('disabled')).toBeUndefined()
+  })
+
   it('passes non-409 failures through unchanged', async () => {
     runQuickAction.mockRejectedValue(new ConsoleApiError(400, 'exactly one of url or html'))
     const w = mountSection({ supported: true, runnerReady: true })
