@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2026-12-06 — 0.11.0: `of` identity rename, pull-request previews, notifications, and D1 operations
+
+- **This is a breaking upgrade train.** `vrt` identifiers and data identities move to `of` without a compatibility fallback; read the first subsection before upgrading.
+- **Git deployment expands beyond GitHub** with a provider abstraction plus GitLab and Gitea connections, including self-hosted instances, and Workers can now deploy isolated pull-request previews.
+- **Notifications are end-to-end** for deployment, backup, certificate, cell and quota events through generic signed webhooks, email, Slack, Discord and Gotify, with a retrying Postgres outbox, redaction, audit records, test delivery, API and console management.
+- **D1 operations expand** with Time Travel in Console, streaming export/import artifacts, and privacy-preserving per-minute query insights.
+- **The management plane gains an OpenAPI 3.1 contract, a platform audit log, and control-plane support for Workers AI bindings.**
+- **Security and operability hardening** covers meter ownership attribution, sealed pre-upgrade dumps, non-root untrusted builds, restore checksum verification, domain takeover defenses, digest-gated updater offers and a read-only `install.sh doctor` health report.
+- **Browser Run and console correctness improve** with artifact transport for large results, safer quick-action state, queue/op encoding fixes, compact charts and cron/detail-page polish.
 
 ### Breaking: `vrt` naming retired in favor of `of`
 
@@ -8,6 +16,10 @@
 - **Data identities change too.** Resource-ID derivations (`of-d1:`, `of-q:`, `of-do:`, `of-wf:`, `of-k2:`, `of-vx:`), the workflow coordination key, the of-sql segment magic (`OFSEG001`) and KV/R2 cursor/upload hash domains now use `of`. Existing cells cannot read data written under the old identities; treat this release as a fresh install or migrate data out and back in.
 - The reserved service-entrypoint prefix is now `Of` / `of`, reserved only as a whole word (`OfWaituntilProbe`, `of_x`, bare `Of` are rejected; `offer`, `Office` stay valid). Any tenant entrypoint matching that rule must be renamed.
 - Published `becoolme/workerd` release tags (`vrt-YYYYMMDD-sha`) are immutable and keep their names; new fork releases are tagged `of-YYYYMMDD-sha` from the fork's `of` branch.
+
+### Git deployment providers
+
+Git deployment is now provider-based rather than GitHub-only. GitLab and Gitea join GitHub, including operator-managed connections to self-hosted instances. Connection secrets remain server-side, webhook ingress is routed explicitly at the all-in-one edge, and the runner reports commit status back through the provider abstraction.
 
 ### Pull request previews (Workers)
 
@@ -67,8 +79,8 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
     10 s timeout and 64 KiB caps.
 
   Slack, Discord and Gotify channels:
-  - Render the same redacted event into Slack Block Kit `plain_text` blocks
-    a mention-safe Discord embed, or Gotify priority message and post it to the provider's webhook URL.
+  - Render the same redacted event into Slack Block Kit `plain_text` blocks,
+    a mention-safe Discord embed, or a Gotify priority message and post it to the provider's webhook URL.
   - Treat the URL itself as the credential: it is sealed, path-masked in API
     and console responses, and rotated by patching in a replacement URL rather
     than by OpenFlare HMAC secret rotation.
@@ -80,6 +92,18 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
 
   `upgrade.failed` is reserved but not emitted yet, because the updater does
   not report to the plane. See `docs/notifications.md`.
+
+### Data operations, API, and console
+
+- **D1 Time Travel is available in Console.** The D1 detail page gains bookmark reads, a dry-run restore flow and restore history over the existing plane/cell/runtime time-travel machinery.
+- **D1 export/import runs through a streaming artifact chain.** Export and import artifacts carry digest/byte attestations in a content-addressed store (up to the 256 MiB cap), with admin API and Console surfaces; import assets upload first and bind to their dispatch operation.
+- **D1 query metrics gain history.** Cells report per-database reads/writes, rows, error classes and latency histogram deltas; the plane stores them in resource-bucket series, exposes `queryHistory` and 24-hour overview totals, and renders missing data as null rather than fabricating zeroes.
+- **D1 query insights are privacy-preserving and end-to-end.** Per-database opt-in is signed into desired state, cells report bounded literal-free per-minute query-shape buckets, and the plane serves typed query/settings APIs for Console. Empty or incomplete latency cases render honestly instead of masquerading as data.
+- **Workers AI bindings have control-plane support.** Plane validation accepts the AI binding literal, signed desired state carries the minimal `{ "type": "ai" }` wire shape, and use is gated on the runtime `ai` capability bit. Upstream selection and credentials remain cell-level operator configuration, never part of a signed deploy.
+- **The management API has a machine-readable OpenAPI 3.1 contract.** The committed `docs/openapi.json` is generated from the live route table, served at `GET /api/v1/openapi.json`, and protected by CI drift and breaking-change gates.
+- **A platform audit log records administrative mutations.** Actions are classified from route templates with explicit overrides, payloads are secret-redacted, and operators can read the log through a master-only API and a Console page.
+- **Browser Run and console correctness improve.** Large quick-action results use artifact transport, action buttons remain busy through execution, queue send handles binary payloads correctly, encoded op polling is fixed, and cron/detail pages, compact metric charts and collapsible job errors are polished.
+- **The cell runtime contract advances to OpenFlare `e974934`.** The pinned runtime carries the `of` rename, Workers AI binding support, D1 query metrics/insights and export/import execution paths, container-agent packaging fixes and Browser Run artifact transport. The artifact-capable CLI pin used by git deploy images advances to the same upstream commit, keeping the trusted builder CLI on the post-rename `of-local` package required by the release image build.
 
 ### Security
 
@@ -100,6 +124,11 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
   backfilled on schema apply; late batches for workers deleted before the
   upgrade are dropped.
 
+- Untrusted git builds now run inside the already isolated builder container as the numeric non-root identity `1000:1000` by default. Build-spec validation rejects missing, named or malformed users; bind-mounted build inputs are ownership-mapped without following symlinks; and `0:0` remains only an explicit operator opt-out.
+- Backup artifacts now carry sha256 sidecars, including S3 uploads. `restore.sh` verifies the checksum before decrypting or extracting, refuses mismatches even when `--skip-verify` is present, and requires an explicit escape hatch only for pre-change archives without sidecar evidence.
+- Hostname lifecycle and edge rendering are hardened against takeover and stale routing: deleted hostnames leave short-lived release tombstones, route indexes include only verified/route-enabled hostnames on live cells, standalone containers block deletion of their cell, and TLS materializer convergence failures fail the compose healthcheck instead of silently serving stale state forever.
+- Email delivery upgrades Nodemailer from the vulnerable 6.x line to 10.6.0; the production dependency audit is clean at the high-severity gate used by the release workflow.
+
 ### Operations
 
 - **Add `install.sh doctor` (alias `--doctor`).** A read-only post-install
@@ -109,6 +138,9 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
   clock skew, disk, memory and container health. It prints PASS/WARN/FAIL lines
   with remediation hints, masks secrets, takes no install lock and exits 1 on
   any FAIL. See `docs/operations.md`.
+
+- **Update discovery is digest-evidence gated.** A release becomes visible to panels only when its exact-tag `image-digests.txt` downloads, parses and covers the complete twelve-image train; candidates are checked newest-first so a broken newer publish cannot hide the newest complete train, and legacy cache entries written before this evidence check are invalidated.
+- Cloudflare installation prerequisites are documented for operators preparing DNS/API access before the one-click install.
 
 ## 2026-12-06 — 0.10.2: Containers reconcile and updater repair hotfix
 
