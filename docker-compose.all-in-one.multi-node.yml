@@ -75,6 +75,7 @@ services:
       - ./deploy/docker/all-in-one:/init:ro
       - node-cell-run:/run/of
       - node-cell-config:/etc/of
+      - node-cell-vectorize-data:/vectorize-data
       # No edge-secrets mount: the token this run mints lands in
       # container-local /run/edge and is discarded with it. Edge tokens
       # are the router's affair, already provisioned by the local init.
@@ -152,6 +153,8 @@ services:
       - node-cell-run:/run/of
       - node-cell-config:/etc/of:ro
       - node-cell-cc-data:/data
+      # Vectorize purge shares the provider's index-store volume.
+      - node-cell-vectorize-data:/vectorize-data
       - node-cell-data:/host-data:ro
     depends_on:
       of-host-node:
@@ -179,6 +182,8 @@ services:
       - node-cell-run:/run/of
       - node-cell-config:/etc/of:ro
       - node-cell-data:/data:ro
+      # Vectorize's sqlite-vec index files: provider-owned mutable state.
+      - node-cell-vectorize-data:/vectorize-data
     depends_on:
       cell-init-node:
         condition: service_completed_successfully
@@ -290,6 +295,7 @@ volumes:
   node-cell-config:
   node-cell-data:
   node-cell-cc-data:
+  node-cell-vectorize-data:
   node-cell-sql-data:
   node-kv-data:
   node-r2-data:
