@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 2026-12-07 — 0.12.0: container volume backups, public TCP and more database templates, D1 CSV import, Vectorize storage, and signed releases
+
+- **Standalone containers become Apps** in the console, with opt-in public TCP exposure, PostgreSQL/Redis/MySQL/MariaDB/MongoDB templates and a complete detail page, plus scheduled volume backups to S3 with console-managed retention.
+- **Console sign-in uses server-side sessions** instead of browser Basic auth; plain-HTTP access from non-loopback origins is refused.
+- **Credential-issuing routes are master-only**: API keys can no longer mint cell, edge-router or worker tokens.
+- **Release evidence is now signed** with Sigstore keyless signatures, and the installer and updater verify them fail-closed.
+- **Vectorize has persistent storage** in the Docker all-in-one, remote-node and Kubernetes topologies.
+- **D1 imports CSV** through the existing transfer artifact and IMPORT path.
+- **Five more notification channels**: Telegram, ntfy, Pushover, Lark and Mattermost.
+- **Runtime pin advances to OpenFlare `9215aa4` (`of-v0.1.19`)**, which removes the experimental WebSocket detach/reattach path. Kubernetes cells must drop `[ingress.websocket] hibernation` and `hibernationReplayBytes` before upgrading; the shipped configs already do.
 
 ### Notification channels
 
@@ -14,6 +23,43 @@
 ### Containers
 
 - **Database templates expand to MySQL, MariaDB and MongoDB.** The standalone-container template catalog gains MySQL 8.4 LTS / 9, MariaDB 11.8 / 11.4 LTS and MongoDB 8 / 7 alongside PostgreSQL and Redis, with generated credentials, connection strings and CLI hints, engine-correct data volumes and the same repository/major upgrade guard. Template major lines may now be dotted (`8.4`), matching how MySQL and MariaDB publish their release lines; minor tags inside a line stay deployable while cross-line swaps keep failing with `OF_TEMPLATE_MAJOR_UPGRADE`. MySQL and MariaDB containers open root to the cell network (`%`) because the database is a network service; reachability beyond the environment stays governed by the network policy.
+- **Public TCP access (off by default).** A standalone container can expose one TCP port as plain `IP:port` (no TLS in this version) with an optional source allow-list and a "make internal" action; the plane stores the requested exposure and the cell-assigned port, and the console Public access card shows pending/active state.
+- **PostgreSQL 18/19 and Redis 8 templates**, resolved to a digest at deploy time. The generated password is shown once after creation, with the internal URL and CLI command.
+- **Complete standalone container detail page.** The console now reads the plane's nested detail shape, so replicas, live instances (state, restarts, start time, last exit) and runtime errors render instead of empty fields.
+
+### D1
+
+- **CSV import.** `POST /api/v1/cells/:cell/d1/databases/:id/import-assets/csv?table=…` streams UTF-8 CSV into an ordinary SQL import artifact that the unchanged `/import` endpoint dispatches. Import targets an existing table only; the header row supplies exact column names, and malformed quoting, arity mismatches, invalid headers and invalid UTF-8 are typed errors. The console Transfer tab gains CSV import, and the gitdeploy `of` CLI pin moves to OpenFlare `9215aa4` so `of d1 import --format csv` and the new `of containers` verbs are available in builds.
+- **Kubernetes of-sql keeps 7 days of Time Travel history** (`timeTravelRetentionMs = 604800000`), matching the Docker all-in-one config; before this only the two newest snapshots were restorable.
+
+### Vectorize
+
+- **Docker all-in-one and remote nodes** mount a dedicated `cell-vectorize-data` volume for `of-provider` (index files) and `cell-controller` (scoped storage purge), provisioned `0700` for uid/gid 10001 by `cell-init`.
+- **Kubernetes cells** get an `of-vectorize-state` PVC with the same `[vectorize]` / `[storage_purge.vectorize]` config pair, and `of-k8s-check` fails a render that wires only one half.
+
+### API key authorization
+
+- Routes that issue, list or revoke credentials (cell pull tokens, edge-router tokens and per-worker `ofw_` tokens) now require the master admin token. Scoped API keys, including `*` and `of login` keys, get `403 OF_CREDENTIAL_MASTER_ONLY` there, and worker tokens can no longer be issued with an expiry more than 90 days out. Automation that minted these tokens with an API key must switch to the master token.
+- Groundwork for console two-factor authentication: a step-up action catalog and an operator policy at `/api/v1/auth/step-up/*` (master token only, audited). Nothing enforces the policy yet.
+
+### Release security
+
+- **Sigstore keyless signing.** Release builds sign `install.sh`, `image-digests.txt` and every train image with GitHub Actions OIDC, and bind the digest record to the release commit. The installer and the updater verify the signatures against the exact per-tag workflow identity before pulling anything, and fail closed with `E_RELEASE_SIGNATURE_*` / `E_COSIGN_*` / `E_RELEASE_COMMIT_*`. Unsigned releases are invisible to the updater. `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` is a loud escape hatch, and `OPENFLARE_SIGSTORE_TRUSTED_ROOT` and `OPENFLARE_COSIGN_BIN/URL/SHA256` support air-gapped installs.
+
+### Runtime and deployment
+
+- **WebSocket detach/reattach removed.** The Kubernetes `of-host.toml` configs drop `[ingress.websocket]` hibernation keys, and the `OpenflareDoSessionsFailReattach` alert is gone from the runtime VMRule, matching OpenFlare `9215aa4`.
+- **Remote-node install fix.** `install-node.sh` now substitutes the scale-to-zero placeholders that the shared templates gained, and golden render tests plus `docker compose config` validation catch future drift.
+
+### Console
+
+- **Session-based sign-in replaces browser Basic auth**: the console has a real `/sign-in` page and issues a revocable server-side session in an HttpOnly `__Host-of_session` cookie, with sign-out and session listing/revocation under `/api/v1/auth/`. Sign-in from a plain-HTTP origin other than loopback is refused with `OF_CONSOLE_INSECURE_ORIGIN`, so reach the console over HTTPS (or a loopback tunnel) before upgrading.
+- **Apps** replace the Containers nav item: standalone containers now live under `/apps` with a source chooser on `/apps/new`, worker-declared container classes appear on a new Containers tab of their worker, and every old `/containers/*` URL redirects to its new location. API paths do not change.
+- Browser Run quick actions and the attach form have field borders again; metric charts use smooth curves with a light fill; Cells, Hosts, Backups, API Keys and Audit log move under a Settings popover in the side nav; dialog field rows stay inside the dialog; several off-theme controls now use theme tokens, guarded by a new UI lint crawl in CI.
+
+### Testing
+
+- New end-to-end coverage for multi-node enrollment and routing, D1 query metrics, migrations ledger and Time Travel, R2 against the external object store, invocation metrics, worker logs, custom-domain edge materialization and workflow restart durability.
 
 ## 2026-12-07 — 0.11.1: worker publication and standalone-container firewall hotfix
 

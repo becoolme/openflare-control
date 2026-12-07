@@ -56,7 +56,7 @@ services:
       retries: 30
 
   plane:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -168,7 +168,7 @@ services:
     # proxy in front.
 
   console:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-console:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     depends_on: [plane]
     environment:
@@ -231,7 +231,7 @@ services:
   # socket nor plane/GitHub credentials.
   git-runner:
     profiles: ['gitdeploy']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-runner:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     depends_on:
       plane:
@@ -243,7 +243,7 @@ services:
       GIT_RUNNER_TOKEN_FILE: ${GIT_RUNNER_TOKEN_FILE:-/run/secrets/git_runner_token}
       GITHUB_APP_ID: ${OPENFLARE_GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY_FILE: ${GITHUB_APP_PRIVATE_KEY_FILE:-/run/secrets/github_app_private_key}
-      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+      GIT_BUILDER_IMAGE: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-git-builder:${OPENFLARE_IMAGE_TAG:-v0.12.0}
       GIT_RUNNER_WORKER_BASE_DOMAIN: ${WORKERS_DOMAIN:-workers.local}
       GIT_BUILDER_EGRESS: ${GIT_BUILDER_EGRESS:-internal}
       GIT_BUILDER_CPUS: ${GIT_BUILDER_CPUS:-1}
@@ -307,7 +307,7 @@ services:
   # its own job.
   updater:
     profiles: ['update']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-updater:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     environment:
       UPDATER_PORT: '8790'
@@ -363,7 +363,7 @@ services:
   cell-init:
     # The init tooling ships inside the plane image; only the entrypoint
     # differs (overridden below).
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     user: '0:0'
     depends_on:
       plane:
@@ -408,7 +408,7 @@ services:
   #      the FileEnvelopePodChannel contract requires loopback readyz) ----
   of-host:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     # The provider opens this store on a read-only mount as soon as the first
     # snapshot arrives, even if that deployment has no static assets.
     entrypoint:
@@ -462,7 +462,7 @@ services:
 
   cell-controller:
     <<: *of-cell
-    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.11.1}}
+    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.12.0}}
     # Shares of-host's netns: [[pods]].readyz is loopback-only and the
     # delivery dir is on the shared cell-run volume.
     network_mode: 'service:of-host'
@@ -536,7 +536,7 @@ services:
 
   of-provider:
     <<: *of-cell
-    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.11.1}}
+    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.12.0}}
     entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
     # Hyperdrive egress terminates on the pod loopback beside the workers.
     # Match the Kubernetes one-pod shape: without this, pgProxy listens on a
@@ -573,7 +573,7 @@ services:
 
   of-sql:
     <<: *of-cell
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
     volumes:
       - cell-run:/run/of:ro
@@ -600,7 +600,7 @@ services:
   of-sql-follower:
     <<: *of-cell
     profiles: ['failover']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     entrypoint: ['/usr/local/bin/of-sql', 'follower', '--config', '/etc/of-follower/follower.toml']
     volumes:
       - cell-sql-data:/data
@@ -748,7 +748,7 @@ services:
   # Joins `default` only: plane is reachable there, of-host endpoints are
   # there, and the C1 backend network must never see tenant-path traffic.
   cell-router:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-router:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     depends_on:
       plane:
         condition: service_healthy
@@ -778,7 +778,7 @@ services:
   # legitimately a database client. It has no docker socket: unlike the
   # updater there is nothing here that needs to drive the host.
   backup-runner:
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-backup-runner:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     depends_on:
       plane:
         condition: service_healthy
@@ -834,7 +834,7 @@ services:
   #   static config  -> $OPENFLARE_TRAEFIK_STATIC_CONFIG
   tls-materializer:
     profiles: ['tls']
-    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.11.1}
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.12.0}
     restart: unless-stopped
     depends_on:
       plane:
