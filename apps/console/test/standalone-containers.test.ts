@@ -252,6 +252,14 @@ describe('tcp ports, templates and public TCP helpers', () => {
     }
     expect(templateErrors(redis)).toEqual([])
     expect(templatePayload(redis).templateInput).toEqual({ persistence: false })
+
+    // MySQL/MariaDB/MongoDB validate a database name like PostgreSQL and
+    // send it in the payload; dotted majors pass through verbatim.
+    const mysql = { ...pg, templateId: 'mysql', major: '8.4' }
+    expect(templateErrors(mysql)).toEqual([])
+    expect(templatePayload(mysql).templateInput).toEqual({ database: 'app', volumeGb: 10 })
+    expect(templateErrors({ ...mysql, database: 'Bad-Name' })[0]).toMatch(/Database name/)
+    expect(templateErrors({ ...pg, templateId: 'mongodb', major: '8' })).toEqual([])
   })
 
   it('parses allow-lists', () => {

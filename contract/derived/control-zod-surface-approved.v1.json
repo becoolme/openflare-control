@@ -11476,9 +11476,9 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "values": ["postgres", "redis"]
+                  "values": ["postgres", "redis", "mysql", "mariadb", "mongodb"]
                 },
-                "values": ["postgres", "redis"]
+                "values": ["postgres", "redis", "mysql", "mariadb", "mongodb"]
               },
               {
                 "path": "template.major",
@@ -11488,7 +11488,7 @@
                 "defaulted": false,
                 "constraints": {
                   "stringFormat": "regex",
-                  "pattern": "^[0-9]{1,3}$"
+                  "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
                 }
               },
               {

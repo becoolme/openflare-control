@@ -16,7 +16,7 @@ import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import { containerName, type CreateContainerInput, type ContainerSpec } from './containerSpec.js'
 
-export type ContainerTemplateId = 'postgres' | 'redis'
+export type ContainerTemplateId = 'postgres' | 'redis' | 'mysql' | 'mariadb' | 'mongodb'
 
 export interface ContainerTemplateVersion {
   readonly major: string
@@ -72,6 +72,59 @@ export const CONTAINER_TEMPLATES: readonly ContainerTemplate[] = [
     defaultInstance: 'basic',
     passwordSecret: 'REDIS_PASSWORD',
   },
+  {
+    id: 'mysql',
+    name: 'MySQL',
+    description:
+      'MySQL relational database (official image). The generated password belongs to root, reachable from inside the cell network.',
+    license: 'GPLv2',
+    repository: 'mysql',
+    versions: [
+      { major: '8.4', image: 'mysql:8.4', default: true, note: 'LTS line.' },
+      { major: '9', image: 'mysql:9', note: 'Innovation line: short support window.' },
+    ],
+    port: { name: 'mysql', containerPort: 3306 },
+    defaultVolumeGb: 10,
+    defaultInstance: 'basic',
+    passwordSecret: 'MYSQL_ROOT_PASSWORD',
+  },
+  {
+    id: 'mariadb',
+    name: 'MariaDB',
+    description:
+      'MariaDB relational database (official image). The generated password belongs to root, reachable from inside the cell network.',
+    license: 'GPLv2',
+    repository: 'mariadb',
+    versions: [
+      {
+        major: '11.8',
+        image: 'mariadb:11.8',
+        default: true,
+        note: 'LTS line (supported until 2033).',
+      },
+      { major: '11.4', image: 'mariadb:11.4', note: 'LTS line (supported until 2029).' },
+    ],
+    port: { name: 'mysql', containerPort: 3306 },
+    defaultVolumeGb: 10,
+    defaultInstance: 'basic',
+    passwordSecret: 'MARIADB_ROOT_PASSWORD',
+  },
+  {
+    id: 'mongodb',
+    name: 'MongoDB',
+    description:
+      'MongoDB document database (official image, standalone node). The generated password belongs to the root user.',
+    license: 'SSPLv1',
+    repository: 'mongo',
+    versions: [
+      { major: '8', image: 'mongo:8', default: true },
+      { major: '7', image: 'mongo:7', note: 'Previous major line.' },
+    ],
+    port: { name: 'mongo', containerPort: 27017 },
+    defaultVolumeGb: 10,
+    defaultInstance: 'basic',
+    passwordSecret: 'MONGO_INITDB_ROOT_PASSWORD',
+  },
 ]
 
 export function containerTemplate(id: string): ContainerTemplate | undefined {
@@ -88,8 +141,8 @@ export const createFromTemplateInput = z
     environment: projectSlug.optional(),
     template: z
       .object({
-        id: z.enum(['postgres', 'redis']),
-        major: z.string().regex(/^[0-9]{1,3}$/),
+        id: z.enum(['postgres', 'redis', 'mysql', 'mariadb', 'mongodb']),
+        major: z.string().regex(/^[0-9]{1,3}(\.[0-9]{1,3})?$/),
         /** Exact tag within the major (`18.7`, `18.7-bookworm`); default: the major tag. */
         tag: z
           .string()
@@ -99,7 +152,7 @@ export const createFromTemplateInput = z
       .strict(),
     templateInput: z
       .object({
-        /** PostgreSQL database name (default `app`). */
+        /** Database name created at first init (default `app`); Redis ignores it. */
         database: z
           .string()
           .regex(/^[a-z_][a-z0-9_]{0,62}$/)
@@ -158,9 +211,9 @@ export function expandTemplate(
     )
   const opts = input.templateInput ?? {}
   if (t.id === 'redis' && opts.database !== undefined)
-    throw new OfControlError(400, 'Invalid request: templateInput.database is PostgreSQL only')
-  if (t.id === 'postgres' && opts.persistence === false)
-    throw new OfControlError(400, 'Invalid request: PostgreSQL always keeps its data volume')
+    throw new OfControlError(400, 'Invalid request: templateInput.database does not apply to Redis')
+  if (t.id !== 'redis' && opts.persistence === false)
+    throw new OfControlError(400, `Invalid request: ${t.name} always keeps its data volume`)
   const persistent = opts.persistence !== false
   const volumeGb = opts.volumeGb ?? t.defaultVolumeGb
   const port = { ...t.port, protocol: 'tcp' as const }
@@ -170,7 +223,9 @@ export function expandTemplate(
     intervalSecs: 10,
     timeoutSecs: 5,
     retries: 3,
-    startPeriodSecs: t.id === 'postgres' ? 30 : 10,
+    // MySQL/MariaDB/PostgreSQL initialise a cluster on first boot, which
+    // takes a while on small instances; MongoDB and Redis are fast.
+    startPeriodSecs: t.id === 'postgres' || t.id === 'mysql' || t.id === 'mariadb' ? 30 : 10,
   }
   const common = {
     name: input.name,
@@ -184,31 +239,65 @@ export function expandTemplate(
     restartPolicy: 'always' as const,
     secrets: [{ name: t.passwordSecret, value: password }],
   }
-  const body: CreateContainerInput =
-    t.id === 'postgres'
-      ? {
-          ...common,
-          env: [
-            { name: 'POSTGRES_USER', value: 'postgres' },
-            { name: 'POSTGRES_DB', value: opts.database ?? 'app' },
-          ],
-          // PG 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker;
-          // mounting the parent keeps majors apart on the same volume.
-          volumes: [{ name: 'data', mountPath: '/var/lib/postgresql', sizeGb: volumeGb }],
-        }
-      : {
-          ...common,
-          // The official image does not read a password from env; `exec`
-          // keeps redis-server as PID 1 so it receives signals.
-          command: [
-            'sh',
-            '-c',
-            persistent
-              ? 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'
-              : 'exec redis-server --save "" --appendonly no --requirepass "$REDIS_PASSWORD"',
-          ],
-          volumes: persistent ? [{ name: 'data', mountPath: '/data', sizeGb: volumeGb }] : [],
-        }
+  const database = opts.database ?? 'app'
+  let body: CreateContainerInput
+  switch (t.id) {
+    case 'postgres':
+      body = {
+        ...common,
+        env: [
+          { name: 'POSTGRES_USER', value: 'postgres' },
+          { name: 'POSTGRES_DB', value: database },
+        ],
+        // PG 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker;
+        // mounting the parent keeps majors apart on the same volume.
+        volumes: [{ name: 'data', mountPath: '/var/lib/postgresql', sizeGb: volumeGb }],
+      }
+      break
+    case 'redis':
+      body = {
+        ...common,
+        // The official image does not read a password from env; `exec`
+        // keeps redis-server as PID 1 so it receives signals.
+        command: [
+          'sh',
+          '-c',
+          persistent
+            ? 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'
+            : 'exec redis-server --save "" --appendonly no --requirepass "$REDIS_PASSWORD"',
+        ],
+        volumes: persistent ? [{ name: 'data', mountPath: '/data', sizeGb: volumeGb }] : [],
+      }
+      break
+    case 'mysql':
+    case 'mariadb': {
+      // Both images accept the MYSQL_* names; MariaDB additionally documents
+      // MARIADB_* aliases, which are the spelling that will outlive the
+      // compatibility ones. Root stays reachable because the database is a
+      // network service inside the cell; exposure beyond the environment is
+      // governed by the network policy, not by localhost binding.
+      const prefix = t.id === 'mysql' ? 'MYSQL' : 'MARIADB'
+      body = {
+        ...common,
+        env: [
+          { name: `${prefix}_DATABASE`, value: database },
+          { name: `${prefix}_ROOT_HOST`, value: '%' },
+        ],
+        volumes: [{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: volumeGb }],
+      }
+      break
+    }
+    case 'mongodb':
+      body = {
+        ...common,
+        env: [
+          { name: 'MONGO_INITDB_ROOT_USERNAME', value: 'root' },
+          { name: 'MONGO_INITDB_DATABASE', value: database },
+        ],
+        volumes: [{ name: 'data', mountPath: '/data/db', sizeGb: volumeGb }],
+      }
+      break
+  }
   return {
     body,
     templateId: t.id,
@@ -267,6 +356,9 @@ export function templateConnection(
   const port = spec.ports.find((p) => p.name === t.port.name)?.containerPort ?? t.port.containerPort
   const host = `${name}.internal`
   const hostOf = (address: string) => (address.includes(':') ? `[${address}]` : address)
+  const target = publicEndpoint
+    ? { h: hostOf(publicEndpoint.address), p: publicEndpoint.hostPort }
+    : { h: host, p: port }
   if (t.id === 'postgres') {
     const db = spec.env.find((e) => e.name === 'POSTGRES_DB')?.value ?? 'postgres'
     const user = spec.env.find((e) => e.name === 'POSTGRES_USER')?.value ?? 'postgres'
@@ -276,13 +368,32 @@ export function templateConnection(
       : null
     return { internal, public: pub, cli: `psql "${pub ?? internal}"` }
   }
+  if (t.id === 'mysql' || t.id === 'mariadb') {
+    const prefix = t.id === 'mysql' ? 'MYSQL' : 'MARIADB'
+    const db = spec.env.find((e) => e.name === `${prefix}_DATABASE`)?.value ?? 'app'
+    const internal = `mysql://root:${password}@${host}:${port}/${db}`
+    const pub = publicEndpoint
+      ? `mysql://root:${password}@${hostOf(publicEndpoint.address)}:${publicEndpoint.hostPort}/${db}`
+      : null
+    const client = t.id === 'mysql' ? 'mysql' : 'mariadb'
+    return {
+      internal,
+      public: pub,
+      cli: `${client} -h ${target.h} -P ${target.p} -u root -p'${password}' ${db}`,
+    }
+  }
+  if (t.id === 'mongodb') {
+    const db = spec.env.find((e) => e.name === 'MONGO_INITDB_DATABASE')?.value ?? 'app'
+    const internal = `mongodb://root:${password}@${host}:${port}/${db}?authSource=admin&directConnection=true`
+    const pub = publicEndpoint
+      ? `mongodb://root:${password}@${hostOf(publicEndpoint.address)}:${publicEndpoint.hostPort}/${db}?authSource=admin&directConnection=true`
+      : null
+    return { internal, public: pub, cli: `mongosh "${pub ?? internal}"` }
+  }
   const internal = `redis://:${password}@${host}:${port}`
   const pub = publicEndpoint
     ? `redis://:${password}@${hostOf(publicEndpoint.address)}:${publicEndpoint.hostPort}`
     : null
-  const target = publicEndpoint
-    ? { h: publicEndpoint.address, p: publicEndpoint.hostPort }
-    : { h: host, p: port }
   return {
     internal,
     public: pub,
@@ -306,7 +417,7 @@ export function templateCatalogEntry(t: ContainerTemplate) {
     defaults: {
       volumeGb: t.defaultVolumeGb,
       instance: t.defaultInstance,
-      ...(t.id === 'postgres' ? { database: 'app' } : { persistence: true }),
+      ...(t.id === 'redis' ? { persistence: true } : { database: 'app' }),
     },
     port: { ...t.port, protocol: 'tcp' as const },
   }

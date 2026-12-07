@@ -2363,7 +2363,7 @@ export class PlaneOpenApiClient {
           project?: string
           environment?: string
           template: {
-            id: 'postgres' | 'redis'
+            id: 'postgres' | 'redis' | 'mysql' | 'mariadb' | 'mongodb'
             major: string
             tag?: string
           }

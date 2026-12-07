@@ -62383,12 +62383,18 @@
               "constraints": {
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               "values": [
                 "postgres",
-                "redis"
+                "redis",
+                "mysql",
+                "mariadb",
+                "mongodb"
               ]
             },
             {
@@ -62399,7 +62405,7 @@
               "defaulted": false,
               "constraints": {
                 "stringFormat": "regex",
-                "pattern": "^[0-9]{1,3}$"
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
               }
             },
             {
@@ -62953,12 +62959,18 @@
               "constraints": {
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               "values": [
                 "postgres",
-                "redis"
+                "redis",
+                "mysql",
+                "mariadb",
+                "mongodb"
               ]
             },
             {
@@ -62969,7 +62981,7 @@
               "defaulted": false,
               "constraints": {
                 "stringFormat": "regex",
-                "pattern": "^[0-9]{1,3}$"
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
               }
             },
             {
@@ -63515,12 +63527,18 @@
               "constraints": {
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               "values": [
                 "postgres",
-                "redis"
+                "redis",
+                "mysql",
+                "mariadb",
+                "mongodb"
               ]
             },
             {
@@ -63531,7 +63549,7 @@
               "defaulted": false,
               "constraints": {
                 "stringFormat": "regex",
-                "pattern": "^[0-9]{1,3}$"
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
               }
             },
             {
@@ -64090,12 +64108,18 @@
               "constraints": {
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               "values": [
                 "postgres",
-                "redis"
+                "redis",
+                "mysql",
+                "mariadb",
+                "mongodb"
               ]
             },
             {
@@ -64106,7 +64130,7 @@
               "defaulted": false,
               "constraints": {
                 "stringFormat": "regex",
-                "pattern": "^[0-9]{1,3}$"
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
               }
             },
             {
@@ -64656,12 +64680,18 @@
               "constraints": {
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               "values": [
                 "postgres",
-                "redis"
+                "redis",
+                "mysql",
+                "mariadb",
+                "mongodb"
               ]
             },
             {
@@ -64672,7 +64702,7 @@
               "defaulted": false,
               "constraints": {
                 "stringFormat": "regex",
-                "pattern": "^[0-9]{1,3}$"
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
               }
             },
             {
@@ -65227,12 +65257,18 @@
               "constraints": {
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               "values": [
                 "postgres",
-                "redis"
+                "redis",
+                "mysql",
+                "mariadb",
+                "mongodb"
               ]
             },
             {
@@ -65243,7 +65279,7 @@
               "defaulted": false,
               "constraints": {
                 "stringFormat": "regex",
-                "pattern": "^[0-9]{1,3}$"
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
               }
             },
             {
@@ -65793,12 +65829,18 @@
               "constraints": {
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               "values": [
                 "postgres",
-                "redis"
+                "redis",
+                "mysql",
+                "mariadb",
+                "mongodb"
               ]
             },
             {
@@ -65809,7 +65851,7 @@
               "defaulted": false,
               "constraints": {
                 "stringFormat": "regex",
-                "pattern": "^[0-9]{1,3}$"
+                "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
               }
             },
             {
@@ -81401,7 +81443,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81453,7 +81495,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81505,7 +81547,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81560,7 +81602,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81615,7 +81657,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81670,7 +81712,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81725,7 +81767,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81779,7 +81821,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81833,7 +81875,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81885,7 +81927,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81937,7 +81979,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -81992,7 +82034,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82044,7 +82086,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82096,7 +82138,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82151,7 +82193,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82206,7 +82248,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82258,7 +82300,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82310,7 +82352,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82365,7 +82407,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82412,12 +82454,18 @@
         "constraints": {
           "values": [
             "postgres",
-            "redis"
+            "redis",
+            "mysql",
+            "mariadb",
+            "mongodb"
           ]
         },
         "values": [
           "postgres",
-          "redis"
+          "redis",
+          "mysql",
+          "mariadb",
+          "mongodb"
         ]
       },
       "base": {
@@ -82426,7 +82474,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82473,12 +82521,18 @@
         "constraints": {
           "values": [
             "postgres",
-            "redis"
+            "redis",
+            "mysql",
+            "mariadb",
+            "mongodb"
           ]
         },
         "values": [
           "postgres",
-          "redis"
+          "redis",
+          "mysql",
+          "mariadb",
+          "mongodb"
         ]
       },
       "base": {
@@ -82487,7 +82541,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82531,12 +82585,18 @@
         "constraints": {
           "values": [
             "postgres",
-            "redis"
+            "redis",
+            "mysql",
+            "mariadb",
+            "mongodb"
           ]
         },
         "values": [
           "postgres",
-          "redis"
+          "redis",
+          "mysql",
+          "mariadb",
+          "mongodb"
         ]
       },
       "base": {
@@ -82545,7 +82605,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82589,12 +82649,18 @@
         "constraints": {
           "values": [
             "postgres",
-            "redis"
+            "redis",
+            "mysql",
+            "mariadb",
+            "mongodb"
           ]
         },
         "values": [
           "postgres",
-          "redis"
+          "redis",
+          "mysql",
+          "mariadb",
+          "mongodb"
         ]
       },
       "base": {
@@ -82603,7 +82669,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82649,7 +82715,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[0-9]{1,3}$"
+          "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
         }
       },
       "base": {
@@ -82658,7 +82724,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82701,7 +82767,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[0-9]{1,3}$"
+          "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
         }
       },
       "base": {
@@ -82710,7 +82776,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82753,7 +82819,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[0-9]{1,3}$"
+          "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
         }
       },
       "base": {
@@ -82762,7 +82828,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82808,7 +82874,7 @@
         "defaulted": false,
         "constraints": {
           "stringFormat": "regex",
-          "pattern": "^[0-9]{1,3}$"
+          "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
         }
       },
       "base": {
@@ -82817,7 +82883,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82872,7 +82938,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82924,7 +82990,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -82976,7 +83042,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83031,7 +83097,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83086,7 +83152,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83138,7 +83204,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83190,7 +83256,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83245,7 +83311,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83296,7 +83362,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83344,7 +83410,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83392,7 +83458,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83451,7 +83517,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83510,7 +83576,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83569,7 +83635,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83627,7 +83693,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83685,7 +83751,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83741,7 +83807,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -83797,7 +83863,7 @@
         "environment": "valid-name",
         "template": {
           "id": "postgres",
-          "major": "10",
+          "major": "8.4",
           "tag": "18.7"
         },
         "templateInput": {
@@ -183182,5 +183248,5 @@
     }
   ],
   "definitionsDigest": "898706a6aef2fcc6b002f7610d4a7fde83c2f315da490e9e370308c8ba705f7e",
-  "planDigest": "ab706dbefb79d27472e6fe5b475fea1043df812d66954dd361e6419bd03e6059"
+  "planDigest": "d009efbed6eb03b981b3ca51bf0009dff87017629a1c450cafcebe5c8072c71a"
 }

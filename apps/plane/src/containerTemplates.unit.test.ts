@@ -57,6 +57,118 @@ describe('container templates', () => {
     expect(cache.command?.[2]).toContain('--appendonly no')
   })
 
+  it('pins MySQL defaults: 8.4 LTS, root reachable in-cell, /var/lib/mysql', () => {
+    const t = CONTAINER_TEMPLATES.find((x) => x.id === 'mysql')!
+    expect(t.versions.find((v) => v.default)?.major).toBe('8.4')
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'mysql', major: '8.4' },
+      templateInput: { database: 'shop' },
+    })
+    expect(body.image).toBe('mysql:8.4')
+    expect(body.env).toEqual([
+      { name: 'MYSQL_DATABASE', value: 'shop' },
+      { name: 'MYSQL_ROOT_HOST', value: '%' },
+    ])
+    expect(body.secrets).toEqual([{ name: 'MYSQL_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
+    expect(body.ports).toEqual([{ name: 'mysql', containerPort: 3306, protocol: 'tcp' }])
+    expect(body.healthCheck).toMatchObject({ kind: 'tcp', startPeriodSecs: 30 })
+  })
+
+  it('pins MariaDB defaults: MARIADB_* spelling, 11.8 LTS default', () => {
+    const { body } = expand({ name: 'db', template: { id: 'mariadb', major: '11.8' } })
+    expect(body.image).toBe('mariadb:11.8')
+    expect(body.env).toEqual([
+      { name: 'MARIADB_DATABASE', value: 'app' },
+      { name: 'MARIADB_ROOT_HOST', value: '%' },
+    ])
+    expect(body.secrets).toEqual([{ name: 'MARIADB_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
+  })
+
+  it('pins MongoDB defaults: v8, root user, /data/db', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'mongodb', major: '8' },
+      templateInput: { database: 'shop' },
+    })
+    expect(body.image).toBe('mongo:8')
+    expect(body.env).toEqual([
+      { name: 'MONGO_INITDB_ROOT_USERNAME', value: 'root' },
+      { name: 'MONGO_INITDB_DATABASE', value: 'shop' },
+    ])
+    expect(body.secrets).toEqual([{ name: 'MONGO_INITDB_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/data/db', sizeGb: 10 }])
+    expect(body.healthCheck).toMatchObject({ kind: 'tcp', portName: 'mongo', startPeriodSecs: 10 })
+  })
+
+  it('accepts dotted major lines and rejects cross-line tags', () => {
+    expect(
+      expand({ name: 'db', template: { id: 'mysql', major: '8.4', tag: '8.4.3' } }).body.image
+    ).toBe('mysql:8.4.3')
+    expect(() =>
+      expand({ name: 'db', template: { id: 'mysql', major: '8.4', tag: '9.1' } })
+    ).toThrow(/not in the MySQL 8.4 line/)
+    expect(() =>
+      expand({ name: 'db', template: { id: 'mariadb', major: '11.8', tag: '11.4.2' } })
+    ).toThrow(/not in the MariaDB 11.8 line/)
+    expect(() =>
+      expand({
+        name: 'db',
+        template: { id: 'mysql', major: '8.4' },
+        templateInput: { persistence: false },
+      })
+    ).toThrow(/always keeps its data volume/)
+    expect(tagInMajor('8.4.3', '8.4')).toBe(true)
+    expect(tagInMajor('9.0', '8.4')).toBe(false)
+  })
+
+  it('renders MySQL/MariaDB/MongoDB connection strings', () => {
+    const mysql = expand({
+      name: 'db',
+      template: { id: 'mysql', major: '8.4' },
+      templateInput: { database: 'shop' },
+    }).body
+    const spec = {
+      env: mysql.env!,
+      ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templateConnection('mysql', 'db', spec, null)).toEqual({
+      internal: 'mysql://root:***@db.internal:3306/shop',
+      public: null,
+      cli: "mysql -h db.internal -P 3306 -u root -p'***' shop",
+    })
+    const mariadbSpec = {
+      env: [
+        { name: 'MARIADB_DATABASE', value: 'shop' },
+        { name: 'MARIADB_ROOT_HOST', value: '%' },
+      ],
+      ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(
+      templateConnection('mariadb', 'db', mariadbSpec, { address: '203.0.113.10', hostPort: 20002 })
+    ).toEqual({
+      internal: 'mysql://root:***@db.internal:3306/shop',
+      public: 'mysql://root:***@203.0.113.10:20002/shop',
+      cli: "mariadb -h 203.0.113.10 -P 20002 -u root -p'***' shop",
+    })
+    const mongo = expand({ name: 'mongo', template: { id: 'mongodb', major: '8' } }).body
+    expect(
+      templateConnection(
+        'mongodb',
+        'mongo',
+        { env: mongo.env!, ports: mongo.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+        null,
+        'pw'
+      )
+    ).toEqual({
+      internal: 'mongodb://root:pw@mongo.internal:27017/app?authSource=admin&directConnection=true',
+      public: null,
+      cli: 'mongosh "mongodb://root:pw@mongo.internal:27017/app?authSource=admin&directConnection=true"',
+    })
+  })
+
   it('accepts exact tags inside the major only', () => {
     expect(
       expand({ name: 'db', template: { id: 'postgres', major: '18', tag: '18.7-bookworm' } }).body
@@ -76,7 +188,7 @@ describe('container templates', () => {
   it('rejects options of the other engine', () => {
     expect(() =>
       expand({ name: 'c', template: { id: 'redis', major: '8' }, templateInput: { database: 'x' } })
-    ).toThrow(/PostgreSQL only/)
+    ).toThrow(/does not apply to Redis/)
     expect(() =>
       expand({
         name: 'db',

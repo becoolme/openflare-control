@@ -12022,12 +12022,18 @@
                 "constraints": {
                   "values": [
                     "postgres",
-                    "redis"
+                    "redis",
+                    "mysql",
+                    "mariadb",
+                    "mongodb"
                   ]
                 },
                 "values": [
                   "postgres",
-                  "redis"
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
                 ]
               },
               {
@@ -12038,7 +12044,7 @@
                 "defaulted": false,
                 "constraints": {
                   "stringFormat": "regex",
-                  "pattern": "^[0-9]{1,3}$"
+                  "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
                 }
               },
               {

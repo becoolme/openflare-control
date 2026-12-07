@@ -8428,12 +8428,15 @@
                             "type": "string",
                             "enum": [
                               "postgres",
-                              "redis"
+                              "redis",
+                              "mysql",
+                              "mariadb",
+                              "mongodb"
                             ]
                           },
                           "major": {
                             "type": "string",
-                            "pattern": "^[0-9]{1,3}$"
+                            "pattern": "^[0-9]{1,3}(\\.[0-9]{1,3})?$"
                           },
                           "tag": {
                             "type": "string",

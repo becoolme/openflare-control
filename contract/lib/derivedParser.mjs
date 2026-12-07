@@ -20,6 +20,7 @@ export function validString(field) {
   if (pattern === '^[1-9][0-9]{0,18}$') return '1'
   if (pattern === '^\\d+$') return '1000'
   if (pattern === '^[0-9]{1,3}$') return '10'
+  if (pattern === '^[0-9]{1,3}(\\.[0-9]{1,3})?$') return '8.4'
   if (pattern === '^\\d{4}-\\d{2}-\\d{2}$') return '2025-01-01'
   if (pattern.includes('T(?:') || pattern.includes('T(?:')) return '2025-01-01T00:00:00Z'
   if (pattern === '^[!-~]{10,512}$') return 'a'.repeat(32)
