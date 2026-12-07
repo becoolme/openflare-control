@@ -104,8 +104,8 @@ async function createEnv() {
         </div>
       </section>
       <section class="card" style="padding: 16px" data-env-containers>
-        <div class="ch-h"><span class="t">Containers</span><span class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
-        <p v-if="!graphPending && !containers.length" class="muted" style="font-size: 13px; margin: 0">No containers in {{ env }}. <NuxtLink class="lnk" to="/containers/new">New container</NuxtLink></p>
+        <div class="ch-h"><span class="t">Apps</span><span class="mono dim" style="font-size: 12px">{{ containers.length }}</span></div>
+        <p v-if="!graphPending && !containers.length" class="muted" style="font-size: 13px; margin: 0">No apps in {{ env }}. <NuxtLink class="lnk" to="/apps/new">New app</NuxtLink></p>
         <div v-for="c in containers" :key="c.name" style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 13px">
           <NuxtLink :to="standalonePath({ name: c.name, teamId: team })" class="mono" style="color: inherit"><UiIcon name="layers" :size="12" /> {{ c.name }}</NuxtLink>
           <span style="display: flex; gap: 6px"><UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge><UiBadge v-if="c.status" :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></span>

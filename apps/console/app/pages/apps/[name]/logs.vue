@@ -2,8 +2,8 @@
 /** Container stdout/stderr: plane_logs rows shipped by the cell for this
  *  container (worker id `ctr:<containerId>`, one boot id per instance), polled. */
 definePageMeta({
-  nav: 'Containers',
-  crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'logs' }],
+  nav: 'Apps',
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'logs' }],
 })
 const route = useRoute()
 const router = useRouter()
@@ -136,7 +136,7 @@ const levelTone = (l: string) => (l === 'error' ? 'err' : l === 'warn' ? 'neu' :
     </form>
     <div v-if="fetchError" role="status" style="padding: 16px; color: var(--err)">{{ fetchError }}</div>
     <div v-if="loading && !logs.length" style="padding: 16px"><UiSkeleton :lines="6" label="Loading logs…" /></div>
-    <div v-else-if="!fetchError && !logs.length" class="muted" style="padding: 16px" data-logs-empty>No matching logs. Output appears a few seconds after the container writes to stdout or stderr.</div>
+    <div v-else-if="!fetchError && !logs.length" class="muted" style="padding: 16px" data-logs-empty>No matching logs. Output appears a few seconds after the app writes to stdout or stderr.</div>
     <table v-else-if="logs.length" class="tbl">
       <thead><tr><th style="width: 100px">Time</th><th style="width: 80px">Stream</th><th>Message</th><th style="width: 150px">Instance</th></tr></thead>
       <tbody>

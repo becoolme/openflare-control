@@ -58,6 +58,35 @@ export function splitContainerImage(ref: string): { name: string; digest: string
   }
 }
 
-export function containerPath(c: { className: string; workerId: string }): string {
-  return `/containers/${encodeURIComponent(c.className)}?workerId=${encodeURIComponent(c.workerId)}`
+/** Containers tab of the worker that declares a class; `className` preselects it. */
+export function workerContainersPath(
+  worker: { teamId: string; name: string },
+  className?: string
+): string {
+  const base = `/workers/${encodeURIComponent(worker.name)}/containers?team=${encodeURIComponent(worker.teamId)}`
+  return className ? `${base}&class=${encodeURIComponent(className)}` : base
+}
+
+/** Container class names declared by the worker's active version, in
+ *  declaration order. The plane lists and resolves declarations only on the
+ *  active version, so an inactive candidate does not count. */
+export function declaredContainerClasses(
+  detail:
+    | {
+        worker: { activeVersionId?: string | null }
+        versions: readonly { versionId: string; [field: string]: unknown }[]
+      }
+    | null
+    | undefined
+): string[] {
+  const active = detail?.worker.activeVersionId
+  if (!active) return []
+  const declared = detail.versions.find((v) => v.versionId === active)?.containers
+  if (!Array.isArray(declared)) return []
+  const names = declared
+    .map((item) =>
+      item && typeof item === 'object' ? (item as { className?: unknown }).className : null
+    )
+    .filter((name): name is string => typeof name === 'string' && name.length > 0)
+  return [...new Set(names)]
 }
