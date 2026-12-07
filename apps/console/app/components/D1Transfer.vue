@@ -515,12 +515,12 @@ const fmtBytes = (n: number) => {
   gap: 1rem;
 }
 .panel {
-  border: 1px solid var(--of-border, #2a2f3a);
+  border: 1px solid var(--b-input, var(--b1));
   border-radius: 8px;
   padding: 1rem;
 }
 .hint {
-  color: var(--of-muted, #93a0b4);
+  color: var(--t3);
   font-size: 0.85rem;
   margin-top: 0;
 }
@@ -543,27 +543,27 @@ label {
 }
 input[type='text'],
 select {
-  background: var(--of-bg, #12151c);
+  background: var(--s1);
   color: inherit;
-  border: 1px solid var(--of-border, #2a2f3a);
+  border: 1px solid var(--b-input, var(--b1));
   border-radius: 6px;
   padding: 0.4rem 0.6rem;
 }
 button {
   border-radius: 6px;
   padding: 0.45rem 0.9rem;
-  border: 1px solid var(--of-border, #2a2f3a);
-  background: var(--of-bg, #12151c);
+  border: 1px solid var(--b-input, var(--b1));
+  background: var(--s1);
   color: inherit;
   cursor: pointer;
 }
 button.primary {
-  background: var(--of-accent, #3b82f6);
+  background: var(--t1);
   border-color: transparent;
-  color: #fff;
+  color: var(--bg);
 }
 button.danger {
-  background: var(--of-danger, #dc2626);
+  background: var(--err);
   border-color: transparent;
   color: #fff;
 }
@@ -572,11 +572,11 @@ button:disabled {
   cursor: not-allowed;
 }
 .error {
-  color: var(--of-danger, #f87171);
+  color: var(--err);
   font-size: 0.85rem;
 }
 .pending {
-  color: var(--of-warn, #fbbf24);
+  color: var(--warn);
   font-size: 0.85rem;
 }
 .done {
