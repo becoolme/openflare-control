@@ -16,6 +16,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/backups/volumes/policies"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/cells/{cellId}"
     },
     {
@@ -181,6 +185,18 @@
     {
       "method": "GET",
       "path": "/api/v1/backups/{id}/download"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/backups/settings"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/backups/volumes"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/backups/volumes/{volumeId}/history"
     },
     {
       "method": "GET",
@@ -788,6 +804,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/backups/volumes/{volumeId}/run"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells"
     },
     {
@@ -1117,6 +1137,14 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/registry-credentials"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/backups/settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/policies"
     },
     {
       "method": "PUT",
@@ -2546,6 +2574,37 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/backups/volumes/policies",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "volumeIds[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^vol_[0-9a-z]{1,64}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}",
       "typed": true,
       "bodyFields": [],
@@ -3344,6 +3403,607 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/backups/settings",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "settings.retentionCount",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.retentionDays",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.scheduleHours",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/backups/volumes",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "readiness.destinations[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "readiness.destinations[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "readiness.encryption",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].active",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].capability",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].defaultStopContainer",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].deleted",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "volumes[].lastBackup.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.deletedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.destinationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.finishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["manual", "scheduled"]
+          },
+          "values": ["manual", "scheduled"]
+        },
+        {
+          "path": "volumes[].lastBackup.objectKey",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.startedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          },
+          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+        },
+        {
+          "path": "volumes[].lastBackup.stoppedContainer",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.volumeName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastSuccessAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].mountPath",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.dailyAtUtc",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "volumes[].policy.destinationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.intervalHours",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "volumes[].policy.nextRunAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.retentionCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "volumes[].policy.retentionDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "volumes[].policy.stopContainer",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].purged",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].sizeGb",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].templateId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/backups/volumes/{volumeId}/history",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "backups[].bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "backups[].cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].deletedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].destinationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].downloadUrl",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].finishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["manual", "scheduled"]
+          },
+          "values": ["manual", "scheduled"]
+        },
+        {
+          "path": "backups[].objectKey",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].startedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          },
+          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+        },
+        {
+          "path": "backups[].stoppedContainer",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].volumeName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -9421,6 +10081,181 @@
       ]
     },
     {
+      "key": "POST /api/v1/backups/volumes/{volumeId}/run",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "stopContainer",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "backup.bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "backup.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.deletedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.destinationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.finishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["manual", "scheduled"]
+          },
+          "values": ["manual", "scheduled"]
+        },
+        {
+          "path": "backup.objectKey",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.startedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          },
+          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+        },
+        {
+          "path": "backup.stoppedContainer",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.volumeName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/cells/{cellId}/d1/databases",
       "typed": true,
       "bodyFields": [
@@ -15387,6 +16222,212 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/backups/settings",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "retentionCount",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "retentionDays",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 3650,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "scheduleHours",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 720,
+            "maximumInclusive": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "settings.retentionCount",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.retentionDays",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.scheduleHours",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/backups/volumes/policies",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "dailyAtUtc",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 23,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "destinationId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "intervalHours",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 720,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "retentionCount",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "retentionDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 3650,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "stopContainer",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumeIds[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^vol_[0-9a-z]{1,64}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "policies.*",
+          "type": "object",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]

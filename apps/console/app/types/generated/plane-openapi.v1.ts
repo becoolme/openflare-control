@@ -30,6 +30,33 @@ export type AuditEvent = {
   details: Record<string, unknown>
 }
 
+export type BackupSettings = {
+  scheduleHours: number | null
+  retentionCount: number | null
+  retentionDays: number | null
+  updatedAt: string | null
+}
+
+export type BackupableVolume = {
+  volumeId: string
+  teamId: string
+  cellId: string
+  containerId: string
+  containerName: string
+  name: string
+  sizeGb: number
+  mountPath: string | null
+  templateId: string | null
+  deleted: boolean
+  purged: boolean
+  capability: boolean
+  defaultStopContainer: boolean
+  policy: VolumeBackupPolicy | null
+  lastBackup: VolumeBackup | null
+  lastSuccessAt: string | null
+  active: boolean
+}
+
 export type Container = {
   containerId: string
   name: string
@@ -390,6 +417,43 @@ export type Team = {
     workersMax: number | null
     previewsMax?: number | null
   }
+}
+
+export type VolumeBackup = {
+  id: string
+  volumeId: string
+  teamId: string
+  cellId: string
+  containerId: string
+  volumeName: string
+  containerName: string
+  opId: string | null
+  kind: 'manual' | 'scheduled'
+  status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
+  destinationId: string | null
+  objectKey: string | null
+  bytes: number | null
+  sha256: string | null
+  stoppedContainer: boolean | null
+  error: string | null
+  errorCode: string | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  deletedAt: string | null
+}
+
+export type VolumeBackupPolicy = {
+  enabled: boolean
+  intervalHours: number | null
+  dailyAtUtc: number | null
+  stopContainer: boolean
+  retentionCount: number
+  retentionDays: number
+  destinationId: string | null
+  nextRunAt: string | null
+  updatedAt: string
+  updatedBy: string | null
 }
 
 export type Worker = {
