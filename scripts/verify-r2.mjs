@@ -771,6 +771,30 @@ export async function verifyR2({ api, waitFor, ingressBase, composeArgs, cell, t
   const chkGhost = await op({ op: 'head', key: 'chk/object2' })
   assert.equal(chkGhost.value, null, 'rejected checksum write leaves no object')
 
+  const delA = new Uint8Array([1, 0, 255])
+  const delB = new Uint8Array([2, 0, 254])
+  const delKeep = new Uint8Array([9, 9, 9])
+  const delOtherBucket = new Uint8Array([8, 8, 8])
+  await op({ op: 'put', key: 'del/a', bodyBase64: b64e(delA) })
+  await op({ op: 'put', key: 'del/b', bodyBase64: b64e(delB) })
+  await op({ op: 'put', key: 'del/keep', bodyBase64: b64e(delKeep) })
+  await op({ op: 'put', key: 'del/a', bodyBase64: b64e(delOtherBucket), binding: 'B2' })
+  await assertByteExact('del/a', delA, 'delete fixture del/a starts present')
+  await assertByteExact('del/b', delB, 'delete fixture del/b starts present')
+  const delOut = await op({ op: 'delete', keys: ['del/a', 'del/b'] })
+  assert.deepEqual(delOut, { ok: true }, 'delete of existing keys succeeds')
+  for (const key of ['del/a', 'del/b']) {
+    const goneGet = await op({ op: 'get', key })
+    assert.equal(goneGet.result, 'null', `${key} is gone after delete`)
+    const goneHead = await op({ op: 'head', key })
+    assert.equal(goneHead.value, null, `${key} no longer heads after delete`)
+  }
+  await assertByteExact('del/keep', delKeep, 'delete leaves unrelated keys byte-exact')
+  await assertByteExact('del/a', delOtherBucket, 'delete is scoped to the bound bucket', 'B2')
+  const afterDelete = await listAll({ prefix: 'del/' })
+  assert.deepEqual(names(afterDelete), ['del/keep'], 'delete removes exactly the requested keys')
+  assert.equal(afterDelete.truncated, false)
+
   // ==========================================================================
   // MULTIPART — the full chain against the real backend. Part bodies are
   // generated INSIDE the worker (the tenant ingress fairly caps request
@@ -1031,6 +1055,6 @@ export async function verifyR2({ api, waitFor, ingressBase, composeArgs, cell, t
   assert.deepEqual(names(durableList), treeKeys, 'listings are exact after the backend restart')
 
   console.log(
-    'verify-r2: byte-exact binary (all byte values/empty/1B/256KiB/10MiB multipart), key exactness, metadata, isolation, backend-independent bytes, listing pagination/prefix/delimiter exactness, conditionals, typed negatives, provider+backend restart durability OK'
+    'verify-r2: byte-exact binary (all byte values/empty/1B/256KiB/10MiB multipart), key exactness, metadata, isolation, backend-independent bytes, listing pagination/prefix/delimiter exactness, delete exactness, conditionals, typed negatives, provider+backend restart durability OK'
   )
 }
