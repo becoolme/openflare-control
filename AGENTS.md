@@ -57,3 +57,26 @@ For resource, API, binding, Runtime protocol, or public statistics changes, foll
   Independent full-test runs use this workflow's `workflow_dispatch` on the
   selected branch/tag. Keep this entry read-only and test-only; do not invoke
   publishers or add publication permissions/secrets to it.
+
+## Clean up after local testing
+
+As soon as a local test run finishes (pass or fail), remove the Docker
+resources and temporary files it created, so the machine does not fill up.
+
+- Docker: tear down compose projects with
+  `docker compose down -v --remove-orphans` (use the same `COMPOSE_FILE`/`-p`
+  the run used), delete kind clusters (`kind delete cluster --name ...`),
+  and remove containers, volumes, networks and locally built test images the
+  run left behind. Then
+  run `docker builder prune -f` for dangling build cache. Only remove what the
+  run created; do not prune unrelated containers, volumes or images that
+  someone else may still be using.
+- Files: delete temporary directories and render outputs (`mktemp`/`tmpdir()`
+  dirs, `aio-config` style config roots, downloaded binaries, logs and reports
+  that are not committed), extra git worktrees (`git worktree remove` then
+  `git worktree prune`), and symlinks added only for the run (for example a
+  borrowed `node_modules`).
+- Large build output: drop throwaway `CARGO_TARGET_DIR`s or other build dirs
+  created just for one check.
+- If something has to stay for debugging, say so in the PR or report and name
+  what is left and where, rather than leaving it silently.

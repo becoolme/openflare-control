@@ -161,7 +161,6 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         ['KV', '/kv', true],
         ['Queues', '/queues', true],
         ['Usage', '/usage', true],
-        ['Cells', '/cells', true],
         ['Workers', '/workers', true],
       ] as const) {
         const link = nav.getByRole('link', { name: label, exact: true })
@@ -171,6 +170,26 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
         // exactly one entry is marked current
         expect(await nav.locator('[aria-current="page"]').count()).toBe(1)
       }
+      // Admin pages live in the Settings popover, rather than top-level links.
+      const settings = nav.getByRole('button', { name: 'Settings', exact: true })
+      await settings.click()
+      const menu = nav.getByRole('menu', { name: 'Settings', exact: true })
+      const cells = menu.getByRole('menuitem', { name: 'Cells', exact: true })
+      await cells.click()
+      await page.waitForURL((u) => u.pathname === '/cells')
+      await expect.poll(() => settings.getAttribute('aria-expanded')).toBe('false')
+      await expect.poll(() => settings.getAttribute('class')).toContain('on')
+      await settings.click()
+      await expect.poll(() => cells.getAttribute('aria-current')).toBe('page')
+      expect(await nav.locator('[aria-current="page"]').count()).toBe(1)
+      await page.keyboard.press('Escape')
+      await expect.poll(() => settings.getAttribute('aria-expanded')).toBe('false')
+      const workers = nav.getByRole('link', { name: 'Workers', exact: true })
+      await workers.click()
+      await page.waitForURL((u) => u.pathname === '/workers')
+      await expect.poll(() => workers.getAttribute('aria-current')).toBe('page')
+      await expect.poll(() => settings.getAttribute('class')).not.toContain('on')
+      expect(await nav.locator('[aria-current="page"]').count()).toBe(1)
     } finally {
       await page.context().close()
     }
