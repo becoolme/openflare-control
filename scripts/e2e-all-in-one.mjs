@@ -21,6 +21,7 @@ import { verifyD1Insights } from './verify-d1-insights.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
 import { verifyWorkerLogs } from './verify-logs.mjs'
 import { verifyEnrollNode } from './verify-enroll-node.mjs'
+import { verifyVectorize } from './verify-vectorize.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 // Compose invocations honor COMPOSE_FILE (colon-separated, the docker
@@ -646,7 +647,18 @@ await verifyEnrollNode({
   name: 'enr-' + suffix,
 })
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
+// Vectorize restarts of-provider for its persistence proof; keep it last so
+// that backend restart cannot perturb any other verifier's in-flight state.
+await verifyVectorize({
+  api,
+  waitFor,
+  ingress,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: 'vx-' + suffix,
+})
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + enroll-node chain + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + enroll-node chain + backup drill + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
 )

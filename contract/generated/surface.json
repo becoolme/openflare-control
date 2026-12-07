@@ -6300,6 +6300,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -6308,6 +6313,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },
@@ -6422,6 +6432,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -6430,6 +6445,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },
@@ -6855,6 +6875,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -6863,6 +6888,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },
@@ -6977,6 +7007,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -6985,6 +7020,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },
@@ -9015,6 +9055,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -9023,6 +9068,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },
@@ -9379,6 +9429,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -9387,6 +9442,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },
@@ -15070,6 +15130,286 @@
                 "defaulted": false,
                 "constraints": {
                   "literalValues": [
+                    "telegram"
+                  ]
+                },
+                "values": [
+                  "telegram"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "ntfy"
+                  ]
+                },
+                "values": [
+                  "ntfy"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "pushover"
+                  ]
+                },
+                "values": [
+                  "pushover"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "lark"
+                  ]
+                },
+                "values": [
+                  "lark"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "mattermost"
+                  ]
+                },
+                "values": [
+                  "mattermost"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
                     "email"
                   ]
                 },
@@ -15162,6 +15502,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -15170,6 +15515,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },
@@ -15667,6 +16017,286 @@
                 "defaulted": false,
                 "constraints": {
                   "literalValues": [
+                    "telegram"
+                  ]
+                },
+                "values": [
+                  "telegram"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "ntfy"
+                  ]
+                },
+                "values": [
+                  "ntfy"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "pushover"
+                  ]
+                },
+                "values": [
+                  "pushover"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "lark"
+                  ]
+                },
+                "values": [
+                  "lark"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
+                    "mattermost"
+                  ]
+                },
+                "values": [
+                  "mattermost"
+                ]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [
                     "email"
                   ]
                 },
@@ -15759,6 +16389,11 @@
               "slack",
               "discord",
               "gotify",
+              "telegram",
+              "ntfy",
+              "pushover",
+              "lark",
+              "mattermost",
               "email"
             ]
           },
@@ -15767,6 +16402,11 @@
             "slack",
             "discord",
             "gotify",
+            "telegram",
+            "ntfy",
+            "pushover",
+            "lark",
+            "mattermost",
             "email"
           ]
         },

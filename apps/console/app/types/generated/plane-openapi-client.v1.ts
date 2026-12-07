@@ -4751,6 +4751,41 @@ export class PlaneOpenApiClient {
           enabled?: boolean
         }
       | {
+          kind: 'telegram'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'ntfy'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'pushover'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'lark'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'mattermost'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
           kind: 'email'
           name: string
           recipients: Array<string>
@@ -4761,7 +4796,17 @@ export class PlaneOpenApiClient {
     data: {
       id: string
       teamId: string | null
-      kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+      kind:
+        | 'webhook'
+        | 'slack'
+        | 'discord'
+        | 'gotify'
+        | 'telegram'
+        | 'ntfy'
+        | 'pushover'
+        | 'lark'
+        | 'mattermost'
+        | 'email'
       name: string
       enabled: boolean
       events: Array<string>
@@ -4781,7 +4826,17 @@ export class PlaneOpenApiClient {
       data: {
         id: string
         teamId: string | null
-        kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+        kind:
+          | 'webhook'
+          | 'slack'
+          | 'discord'
+          | 'gotify'
+          | 'telegram'
+          | 'ntfy'
+          | 'pushover'
+          | 'lark'
+          | 'mattermost'
+          | 'email'
         name: string
         enabled: boolean
         events: Array<string>
@@ -5128,6 +5183,41 @@ export class PlaneOpenApiClient {
           enabled?: boolean
         }
       | {
+          kind: 'telegram'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'ntfy'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'pushover'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'lark'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'mattermost'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
           kind: 'email'
           name: string
           recipients: Array<string>
@@ -5138,7 +5228,17 @@ export class PlaneOpenApiClient {
     data: {
       id: string
       teamId: string | null
-      kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+      kind:
+        | 'webhook'
+        | 'slack'
+        | 'discord'
+        | 'gotify'
+        | 'telegram'
+        | 'ntfy'
+        | 'pushover'
+        | 'lark'
+        | 'mattermost'
+        | 'email'
       name: string
       enabled: boolean
       events: Array<string>
@@ -5158,7 +5258,17 @@ export class PlaneOpenApiClient {
       data: {
         id: string
         teamId: string | null
-        kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+        kind:
+          | 'webhook'
+          | 'slack'
+          | 'discord'
+          | 'gotify'
+          | 'telegram'
+          | 'ntfy'
+          | 'pushover'
+          | 'lark'
+          | 'mattermost'
+          | 'email'
         name: string
         enabled: boolean
         events: Array<string>
