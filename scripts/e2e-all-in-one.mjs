@@ -14,6 +14,7 @@ import { verifyQueueRoundtrip } from './verify-queue-roundtrip.mjs'
 import { verifyBrowserRun } from './verify-browser-run.mjs'
 import { verifyHyperdrive } from './verify-hyperdrive.mjs'
 import { verifyDurableObjects } from './verify-durable-objects.mjs'
+import { verifyWorkflows } from './verify-workflows.mjs'
 import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { verifyD1Insights } from './verify-d1-insights.mjs'
@@ -614,6 +615,15 @@ await verifyHyperdrive({
   name: 'hd-' + suffix,
 })
 await verifyDurableObjects({ api, waitFor, ingress, cell: CELL, team, name: 'do-' + suffix })
+await verifyWorkflows({
+  api,
+  waitFor,
+  ingress,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: 'wf-' + suffix,
+})
 await verifyCronWebSocket({
   api,
   waitFor,
@@ -630,5 +640,5 @@ await verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name: 'ms-
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + backup drill OK'
 )
