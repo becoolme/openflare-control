@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { loadDefinitions, generateMatrix, verifyPairwiseCoverage } from '../contract/lib/matrix.mjs'
 import { validateReport } from '../contract/lib/report.mjs'
 import { compareSurface, loadBaseline, loadSurface } from '../contract/lib/surface.mjs'
+import { requireRuntimeRoot } from './contract-runtime-root.mjs'
 
 const root = process.cwd()
 const results = []
@@ -112,8 +113,7 @@ assert.equal(patchQueueInput.safeParse({ deliveryDelaySeconds: ${upper.input.val
         stdio: ['ignore', 'pipe', 'pipe'],
         env: {
           ...process.env,
-          OPENFLARE_CONTRACT_MATRIX_RUNTIME_DIR:
-            process.env.OPENFLARE_CONTRACT_MATRIX_RUNTIME_DIR ?? process.env.OPENFLARE_RUNTIME_DIR,
+          OPENFLARE_CONTRACT_MATRIX_RUNTIME_DIR: requireRuntimeRoot(root),
         },
       }
     )

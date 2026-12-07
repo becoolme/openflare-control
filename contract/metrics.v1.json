@@ -168,10 +168,11 @@
       "fields": [
         {
           "path": "activeInstances",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "durable-objects",
-          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.open-store-lifecycle"
         },
         {
           "path": "bindingRefs",
@@ -211,7 +212,7 @@
           "owner": "durable-objects",
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
-          "coveredBy": "metrics.do.storage-and-instances"
+          "coveredBy": "metrics.do.open-store-lifecycle"
         },
         {
           "path": "note",
@@ -513,7 +514,7 @@
           "owner": "queues",
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
-          "coveredBy": "metrics.queue.dead-letter-depth"
+          "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
           "path": "backlogBytes",
@@ -545,7 +546,7 @@
           "owner": "queues",
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
-          "coveredBy": "metrics.queue.dead-letter-depth"
+          "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
           "path": "delayed",
@@ -557,10 +558,11 @@
         },
         {
           "path": "delivered",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "queues-runtime",
-          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
           "path": "deliveryDelaySeconds",
@@ -576,7 +578,7 @@
           "owner": "queues",
           "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
           "sourceAnchor": "c.json",
-          "coveredBy": "metrics.queue.dead-letter-depth"
+          "coveredBy": "metrics.queue.durable-ack-counter"
         },
         {
           "path": "note",
@@ -1119,17 +1121,19 @@
         },
         {
           "path": "completedInstances",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "workflows",
-          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.persisted-state-lifecycle"
         },
         {
           "path": "erroredInstances",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "workflows",
-          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.persisted-state-lifecycle"
         },
         {
           "path": "failedOps",
@@ -1173,10 +1177,11 @@
         },
         {
           "path": "runningInstances",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "workflows",
-          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.persisted-state-lifecycle"
         },
         {
           "path": "sampledAt",
@@ -1204,10 +1209,11 @@
         },
         {
           "path": "waitingInstances",
-          "status": "legacy-gap",
+          "status": "covered-real",
           "owner": "workflows",
-          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
-          "sourceAnchor": "c.json"
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.persisted-state-lifecycle"
         },
         {
           "path": "workflow",

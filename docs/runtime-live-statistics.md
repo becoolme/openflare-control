@@ -59,3 +59,30 @@ Control 的 `contract/metric-scenarios.v1.json` 新增三个实测场景：
 Workflow 四态各 1 → running/waiting 为 0、completed 为 2、errored 为 1，替换服务代后不变；
 Queue delivered=3、deadLetterDepth=1、backlog=0，SQL 进程重启后不变。
 该诊断报告明确标记 debugOnly、final=false，不作为最终覆盖分子。完整验收使用后续完整报告。
+
+## 目标身份
+
+本地实测的 Runtime 实现提交为 `2659cb7af96e539805cae4d8427ba8addad276fe`，
+Control 的 `OPENFLARE_CONTRACT_REV` 固定该提交，不叠加源码补丁。
+Runtime PR 为 [openflare #319](https://github.com/becoolme/openflare/pull/319)。
+该 PR 后续的 CI 编排修复将 bundled-reference 校验移到实际生成报告的任务，不改变上述实现提交的生产代码。
+报告记录 host、controller、provider、of-sql、Plane 五个镜像 ID。
+
+## 完整统计实测结果
+
+完整报告 `contract/reports/metrics-report.json`：final=true，harnessChangedDuringRun=false，
+15 个场景中 14 通过、0 失败、1 个 Container 能力阻塞；249 个字段断言通过。
+200 个登记字段经当前目标与 harness 校验后为 92 项真实事件对账、101 项读回、7 项 Container 环境阻塞，
+不再保留 Runtime null 缺口。Container 仍需 gVisor/standaloneContainers 专用环境，未计为通过。
+
+本轮镜像：
+
+| 服务            | 镜像 ID                                                                   |
+| --------------- | ------------------------------------------------------------------------- |
+| cell-controller | `sha256:145e8b96111d5c9c4dfc2ea688c8a5802c57f35baa0a78ed33e7b86a0f51d498` |
+| of-host         | `sha256:b3cfe7be32d3087a3ffdc147a88e7fb421f2c8ebdf861f3d6aeb9aad9addeeaf` |
+| of-provider     | `sha256:5aacf02c72b3e9a0be4e6966b6af986f5de88ab0f680c093e03e11f0ed751c07` |
+| of-sql          | `sha256:dd42f95e13b4ca46b9a029591bc5a8703867e1a3615477ff22d9284f14d524fa` |
+| plane           | `sha256:834f1d2981cf63d513547dbd33a29a770023a226d55f1e329e3d41050d307e4c` |
+
+完整 binding、R2/用量、conformance 回归及 PR CI 结果在各自完成后补充。
