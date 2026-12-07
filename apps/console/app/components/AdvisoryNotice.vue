@@ -1,0 +1,194 @@
+<script setup lang="ts">
+import type { AdvisorySeverity, SystemAdvisory } from '../composables/useConsoleApi'
+import { renderAdvisoryMarkdown } from '../utils/advisoryMarkdown'
+
+const POLL_MS = 30 * 60 * 1000
+const { active, refresh, dismiss } = useAdvisories()
+const toasts = useToasts()
+let timer: ReturnType<typeof setInterval> | undefined
+let stopped = false
+
+const banners = computed(() => active.value.filter((advisory) => advisory.announce === 'banner'))
+const modal = computed(() => active.value.find((advisory) => advisory.announce === 'modal') ?? null)
+const dismissing = ref<string | null>(null)
+
+const tone = (severity: AdvisorySeverity): 'info' | 'warn' | 'err' =>
+  severity === 'critical' || severity === 'high' ? 'err' : severity === 'medium' ? 'warn' : 'info'
+
+const icon = (severity: AdvisorySeverity): 'warn' | 'info' =>
+  tone(severity) === 'info' ? 'info' : 'warn'
+
+const remediation = (advisory: SystemAdvisory) =>
+  renderAdvisoryMarkdown(advisory.remediation ?? advisory.summary)
+
+async function acknowledge(advisory: SystemAdvisory) {
+  if (dismissing.value) return
+  dismissing.value = advisory.id
+  try {
+    await dismiss(advisory.id)
+    toasts.ok(`Acknowledged ${advisory.id}`)
+  } catch (e) {
+    toasts.err(e instanceof Error ? e.message : String(e))
+  } finally {
+    dismissing.value = null
+  }
+}
+
+onMounted(() => {
+  void refresh()
+  timer = setInterval(() => {
+    if (!stopped) void refresh()
+  }, POLL_MS)
+})
+onBeforeUnmount(() => {
+  stopped = true
+  if (timer) clearInterval(timer)
+})
+</script>
+
+<template>
+  <div v-if="banners.length" class="advisories" data-advisory-banners>
+    <UiBanner
+      v-for="advisory in banners"
+      :key="advisory.id"
+      :tone="tone(advisory.severity)"
+      :icon="icon(advisory.severity)"
+    >
+      <div class="advisory-row">
+        <div class="advisory-body">
+          <b>{{ advisory.title }}</b>
+          <span class="advisory-severity">{{ advisory.severity }}</span>
+          <p class="advisory-summary">{{ advisory.summary }}</p>
+          <p
+            v-if="advisory.remediation"
+            class="advisory-remediation"
+            v-html="remediation(advisory)"
+          />
+          <p v-if="advisory.fixedIn" class="advisory-fixed">
+            Fixed in <b>{{ advisory.fixedIn }}</b>.
+            <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer"
+              >Details</a
+            >
+          </p>
+        </div>
+        <button
+          type="button"
+          class="advisory-dismiss"
+          :disabled="dismissing === advisory.id"
+          @click="acknowledge(advisory)"
+        >
+          {{ dismissing === advisory.id ? 'Dismissing…' : 'Dismiss' }}
+        </button>
+      </div>
+    </UiBanner>
+  </div>
+
+  <UiDialog
+    :open="modal"
+    :title="modal?.title"
+    :alert="modal?.severity === 'critical'"
+    width="min(560px, 100%)"
+    static
+    @close="modal && acknowledge(modal)"
+  >
+    <div v-if="modal" class="advisory-modal" data-advisory-modal>
+      <div class="advisory-meta">
+        <UiBadge
+          :tone="
+            tone(modal.severity) === 'info'
+              ? 'info'
+              : tone(modal.severity) === 'warn'
+                ? 'warn'
+                : 'err'
+          "
+          dot
+        >
+          {{ modal.severity }}
+        </UiBadge>
+        <span class="mono dim">{{ modal.id }}</span>
+      </div>
+      <p>{{ modal.summary }}</p>
+      <div v-if="modal.remediation" class="advisory-remediation" v-html="remediation(modal)" />
+      <p v-if="modal.fixedIn" class="advisory-fixed">
+        Fixed in <b>{{ modal.fixedIn }}</b>.
+        <a v-if="modal.url" :href="modal.url" target="_blank" rel="noopener noreferrer"
+          >Read the advisory</a
+        >
+      </p>
+      <div class="advisory-actions">
+        <UiButton variant="primary" :disabled="dismissing === modal.id" @click="acknowledge(modal)">
+          {{ dismissing === modal.id ? 'Dismissing…' : 'Acknowledge' }}
+        </UiButton>
+      </div>
+    </div>
+  </UiDialog>
+</template>
+
+<style scoped>
+.advisories {
+  margin: 12px 32px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.advisory-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+.advisory-body {
+  min-width: 0;
+}
+.advisory-severity {
+  margin-left: 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+}
+.advisory-summary,
+.advisory-remediation,
+.advisory-fixed {
+  margin: 4px 0 0;
+  line-height: 1.45;
+}
+.advisory-remediation :deep(code) {
+  font-family: var(--mono, monospace);
+}
+.advisory-remediation :deep(.md-li) {
+  display: inline-block;
+}
+.advisory-dismiss,
+.advisory-actions a {
+  flex: none;
+}
+.advisory-dismiss {
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.advisory-dismiss:hover {
+  opacity: 1;
+}
+.advisory-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.advisory-modal p {
+  line-height: 1.5;
+}
+.advisory-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+</style>

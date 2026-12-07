@@ -3,6 +3,17 @@
 How the in-panel upgrade system works, what it guarantees, what it honestly
 does not, and how to recover when something goes wrong.
 
+## Security advisories
+
+Release notes describe what changed; signed release advisories describe whether
+the version you run is affected by a known issue. The console shows banner/modal
+advisories and Settings lists them beside the upgrade action, including the
+release that fixes them. A missing, stale or invalid signed feed is reported as
+"advisory feed unavailable" and never blocks an upgrade.
+
+Publishing, schema and key rotation are documented in
+[`docs/security/release-advisories.md`](security/release-advisories.md).
+
 ## Architecture
 
 ```

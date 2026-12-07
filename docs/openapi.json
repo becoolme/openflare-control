@@ -22421,6 +22421,102 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/system/advisories": {
+      "get": {
+        "operationId": "get_system_advisories",
+        "summary": "List advisories",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false
+      }
+    },
+    "/api/v1/system/advisories/{id}/dismiss": {
+      "delete": {
+        "operationId": "delete_system_advisories_by_id_dismiss",
+        "summary": "Delete dismiss",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false
+      },
+      "post": {
+        "operationId": "post_system_advisories_by_id_dismiss",
+        "summary": "Create dismiss",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false
+      }
+    },
     "/api/v1/teams": {
       "get": {
         "operationId": "get_teams",

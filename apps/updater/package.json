@@ -11,5 +11,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "openflare-advisory-feed": "workspace:*"
   }
 }

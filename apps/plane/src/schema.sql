@@ -2176,3 +2176,25 @@ create table if not exists plane_step_up_policy (
   updated_at timestamptz not null default now(),
   updated_by text
 );
+
+-- Signed release-advisory feed. A single row keeps the last accepted signed
+-- envelope and therefore the highest revision seen; the plane re-verifies the
+-- signature and freshness on every read instead of trusting a parsed cache.
+create table if not exists plane_advisory_feed_state (
+  id smallint primary key default 1 check (id = 1),
+  revision bigint not null check (revision > 0),
+  envelope jsonb not null,
+  issued_at timestamptz not null,
+  expires_at timestamptz not null,
+  fetched_at timestamptz not null default now()
+);
+
+-- Per-administrator advisory acknowledgement. Dismissal is intentionally
+-- scoped to the acting principal: one operator hiding a banner must not hide
+-- the same security notice from everyone else.
+create table if not exists plane_advisory_dismissals (
+  actor text not null check (length(actor) between 1 and 200),
+  advisory_id text not null check (advisory_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
+  dismissed_at timestamptz not null default now(),
+  primary key (actor, advisory_id)
+);

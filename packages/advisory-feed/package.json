@@ -1,0 +1,20 @@
+{
+  "name": "openflare-advisory-feed",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Signed release-advisory feed schema, verification and evaluation shared by the plane and updater",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.mjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

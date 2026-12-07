@@ -3,6 +3,7 @@ WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/control/package.json packages/control/
+COPY packages/advisory-feed/package.json packages/advisory-feed/
 # The package's `prepare` script builds itself for git/tarball consumers, so
 # its tsconfigs and sources must exist in the dependency-install layer.
 COPY packages/control/tsconfig.json packages/control/tsconfig.build.json packages/control/
@@ -10,6 +11,7 @@ COPY packages/control/src packages/control/src
 COPY apps/plane/package.json apps/plane/
 RUN pnpm install --frozen-lockfile --prod=false
 COPY packages/control packages/control
+COPY packages/advisory-feed packages/advisory-feed
 COPY docs/management-api.md docs/management-api.md
 COPY apps/plane apps/plane
 RUN pnpm --filter openflare-control build && pnpm --filter openflare-plane build
@@ -28,8 +30,11 @@ LABEL org.opencontainers.image.title="openflare-plane" \
       openflare.contract_rev="${OPENFLARE_CONTRACT_REV}"
 WORKDIR /app
 ENV NODE_ENV=production
-# `pnpm deploy` materializes prod deps plus the workspace `openflare-control`
-# package as plain files — no .pnpm store or cross-package symlinks needed.
+# The release tag is the version advisories and upgrades compare against. It
+# is a build argument on the release train, never an operator-supplied value.
+ENV OPENFLARE_VERSION=${OPENFLARE_VERSION}
+# `pnpm deploy` materializes prod deps plus workspace packages (openflare-control
+# and openflare-advisory-feed) as plain files — no .pnpm store or symlinks needed.
 COPY --from=build /deploy/package.json ./package.json
 COPY --from=build /deploy/node_modules ./node_modules
 # dist is gitignored so `pnpm deploy` will not copy it — take it from the

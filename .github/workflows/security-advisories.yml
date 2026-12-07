@@ -1,0 +1,69 @@
+name: Release advisories
+
+# The signed advisory feed is re-signed daily so clients can enforce a short
+# maximum age independently of `expiresAt`. Publication only ever replaces the
+# `signed-advisories.json` asset on the fixed `security-feed` release; cutting
+# a normal product release is not required to publish an advisory.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-advisories
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      FEED_RELEASE: security-feed
+      FEED_ASSET: signed-advisories.json
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 22 }
+
+      - name: Require the advisory signing key
+        env:
+          OPENFLARE_ADVISORY_SIGNING_KEY: ${{ secrets.OPENFLARE_ADVISORY_SIGNING_KEY }}
+        run: |
+          if [ -z "$OPENFLARE_ADVISORY_SIGNING_KEY" ]; then
+            echo "::error::OPENFLARE_ADVISORY_SIGNING_KEY is not configured; refusing to publish an unsigned or stale feed"
+            exit 1
+          fi
+
+      - name: Determine the next monotonic revision
+        id: revision
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/advisories
+          revision=0
+          if gh release view "$FEED_RELEASE" >/dev/null 2>&1; then
+            if gh release download "$FEED_RELEASE" --pattern "$FEED_ASSET" --dir /tmp/advisories --clobber; then
+              revision=$(node -e "const f=require('/tmp/advisories/$FEED_ASSET'); const r=f?.payload?.revision; if (!Number.isSafeInteger(r) || r < 1) process.exit(1); process.stdout.write(String(r))")
+            fi
+          fi
+          echo "next=$((revision + 1))" >> "$GITHUB_OUTPUT"
+
+      - name: Sign from the reviewed advisory directory
+        env:
+          OPENFLARE_ADVISORY_SIGNING_KEY: ${{ secrets.OPENFLARE_ADVISORY_SIGNING_KEY }}
+        run: |
+          node scripts/release/sign-advisories.mjs \
+            --revision "${{ steps.revision.outputs.next }}" \
+            --out /tmp/advisories/$FEED_ASSET
+
+      - name: Publish the signed feed
+        run: |
+          if ! gh release view "$FEED_RELEASE" >/dev/null 2>&1; then
+            gh release create "$FEED_RELEASE" \
+              --title "Signed security advisory feed" \
+              --notes "Machine-readable release advisories. This release is updated in place; see docs/security/release-advisories.md." \
+              --latest=false
+          fi
+          gh release upload "$FEED_RELEASE" /tmp/advisories/$FEED_ASSET --clobber
