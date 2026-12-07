@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parse as parseToml } from 'smol-toml'
 
 /**
  * Operator enrollment chain end-to-end at the API level: enroll-node.sh is
@@ -24,8 +25,8 @@ import { join } from 'node:path'
  *   3. the minted token authenticates the cell pull API — the same probe
  *      install-node.sh performs — and a wrong-token negative fails closed
  *   4. the exports feed install-node-render.mjs unchanged and produce
- *      placeholder-free configs carrying the cell identity — the enroll →
- *      render contract the operator copies between machines
+ *      placeholder-free, TOML-valid configs carrying the cell identity —
+ *      the enroll → render contract the operator copies between machines
  *
  * The two halves deliberately out of scope: docker/OS preflight (needs a
  * real host) and the compose project actually pulling (the node stack —
@@ -122,7 +123,13 @@ export async function verifyEnrollNode({ api, plane, adminToken, localCell, name
   for (const file of readdirSync(outDir)) {
     const rendered = readFileSync(join(outDir, file), 'utf8')
     assert.equal(rendered.match(/__[A-Z0-9_]+__/), null, `${file}: unresolved placeholders`)
+    // Placeholder-free is not enough: a raw env substitution can leave
+    // `key = ` behind. Parse the way the cell binaries will.
+    assert.doesNotThrow(() => parseToml(rendered), `${file}: rendered config is not valid TOML`)
   }
+  const { scaleToZero } = parseToml(readFileSync(join(outDir, 'of-host.toml'), 'utf8'))
+  assert.equal(typeof scaleToZero?.enabled, 'boolean', 'of-host scaleToZero.enabled must be a bool')
+  assert.ok(Number.isInteger(scaleToZero.idleMs), 'of-host scaleToZero.idleMs must be an integer')
   // Cell identity lands only in the templates that carry it: of-sql.toml is
   // identity-free by design (a stateless query engine keyed by auth secrets,
   // not cell id) — asserting it there is a false premise, as the first lane

@@ -2,9 +2,10 @@
 // templates for a REMOTE cell. Unlike init-cell.mjs (which runs in-cluster
 // against a loopback plane forwarder), this renders the plane's HTTPS URL
 // into control_plane_url/bundle/asset baseUrls, because remote nodes speak
-// TLS to the management plane directly. The client-IP trust section goes
-// through the same renderClientIpTemplate as the all-in-one so the two
-// paths can never drift apart in validation strictness.
+// TLS to the management plane directly. The client-IP trust and
+// scale-to-zero sections go through the same renderClientIpTemplate /
+// renderScaleZeroTemplate as the all-in-one cell-init so the two paths can
+// never drift apart in defaults or validation strictness.
 //
 // Inputs arrive as environment variables (validated by install-node.sh
 // before this runs — fail-fast here is defense in depth, not the contract):
@@ -12,11 +13,14 @@
 //   NODE_PLANE_URL            — https URL of the plane's internal API
 //   NODE_TRUSTED_CIDRS        — comma-separated proxy trust list
 //   OPENFLARE_CLOUDFLARE_EDGE_MODE / OPENFLARE_TRAEFIK_TRUSTED_IPS
+//   OPENFLARE_SCALE_TO_ZERO   — optional 1|0, default on (shared helper)
+//   OPENFLARE_SCALE_TO_ZERO_IDLE_MS — optional, default from shared helper
 //   OF_R2_BUCKET             — optional, default of-r2
 //   NODE_TEMPLATE_DIR NODE_OUT_DIR
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { renderClientIpTemplate } from '../deploy/docker/all-in-one/client-ip-config.mjs'
+import { renderScaleZeroTemplate } from '../deploy/docker/all-in-one/scale-zero-config.mjs'
 
 const env = (name, fallback) => {
   const value = process.env[name]
@@ -35,6 +39,8 @@ const TRUSTED_CIDRS = env('NODE_TRUSTED_CIDRS')
 const EDGE_MODE = process.env.OPENFLARE_CLOUDFLARE_EDGE_MODE ?? 'dns-only'
 const CF_CIDRS = process.env.OPENFLARE_TRAEFIK_TRUSTED_IPS ?? ''
 const R2_BUCKET = process.env.OF_R2_BUCKET ?? 'of-r2'
+const SCALE_TO_ZERO = process.env.OPENFLARE_SCALE_TO_ZERO ?? ''
+const SCALE_TO_ZERO_IDLE_MS = process.env.OPENFLARE_SCALE_TO_ZERO_IDLE_MS ?? ''
 const TEMPLATE_DIR = env('NODE_TEMPLATE_DIR')
 const OUT_DIR = env('NODE_OUT_DIR')
 
@@ -57,6 +63,10 @@ for (const name of ['of-host', 'of-provider', 'of-sql', 'cell-controller']) {
       trustedProxyCidr: TRUSTED_CIDRS,
       cloudflareCidrs: CF_CIDRS,
     })
+    t = renderScaleZeroTemplate(t, {
+      enabled: SCALE_TO_ZERO,
+      idleMs: SCALE_TO_ZERO_IDLE_MS,
+    })
   }
   t = t
     .replaceAll('__CONTROL_PLANE_URL__', PLANE_URL)
@@ -65,8 +75,6 @@ for (const name of ['of-host', 'of-provider', 'of-sql', 'cell-controller']) {
     .replaceAll('__KEY_ID__', KEY_ID)
     .replaceAll('__PUBKEY__', PUBKEY)
     .replaceAll('__R2_BUCKET__', R2_BUCKET)
-    .replaceAll('__SCALE_TO_ZERO_ENABLED__', process.env.OPENFLARE_SCALE_TO_ZERO ?? '')
-    .replaceAll('__SCALE_TO_ZERO_IDLE_MS__', process.env.OPENFLARE_SCALE_TO_ZERO_IDLE_MS ?? '')
   const leftovers = t.match(/__[A-Z0-9_]+__/g)
   if (leftovers) {
     throw new Error(
