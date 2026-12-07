@@ -442,6 +442,86 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect((await signInVia('198.51.100.8', 'admin', PASSWORD)).status).toBe(201)
   })
 
+  it('handles every spelling of the sign-in path itself: the token never reaches a body', async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    // A throwaway session: an encoded sign-in path used to be proxied to the
+    // plane as `Authorization: Session …`, which answered with the new token
+    // in a JS-readable body.
+    let cookie = await signIn(consolePort)
+    for (const path of [
+      '/api/v1/auth/sign%2Din',
+      '/api/v1/auth/sign%2din',
+      '/api/v1/auth/%73ign-in',
+      '/api/v1//auth/sign-in/',
+    ]) {
+      const res = await fetch(base + path, {
+        method: 'POST',
+        headers: { ...json, ...csrf, cookie },
+        body: JSON.stringify({ login: 'admin', password: PASSWORD }),
+      })
+      expect(res.status, path).toBe(201)
+      const text = await res.text()
+      expect(text, path).not.toMatch(/ofs_[0-9a-f]{64}/)
+      const [set] = res.headers.getSetCookie()
+      expect(set, path).toMatch(/^of_session=ofs_[0-9a-f]{64};/)
+      cookie = set!.split(';')[0]!
+    }
+    const get = await fetch(`${base}/api/v1/auth/sign%2Din`, { headers: { cookie } })
+    expect(get.status).toBe(405)
+    expect(await get.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+  })
+
+  it('reads only the __Host- cookie over HTTPS and does not trust a loopback Host alone', async () => {
+    const local = await signIn(consolePort)
+    const localToken = local.slice('of_session='.length)
+    const proxied = await startConsole({ CONSOLE_TRUST_PROXY: 'true' })
+    extraConsoles.push(proxied.proc)
+    const https = { host: 'console.example.net', 'x-forwarded-proto': 'https' }
+    // A plain `of_session` (tossable from a sibling subdomain) is ignored in
+    // secure mode, even when it holds a live session.
+    const tossed = await rawRequest(proxied.port, 'GET', '/api/v1/auth/session', {
+      ...https,
+      cookie: local,
+    })
+    expect(tossed.status).toBe(401)
+    expect(JSON.parse(tossed.text).error.code).toBe('OF_SESSION_REQUIRED')
+    const real = await rawRequest(proxied.port, 'GET', '/api/v1/auth/session', {
+      ...https,
+      cookie: `__Host-of_session=${localToken}`,
+    })
+    expect(real.status).toBe(200)
+
+    // A TLS proxy without CONSOLE_TRUST_PROXY that forwards `Host: localhost`:
+    // the browser's https Origin still gets the Secure cookie.
+    const body = JSON.stringify({ login: 'admin', password: PASSWORD })
+    const viaTls = await rawRequest(
+      consolePort,
+      'POST',
+      '/api/v1/auth/sign-in',
+      { ...json, ...csrf, host: 'localhost:8788', origin: 'https://console.example.net' },
+      body
+    )
+    expect(viaTls.status).toBe(201)
+    const secureCookie = (viaTls.headers['set-cookie'] as string[])[0]!
+    expect(secureCookie).toMatch(/^__Host-of_session=ofs_[0-9a-f]{64}; .*; Secure$/)
+    const after = await rawRequest(consolePort, 'GET', '/api/v1/auth/session', {
+      host: 'localhost:8788',
+      cookie: secureCookie.split(';')[0]!,
+    })
+    expect(after.status).toBe(200)
+    // The same proxy in front of a plain-HTTP remote origin is refused.
+    const viaHttp = await rawRequest(
+      consolePort,
+      'POST',
+      '/api/v1/auth/sign-in',
+      { ...json, ...csrf, host: 'localhost:8788', origin: 'http://console.example.net' },
+      body
+    )
+    expect(viaHttp.status).toBe(400)
+    expect(JSON.parse(viaHttp.text).error.code).toBe('OF_CONSOLE_INSECURE_ORIGIN')
+    expect(viaHttp.headers['set-cookie']).toBeUndefined()
+  })
+
   it('keeps the deprecated Basic-auth mode available behind CONSOLE_LEGACY_BASIC_AUTH', async () => {
     const legacy = await startConsole({ CONSOLE_LEGACY_BASIC_AUTH: 'true' })
     extraConsoles.push(legacy.proc)

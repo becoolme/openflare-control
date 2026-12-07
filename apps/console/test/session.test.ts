@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 import {
+  canonicalPath,
   clearSessionCookies,
   clientIp,
   cookieMode,
@@ -14,6 +15,7 @@ import {
   signInLocation,
   // @ts-expect-error — plain .mjs module, no types
 } from '../server/session.mjs'
+import { safeNext as sharedSafeNext } from '../server/safeNext.mjs'
 import { safeNext as clientSafeNext, signInHref } from '~/composables/useConsoleAuth'
 
 const TOKEN = 'ofs_' + 'a'.repeat(64)
@@ -29,14 +31,23 @@ const req = (headers: Record<string, string> = {}, socket: FakeReq['socket'] = {
 })
 
 describe('session cookies', () => {
-  it('reads the token from either cookie name, preferring the secure one', () => {
-    expect(readSessionToken(`of_session=${TOKEN}`)).toBe(TOKEN)
-    expect(readSessionToken(`a=1; __Host-of_session=${TOKEN}`)).toBe(TOKEN)
-    expect(readSessionToken(`of_session=${OTHER}; __Host-of_session=${TOKEN}`)).toBe(TOKEN)
-    expect(readSessionToken('of_session=ofs_short')).toBeNull()
-    expect(readSessionToken('of_session=ofm_' + 'a'.repeat(64))).toBeNull()
-    expect(readSessionToken(undefined)).toBeNull()
+  it('reads only the cookie the request mode allows', () => {
+    // Local (plain-HTTP loopback): of_session; an untossable __Host- one wins.
+    expect(readSessionToken(`of_session=${TOKEN}`, 'local')).toBe(TOKEN)
+    expect(readSessionToken(`a=1; __Host-of_session=${TOKEN}`, 'local')).toBe(TOKEN)
+    expect(readSessionToken(`of_session=${OTHER}; __Host-of_session=${TOKEN}`, 'local')).toBe(TOKEN)
+    expect(readSessionToken('of_session=ofs_short', 'local')).toBeNull()
+    expect(readSessionToken('of_session=ofm_' + 'a'.repeat(64), 'local')).toBeNull()
+    expect(readSessionToken(undefined, 'local')).toBeNull()
     expect(parseCookies('=x; a=1; a=2; b').get('a')).toBe('1')
+  })
+
+  it('never falls back to a tossable of_session cookie in secure mode', () => {
+    expect(readSessionToken(`__Host-of_session=${TOKEN}`, 'secure')).toBe(TOKEN)
+    expect(readSessionToken(`of_session=${OTHER}`, 'secure')).toBeNull()
+    expect(readSessionToken(`of_session=${OTHER}; __Host-of_session=bad`, 'secure')).toBeNull()
+    expect(readSessionToken(`of_session=${OTHER}`, null)).toBeNull()
+    expect(readSessionToken(`of_session=${OTHER}`, undefined)).toBeNull()
   })
 
   it('issues a __Host- cookie over HTTPS and a non-Secure one only for local HTTP', () => {
@@ -89,6 +100,35 @@ describe('request classification', () => {
     expect(cookieMode(req({ host: '192.0.2.10:3000' }), false)).toBeNull()
   })
 
+  it('does not trust a loopback Host alone: the Origin must be loopback http too', () => {
+    // Browser dev on loopback keeps the local cookie.
+    expect(
+      cookieMode(req({ host: 'localhost:8788', origin: 'http://localhost:8788' }), false)
+    ).toBe('local')
+    expect(
+      cookieMode(req({ host: '127.0.0.1:8788', origin: 'http://127.0.0.1:3000' }), false)
+    ).toBe('local')
+    expect(cookieMode(req({ host: '[::1]:8788', origin: 'http://[::1]:8788' }), false)).toBe(
+      'local'
+    )
+    // A TLS proxy forwarding `Host: localhost` without CONSOLE_TRUST_PROXY:
+    // the browser is on https, so the cookie must be Secure.
+    expect(
+      cookieMode(req({ host: 'localhost:8788', origin: 'https://console.example' }), false)
+    ).toBe('secure')
+    expect(
+      cookieMode(req({ host: 'console.example', origin: 'https://console.example' }), false)
+    ).toBe('secure')
+    // A plain-HTTP proxy forwarding a loopback Host for a remote browser.
+    expect(
+      cookieMode(req({ host: 'localhost:8788', origin: 'http://console.example' }), false)
+    ).toBeNull()
+    expect(cookieMode(req({ host: 'localhost:8788', origin: 'null' }), false)).toBeNull()
+    expect(
+      cookieMode(req({ host: 'localhost:8788', origin: 'http://192.0.2.10:8788' }), false)
+    ).toBeNull()
+  })
+
   it('takes the client address from the socket, or the last proxy hop when trusted', () => {
     const r = req(
       { 'x-forwarded-for': '198.51.100.7, 203.0.113.4' },
@@ -102,9 +142,22 @@ describe('request classification', () => {
   })
 })
 
+describe('auth route recognition', () => {
+  it('canonicalizes the path the way the plane routes it', () => {
+    expect(canonicalPath('/api/v1/auth/sign-in')).toBe('/api/v1/auth/sign-in')
+    expect(canonicalPath('/api/v1/auth/sign%2Din')).toBe('/api/v1/auth/sign-in')
+    expect(canonicalPath('/api/v1/auth/sign%2din')).toBe('/api/v1/auth/sign-in')
+    expect(canonicalPath('/api/v1/auth/%73ign-in')).toBe('/api/v1/auth/sign-in')
+    expect(canonicalPath('/api/v1//auth/sign-in/')).toBe('/api/v1/auth/sign-in')
+    expect(canonicalPath('/API/v1/Auth/Sign-In')).toBe('/api/v1/auth/sign-in')
+    expect(canonicalPath('/')).toBe('/')
+    expect(canonicalPath('/%E0%A4%A')).toBeNull()
+  })
+})
+
 describe('redirect targets', () => {
   it('keeps same-origin paths and rejects everything else', () => {
-    for (const fn of [safeNext, clientSafeNext]) {
+    for (const fn of [safeNext, clientSafeNext, sharedSafeNext]) {
       expect(fn('/workers?team=a#x')).toBe('/workers?team=a#x')
       expect(fn('//evil.example/')).toBe('/')
       expect(fn('/\\evil.example')).toBe('/')
@@ -113,6 +166,27 @@ describe('redirect targets', () => {
       expect(fn('/sign-in?next=/x')).toBe('/')
       expect(fn(undefined)).toBe('/')
     }
+    // The browser and the server share one implementation.
+    expect(clientSafeNext).toBe(sharedSafeNext)
+    expect(safeNext).toBe(sharedSafeNext)
+  })
+
+  it('rejects paths that normalize to a protocol-relative URL (open redirect)', () => {
+    for (const fn of [safeNext, clientSafeNext]) {
+      for (const evil of [
+        '/.//evil.example',
+        '/a/..//evil.example',
+        '/%2e//evil.example',
+        '/%2E%2E//evil.example',
+        '/x/%2e%2e//evil.example/path',
+        '/./%2e//evil.example',
+      ])
+        expect(fn(evil), evil).toBe('/')
+      expect(fn('/./workers')).toBe('/workers')
+      expect(fn('/a/../workers?x=1')).toBe('/workers?x=1')
+    }
+    expect(signInLocation('/.//evil.example')).toBe('/sign-in')
+    expect(signInHref('/%2e//evil.example')).toBe('/sign-in')
     expect(signInLocation('/workers')).toBe('/sign-in?next=%2Fworkers')
     expect(signInLocation('/')).toBe('/sign-in')
     expect(signInHref('/d1?x=1')).toBe('/sign-in?next=%2Fd1%3Fx%3D1')

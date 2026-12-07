@@ -8,6 +8,9 @@
  * session request.
  */
 import { isIP } from 'node:net'
+import { safeNext } from './safeNext.mjs'
+
+export { safeNext }
 
 export const SESSION_TOKEN = /^ofs_[0-9a-f]{64}$/
 /** Cookie for HTTPS origins. The `__Host-` prefix pins it to this exact host
@@ -35,11 +38,20 @@ export function parseCookies(header) {
   return out
 }
 
-/** The session token from either cookie name, or null. The secure name wins
- *  when both are present. */
-export function readSessionToken(cookieHeader) {
+/** The session token for a request in cookie `mode` (see `cookieMode`), or
+ *  null.
+ *
+ *  - `secure` (and an unclassified request): only `__Host-of_session`. A
+ *    plain `of_session` can be planted by a sibling subdomain or over
+ *    cleartext ("cookie tossing"), so it is never a fallback here.
+ *  - `local` (plain-HTTP loopback): `of_session`. A `__Host-of_session` is
+ *    also honoured: browsers only accept and send it for this exact host over
+ *    a secure context, so it cannot be tossed either. This keeps a TLS proxy
+ *    that forwards a loopback Host (see `cookieMode`) usable. */
+export function readSessionToken(cookieHeader, mode) {
   const cookies = parseCookies(cookieHeader)
-  for (const name of [SECURE_COOKIE, LOCAL_COOKIE]) {
+  const names = mode === 'local' ? [SECURE_COOKIE, LOCAL_COOKIE] : [SECURE_COOKIE]
+  for (const name of names) {
     const value = cookies.get(name)
     if (value && SESSION_TOKEN.test(value)) return value
   }
@@ -76,13 +88,35 @@ export function isLoopbackHost(hostHeader) {
   return host === '::1'
 }
 
+/** The request's `Origin` as `{ protocol, host }`, `null` when absent, or
+ *  `{ protocol: '', host: '' }` when present but unusable (`null`, garbage). */
+function requestOrigin(req) {
+  const raw = firstHeader(req.headers.origin)
+  if (raw == null || raw === '') return null
+  try {
+    const parsed = new URL(String(raw))
+    return { protocol: parsed.protocol, host: parsed.host }
+  } catch {
+    return { protocol: '', host: '' }
+  }
+}
+
 /** Which cookie this request may receive: `secure` over HTTPS, `local` over
  *  plain HTTP to a loopback host, or null (sign-in refused: a session cookie
- *  must never travel in cleartext across a network). */
+ *  must never travel in cleartext across a network).
+ *
+ *  The Host header alone is not proof of a loopback browser: a TLS proxy
+ *  without CONSOLE_TRUST_PROXY often forwards `Host: localhost`. So an
+ *  `https:` Origin always means `secure` (the stricter cookie), and `local`
+ *  needs a loopback Host AND, when the request carries an Origin (every
+ *  browser sign-in POST does), a loopback `http:` Origin. */
 export function cookieMode(req, trustProxy) {
   if (requestIsSecure(req, trustProxy)) return 'secure'
-  if (isLoopbackHost(req.headers.host)) return 'local'
-  return null
+  const origin = requestOrigin(req)
+  if (origin?.protocol === 'https:') return 'secure'
+  if (!isLoopbackHost(req.headers.host)) return null
+  if (origin && !(origin.protocol === 'http:' && isLoopbackHost(origin.host))) return null
+  return 'local'
 }
 
 export function sessionCookie(mode, token, maxAgeSeconds) {
@@ -122,21 +156,20 @@ export function clientIp(req, trustProxy) {
   return remote && isIP(remote) ? remote : ''
 }
 
-/** A same-origin path to return to after sign-in, or `/`. Rejects absolute
- *  and protocol-relative URLs, backslashes and control characters. */
-export function safeNext(next) {
-  if (typeof next !== 'string' || !next.startsWith('/')) return '/'
-  if (next.startsWith('//') || next.startsWith('/\\')) return '/'
-  // eslint-disable-next-line no-control-regex -- reject control characters
-  if (/[\\\u0000-\u001f\u007f]/.test(next)) return '/'
+/** A request path as the plane's router will see it: percent-decoded, with
+ *  repeated slashes collapsed and no trailing slash, lower-cased. Used to
+ *  recognize the console's own auth routes however the path is spelled
+ *  (`/api/v1/auth/sign%2Din` is routed to sign-in by the plane). Returns
+ *  null when the path cannot be decoded. */
+export function canonicalPath(pathname) {
+  let decoded
   try {
-    const parsed = new URL(next, 'http://console.local')
-    if (parsed.origin !== 'http://console.local') return '/'
-    if (parsed.pathname === '/sign-in') return '/'
-    return parsed.pathname + parsed.search + parsed.hash
+    decoded = decodeURIComponent(String(pathname))
   } catch {
-    return '/'
+    return null
   }
+  const collapsed = decoded.replace(/\/+/g, '/')
+  return (collapsed.length > 1 ? collapsed.replace(/\/$/, '') : collapsed).toLowerCase()
 }
 
 /** Where a signed-out browser navigation goes. */

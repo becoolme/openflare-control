@@ -33,6 +33,7 @@ import {
   SESSION_PATH,
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
+  canonicalPath,
   clearSessionCookies,
   clientIp,
   cookieMode,
@@ -40,6 +41,7 @@ import {
   publicStatic,
   readSessionToken,
   readSmallBody,
+  requestIsSecure,
   sendJson,
   sessionCookie,
   sessionRequired,
@@ -286,9 +288,16 @@ async function sessionPrincipal(token) {
 /** POST /api/v1/auth/sign-in: the plane checks the credentials (the console
  *  relays the browser's address so the plane can rate-limit it); the token
  *  goes into the cookie and never into the response body. */
+let warnedUntrustedTls = false
 async function signIn(req, res) {
   if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
   const mode = cookieMode(req, trustProxy)
+  if (mode === 'secure' && !requestIsSecure(req, trustProxy) && !warnedUntrustedTls) {
+    warnedUntrustedTls = true
+    console.warn(
+      '[openflare-console] sign-in arrived from an https: origin over plain HTTP; set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates TLS'
+    )
+  }
   if (!mode) {
     return sendJson(res, 400, {
       data: null,
@@ -339,7 +348,7 @@ async function signIn(req, res) {
   }
   const { token, principal, session } = result.data
   // Signing in again from the same browser ends the session it replaces.
-  const previous = readSessionToken(req.headers.cookie)
+  const previous = readSessionToken(req.headers.cookie, mode)
   if (previous) {
     await fetch(planeUrl + SIGN_OUT_PATH, {
       method: 'POST',
@@ -368,7 +377,8 @@ async function signIn(req, res) {
  *  drop the cookie, even when the plane already forgot the session. */
 async function signOut(req, res) {
   if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
-  const token = readSessionToken(req.headers.cookie)
+  const mode = cookieMode(req, trustProxy)
+  const token = readSessionToken(req.headers.cookie, mode)
   if (token) {
     await fetch(planeUrl + SIGN_OUT_PATH, {
       method: 'POST',
@@ -382,17 +392,37 @@ async function signOut(req, res) {
     res,
     200,
     { data: { signedOut: true } },
-    { 'set-cookie': clearSessionCookies(cookieMode(req, trustProxy) ?? 'local') }
+    { 'set-cookie': clearSessionCookies(mode ?? 'local') }
   )
 }
 
 async function handleSessionRequest(req, res, url) {
   const method = (req.method ?? 'GET').toUpperCase()
   const path = new URL(url, 'http://console.local').pathname
-  if (path === SIGN_IN_PATH && method === 'POST') return signIn(req, res)
-  if (path === SIGN_OUT_PATH && method === 'POST') return signOut(req, res)
-  const token = readSessionToken(req.headers.cookie)
-  const expired = () => clearSessionCookies(cookieMode(req, trustProxy) ?? 'local')
+  // Compare the path the plane will route, not the raw one: the plane
+  // decodes `/api/v1/auth/sign%2Din` to sign-in, and a proxied sign-in would
+  // hand the session token to the page in the response body.
+  const canonical = canonicalPath(path)
+  if (canonical === null) {
+    return sendJson(res, 400, {
+      data: null,
+      error: { code: 'OF_BAD_PATH', message: 'malformed request path' },
+    })
+  }
+  if (canonical === SIGN_IN_PATH || canonical === SIGN_OUT_PATH) {
+    if (method !== 'POST') {
+      return sendJson(
+        res,
+        405,
+        { data: null, error: { code: 'OF_METHOD_NOT_ALLOWED', message: 'use POST' } },
+        { allow: 'POST' }
+      )
+    }
+    return canonical === SIGN_IN_PATH ? signIn(req, res) : signOut(req, res)
+  }
+  const mode = cookieMode(req, trustProxy)
+  const token = readSessionToken(req.headers.cookie, mode)
+  const expired = () => clearSessionCookies(mode ?? 'local')
 
   const update = updateTarget(url, method)
   const target = update ? null : proxyTarget(url)
@@ -484,7 +514,11 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH].includes(
+      canonicalPath(new URL(url, 'http://console.local').pathname)
+    )
     const bearerTarget =
+      !authRoute &&
       /^Bearer (of[wm]_[0-9a-f]{64}|ofk_[0-9a-f]{48})$/.test(authorization) &&
       authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)

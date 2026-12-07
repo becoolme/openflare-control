@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { safeNext } from '../../server/safeNext.mjs'
 
 /**
  * Console sign-in state. The console server keeps the session token in an
@@ -31,22 +32,9 @@ const legacyBasicAuth = ref(false)
 const loaded = ref(false)
 let loading: Promise<void> | null = null
 
-/** A same-origin path to return to after sign-in, or `/`. Mirrors the
- *  console server's check so a crafted `next` cannot leave the console. */
-export function safeNext(next: unknown): string {
-  if (typeof next !== 'string' || !next.startsWith('/')) return '/'
-  if (next.startsWith('//') || next.startsWith('/\\')) return '/'
-  // eslint-disable-next-line no-control-regex -- reject control characters
-  if (/[\\\u0000-\u001f\u007f]/.test(next)) return '/'
-  try {
-    const parsed = new URL(next, 'http://console.local')
-    if (parsed.origin !== 'http://console.local') return '/'
-    if (parsed.pathname === '/sign-in') return '/'
-    return parsed.pathname + parsed.search + parsed.hash
-  } catch {
-    return '/'
-  }
-}
+/** A same-origin path to return to after sign-in, or `/`. One implementation
+ *  with the console server, so a crafted `next` cannot leave the console. */
+export { safeNext }
 
 export function signInHref(next: string): string {
   const target = safeNext(next)
