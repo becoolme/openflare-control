@@ -58,7 +58,7 @@ export class OrderFlow extends WorkflowEntrypoint {
       return "event:" + token + ":" + before + ":" + after + ":" + ev.payload.token;
     }
     if (payload.mode === "pause") {
-      await step.sleep("pause-window", "60 seconds");
+      await step.sleep("pause-window", "10 minutes");
       return "pause-complete:" + token;
     }
 
@@ -484,7 +484,7 @@ echo "workerd-kills=$killed"
   assert.match(missingOp.error ?? '', /instance\.not_found/)
 
   // State-machine lifecycle through real ops: pause holds a sleeping instance,
-  // resume re-enters running, terminate reaches the terminal state, and delete
+  // resume re-enters the persisted wait, terminate reaches the terminal state, and delete
   // is durable enough that the next get is typed not-found rather than a
   // resurrected or phantom instance.
   const pauseInstance = 'pause-' + name
@@ -497,7 +497,9 @@ echo "workerd-kills=$killed"
     'workflow lifecycle create'
   )
   assert.equal(pauseCreated.instanceId, pauseInstance)
-  assert.equal(pauseCreated.status, 'running', JSON.stringify(pauseCreated))
+  // Creation and execution are asynchronous. Observe the durable sleep rather
+  // than asserting a transient status from the create operation's readback.
+  await waitWorkflowStatus(pauseInstance, 'waiting', 'workflow lifecycle before pause')
 
   await workflowOpDone(
     'WF_ACTION',
@@ -510,7 +512,7 @@ echo "workerd-kills=$killed"
     { instanceId: pauseInstance, action: 'resume' },
     'workflow resume action'
   )
-  await waitWorkflowStatus(pauseInstance, 'running', 'workflow lifecycle')
+  await waitWorkflowStatus(pauseInstance, 'waiting', 'workflow lifecycle after resume')
   await workflowOpDone(
     'WF_ACTION',
     { instanceId: pauseInstance, action: 'terminate' },
