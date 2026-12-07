@@ -673,8 +673,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const dot = page.locator('.upd-dot')
     await dot.waitFor()
     expect(await dot.getAttribute('aria-label')).toBe('Update available: v1.1.0')
-    // the dot sits inside the Settings nav link and navigates there
-    await page.locator('nav.side a[data-k="Settings"]').click()
+    expect(await page.locator('nav.side button[data-k="Settings"] .upd-dot').count()).toBe(1)
+    // the dot sits on the Settings nav row, whose popover leads to the page
+    await page.locator('nav.side button[data-k="Settings"]').click()
+    await page.locator('nav.side .nv-pop a[data-k="General"]').click()
     await expect.poll(() => new URL(page.url()).pathname).toBe('/settings')
     await page.context().close()
   }, 30_000)

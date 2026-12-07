@@ -281,36 +281,17 @@ const quickResultLang = computed(() =>
     >
       <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
         <span class="muted">Action</span>
-        <select
-          v-model="quickAction"
-          class="inp"
-          style="
-            padding: 8px 10px;
-            background: var(--s1);
-            color: inherit;
-            font: inherit;
-            border: none;
-            outline: none;
-          "
-        >
+        <UiSelect v-model="quickAction">
           <option value="content">content</option>
           <option value="screenshot">screenshot</option>
           <option value="pdf">pdf</option>
-        </select>
+        </UiSelect>
       </label>
       <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
         <span class="muted">URL</span>
         <input
           v-model="quickUrl"
           class="inp"
-          style="
-            padding: 8px 10px;
-            background: none;
-            border: none;
-            outline: none;
-            color: inherit;
-            font: inherit;
-          "
           placeholder="https://example.com"
           :disabled="Boolean(quickHtml.trim())"
         />
@@ -331,17 +312,8 @@ const quickResultLang = computed(() =>
         <textarea
           v-model="quickHtml"
           rows="3"
-          class="inp"
-          style="
-            padding: 8px 10px;
-            background: var(--s1);
-            color: inherit;
-            border: none;
-            outline: none;
-            resize: vertical;
-            font-family: 'Geist Mono', monospace;
-            font-size: 12.5px;
-          "
+          class="inp mono"
+          style="font-size: 12.5px"
           placeholder="<h1>Hello Browser Run</h1>"
         ></textarea>
       </label>
