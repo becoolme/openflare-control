@@ -544,7 +544,7 @@ onBeforeUnmount(stopPolling)
         <div class="gl" style="margin-bottom: 6px">Platform</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Settings</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-          Platform updates, team access and GitHub deployments.
+          Platform updates, team access, sign-in sessions and GitHub deployments.
         </p>
       </div>
       <UiButton variant="secondary" :disabled="checking || loading" @click="checkUpdates()">
@@ -553,6 +553,7 @@ onBeforeUnmount(stopPolling)
     </div>
 
     <TeamMembers />
+    <SecuritySessions />
     <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
     <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
       {{ status.support.reason }}

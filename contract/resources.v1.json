@@ -62,6 +62,22 @@
       "runtimeSchemas": []
     },
     {
+      "id": "auth-sessions",
+      "owner": "auth-sessions",
+      "api": [
+        "DELETE /api/v1/auth/sessions/{id}",
+        "GET /api/v1/auth/session",
+        "GET /api/v1/auth/sessions",
+        "POST /api/v1/auth/sessions/revoke-others",
+        "POST /api/v1/auth/sign-in",
+        "POST /api/v1/auth/sign-out"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "backups",
       "owner": "backups",
       "api": [
@@ -822,7 +838,8 @@
       "queue-response": ["queues"],
       "container-public-tcp-typed": ["containers"],
       "d1-csv-import-asset": ["d1"],
-      "volume-backups": ["backups"]
+      "volume-backups": ["backups"],
+      "auth-sessions": ["auth-sessions"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

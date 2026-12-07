@@ -73,13 +73,19 @@ async function main() {
   auth = { authorization: `Bearer ${cellToken}` }
   json = { ...auth, 'content-type': 'application/json' }
 
-  // Console path: unauthenticated request is rejected; Basic auth proxies the
-  // admin API with the server-side credential.
-  const basic = `Basic ${Buffer.from(`admin:${consolePassword}`).toString('base64')}`
+  // Console path: unauthenticated request is rejected; the admin signs in
+  // and the session cookie proxies the admin API.
   const unauth = await fetch(`${consoleBase}/api/v1/cells`)
   assert.equal(unauth.status, 401)
+  const signIn = await fetch(`${consoleBase}/api/v1/auth/sign-in`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
+    body: JSON.stringify({ login: 'admin', password: consolePassword }),
+  })
+  assert.equal(signIn.status, 201)
+  const consoleCookie = signIn.headers.getSetCookie()[0].split(';')[0]
   const viaConsole = await fetch(`${consoleBase}/api/v1/cells`, {
-    headers: { authorization: basic },
+    headers: { cookie: consoleCookie },
   })
   assert.equal(viaConsole.status, 200)
   assert.equal(r.status, 201, JSON.stringify(r.body))
@@ -310,17 +316,17 @@ async function main() {
   assert.equal(r.body.data.requests, 7)
   assert.equal(r.body.data.cpuMs, null)
   const proxiedMetrics = await fetch(`${consoleBase}/api/v1/cells/${cell}/metrics`, {
-    headers: { authorization: basic },
+    headers: { cookie: consoleCookie },
   })
   assert.equal(proxiedMetrics.status, 200)
   assert.equal((await proxiedMetrics.json()).data.source, 'runtime')
 
   // The console service is a real static UI + same-origin API proxy.
-  const ui = await fetch(`${consoleBase}/`, { headers: { authorization: basic } })
+  const ui = await fetch(`${consoleBase}/`, { headers: { cookie: consoleCookie } })
   assert.equal(ui.status, 200)
   assert.match(await ui.text(), /OpenFlare/i)
   const proxied = await fetch(`${consoleBase}/api/v1/cells`, {
-    headers: { authorization: basic },
+    headers: { cookie: consoleCookie },
   })
   assert.equal(proxied.status, 200)
   const proxiedBody = await proxied.json()

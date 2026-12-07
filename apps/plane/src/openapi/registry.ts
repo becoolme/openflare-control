@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
+import { signInInput } from '../admin/authSessions.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
@@ -90,6 +91,27 @@ export const ApiKey = named(
   }),
   'Operator API key metadata. The token hash is never returned.'
 )
+
+export const ConsoleSession = named(
+  'ConsoleSession',
+  z.looseObject({
+    id: z.string(),
+    current: z.boolean(),
+    aal: z.number().int(),
+    createdAt: timestamp,
+    lastSeenAt: timestamp,
+    expiresAt: timestamp,
+    idleExpiresAt: timestamp,
+    ip: z.string().nullable(),
+    userAgent: z.string().nullable(),
+  }),
+  'Console sign-in session metadata. The session token is never returned after sign-in.'
+)
+
+const SessionPrincipal = z.looseObject({
+  kind: z.enum(['admin', 'member']),
+  login: z.string(),
+})
 
 export const BackupSettings = named(
   'BackupSettings',
@@ -607,6 +629,8 @@ export interface OperationContract {
   status?: number
   /** Further success statuses that return the same envelope. */
   alsoStatus?: number[]
+  /** Unauthenticated: the request body itself is the credential. */
+  public?: boolean
 }
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
@@ -1044,6 +1068,47 @@ export const contracts: Record<string, OperationContract> = {
         .describe('Long-poll for up to this many milliseconds (max 30000).'),
     }),
     response: Op,
+  },
+  // ------------------------------------------------------- console sessions
+  'POST /api/v1/auth/sign-in': {
+    summary: 'Sign in to the console',
+    description:
+      'Unauthenticated. The admin signs in as `admin` with the console password (CONSOLE_AUTH_PASSWORD); a member signs in with their login and `ofm_` credential. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Failures are limited per login and per client address (429 with Retry-After).',
+    body: signInInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({
+      token: z.string(),
+      principal: SessionPrincipal,
+      session: ConsoleSession,
+    }),
+  },
+  'POST /api/v1/auth/sign-out': {
+    summary: 'Sign out of the current console session',
+    description: 'Session credential only; the session stops working on the next request.',
+    response: z.looseObject({ signedOut: z.literal(true) }),
+  },
+  'GET /api/v1/auth/session': {
+    summary: 'Describe the current principal and session',
+    description:
+      'Also answers for the master token and member credentials (`session` is then null). API keys and worker tokens are refused.',
+    response: z.looseObject({
+      principal: SessionPrincipal,
+      aal: z.number().int(),
+      session: ConsoleSession.nullable(),
+    }),
+  },
+  'GET /api/v1/auth/sessions': {
+    summary: "List the caller's active console sessions",
+    response: z.array(ConsoleSession),
+  },
+  'DELETE /api/v1/auth/sessions/:id': {
+    summary: "Revoke one of the caller's console sessions",
+    response: z.looseObject({ id: z.string(), revoked: z.literal(true) }),
+  },
+  'POST /api/v1/auth/sessions/revoke-others': {
+    summary: 'Revoke every other console session of the caller',
+    response: z.looseObject({ revoked: z.number().int() }),
   },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {

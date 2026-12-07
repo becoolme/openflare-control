@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 import { startFakeCell, type FakeCell } from './fakeCell.js'
 
 const run = !!process.env.DATABASE_URL && existsSync('.output/public/index.html')
@@ -80,8 +80,7 @@ describe.skipIf(!run)('workers browser e2e', () => {
 
   async function openPage(path: string, c = cell): Promise<Page> {
     const origin = `http://127.0.0.1:${h.consolePort}`
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
+    const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: origin,
     })
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })

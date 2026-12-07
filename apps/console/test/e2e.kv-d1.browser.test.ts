@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 import { startFakeCell, type CellOp, type FakeCell, type OpHandler } from './fakeCell.js'
 
 const run =
@@ -280,9 +280,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
   }
 
   async function openPage(path: string): Promise<Page> {
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
-    })
+    const ctx = await signedInContext(browser, h.consolePort)
     contexts.push(ctx)
     const origin = `http://127.0.0.1:${h.consolePort}`
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })

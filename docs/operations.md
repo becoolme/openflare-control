@@ -69,7 +69,7 @@ creates records or changes Cloudflare proxy/SSL settings.
 
 The plane and console speak plain HTTP. Everything on the wire is sensitive:
 bearer tokens authenticate the plane's cell and management APIs, the console's
-HTTP Basic credential gates its proxied management surface, and the cell
+sign-in password and session cookie gate its proxied management surface, and the cell
 channel's render-inputs carries worker **secrets in cleartext** by design (cells
 must inject them as bindings). Therefore:
 

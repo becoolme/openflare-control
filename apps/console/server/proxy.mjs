@@ -39,6 +39,8 @@ export function createProxy({
     if (!forwardAuthorization) headers.authorization = `Bearer ${adminToken}`
     delete headers.host
     delete headers.cookie
+    // Only the console's own sign-in call may relay a client address.
+    delete headers['x-openflare-client-ip']
     // Request bytes are streamed, so a client-supplied length cannot be
     // trusted across the proxy hop. undici recomputes valid upstream framing.
     delete headers['content-length']

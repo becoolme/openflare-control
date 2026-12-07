@@ -153,9 +153,9 @@ Report-based history starts on upgrade and is kept in the plane's SQLite metrics
 
 Administrators manage team memberships under Settings → Team members. A login can
 hold different roles in different teams. The credential is shown once at creation
-or rotation. Use it as the Basic password in the console or as a Bearer token
-against the management API. Basic-auth mutations require
-`X-OpenFlare-Console-Request: 1`.
+or rotation. Use it with the login to sign in to the console, or as a Bearer
+token against the management API. Console-session (and deprecated Basic-auth)
+mutations require `X-OpenFlare-Console-Request: 1`.
 
 | Method       | Path                                           | Request or result                                                              |
 | ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------ |

@@ -20,6 +20,11 @@ export interface AdminDeps {
   metrics: import('../metrics/store.js').MetricsStore
   bundleStore: BundleStore
   adminToken?: string
+  /** Console admin password (CONSOLE_AUTH_PASSWORD[_FILE]). Absent: admin
+      sign-in through `POST /api/v1/auth/sign-in` is disabled. */
+  consolePassword?: string
+  /** Console session lifetimes; defaults in admin/authSessions.ts. */
+  consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
   gitRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
@@ -115,6 +120,22 @@ export const opExpiresAt = z.number().int().min(0).max(4_102_444_800).optional()
 // dot and because Unicode input expands when converted to punycode.
 export const hostname = z.string().min(1).max(1024)
 export { ofQuotaSchema as quotas } from 'openflare-control'
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    /** Set by the /api/v1/* auth middleware for the master principal: the
+        master bearer token or an admin console session. */
+    masterPrincipal?: boolean
+  }
+}
+
+/** Whether the authenticated caller is the master principal. Master-only
+ * gates use this instead of re-reading the Authorization header, so an
+ * admin console session (`Authorization: Session …`) and the master token
+ * are interchangeable. */
+export function isMaster(c: Context): boolean {
+  return c.get('masterPrincipal') === true
+}
 
 export function isAdminToken(got: string, expected: string): boolean {
   const a = createHash('sha256').update(got).digest()

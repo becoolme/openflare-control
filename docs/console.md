@@ -7,19 +7,23 @@ tiny Node service that serves it and proxies the plane API on the same origin.
 
 ```text
 browser ──▶ console:8788
-              ├─ /_nuxt/*, /workers, /d1, ...   static SPA (200.html fallback)
+              ├─ /sign-in, /_nuxt/*             sign-in page and static bundle (public)
+              ├─ /workers, /d1, ...             SPA pages (signed-in sessions only)
               ├─ /console-healthz               liveness
-              └─ /api/v1/*                      proxy to PLANE_URL
-                                                (server injects the admin token;
+              ├─ /console-auth/state            which sign-in mode is active
+              └─ /api/v1/*                      proxy to PLANE_URL with the
+                                                session (`Authorization: Session …`;
                                                 /api/internal/* is never exposed)
 ```
 
-- The browser never receives the management token; it is injected by
-  `apps/console/server/main.mjs`.
-- `CONSOLE_AUTH_PASSWORD` is required and at least 16 characters — every
-  request except `/console-healthz` needs HTTP Basic (`admin:<password>`). The
-  console is a full management gateway, so it never serves an unauthenticated
-  request.
+- The browser never receives the management token or its session token. The
+  console server keeps the session token in an HttpOnly cookie and forwards it
+  to the plane, which authorizes every request as the signed-in principal.
+- `CONSOLE_AUTH_PASSWORD` (at least 16 characters) is the administrator's
+  sign-in password. The **plane** verifies it, so both the plane and the
+  console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
+  Every request except `/console-healthz`, `/console-auth/state`, the sign-in
+  page and the static bundle needs a session.
 - No CORS configuration is needed because the UI and API are same-origin.
 - `PLANE_URL` defaults to `http://127.0.0.1:8787`.
 - `PLANE_ADMIN_TOKEN` is required and at least 32 characters — the plane
@@ -28,9 +32,63 @@ browser ──▶ console:8788
 - Static output is `apps/console/.output/public`; the Docker image copies it to
   `/app/public`.
 
+## Sign-in and sessions
+
+Browsers sign in on `/sign-in`:
+
+- **Administrator:** login `admin` and `CONSOLE_AUTH_PASSWORD`. The session
+  has the installation administrator's permissions.
+- **Team member:** the member login and the `ofm_` credential issued in
+  Settings → Team members. The session has exactly that member's team roles;
+  member sessions only load `/workspace`.
+
+The console posts the credentials to the plane (`POST /api/v1/auth/sign-in`),
+which returns a one-time `ofs_` session token and stores only its SHA-256. The
+console puts the token in a cookie and never shows it to the page:
+
+| Origin                                        | Cookie                                                               |
+| --------------------------------------------- | -------------------------------------------------------------------- |
+| HTTPS (TLS socket, or a trusted proxy)        | `__Host-of_session`; `HttpOnly; Secure; SameSite=Strict; Path=/`     |
+| Plain HTTP on `localhost`/`127.0.0.0/8`/`::1` | `of_session`; `HttpOnly; SameSite=Strict; Path=/` (development only) |
+| Any other plain-HTTP origin                   | sign-in refused with `400 OF_CONSOLE_INSECURE_ORIGIN`                |
+
+- Sessions end after 12 hours idle (`PLANE_CONSOLE_SESSION_IDLE_TTL_S`) or 7
+  days in total (`PLANE_CONSOLE_SESSION_TTL_S`), whichever comes first. Both
+  are plane settings in seconds.
+- Sign-out, revoking a session (Settings → Sign-in sessions, or Workspace for
+  members) and rotating or revoking a member credential take effect on the
+  next request. A signed-out navigation is redirected to
+  `/sign-in?next=<page>`; an API call gets `401 OF_SESSION_REQUIRED` or
+  `OF_SESSION_INVALID`.
+- Every state-changing request, including sign-in and sign-out, must carry
+  `x-openflare-console-request: 1`; the console answers `403` without it.
+- Failed sign-ins are limited per login and per client address: after five
+  failures in five minutes the plane answers `429` with `Retry-After`. The
+  lockout starts at one minute and doubles up to one hour. It is kept in the
+  plane process's memory.
+- Sign-ins, failures, sign-outs and revocations are recorded in the audit log
+  as `auth.sign_in`, `auth.sign_in_failed`, `auth.sign_out` and
+  `auth.session.revoked`.
+
+Behind a TLS reverse proxy, set `CONSOLE_TRUST_PROXY=true` so the console
+reads `X-Forwarded-Proto` (to issue the Secure cookie) and the last
+`X-Forwarded-For` hop (for the session's address and the rate limit). Only
+set it when the proxy overwrites those headers and the console port is not
+reachable around it. The all-in-one compose file sets it for its Traefik
+edge.
+
+### Legacy Basic auth (deprecated)
+
+`CONSOLE_LEGACY_BASIC_AUTH=true` restores the previous HTTP Basic gate
+(`admin:<CONSOLE_AUTH_PASSWORD>`, or `<login>:<ofm_ credential>` for members)
+for one transition period. The console then injects the admin token for the
+administrator as before, shows a deprecation banner, and has no sign-out or
+session revocation. Unset it to switch to sign-in sessions. The mode will be
+removed in a later release.
+
 ## Worker API tokens
 
-In **Worker → Settings → Worker API tokens**, choose a label, expiry and permissions. Copy the generated bearer once. CI can call the same `/api/v1` origin as the console with this token. The plane enforces the token’s Worker and granted operations. The normal browser session uses the configured administrator credentials.
+In **Worker → Settings → Worker API tokens**, choose a label, expiry and permissions. Copy the generated bearer once. CI can call the same `/api/v1` origin as the console with this token. The plane enforces the token’s Worker and granted operations. The browser itself uses a sign-in session (see above).
 
 For a code deployment, set `WORKER_API` to the full `/api/v1/cells/{cell}/teams/{team}/workers/{worker}` URL and supply the token through the CI secret store. Read the active version before preparing the request.
 
@@ -68,7 +126,7 @@ export PLANE_SIGNING_SECRET="$(openssl rand -hex 32)"
 export PLANE_SECRETS_KEY="$(openssl rand -hex 32)"
 export CONSOLE_AUTH_PASSWORD="$(openssl rand -hex 16)"
 docker compose up -d --build
-# UI:    http://127.0.0.1:8788  (Basic auth: admin / $CONSOLE_AUTH_PASSWORD)
+# UI:    http://127.0.0.1:8788  (sign in as admin with $CONSOLE_AUTH_PASSWORD)
 # Plane: http://127.0.0.1:8787
 # All three ports bind loopback by default; PLANE_BIND / CONSOLE_BIND /
 # POSTGRES_BIND expose them deliberately when needed.
@@ -78,6 +136,7 @@ Local development:
 
 ```sh
 pnpm --filter openflare-plane build
+# the plane needs CONSOLE_AUTH_PASSWORD too: it verifies the admin sign-in
 pnpm --filter openflare-console dev          # Nuxt dev server
 # or serve the generated build through the proxy:
 pnpm --filter openflare-console build

@@ -1,6 +1,7 @@
 import { authorizeMember, registerMembers } from './members.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
+import { authorizeSession, registerAuthSessions } from './authSessions.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { registerProjects } from './projects.js'
@@ -52,6 +53,8 @@ import {
 
 export type { AdminDeps } from './context.js'
 
+const SIGN_IN_PATH = '/api/v1/auth/sign-in'
+
 /**
  * Management API router. Each resource module registers its own routes on the
  * shared `/api/v1` app; auth/parsing/mappers live in `context.ts`.
@@ -96,12 +99,18 @@ export function createAdminApp(deps: AdminDeps): Hono {
     c.header('Cache-Control', 'no-store')
     // Login-code exchange is authenticated by the PKCE verifier, not a bearer.
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
+    // Console sign-in is authenticated by the login + password it carries.
+    if (c.req.method === 'POST' && c.req.path === SIGN_IN_PATH) return next()
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    if (isAdminToken(token, expected)) c.set('auditActor', { kind: 'admin', id: 'master' })
-    else {
+    if (isAdminToken(token, expected)) {
+      c.set('masterPrincipal', true)
+      c.set('auditActor', { kind: 'admin', id: 'master' })
+    } else {
       if (!expected) throw new OfControlError(401, 'Invalid management token')
-      if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
+      if (header.startsWith('Session '))
+        await authorizeSession(c, normalizedDeps, header.slice(8).trim())
+      else if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
       else if (/^ofw_[0-9a-f]{64}$/.test(token))
         await authorizeWorkerToken(c, normalizedDeps, token)
       else await authorizeMember(c, normalizedDeps, header)
@@ -143,6 +152,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
+  registerAuthSessions(app, normalizedDeps)
   registerAudit(app, normalizedDeps)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member

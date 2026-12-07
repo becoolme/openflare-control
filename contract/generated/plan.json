@@ -3,6 +3,239 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "auth-sessions",
+      "version": 1,
+      "owner": "auth-sessions",
+      "operations": [
+        {
+          "id": "auth.sign-in",
+          "method": "POST",
+          "path": "/api/v1/auth/sign-in",
+          "source": "admin/authSessions.ts#registerAuthSessions",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/authSessions.e2e.test.ts",
+            "apps/plane/src/authSessions.test.ts"
+          ],
+          "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "auth.sign-out",
+          "method": "POST",
+          "path": "/api/v1/auth/sign-out",
+          "source": "admin/authSessions.ts#registerAuthSessions",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/authSessions.e2e.test.ts",
+            "apps/plane/src/authSessions.test.ts"
+          ],
+          "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "auth.session.get",
+          "method": "GET",
+          "path": "/api/v1/auth/session",
+          "source": "admin/authSessions.ts#registerAuthSessions",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/authSessions.e2e.test.ts",
+            "apps/plane/src/authSessions.test.ts"
+          ],
+          "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "auth.sessions.list",
+          "method": "GET",
+          "path": "/api/v1/auth/sessions",
+          "source": "admin/authSessions.ts#registerAuthSessions",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/authSessions.e2e.test.ts",
+            "apps/plane/src/authSessions.test.ts"
+          ],
+          "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "auth.sessions.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/auth/sessions/{id}",
+          "source": "admin/authSessions.ts#registerAuthSessions",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/authSessions.e2e.test.ts",
+            "apps/plane/src/authSessions.test.ts"
+          ],
+          "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "auth.sessions.revoke-others",
+          "method": "POST",
+          "path": "/api/v1/auth/sessions/revoke-others",
+          "source": "admin/authSessions.ts#registerAuthSessions",
+          "input": [],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/authSessions.e2e.test.ts",
+            "apps/plane/src/authSessions.test.ts"
+          ],
+          "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "auth.sign-in",
+          "method": "POST",
+          "path": "/api/v1/auth/sign-in",
+          "io": "body",
+          "fields": [
+            "login",
+            "password"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/authSessions.ts (registered in the OpenAPI registry); src/authSessions.e2e.test.ts covers accepted credentials, wrong passwords, unknown fields and the rate limit."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "auth.sign-in",
+          "method": "POST",
+          "path": "/api/v1/auth/sign-in",
+          "fields": [
+            "principal.kind",
+            "principal.login",
+            "session.aal",
+            "session.createdAt",
+            "session.current",
+            "session.expiresAt",
+            "session.id",
+            "session.idleExpiresAt",
+            "session.ip",
+            "session.lastSeenAt",
+            "session.userAgent",
+            "token"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+        },
+        {
+          "operation": "auth.sign-out",
+          "method": "POST",
+          "path": "/api/v1/auth/sign-out",
+          "fields": [
+            "signedOut"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+        },
+        {
+          "operation": "auth.session.get",
+          "method": "GET",
+          "path": "/api/v1/auth/session",
+          "fields": [
+            "aal",
+            "principal.kind",
+            "principal.login",
+            "session.aal",
+            "session.createdAt",
+            "session.current",
+            "session.expiresAt",
+            "session.id",
+            "session.idleExpiresAt",
+            "session.ip",
+            "session.lastSeenAt",
+            "session.userAgent"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+        },
+        {
+          "operation": "auth.sessions.list",
+          "method": "GET",
+          "path": "/api/v1/auth/sessions",
+          "fields": [
+            "[].aal",
+            "[].createdAt",
+            "[].current",
+            "[].expiresAt",
+            "[].id",
+            "[].idleExpiresAt",
+            "[].ip",
+            "[].lastSeenAt",
+            "[].userAgent"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+        },
+        {
+          "operation": "auth.sessions.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/auth/sessions/{id}",
+          "fields": [
+            "id",
+            "revoked"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+        },
+        {
+          "operation": "auth.sessions.revoke-others",
+          "method": "POST",
+          "path": "/api/v1/auth/sessions/revoke-others",
+          "fields": [
+            "revoked"
+          ],
+          "owner": "auth-sessions",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+        }
+      ],
+      "file": "auth-sessions.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "binding-examples",
       "version": 1,
       "owner": "bindings",
@@ -2721,6 +2954,102 @@
   ],
   "operations": [
     {
+      "id": "auth.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/sign-in",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sign-out",
+      "method": "POST",
+      "path": "/api/v1/auth/sign-out",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.session.get",
+      "method": "GET",
+      "path": "/api/v1/auth/session",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sessions.list",
+      "method": "GET",
+      "path": "/api/v1/auth/sessions",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sessions.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/auth/sessions/{id}",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sessions.revoke-others",
+      "method": "POST",
+      "path": "/api/v1/auth/sessions/revoke-others",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
       "id": "team.create",
       "method": "POST",
       "path": "/api/v1/teams",
@@ -2952,7 +3281,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2136,
+    "generatedCases": 2150,
     "deferred": []
   },
   "cases": [
@@ -47336,6 +47665,578 @@
         },
         "outcome": "success",
         "sourceIp": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.password.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.password.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.password.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.password.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.password.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.password.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_sign_in.body.password.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/sign-in",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 1024
+        }
+      },
+      "base": {
+        "login": "valid",
+        "password": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -183247,6 +184148,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "898706a6aef2fcc6b002f7610d4a7fde83c2f315da490e9e370308c8ba705f7e",
-  "planDigest": "d009efbed6eb03b981b3ca51bf0009dff87017629a1c450cafcebe5c8072c71a"
+  "definitionsDigest": "80dda227041b56b3d141b42b112ce8ab3d7c5bd051ca6ce5a18d553855b4435f",
+  "planDigest": "5459bbcec36ba7f19f1f0ea55522a199ab6baff3546a36ed77837dc26e60f272"
 }

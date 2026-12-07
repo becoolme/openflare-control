@@ -1,0 +1,526 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { isIP } from 'node:net'
+import type { Context, Hono } from 'hono'
+import { z } from 'zod'
+import { OfControlError } from 'openflare-control'
+import { type AdminDeps, isAdminToken, isMaster, parse, readJson, rows, sha256 } from './context.js'
+import { authorizeMemberRoute } from './members.js'
+import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
+
+/**
+ * Console sign-in sessions (docs/security/authorization-inventory.md).
+ *
+ * `POST /api/v1/auth/sign-in` exchanges a login + password for an opaque
+ * session token (`ofs_` + 32 random bytes). The admin signs in as `admin`
+ * with the console password (CONSOLE_AUTH_PASSWORD[_FILE]); a member signs in
+ * with their login and `ofm_` credential. Only the token's SHA-256 is stored.
+ * The console keeps the token in an HttpOnly cookie and forwards it as
+ * `Authorization: Session <token>`; the plane resolves it to the admin
+ * (master) or to the member, whose route rules then apply unchanged.
+ *
+ * A session ends at the first of: its absolute lifetime (default 7 days),
+ * its idle timeout (default 12 hours, slid forward at most once a minute),
+ * sign-out, revocation, or (members) credential rotation/revocation.
+ */
+
+export const SESSION_TOKEN = /^ofs_[0-9a-f]{64}$/
+export const DEFAULT_SESSION_IDLE_TTL_MS = 12 * 3600_000
+export const DEFAULT_SESSION_ABSOLUTE_TTL_MS = 7 * 24 * 3600_000
+const TOUCH_INTERVAL_MS = 60_000
+const MAX_SESSIONS_LISTED = 100
+/** Header the console sets on sign-in so the limiter and audit see the
+ * browser's address. Honored only next to the master admin token. */
+export const CONSOLE_CLIENT_IP_HEADER = 'x-openflare-client-ip'
+export const CONSOLE_REQUEST_HEADER = 'x-openflare-console-request'
+
+export type SessionPrincipalKind = 'admin' | 'member'
+export interface SessionPrincipal {
+  kind: SessionPrincipalKind
+  login: string
+}
+
+interface ConsoleSession extends SessionPrincipal {
+  idHash: string
+  aal: number
+}
+
+declare module 'hono' {
+  interface ContextVariableMap {
+    consoleSession?: ConsoleSession
+  }
+}
+
+export const signInInput = z
+  .object({
+    login: z.string().min(1).max(64),
+    password: z.string().min(1).max(1024),
+  })
+  .strict()
+
+const sessionIdParam = z.string().regex(/^[0-9a-f]{16}$/)
+
+export function sessionTtls(deps: AdminDeps): { idleMs: number; absoluteMs: number } {
+  const absoluteMs = deps.consoleSessions?.absoluteTtlMs ?? DEFAULT_SESSION_ABSOLUTE_TTL_MS
+  const idleMs = Math.min(
+    deps.consoleSessions?.idleTtlMs ?? DEFAULT_SESSION_IDLE_TTL_MS,
+    absoluteMs
+  )
+  return { idleMs, absoluteMs }
+}
+
+/** Public, non-secret session id: a prefix of the stored hash. */
+const publicId = (idHash: string) => idHash.slice(0, 16)
+
+const iso = (value: unknown): string | null =>
+  value == null ? null : new Date(value as string | Date).toISOString()
+
+function mapSession(row: Record<string, unknown>, currentHash?: string) {
+  const idHash = String(row.id_hash)
+  return {
+    id: publicId(idHash),
+    current: idHash === currentHash,
+    aal: Number(row.aal),
+    createdAt: iso(row.created_at),
+    lastSeenAt: iso(row.last_seen_at),
+    expiresAt: iso(row.expires_at),
+    idleExpiresAt: iso(row.idle_expires_at),
+    ip: row.ip == null ? null : String(row.ip),
+    userAgent: row.user_agent == null ? null : String(row.user_agent),
+  }
+}
+
+/**
+ * Phase-2 hook. Once a principal can enroll a second factor (TOTP, passkey),
+ * legacy HTTP Basic must stop working for it: a browser credential prompt
+ * cannot carry the factor. Nobody can enroll one yet, so Basic stays allowed
+ * wherever the operator still permits it.
+ */
+export async function legacyBasicPermitted(
+  _deps: AdminDeps,
+  _principal: SessionPrincipal
+): Promise<boolean> {
+  return true
+}
+
+/** Revoke every live session of one principal; returns how many ended. */
+export async function revokePrincipalSessions(
+  deps: AdminDeps,
+  kind: SessionPrincipalKind,
+  login: string,
+  exceptHash?: string
+): Promise<number> {
+  const revoked = await rows(
+    deps,
+    `update plane_console_sessions set revoked_at=now()
+      where principal_kind=$1 and login=$2 and revoked_at is null
+        and expires_at > now() and idle_expires_at > now()
+        and ($3::text is null or id_hash <> $3)
+      returning id_hash`,
+    [kind, login, exceptHash ?? null]
+  )
+  return revoked.length
+}
+
+/**
+ * `Authorization: Session <token>` branch of the management middleware.
+ * Expired, idle-expired and revoked sessions (and member sessions whose
+ * member was revoked) are a 401. Mutations also need the console request
+ * header — the cookie is ambient in the browser, so the plane re-checks the
+ * console's CSRF defense.
+ */
+export async function authorizeSession(c: Context, deps: AdminDeps, token: string): Promise<void> {
+  if (!SESSION_TOKEN.test(token))
+    throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
+  const idHash = sha256(token)
+  const [session] = await rows(
+    deps,
+    `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at, m.credential_hash
+       from plane_console_sessions s
+       left join plane_members m
+         on s.principal_kind = 'member' and m.login = s.login and m.revoked_at is null
+      where s.id_hash=$1 and s.revoked_at is null
+        and s.expires_at > now() and s.idle_expires_at > now()`,
+    [idHash]
+  )
+  if (!session || (session.principal_kind === 'member' && !session.credential_hash))
+    throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
+  if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header(CONSOLE_REQUEST_HEADER) !== '1')
+    throw new OfControlError(403, 'Missing console request header')
+  if (Date.now() - new Date(session.last_seen_at as string).getTime() >= TOUCH_INTERVAL_MS) {
+    const { idleMs } = sessionTtls(deps)
+    await deps.pool.query(
+      `update plane_console_sessions
+          set last_seen_at=now(),
+              idle_expires_at=least(expires_at, now() + make_interval(secs => $2::double precision))
+        where id_hash=$1`,
+      [idHash, idleMs / 1000]
+    )
+  }
+  const kind = session.principal_kind as SessionPrincipalKind
+  const login = String(session.login)
+  c.set('consoleSession', { idHash, kind, login, aal: Number(session.aal) })
+  if (kind === 'admin') {
+    c.set('masterPrincipal', true)
+    c.set('auditActor', { kind: 'admin', id: 'master' })
+    return
+  }
+  await authorizeMemberRoute(c, deps, { login, credentialHash: String(session.credential_hash) })
+}
+
+/** The principal a `/api/v1/auth/*` request acts for. API keys and worker
+ * tokens hold no console session and are refused. */
+function callerPrincipal(c: Context): SessionPrincipal {
+  const session = c.get('consoleSession')
+  if (session) return { kind: session.kind, login: session.login }
+  if (isMaster(c)) return { kind: 'admin', login: 'admin' }
+  const member = c.get('member') as { login?: string } | undefined
+  if (member?.login) return { kind: 'member', login: member.login }
+  throw new OfControlError(
+    403,
+    'Console sessions belong to the admin or a member',
+    'OF_SESSION_PRINCIPAL_REQUIRED'
+  )
+}
+
+// ------------------------------------------------------------ rate limiting
+
+interface LimiterEntry {
+  recent: number[]
+  strikes: number
+  lockedUntil: number
+  lastFailure: number
+}
+
+/**
+ * Sign-in failure limiter, keyed per login and per client address. Five
+ * failures within five minutes lock the key for 1 minute; every further
+ * lockout doubles (capped at one hour). The strike count resets after an
+ * hour without failures, and a successful sign-in clears its login key.
+ * In-memory and per process: a restart forgets it, which only ever errs
+ * toward the caller and is bounded by the next five failures.
+ */
+export class SignInLimiter {
+  private readonly entries = new Map<string, LimiterEntry>()
+  constructor(
+    private readonly options: {
+      maxFailures?: number
+      windowMs?: number
+      baseLockMs?: number
+      maxLockMs?: number
+      strikeResetMs?: number
+      maxEntries?: number
+      now?: () => number
+    } = {}
+  ) {}
+
+  private get now(): number {
+    return (this.options.now ?? Date.now)()
+  }
+
+  /** Seconds the caller must wait, or 0 when every key is open. */
+  retryAfter(keys: readonly string[]): number {
+    const now = this.now
+    let wait = 0
+    for (const key of keys) {
+      const entry = this.entries.get(key)
+      if (entry && entry.lockedUntil > now) wait = Math.max(wait, entry.lockedUntil - now)
+    }
+    return wait > 0 ? Math.ceil(wait / 1000) : 0
+  }
+
+  /** Count a failure on every key. Returns the lockout (seconds) it started,
+   * or 0 when no key locked. */
+  fail(keys: readonly string[]): number {
+    const now = this.now
+    const windowMs = this.options.windowMs ?? 5 * 60_000
+    const maxFailures = this.options.maxFailures ?? 5
+    let started = 0
+    for (const key of keys) {
+      const entry = this.entries.get(key) ?? {
+        recent: [],
+        strikes: 0,
+        lockedUntil: 0,
+        lastFailure: 0,
+      }
+      if (now - entry.lastFailure > (this.options.strikeResetMs ?? 3600_000)) entry.strikes = 0
+      entry.lastFailure = now
+      entry.recent = entry.recent.filter((at) => now - at < windowMs)
+      entry.recent.push(now)
+      if (entry.recent.length >= maxFailures) {
+        entry.strikes += 1
+        const lockMs = Math.min(
+          this.options.maxLockMs ?? 3600_000,
+          (this.options.baseLockMs ?? 60_000) * 2 ** (entry.strikes - 1)
+        )
+        entry.lockedUntil = now + lockMs
+        entry.recent = []
+        started = Math.max(started, Math.ceil(lockMs / 1000))
+      }
+      this.entries.delete(key)
+      this.entries.set(key, entry)
+    }
+    this.prune(now)
+    return started
+  }
+
+  succeed(key: string): void {
+    this.entries.delete(key)
+  }
+
+  private prune(now: number): void {
+    const max = this.options.maxEntries ?? 10_000
+    if (this.entries.size <= max) return
+    for (const [key, entry] of this.entries) {
+      if (entry.lockedUntil <= now && now - entry.lastFailure > (this.options.windowMs ?? 300_000))
+        this.entries.delete(key)
+    }
+    // Still over: drop the least recently failed keys (Map keeps insertion order).
+    for (const key of this.entries.keys()) {
+      if (this.entries.size <= max) break
+      this.entries.delete(key)
+    }
+  }
+}
+
+/** Process-wide cap on sign-in failure events, like the middleware's. */
+class EventBudget {
+  private windowStart = 0
+  private used = 0
+  take(now = Date.now()): boolean {
+    if (now - this.windowStart >= 60_000) {
+      this.windowStart = now
+      this.used = 0
+    }
+    this.used += 1
+    return this.used <= 300
+  }
+}
+
+// ------------------------------------------------------------------ routes
+
+function passwordMatches(given: string, expected: string): boolean {
+  const a = createHash('sha256').update(given).digest()
+  const b = createHash('sha256').update(expected).digest()
+  return timingSafeEqual(a, b)
+}
+
+async function verifyCredentials(
+  deps: AdminDeps,
+  login: string,
+  password: string
+): Promise<SessionPrincipal | null> {
+  if (login === 'admin' && deps.consolePassword && passwordMatches(password, deps.consolePassword))
+    return { kind: 'admin', login: 'admin' }
+  if (/^ofm_[0-9a-f]{64}$/.test(password)) {
+    const [member] = await rows(
+      deps,
+      'select login from plane_members where credential_hash=$1 and revoked_at is null',
+      [sha256(password)]
+    )
+    if (member && member.login === login) return { kind: 'member', login }
+  }
+  return null
+}
+
+/** Browser address for the limiter and the audit row. The console relays it
+ * in a header that only counts when the master admin token comes with it. */
+function signInClientIp(c: Context, deps: AdminDeps): string | null {
+  const header = c.req.header('authorization') ?? ''
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  const relayed = c.req.header(CONSOLE_CLIENT_IP_HEADER)?.trim()
+  if (relayed && isIP(relayed) && bearer && isAdminToken(bearer, deps.adminToken ?? ''))
+    return relayed
+  return requestIp(c, deps.trustProxy === true)
+}
+
+function rateLimited(c: Context, retryAfter: number): Response {
+  return c.json(
+    {
+      data: null,
+      error: {
+        code: 'OF_SIGN_IN_RATE_LIMITED',
+        message: 'Too many failed sign-in attempts; try again later',
+      },
+    },
+    429,
+    { 'Retry-After': String(retryAfter) }
+  )
+}
+
+export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
+  const limiter = new SignInLimiter()
+  const failureEvents = new EventBudget()
+
+  app.post('/api/v1/auth/sign-in', async (c) => {
+    // This handler writes its own audit rows (with the relayed client
+    // address); the middleware must not add an `auth.failed` row per 401.
+    c.set('auditHandled', true)
+    const body = parse(signInInput, await readJson(c, 8 * 1024))
+    const login = body.login
+    const ip = signInClientIp(c, deps)
+    const keys = [`login:${login}`, ...(ip ? [`ip:${ip}`] : [])]
+    const wait = limiter.retryAfter(keys)
+    if (wait > 0) return rateLimited(c, wait)
+
+    const principal = await verifyCredentials(deps, login, body.password)
+    const audit = async (event: {
+      action: string
+      outcome: 'success' | 'failed'
+      actor: SessionPrincipal | null
+      details: Record<string, unknown>
+    }) => {
+      try {
+        await insertAuditEvent(deps.pool, {
+          actorKind: event.actor?.kind ?? 'member',
+          actorId: event.actor ? (event.actor.kind === 'admin' ? 'master' : event.actor.login) : '',
+          action: event.action,
+          resourceKind: 'auth.session',
+          resourceId: '',
+          outcome: event.outcome,
+          requestId: requestIdOf(c),
+          sourceIp: ip,
+          details: event.details,
+        })
+      } catch (error) {
+        console.error(
+          '[openflare-plane] audit write failed:',
+          error instanceof Error ? error.message : error
+        )
+      }
+    }
+
+    if (!principal) {
+      const locked = limiter.fail(keys)
+      if (failureEvents.take() || locked) {
+        // Name a real principal only; an unknown login is attacker-chosen text.
+        let actor: SessionPrincipal | null = null
+        if (login === 'admin') actor = { kind: 'admin', login: 'admin' }
+        else if (/^[a-z][a-z0-9_-]{0,62}$/.test(login)) {
+          const [member] = await rows(deps, 'select login from plane_members where login=$1', [
+            login,
+          ])
+          if (member) actor = { kind: 'member', login }
+        }
+        await audit({
+          action: 'auth.sign_in_failed',
+          outcome: 'failed',
+          actor,
+          details: {
+            reason:
+              login === 'admin' && !deps.consolePassword
+                ? 'admin_sign_in_disabled'
+                : 'invalid_credentials',
+            ...(locked ? { lockedForSeconds: locked } : {}),
+          },
+        })
+      }
+      if (locked) return rateLimited(c, locked)
+      throw new OfControlError(401, 'Invalid login or password', 'OF_SIGN_IN_FAILED')
+    }
+
+    limiter.succeed(`login:${login}`)
+    const token = 'ofs_' + randomBytes(32).toString('hex')
+    const idHash = sha256(token)
+    const { idleMs, absoluteMs } = sessionTtls(deps)
+    const userAgent = c.req.header('user-agent')?.slice(0, 256) ?? null
+    const [row] = await rows(
+      deps,
+      `insert into plane_console_sessions
+         (id_hash, principal_kind, login, aal, expires_at, idle_expires_at, ip, user_agent)
+       values ($1, $2, $3, 1,
+               now() + make_interval(secs => $4::double precision),
+               now() + make_interval(secs => $5::double precision), $6, $7)
+       returning *`,
+      [idHash, principal.kind, principal.login, absoluteMs / 1000, idleMs / 1000, ip, userAgent]
+    )
+    await audit({
+      action: 'auth.sign_in',
+      outcome: 'success',
+      actor: principal,
+      details: { session: publicId(idHash), aal: 1 },
+    })
+    return c.json({ data: { token, principal, session: mapSession(row!, idHash) } }, 201)
+  })
+
+  app.post('/api/v1/auth/sign-out', async (c) => {
+    const session = c.get('consoleSession')
+    if (!session)
+      throw new OfControlError(400, 'Sign-out needs a console session', 'OF_SESSION_REQUIRED')
+    await rows(
+      deps,
+      'update plane_console_sessions set revoked_at=now() where id_hash=$1 and revoked_at is null',
+      [session.idHash]
+    )
+    await recordAudit(c, {
+      action: 'auth.sign_out',
+      resourceKind: 'auth.session',
+      resourceId: publicId(session.idHash),
+    })
+    return c.json({ data: { signedOut: true } })
+  })
+
+  app.get('/api/v1/auth/session', async (c) => {
+    const principal = callerPrincipal(c)
+    const current = c.get('consoleSession')
+    let session = null
+    if (current) {
+      const [row] = await rows(deps, 'select * from plane_console_sessions where id_hash=$1', [
+        current.idHash,
+      ])
+      if (row) session = mapSession(row, current.idHash)
+    }
+    return c.json({ data: { principal, aal: current?.aal ?? 1, session } })
+  })
+
+  app.get('/api/v1/auth/sessions', async (c) => {
+    const principal = callerPrincipal(c)
+    const list = await rows(
+      deps,
+      `select * from plane_console_sessions
+        where principal_kind=$1 and login=$2 and revoked_at is null
+          and expires_at > now() and idle_expires_at > now()
+        order by last_seen_at desc limit ${MAX_SESSIONS_LISTED}`,
+      [principal.kind, principal.login]
+    )
+    const currentHash = c.get('consoleSession')?.idHash
+    return c.json({ data: list.map((row) => mapSession(row, currentHash)) })
+  })
+
+  app.delete('/api/v1/auth/sessions/:id', async (c) => {
+    const principal = callerPrincipal(c)
+    const id = parse(sessionIdParam, c.req.param('id'))
+    const [revoked] = await rows(
+      deps,
+      `update plane_console_sessions set revoked_at=now()
+        where principal_kind=$1 and login=$2 and left(id_hash, 16)=$3
+          and revoked_at is null and expires_at > now() and idle_expires_at > now()
+        returning id_hash`,
+      [principal.kind, principal.login, id]
+    )
+    if (!revoked) throw new OfControlError(404, 'Session not found', 'OF_SESSION_NOT_FOUND')
+    await recordAudit(c, {
+      action: 'auth.session.revoked',
+      resourceKind: 'auth.session',
+      resourceId: id,
+      details: { current: revoked.id_hash === c.get('consoleSession')?.idHash },
+    })
+    return c.json({ data: { id, revoked: true } })
+  })
+
+  app.post('/api/v1/auth/sessions/revoke-others', async (c) => {
+    const principal = callerPrincipal(c)
+    const count = await revokePrincipalSessions(
+      deps,
+      principal.kind,
+      principal.login,
+      c.get('consoleSession')?.idHash
+    )
+    await recordAudit(c, {
+      action: 'auth.session.revoked',
+      resourceKind: 'auth.session',
+      resourceId: '',
+      details: { scope: 'others', count },
+    })
+    return c.json({ data: { revoked: count } })
+  })
+}

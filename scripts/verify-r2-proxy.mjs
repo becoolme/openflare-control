@@ -103,9 +103,12 @@ const seed = await api('POST', deploy, {
 await applied(seed.revision)
 console.log('Test Worker active')
 const browser = await chromium.launch()
-const ctx = await browser.newContext({
-  httpCredentials: { username: 'admin', password: f.consolePassword },
+const ctx = await browser.newContext()
+const signIn = await ctx.request.post(f.console + '/api/v1/auth/sign-in', {
+  headers: { 'x-openflare-console-request': '1' },
+  data: { login: 'admin', password: f.consolePassword },
 })
+if (signIn.status() !== 201) throw new Error('console sign-in failed: ' + signIn.status())
 try {
   await ctx.addCookies(
     ['team', 'cell'].map((k) => ({
