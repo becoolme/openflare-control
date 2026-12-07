@@ -52,6 +52,16 @@ export type Container = {
       expiresAt: string | null
     }
   }>
+  publicPorts: Array<ContainerPublicPort>
+  template: {
+    id: string
+    major: string
+    connection: {
+      internal: string
+      public: string | null
+      cli: string
+    } | null
+  } | null
   secrets: Array<string>
   runtime: Record<string, unknown> | null
   createdAt: string | null
@@ -82,7 +92,7 @@ export type ContainerInput = {
   ports: Array<{
     name: string
     containerPort: number
-    protocol?: 'http'
+    protocol?: 'http' | 'tcp'
   }>
   instance:
     | string
@@ -133,7 +143,7 @@ export type ContainerPatch = {
   ports?: Array<{
     name: string
     containerPort: number
-    protocol?: 'http'
+    protocol?: 'http' | 'tcp'
   }>
   instance?:
     | string
@@ -154,6 +164,22 @@ export type ContainerPatch = {
   } | null
   restartPolicy?: 'always' | 'onFailure'
   readonlyRootfs?: boolean
+}
+
+export type ContainerPublicPort = {
+  portName: string
+  hostPort: number
+  address: string | null
+  allowCidrs: Array<string>
+  openToInternet: boolean
+  status: 'ACTIVE' | 'SUSPENDED'
+  listener: {
+    state: string
+    error: string | null
+  } | null
+  createdBy: string | null
+  createdAt: string | null
+  updatedAt: string | null
 }
 
 export type D1Database = {

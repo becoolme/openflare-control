@@ -89,6 +89,27 @@ export function validateDefinitions(definitions) {
       )
         throw new Error(`input coverage is incomplete: ${stableStringify(coverage)}`)
     }
+    for (const fixture of definition.rootUnionFixtures ?? []) {
+      if (
+        !fixture.operationKey ||
+        fixture.deriveBranchFields !== true ||
+        !['body', 'query'].includes(fixture.part) ||
+        !Array.isArray(fixture.cases) ||
+        !fixture.cases.length
+      )
+        throw new Error(`${definition.id}: invalid root union fixture`)
+      const labels = new Set()
+      for (const row of fixture.cases) {
+        if (
+          !row.label ||
+          labels.has(row.label) ||
+          !Object.hasOwn(row, 'value') ||
+          !['accept', 'reject'].includes(row.outcome)
+        )
+          throw new Error(`${definition.id}: invalid root union case`)
+        labels.add(row.label)
+      }
+    }
     for (const responseCoverage of definition.responseCoverage ?? []) {
       if (
         !responseCoverage.operation ||
@@ -396,7 +417,7 @@ export function generateMatrix(root = process.cwd()) {
     }))
   )
   const operations = definitions.flatMap((definition) => clone(definition.operations ?? []))
-  const derivedZod = generateDerivedZodCases(root)
+  const derivedZod = generateDerivedZodCases(root, definitions)
   const cases = [
     ...fieldCases,
     ...pairwiseCases,

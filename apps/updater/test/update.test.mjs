@@ -203,6 +203,7 @@ function fixtureImage(service, tag) {
     'of-container-agent': 'container-agent',
     'of-container-runner': 'container-agent',
     'of-container-gateway': 'container-agent',
+    'of-tcp-ingress': 'container-agent',
     'future-daemon': 'container-agent',
   }
   return `localhost:5555/openflare-${roles[service] ?? 'plane'}:${tag}`

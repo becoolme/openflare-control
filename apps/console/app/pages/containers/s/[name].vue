@@ -51,6 +51,7 @@ const { copy } = useCopy()
               <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em">{{ container.name }}</h1>
               <UiBadge :tone="containerStatusTone(container.status)" dot>{{ container.status }}</UiBadge>
               <UiBadge tone="vio">standalone</UiBadge>
+              <UiBadge v-if="container.template" tone="info" data-template>{{ container.template.id }} {{ container.template.major }}</UiBadge>
               <UiBadge v-if="isInternal(container.hostnames)" tone="neu" data-internal>Internal</UiBadge>
             </div>
             <div style="font-family: 'Geist Mono', monospace; font-size: 12.5px; color: var(--t3); margin-top: 6px; display: flex; gap: 8px; align-items: center; white-space: nowrap; overflow: hidden">

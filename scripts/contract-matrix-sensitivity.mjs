@@ -223,17 +223,22 @@ assert.equal(patchQueueInput.safeParse({ deliveryDelaySeconds: ${upper.input.val
 // and the final replay report proves invalid/missing discriminants rejected.
 {
   const matrix = generateMatrix(root)
-  const unionCases = matrix.cases.filter((testCase) => testCase.id.includes('root-union.'))
+  const unionCases = matrix.cases.filter(
+    (testCase) => testCase.id.includes('root-union.') && testCase.input?.kind === 'root-fixture'
+  )
   const report = JSON.parse(
     fs.readFileSync(path.join(root, 'contract/reports/structure-report.json'), 'utf8')
   )
   const byId = new Map(report.results.map((result) => [result.caseId, result.status]))
   const negatives = unionCases.filter((testCase) => testCase.expect.outcome === 'reject')
+  const notifications = unionCases.filter((testCase) =>
+    /\/notifications\/channels$/.test(testCase.operationKey)
+  )
   record(
     'root-union-branch-negative-controls-replayed',
-    unionCases.length === 6 &&
-      negatives.length === 4 &&
-      negatives.every((testCase) => byId.get(testCase.id) === 'passed'),
+    notifications.length === 6 &&
+      notifications.filter((testCase) => testCase.expect.outcome === 'reject').length === 4 &&
+      unionCases.every((testCase) => byId.get(testCase.id) === 'passed'),
     `unionCases=${unionCases.length} negatives=${negatives.length}`
   )
 }

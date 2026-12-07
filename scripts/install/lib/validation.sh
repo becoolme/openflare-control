@@ -628,6 +628,31 @@ validate_digest_image_reference() {
   [[ $value =~ $digest_re ]]
 }
 
+# Public TCP for Standalone containers (containers-public-tcp-design). Off
+# while the address is empty. Mirrors cell-controller's [standalone.public_tcp]
+# checks so a bad value fails here rather than in cell-init.
+validate_standalone_public_tcp_or_die() {
+  local address=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
+  local ports=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
+  local min max
+  [[ -n $address ]] || return 0
+  # IPv4, IPv6 or a DNS host name; no ports, schemes or whitespace.
+  # IPv6 needs at least two colons, which rules out IPv4:port.
+  if ! [[ $address =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && \
+    ! [[ $address =~ ^[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*$ ]] && \
+    ! [[ ${#address} -le 253 && $address =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]; then
+    die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-address must be an IP address or host name'
+  fi
+  [[ $ports =~ ^([0-9]{1,5})-([0-9]{1,5})$ ]] || \
+    die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-ports must be MIN-MAX, e.g. 20000-20999'
+  min=$((10#${BASH_REMATCH[1]}))
+  max=$((10#${BASH_REMATCH[2]}))
+  ((min >= 1024 && max <= 65535 && min <= max)) || \
+    die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-ports needs 1024 <= MIN <= MAX <= 65535'
+  ((max - min + 1 <= 8192)) || \
+    die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-ports covers more than 8192 ports'
+}
+
 validate_containers_inputs_or_die() {
   validate_bool_or_die OPENFLARE_ENABLE_CONTAINERS "$OPENFLARE_ENABLE_CONTAINERS"
   validate_bool_or_die OPENFLARE_ENABLE_STANDALONE_CONTAINERS "${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}"
@@ -638,6 +663,9 @@ validate_containers_inputs_or_die() {
       runsc|runc) ;;
       *) die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' ;;
     esac
+    validate_standalone_public_tcp_or_die
+  elif [[ -n ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} ]]; then
+    die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-address requires --enable-standalone-containers'
   fi
   [[ $OPENFLARE_ENABLE_CONTAINERS == 1 ]] || return 0
   validate_bool_or_die OPENFLARE_CONTAINER_ALLOW_RUNC_DEV "$OPENFLARE_CONTAINER_ALLOW_RUNC_DEV"

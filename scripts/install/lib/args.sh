@@ -48,6 +48,12 @@ Common options:
                                 (own domains); requires --enable-containers
   --standalone-runtime RUNTIME  runsc (default) or runc; runc has no sandbox
                                 and is for single-owner hosts only
+  --standalone-public-tcp-address ADDR
+                                opt-in public TCP for Standalone containers
+                                (e.g. databases): the IP or host name tenants
+                                dial; off while unset; pass '' to turn it off
+  --standalone-public-tcp-ports MIN-MAX
+                                host port pool (default 20000-20999, >= 1024)
   --reconfigure                 update non-secret configuration only; the
                                 requested release must equal the stored release
   --repair-updater              repair only the updater container using this
@@ -127,6 +133,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
+    OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
@@ -177,6 +184,8 @@ installer_init_defaults() {
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=${OPENFLARE_CONTAINER_ALLOW_RUNC_DEV:-0}
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}
   OPENFLARE_STANDALONE_RUNTIME=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
   OPENFLARE_GIT_RUNNER_ID=${OPENFLARE_GIT_RUNNER_ID:-all-in-one}
   OPENFLARE_GIT_RUNNER_COMMIT_STATUS=${OPENFLARE_GIT_RUNNER_COMMIT_STATUS:-1}
@@ -272,6 +281,10 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 ;;
       --standalone-runtime|--standalone-runtime=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1 ;;
+      --standalone-public-tcp-address|--standalone-public-tcp-address=*)
+        INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1 ;;
+      --standalone-public-tcp-ports|--standalone-public-tcp-ports=*)
+        INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=1 ;;
       --reserved-worker-labels|--reserved-worker-labels=*)
         INPUT_EXPLICIT_PLANE_RESERVED_WORKER_LABELS=1 ;;
       --backup-age-recipients|--backup-age-recipients=*)
@@ -525,6 +538,22 @@ installer_parse_args() {
         ;;
       --standalone-runtime=*)
         OPENFLARE_STANDALONE_RUNTIME=${arg#*=}
+        ;;
+      --standalone-public-tcp-address)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=$1
+        ;;
+      --standalone-public-tcp-address=*)
+        OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=${arg#*=}
+        ;;
+      --standalone-public-tcp-ports)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=$1
+        ;;
+      --standalone-public-tcp-ports=*)
+        OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${arg#*=}
         ;;
       --github-webhook-host)
         shift

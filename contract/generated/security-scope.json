@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 136,
+  "scopedTeamRouteCount": 141,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -15,6 +15,15 @@
     {
       "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
       "scopes": [
         "cellId",
         "teamId",
@@ -208,6 +217,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-templates",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
       "scopes": [
         "cellId",
@@ -253,6 +270,15 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
       "scopes": [
         "cellId",
         "teamId",
@@ -666,6 +692,15 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
       "scopes": [
         "cellId",
@@ -761,6 +796,15 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
       "scopes": [
         "cellId",
         "teamId",

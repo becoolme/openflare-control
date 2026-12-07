@@ -23,6 +23,7 @@ interface FieldInfo {
   constraints?: Record<string, unknown>
   values?: unknown[]
   defaultValue?: unknown
+  branches?: FieldInfo[][]
 }
 
 function typeOf(schema: any): string {
@@ -166,15 +167,18 @@ function describeFields(schema: any, prefix = '', out: FieldInfo[] = [], depth =
     return out
   }
   if (type === 'union' || type === 'discriminated_union') {
-    out.push(
-      fieldInfo(
-        prefix || '<root>',
-        schema,
-        unwrapped.optional,
-        unwrapped.nullable,
-        unwrapped.defaulted
-      )
+    const row = fieldInfo(
+      prefix || '<root>',
+      schema,
+      unwrapped.optional,
+      unwrapped.nullable,
+      unwrapped.defaulted
     )
+    if (!prefix)
+      row.branches = (current.def.options ?? []).map((option: any) =>
+        dedupeFields(describeFields(option, '', [], depth + 1))
+      )
+    out.push(row)
     return out
   }
   out.push(

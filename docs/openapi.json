@@ -7312,6 +7312,130 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/container-templates": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_container_templates",
+        "summary": "List standalone container templates (PostgreSQL, Redis, ...)",
+        "tags": [
+          "cells",
+          "teams"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "templates": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "license": {
+                                "type": "string"
+                              },
+                              "versions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "major": {
+                                      "type": "string"
+                                    },
+                                    "image": {
+                                      "type": "string"
+                                    },
+                                    "default": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "major",
+                                    "image",
+                                    "default"
+                                  ]
+                                }
+                              },
+                              "available": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "license",
+                              "versions",
+                              "available"
+                            ]
+                          }
+                        },
+                        "publicTcp": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "templates",
+                        "publicTcp"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "teams:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "teams:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers",
@@ -7393,7 +7517,7 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers",
-        "summary": "Create a standalone container",
+        "summary": "Create a standalone container (from an image or a template)",
         "tags": [
           "cells",
           "teams",
@@ -7422,7 +7546,81 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ContainerInput"
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ContainerInput"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                      },
+                      "project": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      "environment": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                      },
+                      "template": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "enum": [
+                              "postgres",
+                              "redis"
+                            ]
+                          },
+                          "major": {
+                            "type": "string",
+                            "pattern": "^[0-9]{1,3}$"
+                          },
+                          "tag": {
+                            "type": "string",
+                            "pattern": "^[0-9][0-9A-Za-z._-]{0,63}$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "major"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "templateInput": {
+                        "type": "object",
+                        "properties": {
+                          "database": {
+                            "type": "string",
+                            "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                          },
+                          "volumeGb": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100
+                          },
+                          "persistence": {
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "instance": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "template"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               }
             }
           }
@@ -7450,6 +7648,53 @@
                               "type": "integer",
                               "minimum": -9007199254740991,
                               "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "generatedSecrets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "value"
+                            ]
+                          }
+                        },
+                        "connection": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "internal": {
+                                  "type": "string"
+                                },
+                                "public": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "cli": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "internal",
+                                "public",
+                                "cli"
+                              ]
                             },
                             {
                               "type": "null"
@@ -8366,6 +8611,459 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_public_ports",
+        "summary": "List public TCP ports of a container",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "publicPorts": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainerPublicPort"
+                          }
+                        }
+                      },
+                      "required": [
+                        "publicPorts"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_public_ports",
+        "summary": "Expose a container tcp port on the cell public address",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "portName": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "allowCidrs": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  },
+                  "confirmOpenToInternet": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "portName",
+                  "allowCidrs"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "publicPort": {
+                          "$ref": "#/components/schemas/ContainerPublicPort"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "publicPort",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_public_ports_by_portName",
+        "summary": "Stop exposing a public TCP port (host port enters a 24h cooldown)",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "portName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "deleted",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "patch": {
+        "operationId": "patch_cells_by_cellId_teams_by_teamId_containers_by_name_public_ports_by_portName",
+        "summary": "Change the source CIDR allowlist of a public TCP port",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "portName",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "allowCidrs": {
+                    "minItems": 1,
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    }
+                  },
+                  "confirmOpenToInternet": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "allowCidrs"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "publicPort": {
+                          "$ref": "#/components/schemas/ContainerPublicPort"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "publicPort",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart": {
@@ -21361,6 +22059,64 @@
               ]
             }
           },
+          "publicPorts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ContainerPublicPort"
+            }
+          },
+          "template": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "major": {
+                    "type": "string"
+                  },
+                  "connection": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "internal": {
+                            "type": "string"
+                          },
+                          "public": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "cli": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "internal",
+                          "public",
+                          "cli"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "major",
+                  "connection"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "secrets": {
             "type": "array",
             "items": {
@@ -21403,6 +22159,8 @@
           "activeDeploymentId",
           "spec",
           "hostnames",
+          "publicPorts",
+          "template",
           "secrets",
           "runtime",
           "createdAt",
@@ -21547,7 +22305,10 @@
                 },
                 "protocol": {
                   "type": "string",
-                  "const": "http"
+                  "enum": [
+                    "http",
+                    "tcp"
+                  ]
                 }
               },
               "required": [
@@ -21835,7 +22596,10 @@
                 },
                 "protocol": {
                   "type": "string",
-                  "const": "http"
+                  "enum": [
+                    "http",
+                    "tcp"
+                  ]
                 }
               },
               "required": [
@@ -21948,6 +22712,97 @@
           }
         },
         "additionalProperties": false
+      },
+      "ContainerPublicPort": {
+        "type": "object",
+        "properties": {
+          "portName": {
+            "type": "string"
+          },
+          "hostPort": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "allowCidrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "openToInternet": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
+          },
+          "listener": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "error"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "portName",
+          "hostPort",
+          "address",
+          "allowCidrs",
+          "openToInternet",
+          "status",
+          "listener",
+          "createdBy",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "Raw TCP exposure of a container tcp port on the cell public address (no TLS)."
       },
       "D1Database": {
         "type": "object",

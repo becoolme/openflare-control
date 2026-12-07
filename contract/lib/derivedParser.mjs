@@ -50,6 +50,8 @@ export function validValue(field) {
 }
 
 function semanticValidValue(field) {
+  if (field.path === 'template.tag') return '18.7'
+  if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') return '/assets/'
   if (field.path === 'assetsRunWorkerFirst[]') return '/'
   if (field.path === 'volumes[].mountPath') return '/data'
@@ -80,6 +82,8 @@ function boundedLengthValue(field, length) {
     if (base.length < length) return `${base.slice(0, -1)}${'1'.repeat(length - base.length + 1)}`
     return null
   }
+  if (field.path === 'template.tag') return '18.7'
+  if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') {
     if (length <= 2) return '/'
     return `/${'a'.repeat(length - 2)}/`
@@ -143,7 +147,7 @@ function addCase(cases, binding, field, base, input) {
   })
 }
 
-export function generateDerivedZodCases(root) {
+export function generateDerivedZodCases(root, definitions = []) {
   const approved = JSON.parse(
     readFileSync(path.join(root, 'contract/derived/control-zod-surface-approved.v1.json'), 'utf8')
   )
@@ -260,7 +264,12 @@ export function generateDerivedZodCases(root) {
       }
     }
   }
-  generateDerivedZodOperationCases(approved, cases, deferred)
+  generateDerivedZodOperationCases(
+    approved,
+    cases,
+    deferred,
+    definitions.flatMap((d) => d.rootUnionFixtures ?? [])
+  )
   return { cases, deferred }
 }
 
@@ -389,7 +398,7 @@ function constructDeepBase(fields) {
   return { base, testable, deferred, constructible }
 }
 
-function operationInputCases(operation, source, fields, cases, deferred) {
+function operationInputCases(operation, source, fields, cases, deferred, rootFixtures) {
   const rootUnion = fields.length === 1 && fields[0].path === '<root>' && fields[0].type === 'union'
   if (rootUnion) {
     const validRoot = {
@@ -398,15 +407,34 @@ function operationInputCases(operation, source, fields, cases, deferred) {
       url: 'https://example.invalid/hook',
       events: ['worker.deploy.failed'],
     }
-    for (const [label, value, outcome] of [
-      ['valid-webhook-branch', validRoot, 'accept'],
-      ['invalid-discriminant', { ...validRoot, kind: 'invalid-kind' }, 'reject'],
-      [
-        'missing-discriminant',
-        Object.fromEntries(Object.entries(validRoot).filter(([key]) => key !== 'kind')),
-        'reject',
-      ],
-    ]) {
+    const fixture = rootFixtures.find((f) => f.operationKey === operation.key && f.part === source)
+    if (!fixture && !/\/notifications\/channels$/.test(operation.key))
+      throw new Error(`root union fixture missing: ${operation.key} ${source}`)
+    if (fixture?.deriveBranchFields) {
+      if (!fields[0].branches?.length)
+        throw new Error(`root union branch schema missing: ${operation.key}`)
+      for (const [index, branch] of fields[0].branches.entries()) {
+        const branchCases = []
+        operationInputCases(operation, source, branch, branchCases, deferred, rootFixtures)
+        for (const row of branchCases) {
+          row.id = row.id.replace(`.${source}.`, `.${source}.union-branch-${index}.`)
+          row.unionBranch = index
+          cases.push(row)
+        }
+      }
+    }
+    const rows = fixture
+      ? fixture.cases.map((row) => [row.label, row.value, row.outcome])
+      : [
+          ['valid-webhook-branch', validRoot, 'accept'],
+          ['invalid-discriminant', { ...validRoot, kind: 'invalid-kind' }, 'reject'],
+          [
+            'missing-discriminant',
+            Object.fromEntries(Object.entries(validRoot).filter(([key]) => key !== 'kind')),
+            'reject',
+          ],
+        ]
+    for (const [label, value, outcome] of rows) {
       cases.push({
         id: `derived.operation.${operationIdPart(operation.key)}.${source}.root-union.${label}`,
         kind: 'derived-parser-input',
@@ -542,9 +570,34 @@ function operationInputCases(operation, source, fields, cases, deferred) {
   }
 }
 
-export function generateDerivedZodOperationCases(approved, cases, deferred) {
+export function generateDerivedZodOperationCases(approved, cases, deferred, rootFixtures = []) {
+  const seen = new Set()
+  for (const fixture of rootFixtures) {
+    const key = `${fixture.operationKey} ${fixture.part}`
+    if (seen.has(key)) throw new Error(`duplicate root union fixture: ${key}`)
+    seen.add(key)
+    const operation = approved.operations?.find((o) => o.key === fixture.operationKey)
+    if (
+      !operation?.[`${fixture.part}Fields`]?.some((f) => f.path === '<root>' && f.type === 'union')
+    )
+      throw new Error(`dangling root union fixture: ${key}`)
+  }
   for (const operation of approved.operations ?? []) {
-    operationInputCases(operation, 'body', operation.bodyFields ?? [], cases, deferred)
-    operationInputCases(operation, 'query', operation.queryFields ?? [], cases, deferred)
+    operationInputCases(
+      operation,
+      'body',
+      operation.bodyFields ?? [],
+      cases,
+      deferred,
+      rootFixtures
+    )
+    operationInputCases(
+      operation,
+      'query',
+      operation.queryFields ?? [],
+      cases,
+      deferred,
+      rootFixtures
+    )
   }
 }

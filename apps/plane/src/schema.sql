@@ -1715,6 +1715,38 @@ create table if not exists plane_container_instances (
   primary key (container_id, instance_id)
 );
 create index if not exists plane_container_instances_cell on plane_container_instances(cluster_id);
+-- Runner-reported public TCP exposure states (`listening` / `bind_failed` …),
+-- replaced on every status push like the rest of the runtime row.
+alter table plane_container_runtime add column if not exists public_tcp jsonb;
+-- Containers created from a template (containers-templates-design §2).
+alter table plane_containers add column if not exists template_id text;
+alter table plane_containers add column if not exists template_major text;
+
+-- Public TCP exposures of standalone container `tcp` ports
+-- (containers-public-tcp-design §4.3). Kept apart from the deployment spec
+-- so a redeploy or rollback never moves a host port. A released row keeps
+-- its port out of the pool until `reusable_after` (cooldown) so a stale
+-- client never reaches another tenant's service on a recycled port.
+create table if not exists plane_container_public_ports (
+  id bigserial primary key,
+  cluster_id text not null,
+  team_id text not null,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  port_name text not null,
+  host_port integer not null check (host_port between 1024 and 65535),
+  allow_cidrs jsonb not null,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  released_at timestamptz,
+  reusable_after timestamptz
+);
+create unique index if not exists plane_container_public_ports_active
+  on plane_container_public_ports(cluster_id, host_port) where released_at is null;
+create unique index if not exists plane_container_public_ports_one_per_port
+  on plane_container_public_ports(container_id, port_name) where released_at is null;
+create index if not exists plane_container_public_ports_cooldown
+  on plane_container_public_ports(cluster_id, reusable_after) where released_at is not null;
 
 -- Metrics moved to the SQLite metrics store: plane_cell_metrics no longer
 -- receives reports. Archive the tenant CPU still held only in its raw rows

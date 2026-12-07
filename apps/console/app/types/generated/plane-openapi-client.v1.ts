@@ -7,6 +7,7 @@ import type {
   ContainerDeployment,
   ContainerInput,
   ContainerPatch,
+  ContainerPublicPort,
   D1Database,
   D1Insight,
   Environment,
@@ -2068,6 +2069,50 @@ export class PlaneOpenApiClient {
     )
   }
 
+  async getCellsByCellidTeamsByTeamidContainerTemplates(args: {
+    path: {
+      cellId: string
+      teamId: string
+    }
+  }): Promise<{
+    data: {
+      templates: Array<{
+        id: string
+        name: string
+        license: string
+        versions: Array<{
+          major: string
+          image: string
+          default: boolean
+        }>
+        available: boolean
+      }>
+      publicTcp: boolean
+    }
+  }> {
+    return this.request<{
+      data: {
+        templates: Array<{
+          id: string
+          name: string
+          license: string
+          versions: Array<{
+            major: string
+            image: string
+            default: boolean
+          }>
+          available: boolean
+        }>
+        publicTcp: boolean
+      }
+    }>(
+      'GET',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/container-templates`,
+      {},
+      undefined
+    )
+  }
+
   async getCellsByCellidTeamsByTeamidContainers(args: {
     path: {
       cellId: string
@@ -2095,12 +2140,38 @@ export class PlaneOpenApiClient {
       cellId: string
       teamId: string
     }
-    body: ContainerInput
+    body:
+      | ContainerInput
+      | {
+          name: string
+          project?: string
+          environment?: string
+          template: {
+            id: 'postgres' | 'redis'
+            major: string
+            tag?: string
+          }
+          templateInput?: {
+            database?: string
+            volumeGb?: number
+            persistence?: boolean
+          }
+          instance?: string
+        }
   }): Promise<{
     data: {
       container: Container
       deployment: ContainerDeployment
       revision: number | null
+      generatedSecrets?: Array<{
+        name: string
+        value: string
+      }>
+      connection?: {
+        internal: string
+        public: string | null
+        cli: string
+      } | null
     }
   }> {
     return this.request<{
@@ -2108,6 +2179,15 @@ export class PlaneOpenApiClient {
         container: Container
         deployment: ContainerDeployment
         revision: number | null
+        generatedSecrets?: Array<{
+          name: string
+          value: string
+        }>
+        connection?: {
+          internal: string
+          public: string | null
+          cli: string
+        } | null
       }
     }>(
       'POST',
@@ -2334,6 +2414,115 @@ export class PlaneOpenApiClient {
     return this.request<unknown>(
       'GET',
       `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/metrics`,
+      {},
+      undefined
+    )
+  }
+
+  async getCellsByCellidTeamsByTeamidContainersByNamePublicPorts(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+    }
+  }): Promise<{
+    data: {
+      publicPorts: Array<ContainerPublicPort>
+    }
+  }> {
+    return this.request<{
+      data: {
+        publicPorts: Array<ContainerPublicPort>
+      }
+    }>(
+      'GET',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/public-ports`,
+      {},
+      undefined
+    )
+  }
+
+  async postCellsByCellidTeamsByTeamidContainersByNamePublicPorts(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    body: {
+      portName: string
+      allowCidrs: Array<string>
+      confirmOpenToInternet?: boolean
+    }
+  }): Promise<{
+    data: {
+      publicPort: ContainerPublicPort
+      revision: number | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        publicPort: ContainerPublicPort
+        revision: number | null
+      }
+    }>(
+      'POST',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/public-ports`,
+      {},
+      args.body
+    )
+  }
+
+  async patchCellsByCellidTeamsByTeamidContainersByNamePublicPortsByPortname(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+      portName: string
+    }
+    body: {
+      allowCidrs: Array<string>
+      confirmOpenToInternet?: boolean
+    }
+  }): Promise<{
+    data: {
+      publicPort: ContainerPublicPort
+      revision: number | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        publicPort: ContainerPublicPort
+        revision: number | null
+      }
+    }>(
+      'PATCH',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/public-ports/${encodeURIComponent(args.path['portName'])}`,
+      {},
+      args.body
+    )
+  }
+
+  async deleteCellsByCellidTeamsByTeamidContainersByNamePublicPortsByPortname(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+      portName: string
+    }
+  }): Promise<{
+    data: {
+      deleted: true
+      revision: number | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        deleted: true
+        revision: number | null
+      }
+    }>(
+      'DELETE',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/public-ports/${encodeURIComponent(args.path['portName'])}`,
       {},
       undefined
     )
@@ -5437,4 +5626,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 293 as const
+export const generatedOpenApiOperationCount = 298 as const

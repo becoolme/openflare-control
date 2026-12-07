@@ -64,6 +64,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}"
     },
     {
@@ -388,6 +392,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-templates"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers"
     },
     {
@@ -409,6 +417,10 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports"
     },
     {
       "method": "GET",
@@ -724,6 +736,10 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}"
     },
     {
@@ -913,6 +929,10 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports"
     },
     {
       "method": "POST",
@@ -2602,6 +2622,36 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
       "typed": true,
       "bodyFields": [],
@@ -4003,6 +4053,70 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/container-templates",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "publicTcp",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].available",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].license",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].versions[].default",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].versions[].image",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "templates[].versions[].major",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
       "typed": true,
       "bodyFields": [],
@@ -4114,6 +4228,91 @@
           "defaulted": false
         },
         {
+          "path": "containers[].publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "containers[].publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "containers[].publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "containers[].secrets[]",
           "type": "string",
           "optional": false,
@@ -4129,6 +4328,41 @@
         },
         {
           "path": "containers[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].template.connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].template.connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].template.connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].template.major",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -4255,6 +4489,91 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "container.publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.secrets[]",
           "type": "string",
           "optional": false,
@@ -4270,6 +4589,41 @@
         },
         {
           "path": "container.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.major",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -4323,6 +4677,99 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -7224,14 +7671,14 @@
         },
         {
           "path": "ports[].protocol",
-          "type": "literal",
+          "type": "enum",
           "optional": true,
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["http"]
+            "values": ["http", "tcp"]
           },
-          "values": ["http"]
+          "values": ["http", "tcp"]
         },
         {
           "path": "readonlyRootfs",
@@ -7375,6 +7822,91 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "container.publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.secrets[]",
           "type": "string",
           "optional": false,
@@ -7390,6 +7922,41 @@
         },
         {
           "path": "container.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.major",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -7435,6 +8002,125 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "allowCidrs",
+          "type": "pipe",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "confirmOpenToInternet",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "publicPort.address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "publicPort.listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "publicPort.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -9345,396 +10031,540 @@
       "typed": true,
       "bodyFields": [
         {
-          "path": "args[]",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "maxLength": 4096
-          }
-        },
-        {
-          "path": "args[]",
-          "type": "string",
-          "optional": true,
-          "nullable": true,
-          "defaulted": false,
-          "constraints": {
-            "maxLength": 4096
-          }
-        },
-        {
-          "path": "autoDomain",
-          "type": "boolean",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "command[]",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "maxLength": 4096
-          }
-        },
-        {
-          "path": "command[]",
-          "type": "string",
-          "optional": true,
-          "nullable": true,
-          "defaulted": false,
-          "constraints": {
-            "maxLength": 4096
-          }
-        },
-        {
-          "path": "domains[].hostname",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "minLength": 1,
-            "maxLength": 253
-          }
-        },
-        {
-          "path": "domains[].portName",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
-          }
-        },
-        {
-          "path": "env[].name",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
-          }
-        },
-        {
-          "path": "env[].value",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "check:custom": true
-          }
-        },
-        {
-          "path": "environment",
-          "type": "string",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-          }
-        },
-        {
-          "path": "healthCheck.intervalSecs",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 1,
-            "minimumInclusive": true,
-            "maximum": 300,
-            "maximumInclusive": true
-          }
-        },
-        {
-          "path": "healthCheck.kind",
-          "type": "enum",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "values": ["http", "tcp"]
-          },
-          "values": ["http", "tcp"]
-        },
-        {
-          "path": "healthCheck.path",
-          "type": "string",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "maxLength": 1024,
-            "stringFormat": "regex",
-            "pattern": "^\\/[\\x21-\\x7e]*$"
-          }
-        },
-        {
-          "path": "healthCheck.portName",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
-          }
-        },
-        {
-          "path": "healthCheck.retries",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 1,
-            "minimumInclusive": true,
-            "maximum": 10,
-            "maximumInclusive": true
-          }
-        },
-        {
-          "path": "healthCheck.startPeriodSecs",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 0,
-            "minimumInclusive": true,
-            "maximum": 600,
-            "maximumInclusive": true
-          }
-        },
-        {
-          "path": "healthCheck.timeoutSecs",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 1,
-            "minimumInclusive": true,
-            "maximum": 60,
-            "maximumInclusive": true
-          }
-        },
-        {
-          "path": "image",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "minLength": 1,
-            "maxLength": 512,
-            "check:custom": true
-          }
-        },
-        {
-          "path": "imageCredentialRef",
-          "type": "string",
-          "optional": true,
-          "nullable": true,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
-          }
-        },
-        {
-          "path": "instance",
+          "path": "<root>",
           "type": "union",
           "optional": false,
           "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "name",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
           "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
-          }
-        },
-        {
-          "path": "ports[].containerPort",
-          "type": "number",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 1,
-            "minimumInclusive": true,
-            "maximum": 65535,
-            "maximumInclusive": true
-          }
-        },
-        {
-          "path": "ports[].name",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
-          }
-        },
-        {
-          "path": "ports[].protocol",
-          "type": "literal",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "literalValues": ["http"]
-          },
-          "values": ["http"]
-        },
-        {
-          "path": "project",
-          "type": "string",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
-          }
-        },
-        {
-          "path": "readonlyRootfs",
-          "type": "boolean",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "replicas",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 1,
-            "minimumInclusive": true,
-            "maximum": 8,
-            "maximumInclusive": true
-          }
-        },
-        {
-          "path": "restartPolicy",
-          "type": "enum",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "values": ["always", "onFailure"]
-          },
-          "values": ["always", "onFailure"]
-        },
-        {
-          "path": "secrets[].asFile",
-          "type": "boolean",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "secrets[].name",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
-          }
-        },
-        {
-          "path": "secrets[].value",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "check:custom": true
-          }
-        },
-        {
-          "path": "volumes[].mountPath",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "check:custom": true
-          }
-        },
-        {
-          "path": "volumes[].name",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "stringFormat": "regex",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
-          }
-        },
-        {
-          "path": "volumes[].readOnly",
-          "type": "boolean",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "volumes[].sizeGb",
-          "type": "number",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true,
-            "minimum": 1,
-            "minimumInclusive": true,
-            "maximum": 100,
-            "maximumInclusive": true
-          }
+          "branches": [
+            [
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "project",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "environment",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "image",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "imageCredentialRef",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+                }
+              },
+              {
+                "path": "command[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "command[]",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "args[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "args[]",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 4096
+                }
+              },
+              {
+                "path": "env[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                }
+              },
+              {
+                "path": "env[].value",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "ports[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "ports[].containerPort",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 65535,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "ports[].protocol",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["http", "tcp"]
+                },
+                "values": ["http", "tcp"]
+              },
+              {
+                "path": "instance",
+                "type": "union",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "replicas",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 8,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.kind",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["http", "tcp"]
+                },
+                "values": ["http", "tcp"]
+              },
+              {
+                "path": "healthCheck.portName",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "healthCheck.path",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 1024,
+                  "stringFormat": "regex",
+                  "pattern": "^\\/[\\x21-\\x7e]*$"
+                }
+              },
+              {
+                "path": "healthCheck.intervalSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 300,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.timeoutSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 60,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.retries",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 10,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "healthCheck.startPeriodSecs",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 0,
+                  "minimumInclusive": true,
+                  "maximum": 600,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "volumes[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,30}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "volumes[].mountPath",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "volumes[].sizeGb",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 100,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "volumes[].readOnly",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "restartPolicy",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["always", "onFailure"]
+                },
+                "values": ["always", "onFailure"]
+              },
+              {
+                "path": "readonlyRootfs",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "secrets[].name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                }
+              },
+              {
+                "path": "secrets[].value",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:custom": true
+                }
+              },
+              {
+                "path": "secrets[].asFile",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "domains[].hostname",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 253
+                }
+              },
+              {
+                "path": "domains[].portName",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "autoDomain",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+                }
+              },
+              {
+                "path": "project",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "environment",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                }
+              },
+              {
+                "path": "template.id",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["postgres", "redis"]
+                },
+                "values": ["postgres", "redis"]
+              },
+              {
+                "path": "template.major",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[0-9]{1,3}$"
+                }
+              },
+              {
+                "path": "template.tag",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[0-9][0-9A-Za-z._-]{0,63}$"
+                }
+              },
+              {
+                "path": "templateInput.database",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+                }
+              },
+              {
+                "path": "templateInput.volumeGb",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true,
+                  "minimum": 1,
+                  "minimumInclusive": true,
+                  "maximum": 100,
+                  "maximumInclusive": true
+                }
+              },
+              {
+                "path": "templateInput.persistence",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "instance",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 32
+                }
+              }
+            ]
+          ]
         }
       ],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
         {
           "path": "container.activeDeploymentId",
           "type": "string",
@@ -9841,6 +10671,91 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "container.publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.secrets[]",
           "type": "string",
           "optional": false,
@@ -9856,6 +10771,41 @@
         },
         {
           "path": "container.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.major",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -9898,6 +10848,20 @@
         },
         {
           "path": "deployment.deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "generatedSecrets[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "generatedSecrets[].value",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -10133,14 +11097,14 @@
         },
         {
           "path": "ports[].protocol",
-          "type": "literal",
+          "type": "enum",
           "optional": true,
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["http"]
+            "values": ["http", "tcp"]
           },
-          "values": ["http"]
+          "values": ["http", "tcp"]
         },
         {
           "path": "readonlyRootfs",
@@ -10284,6 +11248,91 @@
           "defaulted": false
         },
         {
+          "path": "container.publicPorts[].address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "container.publicPorts[].listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.publicPorts[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "container.publicPorts[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.secrets[]",
           "type": "string",
           "optional": false,
@@ -10299,6 +11348,41 @@
         },
         {
           "path": "container.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.cli",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.internal",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.connection.public",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.template.major",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -10344,6 +11428,136 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "allowCidrs",
+          "type": "pipe",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "confirmOpenToInternet",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "publicPort.address",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.allowCidrs[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.createdBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.hostPort",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "publicPort.listener.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.listener.state",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.openToInternet",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "publicPort.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "SUSPENDED"]
+          },
+          "values": ["ACTIVE", "SUSPENDED"]
+        },
+        {
+          "path": "publicPort.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -12912,7 +14126,269 @@
           "type": "union",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "branches": [
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["webhook"]
+                },
+                "values": ["webhook"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["slack"]
+                },
+                "values": ["slack"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["discord"]
+                },
+                "values": ["discord"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["gotify"]
+                },
+                "values": ["gotify"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["email"]
+                },
+                "values": ["email"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "recipients[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 254
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
         }
       ],
       "queryFields": [],
@@ -13215,7 +14691,269 @@
           "type": "union",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "branches": [
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["webhook"]
+                },
+                "values": ["webhook"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["slack"]
+                },
+                "values": ["slack"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["discord"]
+                },
+                "values": ["discord"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["gotify"]
+                },
+                "values": ["gotify"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "url",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 2048
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ],
+            [
+              {
+                "path": "kind",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["email"]
+                },
+                "values": ["email"]
+              },
+              {
+                "path": "name",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "check:overwrite": true,
+                  "minLength": 1,
+                  "maxLength": 80
+                }
+              },
+              {
+                "path": "recipients[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 254
+                }
+              },
+              {
+                "path": "events[]",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "maxLength": 64
+                }
+              },
+              {
+                "path": "enabled",
+                "type": "boolean",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
         }
       ],
       "queryFields": [],

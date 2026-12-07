@@ -64,6 +64,10 @@ Queue delivered=3、deadLetterDepth=1、backlog=0，SQL 进程重启后不变。
 
 ## 目标身份
 
+当前集成 pin 已更新为 `d7dbbc9827ed39b43b1e19d301bd346d9dad9783`，合并了
+Runtime 主干公网 TCP 能力与本分支统计实现。下述完整本地实测仍是原实现 pin 的历史证据，
+不能作为新 pin 的新实测报告；新目标通过手动完整矩阵或发布 gate 重跑。
+
 本地实测的 Runtime 实现提交为 `2659cb7af96e539805cae4d8427ba8addad276fe`，
 Control 的 `OPENFLARE_CONTRACT_REV` 固定该提交，不叠加源码补丁。
 Runtime PR 为 [openflare #319](https://github.com/becoolme/openflare/pull/319)。

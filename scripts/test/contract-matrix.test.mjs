@@ -9,6 +9,7 @@ import {
   renderPlan,
   verifyPairwiseCoverage,
 } from '../../contract/lib/matrix.mjs'
+import { generateDerivedZodOperationCases } from '../../contract/lib/derivedParser.mjs'
 import { validateReport } from '../../contract/lib/report.mjs'
 import { compareSurface, loadBaseline, loadSurface } from '../../contract/lib/surface.mjs'
 
@@ -297,4 +298,91 @@ test('fresh scan negative controls localize missed write, collection, and wrong 
   assert.equal(wrongBucketB.ok, false)
   assert.ok(wrongBucketA.reasons.some((reason) => reason.includes('expected=1,actual=0')))
   assert.ok(wrongBucketB.reasons.some((reason) => reason.includes('expected=0,actual=1')))
+})
+
+test('root union branch fields derive their boundaries from the approved schema', () => {
+  const operation = {
+    key: 'POST /api/v1/probe',
+    bodyFields: [
+      {
+        path: '<root>',
+        type: 'union',
+        branches: [
+          [
+            {
+              path: 'name',
+              type: 'string',
+              optional: false,
+              nullable: false,
+              defaulted: false,
+              constraints: { minLength: 2, maxLength: 8 },
+            },
+          ],
+        ],
+      },
+    ],
+    queryFields: [],
+  }
+  const fixtures = [
+    {
+      operationKey: operation.key,
+      part: 'body',
+      deriveBranchFields: true,
+      cases: [
+        { label: 'valid', value: { name: 'ok' }, outcome: 'accept' },
+        { label: 'missing', value: {}, outcome: 'reject' },
+      ],
+    },
+  ]
+  const cases = []
+  generateDerivedZodOperationCases({ operations: [operation] }, cases, [], fixtures)
+  assert.ok(
+    cases.some(
+      (c) => c.unionBranch === 0 && c.input.label === 'max-length' && c.input.value.length === 8
+    )
+  )
+  operation.bodyFields[0].branches[0][0].constraints.maxLength = 9
+  const changed = []
+  generateDerivedZodOperationCases({ operations: [operation] }, changed, [], fixtures)
+  assert.ok(
+    changed.some(
+      (c) => c.unionBranch === 0 && c.input.label === 'max-length' && c.input.value.length === 9
+    )
+  )
+  assert.throws(
+    () => generateDerivedZodOperationCases({ operations: [operation] }, [], [], []),
+    /root union fixture missing/
+  )
+  assert.throws(
+    () =>
+      generateDerivedZodOperationCases(
+        { operations: [operation] },
+        [],
+        [],
+        [...fixtures, ...fixtures]
+      ),
+    /duplicate root union fixture/
+  )
+  assert.throws(
+    () => generateDerivedZodOperationCases({ operations: [] }, [], [], fixtures),
+    /dangling root union fixture/
+  )
+})
+
+test('container raw/template branches and CIDR pipeline use executable valid fixtures', () => {
+  const matrix = generateMatrix(root)
+  const operationKey = 'POST /api/v1/cells/{cellId}/teams/{teamId}/containers'
+  const branches = matrix.cases.filter(
+    (c) => c.operationKey === operationKey && c.unionBranch !== undefined
+  )
+  assert.deepEqual([...new Set(branches.map((c) => c.unionBranch))].sort(), [0, 1])
+  assert.ok(branches.length > 100, 'both branches must retain field-level parser cases')
+  const cidr = matrix.cases.find(
+    (c) =>
+      c.operationKey?.endsWith('/public-ports') &&
+      c.path === 'confirmOpenToInternet' &&
+      c.input.label === 'omit'
+  )
+  assert.deepEqual(cidr.base.allowCidrs, ['198.51.100.0/24'])
+  assert.equal(cidr.expect.outcome, 'accept')
 })
