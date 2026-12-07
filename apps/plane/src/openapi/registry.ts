@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
+import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
+import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
@@ -89,6 +91,39 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+const stepUpMode = z.enum(STEP_UP_MODES)
+
+export const StepUpAction = named(
+  'StepUpAction',
+  z.looseObject({
+    id: z.string(),
+    label: z.string(),
+    risk: z.enum(STEP_UP_RISKS),
+    recommended: stepUpMode,
+    alwaysProtected: z.boolean(),
+    mutation: z.boolean(),
+    reserved: z.boolean(),
+  }),
+  'A cataloged step-up action. `reserved` actions have no route yet; `alwaysProtected` ' +
+    'actions cannot be set to `off`.'
+)
+
+export const StepUpPolicy = named(
+  'StepUpPolicy',
+  z.looseObject({
+    preset: z.enum([...STEP_UP_PRESETS, 'custom']),
+    requireEnrollment: z.enum(REQUIRE_ENROLLMENT),
+    signInRequired: z.boolean(),
+    graceMinutes: z.number().int(),
+    memberBearerAllowed: z.boolean(),
+    actions: z.record(z.string(), stepUpMode),
+    updatedAt: timestamp,
+    updatedBy: z.string().nullable(),
+  }),
+  'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
+    'whose modes match exactly, otherwise `custom`.'
 )
 
 export const BackupSettings = named(
@@ -1059,6 +1094,34 @@ export const contracts: Record<string, OperationContract> = {
     body: reportAuditEventInput,
     status: 201,
     response: z.looseObject({ recorded: z.literal(true) }),
+  },
+  // ------------------------------------------------------------- step-up
+  'GET /api/v1/auth/step-up/actions': {
+    summary: 'List step-up actions',
+    description: 'Master token only. The action catalog grouped by category.',
+    response: z.looseObject({
+      categories: z.array(
+        z.looseObject({
+          id: z.enum(Object.keys(STEP_UP_CATEGORIES) as [string, ...string[]]),
+          label: z.string(),
+          actions: z.array(StepUpAction),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/auth/step-up/policy': {
+    summary: 'Get the step-up policy',
+    description: 'Master token only. Without a stored policy the Recommended preset applies.',
+    response: StepUpPolicy,
+  },
+  'PUT /api/v1/auth/step-up/policy': {
+    summary: 'Update the step-up policy',
+    description:
+      'Master token only. Omitted fields keep their value; `preset` resets every action mode ' +
+      'before `actions` applies. Unknown action ids, and `off` for an always-protected action, ' +
+      'are rejected with 400. Audited as `auth.policy.updated` with a before/after diff.',
+    body: stepUpPolicyUpdateInput,
+    response: StepUpPolicy,
   },
   // ------------------------------------------------------ forge connections
   'GET /api/v1/git-deploy/connections': {
