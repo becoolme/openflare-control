@@ -62,13 +62,18 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
 ]
 
-/** Side navigation below the CLI card. */
+/** Side navigation pinned to the bottom. */
 export const NAV_FOOTER: readonly NavItem[] = [
+  { key: 'Notifications', label: 'Notifications', to: '/notifications' },
+  { key: 'Settings', label: 'Settings', to: '/settings' },
+]
+
+/** Second level under Settings: listed beneath it while Settings or one of
+ *  these pages is open, folded away otherwise. */
+export const NAV_SETTINGS: readonly NavItem[] = [
   { key: 'Cells', label: 'Cells', to: '/cells' },
   { key: 'Hosts', label: 'Hosts', to: '/hosts' },
   { key: 'Backups', label: 'Backups', to: '/backups' },
-  { key: 'Notifications', label: 'Notifications', to: '/notifications' },
   { key: 'API Keys', label: 'API Keys', to: '/api-keys' },
   { key: 'Audit', label: 'Audit log', to: '/audit' },
-  { key: 'Settings', label: 'Settings', to: '/settings' },
 ]
