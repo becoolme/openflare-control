@@ -683,6 +683,9 @@ details.fsec[open] > summary,
 }
 .dlg-body {
   display: grid;
+  /* minmax(0, …): an implicit `auto` column grows to the min-content of a
+     field row (input + Show button), pushing it past the dialog edge. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   padding: 18px 20px 0;
   min-width: 0;
@@ -693,6 +696,7 @@ details.fsec[open] > summary,
 .dlg-body > label,
 .dlg-field {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-width: 0;
   color: var(--t2);
@@ -720,7 +724,7 @@ details.fsec[open] > summary,
 }
 .dlg-row {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
   gap: 12px;
 }
 .dlg-hint {
