@@ -86,3 +86,8 @@ patches:
       - op: add
         path: /spec/storageClassName
         value: local-path
+  - target: { kind: PersistentVolumeClaim, name: of-vectorize-state }
+    patch: |
+      - op: add
+        path: /spec/storageClassName
+        value: local-path

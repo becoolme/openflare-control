@@ -22,13 +22,68 @@ OPENFLARE_DIR=../openflare node scripts/of-k8s-check.mjs deploy/k8s/overlays/exa
 The gate renders the overlay and fails on: residual placeholders, tag-only
 images, an ingress other than `:8080`, a missing egress allowlist, a
 Kvrocks/S3 asymmetry between provider and cell-controller, a half-wired
-cache purge or upper-tier pair, or a `of-sql` persistence backend without
-its egress rule.
+cache purge or upper-tier pair, a half-wired or mis-mounted Vectorize store
+(provider `[vectorize]` vs cell-controller `[storage_purge.vectorize]`),
+or a `of-sql` persistence backend without its egress rule.
 
 The optional shared cache upper tier is the same switch as in the Docker
 form: uncomment `[cacheUpper]` in the host config and set
 `OF_CACHE_UPPER_URL` on the `of-host` container (default off, local-only
 degradation). See the README's Workers Cache section.
+
+## Vectorize storage
+
+Vectorize indexes are sqlite-vec files (one DB per server-minted index,
+`<dir>/<tenant>/<indexId>.vec.db`) written by `of-provider` and deleted by
+the cell-controller's scoped STORAGE_PURGE executor. The base wires them
+exactly like the Docker topologies:
+
+- `[vectorize] dir = "/vectorize-data/store"` in `of-provider.toml` and the
+  mirroring `[storage_purge.vectorize]` in `cell-controller.toml`. The purge
+  section is load-bearing for lifecycle, not just cleanup: the control plane
+  refuses index deletion (409) unless the cell reports both `storagePurge`
+  and `vectorizePurge`, and those bits are only reported when this section
+  built successfully.
+- One dedicated PVC `of-vectorize-state` mounted read-write at
+  `/vectorize-data` into both containers. PVC rather than `emptyDir` is a
+  deliberate durability decision: the index files are the sole copy of
+  tenant vector data — server-minted index ids have no upstream rebuild
+  path — so pod recreation must not lose them. RWO suffices because the pod
+  is single-replica with `Recreate`. The store deliberately does not share
+  the host state volume (of-provider mounts that one read-only) nor the
+  controller fence volume. 1Gi is a documentation default — on the order of
+  100k+ maximum-dimension (1536) vectors before metadata/WAL overhead;
+  patch `spec.resources` for real capacity planning.
+- `of-init` provisions `/vectorize-data/store` at 0700 (uid 10001). The
+  store would self-create at umask modes otherwise; the explicit provision
+  keeps the Docker wiring's data-root convention. Vectorize needs no secret
+  keys and no NetworkPolicy rule — the data path is tenant workerd →
+  pod-local unix socket → provider → local files, no network at all.
+- `components/local-path-perms` covers the new claim alongside the others.
+
+Why wiring matters at this generation: the cell reports the `vectorize`
+binding capability unconditionally (the pinned workerd ships the
+vectorize-api shim), so the control plane admits VECTORIZE bindings to any
+current cell. An overlay that drops the `[vectorize]` sections does not
+opt out — it degrades: deploys land and every operation fails closed
+`VECTORIZE_UNAVAILABLE` at runtime. The render gate therefore treats the
+half-wired states as failures (one section without the other, dirs that do
+not resolve through both containers' mounts to the same volume and path,
+read-only or non-PVC store volumes) while the shipped base/example stay
+wired by construction.
+
+Coverage honesty: no CI lane executes tenant workers through the Kubernetes
+manifests — `e2e-kind` deploys only the plane/console into kind
+(`deploy/k8s/e2e/plane.yaml`), and `e2e-fullstack` runs the cell binaries
+directly on the runner host. The exact-KNN, mutation-visibility,
+provider-restart-persistence and purge-to-physical-deletion proofs live in
+the Docker all-in-one lane (the vectorize verifier landed there with the
+Docker wiring, #316), which exercises the same provider/controller binaries
+and the same config keys. What the k8s lane proves is the wiring contract
+itself: the rendered overlay passes `of-k8s-check`, including the vectorize
+mount/dir/volume lockstep above. If a future lane ever applies the cell
+overlay to a real cluster, the Docker verifier's scenario is the template
+for what to assert.
 
 ## Networking
 
