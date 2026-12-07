@@ -18,6 +18,7 @@ import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { verifyD1Insights } from './verify-d1-insights.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
+import { verifyInvocationMetrics } from './verify-invocation-metrics.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 // Compose invocations honor COMPOSE_FILE (colon-separated, the docker
@@ -625,8 +626,16 @@ await verifyCronWebSocket({
 })
 await verifyD1Insights({ api, waitFor, ingress, cell: CELL, team, name: 'in-' + suffix })
 await verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name: 'ms-' + suffix })
+await verifyInvocationMetrics({
+  api,
+  waitFor,
+  ingressBase: INGRESS,
+  cell: CELL,
+  team,
+  name: 'im-' + suffix,
+})
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + invocation metrics exactness + backup drill OK'
 )
