@@ -125,5 +125,41 @@ export function loadConfig(env = process.env) {
       1,
       1000
     ),
+    // Retention by age in days; 0 disables the age rule. Either rule prunes,
+    // the newest artifact always survives.
+    retentionDays: integerInRange(env.BACKUP_RETENTION_DAYS, 'BACKUP_RETENTION_DAYS', 0, 0, 3650),
   }
+}
+
+const settingInRange = (value, min, max) =>
+  Number.isSafeInteger(value) && value >= min && value <= max
+
+/**
+ * Effective schedule/retention. The control plane's backup settings (console
+ * "系统备份" → settings) are authoritative; a field the plane leaves null —
+ * or a plane that cannot be reached / predates the endpoint — falls back to
+ * this runner's env. Out-of-range plane values are ignored, never trusted.
+ * @param {{scheduleHours:number, retentionCount:number, retentionDays:number}} config
+ * @param {{scheduleHours?:number|null, retentionCount?:number|null, retentionDays?:number|null}|null|undefined} plane
+ */
+export function effectiveSettings(config, plane) {
+  const pick = (key, min, max) =>
+    plane && settingInRange(plane[key], min, max) ? plane[key] : config[key]
+  return {
+    scheduleHours: pick('scheduleHours', 0, 24 * 30),
+    retentionCount: pick('retentionCount', 1, 1000),
+    retentionDays: pick('retentionDays', 0, 3650),
+  }
+}
+
+/**
+ * Whether the scheduled cadence is due. The first scheduled backup runs one
+ * minute after boot (a fresh install deserves an early restore point), then
+ * every `scheduleHours`; 0 disables the cadence. Evaluated every minute so
+ * a settings change in the console applies without restarting the runner.
+ */
+export function scheduleDue({ now, bootAt, lastEnqueueAt, scheduleHours }) {
+  if (!(scheduleHours > 0)) return false
+  if (lastEnqueueAt == null) return now - bootAt >= 60_000
+  return now - lastEnqueueAt >= scheduleHours * 3_600_000
 }

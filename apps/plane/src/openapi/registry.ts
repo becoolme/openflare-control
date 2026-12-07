@@ -38,6 +38,12 @@ import {
 } from '../admin/services/queues.js'
 import { createR2BucketInput } from '../admin/services/r2.js'
 import { createTeamInput, patchTeamInput } from '../admin/teams.js'
+import {
+  backupSettingsInput,
+  volumeBackupPolicyDeleteInput,
+  volumeBackupPolicyInput,
+  volumeBackupRunInput,
+} from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
 
 /**
@@ -83,6 +89,90 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const BackupSettings = named(
+  'BackupSettings',
+  z.looseObject({
+    scheduleHours: z.number().int().nullable(),
+    retentionCount: z.number().int().nullable(),
+    retentionDays: z.number().int().nullable(),
+    updatedAt: timestamp,
+  }),
+  'System (control-plane) backup settings. `null` falls back to the backup-runner env defaults; ' +
+    '`scheduleHours: 0` and `retentionDays: 0` turn the schedule / age rule off.'
+)
+
+export const VolumeBackup = named(
+  'VolumeBackup',
+  z.looseObject({
+    id: z.string(),
+    volumeId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    containerId: z.string(),
+    volumeName: z.string(),
+    containerName: z.string(),
+    opId: z.string().nullable(),
+    kind: z.enum(['manual', 'scheduled']),
+    status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
+    destinationId: z.string().nullable(),
+    objectKey: z.string().nullable(),
+    bytes: z.number().int().nullable(),
+    sha256: z.string().nullable(),
+    stoppedContainer: z.boolean().nullable(),
+    error: z.string().nullable(),
+    errorCode: z
+      .string()
+      .nullable()
+      .describe('`E_VOLUME_BACKUP_*` from the cell or `OF_VOLUME_BACKUP_*` from the plane.'),
+    createdAt: z.string(),
+    startedAt: timestamp,
+    finishedAt: timestamp,
+    deletedAt: timestamp,
+  }),
+  'One container volume backup attempt. The archive is tar + zstd, age-encrypted.'
+)
+
+export const VolumeBackupPolicy = named(
+  'VolumeBackupPolicy',
+  z.looseObject({
+    enabled: z.boolean(),
+    intervalHours: z.number().int().nullable(),
+    dailyAtUtc: z.number().int().nullable(),
+    stopContainer: z.boolean(),
+    retentionCount: z.number().int(),
+    retentionDays: z.number().int(),
+    destinationId: z.string().nullable(),
+    nextRunAt: timestamp,
+    updatedAt: z.string(),
+    updatedBy: z.string().nullable(),
+  }),
+  'Scheduled backup policy of one container volume.'
+)
+
+const BackupableVolume = named(
+  'BackupableVolume',
+  z.looseObject({
+    volumeId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    containerId: z.string(),
+    containerName: z.string(),
+    name: z.string(),
+    sizeGb: z.number(),
+    mountPath: z.string().nullable(),
+    templateId: z.string().nullable(),
+    deleted: z.boolean(),
+    purged: z.boolean(),
+    capability: z.boolean(),
+    defaultStopContainer: z.boolean(),
+    policy: VolumeBackupPolicy.nullable(),
+    lastBackup: VolumeBackup.nullable(),
+    lastSuccessAt: timestamp,
+    active: z.boolean(),
+  }),
+  'A container volume with its backup policy and latest backup.'
 )
 
 export const Identity = named(
@@ -527,6 +617,61 @@ const TN = '/api/v1/teams/:teamId/notifications/channels'
 
 /** Keyed by `METHOD <hono route path>`. */
 export const contracts: Record<string, OperationContract> = {
+  // ------------------------------------------------------------- backups
+  'GET /api/v1/backups/settings': {
+    summary: 'Get system backup settings',
+    response: z.looseObject({ settings: BackupSettings }),
+  },
+  'PUT /api/v1/backups/settings': {
+    summary: 'Update system backup settings',
+    description:
+      'Authoritative for backup-runner; omitted / `null` fields fall back to its env. ' +
+      'Backups matching either retention rule are deleted (local and S3), but the newest successful one is always kept.',
+    body: backupSettingsInput,
+    response: z.looseObject({ settings: BackupSettings }),
+  },
+  'GET /api/v1/backups/volumes': {
+    summary: 'List container volumes with backup policy and latest backup',
+    description:
+      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured.',
+    response: z.looseObject({
+      volumes: z.array(BackupableVolume),
+      readiness: z.looseObject({
+        encryption: z.boolean(),
+        destinations: z.array(z.looseObject({ id: z.string(), name: z.string() })),
+      }),
+    }),
+  },
+  'PUT /api/v1/backups/volumes/policies': {
+    summary: 'Set the backup policy of one or more container volumes',
+    description:
+      'Exactly one of `intervalHours` / `dailyAtUtc`. `stopContainer` defaults on for PostgreSQL/Redis templates.',
+    body: volumeBackupPolicyInput,
+    response: z.looseObject({ policies: z.record(z.string(), VolumeBackupPolicy) }),
+  },
+  'DELETE /api/v1/backups/volumes/policies': {
+    summary: 'Remove the backup policy of one or more container volumes',
+    description: 'Existing archives are kept and no longer pruned automatically.',
+    body: volumeBackupPolicyDeleteInput,
+    response: z.looseObject({ deleted: z.number().int() }),
+  },
+  'POST /api/v1/backups/volumes/:volumeId/run': {
+    summary: 'Back up a container volume now',
+    description:
+      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / `_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
+    body: volumeBackupRunInput,
+    bodyOptional: true,
+    status: 202,
+    response: z.looseObject({ backup: VolumeBackup }),
+  },
+  'GET /api/v1/backups/volumes/:volumeId/history': {
+    summary: 'List the backups of a container volume',
+    description:
+      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read).',
+    response: z.looseObject({
+      backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
+    }),
+  },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
     summary: 'Describe the calling credential',

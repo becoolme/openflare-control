@@ -58,6 +58,16 @@ import {
   BACKUP_LEGACY_LEASE_MS,
   expireStaleBackupJobs,
 } from './backupLeases.js'
+import { mapBackupSettings } from './admin/volumeBackups.js'
+import { VOLUME_BACKUP_OP_KIND } from './volumeBackups.js'
+import {
+  applyVolumeBackupAck,
+  auditVolumeBackupDone,
+  finishFailedVolumeBackup,
+  registerCellVolumeBackupRoutes,
+  verifyVolumeBackupDone,
+  volumeBackupDoneRef,
+} from './cellVolumeBackups.js'
 import { enqueueNotification } from './notifications/outbox.js'
 
 const meterBatchSchema = z
@@ -161,6 +171,8 @@ export interface AppDeps {
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** age recipients container volume archives are sealed to. */
+  backupAgeRecipients?: readonly string[]
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
@@ -259,6 +271,16 @@ async function auth(c: Context, deps: AppDeps): Promise<string> {
     throw new OfControlError(401, 'Invalid cell controller token')
   }
   return cellId
+}
+
+/** A FAILED volume backup ack carries `error: "<CODE>: <message>"` and
+ * `result: {code, message}`; keep whichever is present, code first. */
+function volumeAckError(error: unknown, result: unknown): string | null {
+  if (typeof error === 'string' && error.trim()) return error.slice(0, 2048)
+  const r = result && typeof result === 'object' ? (result as Record<string, unknown>) : {}
+  const code = typeof r.code === 'string' ? r.code.slice(0, 64) : ''
+  const message = typeof r.message === 'string' ? r.message.slice(0, 1900) : ''
+  return code || message ? `${code}${code && message ? ': ' : ''}${message}` : null
 }
 
 function parsePromotionResult(
@@ -451,6 +473,15 @@ export function createApp(deps: AppDeps): Hono {
       )
     }
     return c.json({ data: { leaseExpiresAt: new Date(row.lease_expires_at).toISOString() } })
+  })
+
+  // Operator-set schedule/retention. The plane value is authoritative; a
+  // null field means "use the runner's env default", so an untouched
+  // install keeps its env-configured behaviour.
+  app.get('/api/internal/backup/settings', async (c) => {
+    const { rows: found } = await deps.pool.query('select * from plane_backup_settings where id=1')
+    const { updatedAt: _updatedAt, ...settings } = mapBackupSettings(found[0])
+    return c.json({ data: { settings } })
   })
 
   // The runner pulls its upload targets fresh at execution time — that is
@@ -1159,6 +1190,13 @@ export function createApp(deps: AppDeps): Hono {
     }
   })
 
+  registerCellVolumeBackupRoutes(
+    app,
+    deps,
+    (c) => auth(c, deps),
+    (c, error) => errorResponse(c, error)
+  )
+
   app.get('/api/internal/clusters/:clusterId/of/cell-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
@@ -1171,6 +1209,15 @@ export function createApp(deps: AppDeps): Hono {
           order by seq limit 100`,
         [cellId]
       )
+      const volumeOps = rows.filter((r) => r.kind === VOLUME_BACKUP_OP_KIND).map((r) => r.id)
+      if (volumeOps.length) {
+        // Delivered to the cell: the backup is now in its hands.
+        await deps.pool.query(
+          `update plane_volume_backups set status='RUNNING', started_at=coalesce(started_at, now())
+            where op_id = any($1::text[]) and status='PENDING'`,
+          [volumeOps]
+        )
+      }
       return c.json({
         data: {
           ops: rows.map((r) => ({
@@ -1566,6 +1613,16 @@ export function createApp(deps: AppDeps): Hono {
           malformed++
           continue
         }
+        // Container volume backup: DONE must carry the archive digest the
+        // plane recorded when it completed the multipart upload.
+        const isVolumeBackup = pendingLifecycle?.kind === VOLUME_BACKUP_OP_KIND
+        const volumeRef =
+          isVolumeBackup && status === 'DONE' ? volumeBackupDoneRef(ack.result) : null
+        if (isVolumeBackup && status === 'DONE' && !volumeRef) {
+          malformed++
+          continue
+        }
+        let volumeFailure: Record<string, unknown> | null = null
         const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
           try {
@@ -1605,6 +1662,10 @@ export function createApp(deps: AppDeps): Hono {
                 return -1
               }
             }
+            if (volumeRef && !(await verifyVolumeBackupDone(tx, pendingLifecycle!.id, volumeRef))) {
+              await tx.query('rollback')
+              return -1
+            }
             const r = await tx.query(
               `update plane_cell_ops
                  set status=$1, result=$2, error=$3,
@@ -1621,6 +1682,15 @@ export function createApp(deps: AppDeps): Hono {
             )
             const done = r.rows[0] as
               { id: string; kind: string; payload: unknown; resource_key: string } | undefined
+            if (done?.kind === VOLUME_BACKUP_OP_KIND) {
+              volumeFailure = await applyVolumeBackupAck(
+                tx,
+                done.id,
+                status,
+                volumeRef,
+                volumeAckError(ack.error, ack.result)
+              )
+            }
             if (done?.kind === 'R2_PROXY_DETACH') {
               const {
                 rows: [m],
@@ -1747,6 +1817,11 @@ export function createApp(deps: AppDeps): Hono {
         })
         if (written < 0) malformed++
         else acked += written
+        if (written > 0 && isVolumeBackup) {
+          if (volumeFailure) await finishFailedVolumeBackup(deps, cellId, volumeFailure)
+          else if (volumeRef)
+            await auditVolumeBackupDone(deps, cellId, pendingLifecycle!.id, volumeRef)
+        }
       }
       return c.json({ data: { acked, malformed } })
     } catch (error) {

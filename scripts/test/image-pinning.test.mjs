@@ -51,6 +51,8 @@ test('shipped compose third-party image defaults are digest-pinned', () => {
     'docker-compose.all-in-one.yml',
     'docker-compose.all-in-one.containers.yml',
     'docker-compose.all-in-one.tls-e2e.yml',
+    'docker-compose.all-in-one.multi-node.yml',
+    'docker-compose.all-in-one.multi-node.dev.yml',
     'docker-compose.yml',
     'deploy/docker/node/docker-compose.yml',
   ]

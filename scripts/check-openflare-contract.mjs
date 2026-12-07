@@ -28,7 +28,18 @@ const write = process.argv.includes('--write')
 /** Files the control package actually validates against. Keep this list explicit:
  * adding a new fixture here is how a new cross-language contract becomes a
  * dependency of this repository. */
-const FILES = ['desired-ack-partial.json', 'desired-ack-tenant-failures.json', 'cell-report.json']
+const FILES = [
+  'desired-ack-partial.json',
+  'desired-ack-tenant-failures.json',
+  'cell-report.json',
+  // CONTAINER_VOLUME_BACKUP: the plane-facing upload bodies and acks. The
+  // runtime's volume-backup-runner-*.json are controller<->runner files the
+  // plane never sees, so they are not vendored.
+  'volume-backup-start-body.json',
+  'volume-backup-complete-body.json',
+  'volume-backup-ack-done.json',
+  'volume-backup-ack-failed.json',
+]
 
 const localDir = join(root, 'packages/control/test/fixtures')
 const upstreamDir = join(upstream, 'fixtures/of-wire')
