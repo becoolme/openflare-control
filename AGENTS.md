@@ -135,3 +135,25 @@ Further rules:
   to match.
 - Do not add AI attribution lines such as `Co-Authored-By` or "Generated with"
   to the description or to commits.
+
+## Branch protection on main
+
+main is protected (becoolme/openflare-control#326). The settings are:
+
+- Every PR must pass these GitHub Actions checks before it can merge:
+  `quality`, `control`, `plane`, `image`, `console`,
+  `updater-drill`, `e2e-docker`, `e2e-kind`, `e2e-fullstack`,
+  `e2e-multi-node`, `e2e-all-in-one-containers`, `e2e-tls-edge`,
+  `e2e-all-in-one-prebuilt`, `k8s`.
+- The branch must be up to date with main before merging. Use
+  `gh pr update-branch N`, or rebase, and let CI run again.
+- Admins are not enforced. The owner may still push small changes directly to
+  main, and can override with `gh pr merge --admin`. Use the override only as
+  a deliberate owner decision, never to get a red or pending PR in.
+- Force pushes to main and deleting main are blocked.
+
+When you add, rename or remove a CI job, update the required check list in the
+same change. Read the current settings with
+`gh api repos/<repo>/branches/main/protection` and write them with
+`gh api -X PUT .../protection`. Otherwise PRs wait forever for a check that no
+longer exists, or the new job is not enforced.
