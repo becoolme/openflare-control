@@ -402,7 +402,37 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
 - console 的 edge token 管理 UI（目前仅 API）。
 - 节点容量元数据登记（开放问题 6 的预埋字段）。
 
-### 12.5 测试覆盖分层（2026-12-06 补）
+### 12.5 多节点 enrollment 端到端验证（#330，compose 单层近似）
+
+`scripts/verify-multi-node.mjs` + `docker-compose.all-in-one.multinode.yml` 在
+e2e-all-in-one lane 内对**操作者真实使用的 enrollment 路径**做端到端验证：
+管理侧原样执行 `scripts/enroll-node.sh`（建 cell、注册 endpoint、签 token、读
+enrollment-info），其输出再用 admin API 交叉核对；节点侧用
+`scripts/install-node-render.mjs`（install-node.sh 的渲染器）渲染四份配置，按
+install-node.sh 的 write-once 布局物化 secret/目录，然后才启动第二个 cell
+（of-host-b + cell-controller-b + plane-loopback-b）。断言覆盖：per-cell
+publication 被 enrolled cell 自己 ACK（APPLIED）；worker 经 cell-router 按 cell
+正确路由、双向无串扰；cell 心跳在 plane metrics 读路径可见（source=runtime）；
+伪造/被轮转吊销/跨 cell 的 token 在拉取边界一律 401；轮转吊销后运行中的 cell
+拉不到新 desired（never ack）但继续服务最后快照（fail-closed）；cell 死亡后边缘
+快速 502（绝不 black-hole）、plane 侧 metrics 读路径回落到无报告状态；重启后
+**无需重新 enrollment** 即可回归。
+
+**这一层不覆盖什么**（诚实边界，需要真机 drill 才能断言）：
+
+- 拉取路径是 plaintext loopback 而非 TLS——compose 内 plane 不提供 TLS，所以
+  enrolled 配置渲染的是与 all-in-one 自身相同的 plane-loopback 转发模式。
+  传输层之后的所有环节（token 认证、签名快照验证、pull/ack、artifact 拉取）
+  完全一致。TLS 传输本身由 e2e-tls-edge lane 在边缘侧覆盖。
+- 单内核单 dockerd：没有真实网络分区行为、异构架构、独立故障域。
+- OS 级安装器（install-node.sh 的 compose project 管理、对宿主机的改动）按步骤
+  镜像执行但并未作为整体执行——它需要 root、https 和第二台机器。其
+  render+materialize 步骤是真实跑过的。
+- cell-b 是最小服务 cell（of-host + cell-controller）：KV/D1/R2/queue/DO 等
+  binding 数据面不在 enrollment/路由的验证面内，其二进制本身与 cell 无关，
+  已由 local cell 的矩阵覆盖。
+
+### 12.6 测试覆盖分层（2026-12-06 补）
 
 多服务器正确性按「无需双机即可验证」分层覆盖，剩余部分才是 drill-only：
 

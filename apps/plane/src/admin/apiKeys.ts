@@ -151,6 +151,9 @@ export function opScope(input: OpAuthorizationInput): string | null {
       return 'teams:write'
     case 'AE_QUERY':
       return 'cells:read'
+    // Server-minted by the volume backup run/scheduler paths only.
+    case 'CONTAINER_VOLUME_BACKUP':
+      return 'backups:write'
     case 'DROP': {
       const kind =
         input.payload && typeof input.payload === 'object'
@@ -195,6 +198,8 @@ const CELL_OP_LEDGER_SCOPES = [
   'teams:write',
   'cells:read',
   'cells:write',
+  'backups:read',
+  'backups:write',
 ] as const
 
 // Kinds a client may mint through POST /cell-ops are limited to workflow and

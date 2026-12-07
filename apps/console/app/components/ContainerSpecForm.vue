@@ -141,7 +141,10 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
     <section class="card csf-sec">
       <div class="ch-h"
         ><span class="t">Ports</span
-        ><span class="muted" style="font-size: 12px">HTTP only · up to 16</span></div
+        ><span class="muted" style="font-size: 12px"
+          >up to 16 · TCP ports (databases, caches) take no domain and can be exposed publicly from
+          the Overview tab</span
+        ></div
       >
       <div v-for="(p, i) in spec.ports" :key="i" class="csf-row csf-port" data-port-row>
         <label class="csf-f"
@@ -155,7 +158,17 @@ const portNames = computed(() => spec.value.ports.map((p) => p.name).filter(Bool
             :aria-label="`Port ${i + 1} number`"
             @input="setPort(i, ($event.target as HTMLInputElement).value)"
         /></label>
-        <span class="csf-proto mono dim">http</span>
+        <label class="csf-f" style="max-width: 120px"
+          >Protocol
+          <UiSelect
+            :model-value="p.protocol ?? 'http'"
+            :aria-label="`Port ${i + 1} protocol`"
+            @update:model-value="p.protocol = $event as 'http' | 'tcp'"
+          >
+            <option value="http">http</option>
+            <option value="tcp">tcp</option>
+          </UiSelect></label
+        >
         <UiButton
           variant="secondary"
           size="sm"

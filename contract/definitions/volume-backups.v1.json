@@ -1,0 +1,363 @@
+{
+  "schemaVersion": 1,
+  "id": "volume-backups",
+  "version": 1,
+  "owner": "backups",
+  "operations": [
+    {
+      "id": "backups.settings.get",
+      "method": "GET",
+      "path": "/api/v1/backups/settings",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/settings",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.list",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.policies.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/policies",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.policies.delete",
+      "method": "DELETE",
+      "path": "/api/v1/backups/volumes/policies",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.run",
+      "method": "POST",
+      "path": "/api/v1/backups/volumes/{volumeId}/run",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.history",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes/{volumeId}/history",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "backups.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/settings",
+      "io": "body",
+      "fields": ["retentionCount", "retentionDays", "scheduleHours"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+    },
+    {
+      "operation": "backups.volumes.policies.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/policies",
+      "io": "body",
+      "fields": [
+        "dailyAtUtc",
+        "destinationId",
+        "enabled",
+        "intervalHours",
+        "retentionCount",
+        "retentionDays",
+        "stopContainer",
+        "volumeIds[]"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+    },
+    {
+      "operation": "backups.volumes.policies.delete",
+      "method": "DELETE",
+      "path": "/api/v1/backups/volumes/policies",
+      "io": "body",
+      "fields": ["volumeIds[]"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+    },
+    {
+      "operation": "backups.volumes.run",
+      "method": "POST",
+      "path": "/api/v1/backups/volumes/{volumeId}/run",
+      "io": "body",
+      "fields": ["stopContainer"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "backups.settings.get",
+      "method": "GET",
+      "path": "/api/v1/backups/settings",
+      "fields": [
+        "settings.retentionCount",
+        "settings.retentionDays",
+        "settings.scheduleHours",
+        "settings.updatedAt"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    },
+    {
+      "operation": "backups.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/settings",
+      "fields": [
+        "settings.retentionCount",
+        "settings.retentionDays",
+        "settings.scheduleHours",
+        "settings.updatedAt"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    },
+    {
+      "operation": "backups.volumes.list",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes",
+      "fields": [
+        "readiness.destinations[].id",
+        "readiness.destinations[].name",
+        "readiness.encryption",
+        "volumes[].active",
+        "volumes[].capability",
+        "volumes[].cellId",
+        "volumes[].containerId",
+        "volumes[].containerName",
+        "volumes[].defaultStopContainer",
+        "volumes[].deleted",
+        "volumes[].lastBackup.bytes",
+        "volumes[].lastBackup.cellId",
+        "volumes[].lastBackup.containerId",
+        "volumes[].lastBackup.containerName",
+        "volumes[].lastBackup.createdAt",
+        "volumes[].lastBackup.deletedAt",
+        "volumes[].lastBackup.destinationId",
+        "volumes[].lastBackup.error",
+        "volumes[].lastBackup.errorCode",
+        "volumes[].lastBackup.finishedAt",
+        "volumes[].lastBackup.id",
+        "volumes[].lastBackup.kind",
+        "volumes[].lastBackup.objectKey",
+        "volumes[].lastBackup.opId",
+        "volumes[].lastBackup.sha256",
+        "volumes[].lastBackup.startedAt",
+        "volumes[].lastBackup.status",
+        "volumes[].lastBackup.stoppedContainer",
+        "volumes[].lastBackup.teamId",
+        "volumes[].lastBackup.volumeId",
+        "volumes[].lastBackup.volumeName",
+        "volumes[].lastSuccessAt",
+        "volumes[].mountPath",
+        "volumes[].name",
+        "volumes[].policy.dailyAtUtc",
+        "volumes[].policy.destinationId",
+        "volumes[].policy.enabled",
+        "volumes[].policy.intervalHours",
+        "volumes[].policy.nextRunAt",
+        "volumes[].policy.retentionCount",
+        "volumes[].policy.retentionDays",
+        "volumes[].policy.stopContainer",
+        "volumes[].policy.updatedAt",
+        "volumes[].policy.updatedBy",
+        "volumes[].purged",
+        "volumes[].sizeGb",
+        "volumes[].teamId",
+        "volumes[].templateId",
+        "volumes[].volumeId"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    },
+    {
+      "operation": "backups.volumes.policies.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/policies",
+      "fields": ["policies.*"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    },
+    {
+      "operation": "backups.volumes.policies.delete",
+      "method": "DELETE",
+      "path": "/api/v1/backups/volumes/policies",
+      "fields": ["deleted"],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    },
+    {
+      "operation": "backups.volumes.run",
+      "method": "POST",
+      "path": "/api/v1/backups/volumes/{volumeId}/run",
+      "fields": [
+        "backup.bytes",
+        "backup.cellId",
+        "backup.containerId",
+        "backup.containerName",
+        "backup.createdAt",
+        "backup.deletedAt",
+        "backup.destinationId",
+        "backup.error",
+        "backup.errorCode",
+        "backup.finishedAt",
+        "backup.id",
+        "backup.kind",
+        "backup.objectKey",
+        "backup.opId",
+        "backup.sha256",
+        "backup.startedAt",
+        "backup.status",
+        "backup.stoppedContainer",
+        "backup.teamId",
+        "backup.volumeId",
+        "backup.volumeName"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    },
+    {
+      "operation": "backups.volumes.history",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes/{volumeId}/history",
+      "fields": [
+        "backups[].bytes",
+        "backups[].cellId",
+        "backups[].containerId",
+        "backups[].containerName",
+        "backups[].createdAt",
+        "backups[].deletedAt",
+        "backups[].destinationId",
+        "backups[].downloadUrl",
+        "backups[].error",
+        "backups[].errorCode",
+        "backups[].finishedAt",
+        "backups[].id",
+        "backups[].kind",
+        "backups[].objectKey",
+        "backups[].opId",
+        "backups[].sha256",
+        "backups[].startedAt",
+        "backups[].status",
+        "backups[].stoppedContainer",
+        "backups[].teamId",
+        "backups[].volumeId",
+        "backups[].volumeName"
+      ],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+    }
+  ]
+}

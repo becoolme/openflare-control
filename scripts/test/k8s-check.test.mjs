@@ -46,14 +46,62 @@ const hostConfigs = [
   'deploy/k8s/overlays/example/config/of-host.toml',
 ]
 
-test('shipped cells enable scale-to-zero with detached WebSocket sessions', () => {
+// The experimental ingress WebSocket detach/reattach knobs were removed
+// from the runtime (becoolme/openflare#316); of-host config is
+// deny_unknown_fields, so shipping either key would crash-loop the pod.
+test('shipped cells enable scale-to-zero without the removed WebSocket detach knobs', () => {
   for (const file of hostConfigs) {
     const cfg = parse(readFileSync(file, 'utf8'))
     assert.equal(cfg.scaleToZero?.enabled, true, `${file}: scaleToZero.enabled`)
     assert.ok(cfg.scaleToZero.idleMs >= 1000, `${file}: idleMs`)
     assert.ok(cfg.scaleToZero.alarmWakeGraceMs >= 1000, `${file}: alarmWakeGraceMs`)
-    assert.equal(cfg.ingress?.websocket?.hibernation, true, `${file}: websocket.hibernation`)
-    const replay = cfg.ingress.websocket.hibernationReplayBytes
-    assert.ok(replay >= 1024 && replay <= 1048576, `${file}: hibernationReplayBytes`)
+    const ws = cfg.ingress?.websocket ?? {}
+    for (const key of ['hibernation', 'hibernationReplayBytes']) {
+      assert.ok(!Object.hasOwn(ws, key), `${file}: ingress.websocket.${key} was removed`)
+    }
+  }
+})
+
+const configPairs = [
+  ['deploy/k8s/base/config/of-provider.toml', 'deploy/k8s/base/config/cell-controller.toml'],
+  [
+    'deploy/k8s/overlays/example/config/of-provider.toml',
+    'deploy/k8s/overlays/example/config/cell-controller.toml',
+  ],
+]
+
+// The cell reports the vectorize binding capability unconditionally at this
+// generation, so the shipped configs must never regress to the unwired
+// degraded state (deploys admitted, every op VECTORIZE_UNAVAILABLE) nor to
+// the half-wired one (indexes serve but the plane refuses deletion — 409 —
+// because vectorizePurge never reports).
+test('shipped cells wire vectorize storage end to end', () => {
+  for (const [provFile, cellFile] of configPairs) {
+    const prov = parse(readFileSync(provFile, 'utf8'))
+    const cell = parse(readFileSync(cellFile, 'utf8'))
+    assert.equal(typeof prov.vectorize?.dir, 'string', `${provFile}: [vectorize].dir`)
+    assert.equal(
+      cell.storage_purge?.vectorize?.dir,
+      prov.vectorize.dir,
+      `${cellFile}: [storage_purge.vectorize].dir must mirror ${provFile} [vectorize].dir`
+    )
+  }
+})
+
+const sqlConfigs = [
+  'deploy/k8s/base/config/of-sql.toml',
+  'deploy/k8s/overlays/example/config/of-sql.toml',
+]
+
+// timeTravelRetentionMs lives on of-sql's PersistenceConfig. ServiceConfig is
+// deny_unknown_fields, so a top-level key makes of-sql refuse to load and
+// takes D1 down for the whole cell.
+test('shipped of-sql configs enable time-travel retention under [persistence]', () => {
+  for (const file of sqlConfigs) {
+    const cfg = parse(readFileSync(file, 'utf8'))
+    assert.equal(cfg.timeTravelRetentionMs, undefined, `${file}: top-level timeTravelRetentionMs`)
+    const ms = cfg.persistence?.timeTravelRetentionMs
+    assert.ok(Number.isInteger(ms) && ms > 0, `${file}: persistence.timeTravelRetentionMs`)
+    assert.ok(ms <= 366 * 24 * 60 * 60 * 1000, `${file}: persistence.timeTravelRetentionMs <= 366d`)
   }
 })

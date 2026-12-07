@@ -921,7 +921,14 @@ function resolveMount(mounts, path) {
   if (!best) return null
   const rel = path.slice(best.mp.length).replace(/^\/+/, '')
   const sub = String(best.m.subPath ?? '').replace(/^\/+|\/+$/g, '')
-  return { volume: best.m.name, path: [sub, rel].filter(Boolean).join('/') }
+  // `mount`/`mp` are additive for the vectorize read-only assertion; the
+  // AE objstore consumer only reads volume+path.
+  return {
+    volume: best.m.name,
+    path: [sub, rel].filter(Boolean).join('/'),
+    mount: best.m,
+    mp: best.mp,
+  }
 }
 
 export function aeObjstoreFailures(rendered) {
@@ -1096,6 +1103,112 @@ export function r2BindingFailures(rendered) {
         `r2: [s3] endpoint is in-cluster (namespace ${ns}, port ${port}) but NetworkPolicy of-host-data-egress has no rule admitting that namespace + port`
       )
     }
+  }
+  return out
+}
+
+/// Vectorize index storage is a THREE-way local-disk contract, like the
+/// AE objstore but read-write on both sides: of-provider `[vectorize].dir`
+/// owns the sqlite-vec index files (one DB per server-minted index) and
+/// cell-controller `[storage_purge.vectorize].dir` deletes exactly those
+/// files on a signed STORAGE_PURGE op. The cell reports the `vectorize`
+/// BINDING capability unconditionally at this generation, so a missing
+/// provider section does not stop deploys — every op just fails closed
+/// VECTORIZE_UNAVAILABLE; and the control plane refuses index deletion
+/// unless the cell reports both storagePurge and vectorizePurge, so a
+/// missing purge section strands every index undeletable (409). The two
+/// dirs must resolve through each container's volumeMounts to the SAME
+/// volume and path — same string is not enough when the mounts differ —
+/// and that volume must be a PVC: the index files are the sole copy of
+/// tenant vector data with no upstream rebuild path, so an emptyDir (or
+/// any non-PVC volume) silently loses every index on pod recreation.
+/// Both mounts must be writable: the provider writes index files, the
+/// purge executor deletes them. Both sections absent => the render
+/// passes (storage backends stay opt-in in this gate) — but see
+/// docs/kubernetes.md: at this cell generation that is a degraded cell
+/// for vectorize, never a clean opt-out.
+export function vectorizeFailures(rendered) {
+  const out = []
+  let docs
+  try {
+    docs = parseDocs(rendered)
+  } catch {
+    return out
+  }
+  const files = {}
+  for (const d of docs.filter((x) => x.kind === 'ConfigMap')) {
+    for (const [k, v] of Object.entries(d.data ?? {})) {
+      if (k.endsWith('.toml')) {
+        try {
+          files[k] = parseToml(String(v))
+        } catch {
+          // malformed toml is already reported by configContractFailures
+        }
+      }
+    }
+  }
+  const prov = files['of-provider.toml']?.vectorize
+  const cell = files['cell-controller.toml']?.storage_purge?.vectorize
+  if (!prov && !cell) return out
+  if (prov && !cell) {
+    out.push(
+      'vectorize: of-provider.toml has [vectorize] but cell-controller.toml has no [storage_purge.vectorize] — indexes serve but the plane refuses every deletion (409) and purge ops can never run'
+    )
+  }
+  if (cell && !prov) {
+    out.push(
+      'vectorize: cell-controller.toml has [storage_purge.vectorize] but of-provider.toml has no [vectorize] — purge backend wired with no vectorize data plane'
+    )
+  }
+  if (!prov || !cell) return out
+  const provDir = String(prov.dir ?? '')
+  const cellDir = String(cell.dir ?? '')
+  if (!provDir.startsWith('/') || !cellDir.startsWith('/')) {
+    out.push(
+      `vectorize: dirs must be absolute paths (provider ${JSON.stringify(provDir)}, cell ${JSON.stringify(cellDir)})`
+    )
+    return out
+  }
+  const dep = docs.find((d) => d.kind === 'Deployment' && d.metadata?.name === 'of-host')
+  if (!dep) return out
+  const spec = dep.spec?.template?.spec ?? {}
+  const containers = spec.containers ?? []
+  const mountsOf = (n) => containers.find((c) => c?.name === n)?.volumeMounts
+  const p = resolveMount(mountsOf('of-provider'), provDir)
+  const c = resolveMount(mountsOf('cell-controller'), cellDir)
+  if (!p) {
+    out.push(
+      `vectorize: of-provider [vectorize].dir=${provDir} is not under any of-provider volumeMount — the store would land on the read-only container rootfs (startup failure)`
+    )
+  }
+  if (!c) {
+    out.push(
+      `vectorize: cell-controller [storage_purge.vectorize].dir=${cellDir} is not under any cell-controller volumeMount — purges would run against the read-only container rootfs`
+    )
+  }
+  if (!p || !c) return out
+  if (p.volume !== c.volume || p.path !== c.path) {
+    out.push(
+      `vectorize: dirs are not the same directory — of-provider [vectorize].dir=${provDir} (${p.volume}:/${p.path}), cell-controller [storage_purge.vectorize].dir=${cellDir} (${c.volume}:/${c.path}) — purge would delete files the provider never writes`
+    )
+    return out
+  }
+  for (const [cname, r] of [
+    ['of-provider', p],
+    ['cell-controller', c],
+  ]) {
+    if (r.mount?.readOnly === true) {
+      out.push(
+        `vectorize: container ${cname} mounts ${r.volume} at ${r.mp} readOnly — index writes/purges mutate the store, a read-only mount is broken wiring`
+      )
+    }
+  }
+  const volume = (spec.volumes ?? []).find((v) => v.name === p.volume)
+  if (volume && !volume.persistentVolumeClaim) {
+    const kind = volume.emptyDir !== undefined ? 'an emptyDir' : 'a non-PVC volume'
+    out.push(
+      `vectorize: volume ${p.volume} is ${kind} — index files are the sole copy of tenant vector data (no rebuild path), so pod recreation would silently lose every index; use a PVC`
+    )
   }
   return out
 }
@@ -1588,6 +1701,7 @@ export function validateRendered(rendered, { template = false } = {}) {
     ...cacheUpperFailures(rendered),
     ...aeObjstoreFailures(rendered),
     ...r2BindingFailures(rendered),
+    ...vectorizeFailures(rendered),
     ...tenantIngressNetpolFailures(rendered),
     ...tenantEgressNetpolFailures(rendered),
     ...portNameFailures(rendered),

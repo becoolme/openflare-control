@@ -21,8 +21,9 @@ import {
   sweepRetention,
   sweepStale,
 } from '../lib/backup.mjs'
-import { loadConfig, parseAgeRecipients } from '../lib/config.mjs'
-import { scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
+import { effectiveSettings, loadConfig, parseAgeRecipients, scheduleDue } from '../lib/config.mjs'
+import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
+import { createServer } from 'node:http'
 
 const AGE_A = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'
 const AGE_B = 'age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg'
@@ -367,5 +368,130 @@ test('an s3 upload to a userinfo endpoint fails without echoing the secret', asy
     assert.doesNotMatch(scrubUrlCredentials(error.message), /AKID:/)
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('retention by age prunes old artifacts but always keeps the newest', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'retention-days-'))
+  const { utimes } = await import('node:fs/promises')
+  const now = Date.UTC(2026, 5, 30)
+  try {
+    const names = []
+    for (const ageDays of [40, 20, 5, 1]) {
+      const name = `openflare-backup-age${ageDays}-manual-${'b'.repeat(26)}.tar.gz`
+      const when = new Date(now - ageDays * 86_400_000)
+      await writeFile(join(dir, name), 'x')
+      await utimes(join(dir, name), when, when)
+      names.push(name)
+    }
+    // count 10 alone keeps all; 10 days prunes the two older ones.
+    const pruned = await sweepRetention({
+      backupDir: dir,
+      retentionCount: 10,
+      retentionDays: 10,
+      now,
+      logger: { log() {} },
+    })
+    assert.deepEqual(pruned.sort(), [names[0], names[1]].sort())
+    // Even when every artifact is past the age limit, the newest survives.
+    const later = await sweepRetention({
+      backupDir: dir,
+      retentionCount: 10,
+      retentionDays: 1,
+      now: now + 100 * 86_400_000,
+      logger: { log() {} },
+    })
+    assert.deepEqual(later, [names[2]])
+    assert.deepEqual(
+      (await readdir(dir)).filter((n) => ARTIFACT_FILE.test(n)),
+      [names[3]]
+    )
+    // retentionDays 0 = age rule off, count still applies.
+    assert.deepEqual(
+      await sweepRetention({
+        backupDir: dir,
+        retentionCount: 1,
+        retentionDays: 0,
+        now,
+        logger: { log() {} },
+      }),
+      []
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('plane settings override env defaults field by field and are range-checked', () => {
+  const env = { scheduleHours: 24, retentionCount: 14, retentionDays: 0 }
+  assert.deepEqual(effectiveSettings(env, null), env)
+  assert.deepEqual(
+    effectiveSettings(env, { scheduleHours: 0, retentionCount: null, retentionDays: 30 }),
+    { scheduleHours: 0, retentionCount: 14, retentionDays: 30 }
+  )
+  assert.deepEqual(
+    effectiveSettings(env, { scheduleHours: -1, retentionCount: 0, retentionDays: 1.5 }),
+    env
+  )
+  assert.equal(loadConfig({ BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'p' }).retentionDays, 0)
+  assert.throws(
+    () =>
+      loadConfig({ BACKUP_TOKEN: 'x'.repeat(32), PGPASSWORD: 'p', BACKUP_RETENTION_DAYS: '-1' }),
+    /BACKUP_RETENTION_DAYS/
+  )
+})
+
+test('schedule is due one minute after boot, then every scheduleHours, never when 0', () => {
+  const bootAt = 1_000_000
+  assert.equal(
+    scheduleDue({ now: bootAt + 30_000, bootAt, lastEnqueueAt: null, scheduleHours: 24 }),
+    false
+  )
+  assert.equal(
+    scheduleDue({ now: bootAt + 60_000, bootAt, lastEnqueueAt: null, scheduleHours: 24 }),
+    true
+  )
+  assert.equal(
+    scheduleDue({ now: bootAt + 3_600_000, bootAt, lastEnqueueAt: bootAt, scheduleHours: 2 }),
+    false
+  )
+  assert.equal(
+    scheduleDue({ now: bootAt + 7_200_000, bootAt, lastEnqueueAt: bootAt, scheduleHours: 2 }),
+    true
+  )
+  assert.equal(
+    scheduleDue({ now: bootAt + 9e9, bootAt, lastEnqueueAt: null, scheduleHours: 0 }),
+    false
+  )
+})
+
+test('deleteFromS3 signs a DELETE on the upload key and treats 404 as done', async () => {
+  const seen = []
+  let status = 204
+  const server = createServer((req, res) => {
+    seen.push({ method: req.method, url: req.url, auth: req.headers.authorization })
+    res.writeHead(status)
+    res.end()
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const target = {
+    endpoint: `http://127.0.0.1:${server.address().port}`,
+    bucket: 'bk',
+    accessKey: 'AKID',
+    secretKey: 'secret',
+    region: 'auto',
+    prefix: 'ofb',
+  }
+  try {
+    assert.deepEqual(await deleteFromS3(target, 'a.tar.gz.age'), { key: 'ofb/a.tar.gz.age' })
+    status = 404
+    await deleteFromS3(target, 'a.tar.gz.age.sha256')
+    status = 403
+    await assert.rejects(deleteFromS3(target, 'x'), /S3 delete failed: HTTP 403/)
+    assert.equal(seen[0].method, 'DELETE')
+    assert.equal(seen[0].url, '/bk/ofb/a.tar.gz.age')
+    assert.match(seen[0].auth, /^AWS4-HMAC-SHA256 Credential=AKID\//)
+  } finally {
+    server.close()
   }
 })

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildComputeDesiredPayload,
+  cidrIsAnyAddress,
+  normalizeOfCellCapabilities,
+  ofCellCapabilitiesSchema,
+  parseCidr,
+  publicTcpCapabilityOf,
+  standaloneStateNeedsTcpPorts,
   type OfCellWorkerView,
   type OfStandaloneContainerView,
   type OfStandaloneState,
@@ -165,5 +171,134 @@ describe('standalone containers in compute.desired', () => {
       { tenantId: 't1', containerId: 'ctr_old', volumeId: 'vol_9', revision: 6 },
     ])
     expect(built.payload.deletions).toBeUndefined()
+  })
+})
+
+describe('tcp ports and public TCP', () => {
+  const pg = (over: Partial<OfStandaloneContainerView> = {}) =>
+    container({
+      containerId: 'ctr_pg',
+      name: 'pg',
+      env: [],
+      ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
+      routes: [],
+      ...over,
+    })
+  const one = (c: OfStandaloneContainerView) => {
+    const built = build([], state({ workerNetworks: {}, containers: [c] }))
+    if (built.excluded.length) throw new Error(JSON.stringify(built.excluded))
+    return built.payload.tenants[0]!.standaloneContainers![0] as Record<string, unknown>
+  }
+
+  it('parses CIDRs strictly', () => {
+    expect(parseCidr('203.0.113.0/24')).toMatchObject({ family: 4, prefix: 24 })
+    expect(parseCidr('0.0.0.0/0')).toMatchObject({ family: 4, prefix: 0 })
+    expect(parseCidr('2001:db8::/32')).toMatchObject({ family: 6, prefix: 32 })
+    expect(parseCidr('::/0')).toMatchObject({ family: 6, prefix: 0 })
+    for (const bad of [
+      '203.0.113.1/24', // host bits set
+      '203.0.113.0',
+      '203.0.113.0/33',
+      '2001:db8::/129',
+      '256.0.0.0/8',
+      '01.2.3.0/24',
+      'example.com/24',
+      '',
+      42,
+    ])
+      expect(parseCidr(bad)).toBeNull()
+    expect(cidrIsAnyAddress('0.0.0.0/0')).toBe(true)
+    expect(cidrIsAnyAddress('::/0')).toBe(true)
+    expect(cidrIsAnyAddress('10.0.0.0/8')).toBe(false)
+  })
+
+  it('emits tcp ports and sorted publicTcp, omitting it when empty', () => {
+    expect(one(pg())).not.toHaveProperty('publicTcp')
+    const out = one(
+      pg({
+        ports: [
+          { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+          { name: 'admin', containerPort: 5433, protocol: 'tcp' },
+        ],
+        publicTcp: [
+          { portName: 'pg', hostPort: 20001, allowCidrs: ['0.0.0.0/0'] },
+          { portName: 'admin', hostPort: 20000, allowCidrs: ['10.0.0.0/8', '2001:db8::/32'] },
+        ],
+      })
+    )
+    expect(out.ports).toEqual([
+      { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+      { name: 'admin', containerPort: 5433, protocol: 'tcp' },
+    ])
+    expect(out.publicTcp).toEqual([
+      { portName: 'admin', hostPort: 20000, allowCidrs: ['10.0.0.0/8', '2001:db8::/32'] },
+      { portName: 'pg', hostPort: 20001, allowCidrs: ['0.0.0.0/0'] },
+    ])
+  })
+
+  it('rejects invalid publicTcp entries', () => {
+    const ok = { portName: 'pg', hostPort: 20000, allowCidrs: ['10.0.0.0/8'] }
+    const cases: Array<Partial<OfStandaloneContainerView>> = [
+      // http port cannot be exposed as raw TCP
+      {
+        ports: [
+          { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+          { name: 'web', containerPort: 80, protocol: 'http' },
+        ],
+        publicTcp: [{ ...ok, portName: 'web' }],
+      },
+      { publicTcp: [{ ...ok, portName: 'nope' }] },
+      { publicTcp: [ok, { ...ok, hostPort: 20001 }] },
+      { publicTcp: [{ ...ok, hostPort: 80 }] },
+      { publicTcp: [{ ...ok, allowCidrs: [] }] },
+      { publicTcp: [{ ...ok, allowCidrs: ['10.0.0.1/8'] }] },
+      { publicTcp: [{ ...ok, allowCidrs: Array.from({ length: 33 }, () => '10.0.0.0/8') }] },
+    ]
+    for (const over of cases) expect(() => one(pg(over)), JSON.stringify(over)).toThrow(/publicTcp/)
+  })
+
+  it('keeps routes and http health checks on http ports', () => {
+    expect(() => one(pg({ routes: [{ hostname: 'pg.example.com', portName: 'pg' }] }))).toThrow(
+      /routes/
+    )
+    expect(() =>
+      one(pg({ ports: [{ name: 'pg', containerPort: 5432, protocol: 'udp' as never }] }))
+    ).toThrow(/ports\.protocol/)
+  })
+
+  it('detects when the cell needs the tcp ports bit', () => {
+    expect(standaloneStateNeedsTcpPorts(state())).toBe(false)
+    expect(standaloneStateNeedsTcpPorts(state({ containers: [pg()] }))).toBe(true)
+    expect(standaloneStateNeedsTcpPorts(undefined)).toBe(false)
+  })
+
+  it('parses the public TCP capability object', () => {
+    const cap = { address: '203.0.113.10', portRange: [20000, 20999] }
+    expect(publicTcpCapabilityOf({ standaloneContainersPublicTcp: cap })).toEqual(cap)
+    expect(publicTcpCapabilityOf({})).toBeNull()
+    for (const bad of [
+      { address: '', portRange: [20000, 20999] },
+      { address: 'a b', portRange: [20000, 20999] },
+      { address: 'x', portRange: [20999, 20000] },
+      { address: 'x', portRange: [80, 20000] },
+      { address: 'x', portRange: [20000, 20999], extra: 1 },
+    ])
+      expect(publicTcpCapabilityOf({ standaloneContainersPublicTcp: bad })).toBeNull()
+    const normalized = normalizeOfCellCapabilities({
+      containerTcpPorts: true,
+      standaloneContainersPublicTcp: cap,
+    })
+    expect(normalized).toMatchObject({
+      containerTcpPorts: true,
+      standaloneContainersPublicTcp: cap,
+    })
+    expect(
+      ofCellCapabilitiesSchema.safeParse({
+        cron: true,
+        assets: true,
+        containerTcpPorts: true,
+        standaloneContainersPublicTcp: cap,
+      }).success
+    ).toBe(true)
   })
 })

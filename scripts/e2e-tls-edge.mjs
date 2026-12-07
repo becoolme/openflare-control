@@ -4,9 +4,10 @@
 // convergence without public DNS or a public IP.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
+import { verifyCustomDomain } from './verify-custom-domain.mjs'
 
 const composeFiles = (process.env.COMPOSE_FILE ?? 'docker-compose.all-in-one.yml')
   .split(':')
@@ -19,7 +20,7 @@ const compose = (args, options = {}) =>
     ...options,
   })
 
-const PLANE = 'http://127.0.0.1:8787'
+const PLANE = process.env.PLANE_API ?? 'http://127.0.0.1:8787'
 const ADMIN = process.env.PLANE_ADMIN_TOKEN
 const CONSOLE_PW = process.env.CONSOLE_AUTH_PASSWORD
 const CELL = process.env.OF_CELL_ID ?? 'tls-edge'
@@ -39,7 +40,6 @@ assert.ok(CONSOLE_PW, 'CONSOLE_AUTH_PASSWORD is required')
 const suffix = Math.random().toString(36).slice(2, 6)
 const team = `tt${suffix}`
 const worker = `tw${suffix}`
-const customHost = `customer-${suffix}.example.com`
 
 async function waitFor(fn, label, timeoutMs = 120_000, intervalMs = 500) {
   const deadline = Date.now() + timeoutMs
@@ -332,132 +332,26 @@ await waitFor(
 )
 console.log('tls-edge e2e: tenant wildcard HTTPS route reaches workerd')
 
-// (f) Add an external hostname through the plane API. Real DNS verification is
-// outside this hermetic lane, so mark the row verified in postgres exactly as
-// a successful TXT verification would. The real verify endpoint also publishes
-// the cell; because the fixture cannot exercise its DNS lookup, perform the
-// same state convergence explicitly with a second publish of the already
-// uploaded bundle. Route materialization itself remains fully API/database/
-// materializer/Traefik driven.
-response = await api('POST', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames`, {
-  hostname: customHost,
+// (f)+(g) Custom-domain materialization is verified against the lane's real
+// management/DNS/ACME/edge chain by the focused verifier: API registration,
+// TXT ownership verification through CoreDNS, signed cell publication,
+// tls-materializer convergence, Pebble HTTP-01 issuance, a real HTTPS request
+// resolved through the fixture DNS, ACTIVE TLS verification, wrong-CNAME
+// failure typing, recovery and cleanup. No database row is patched here.
+await verifyCustomDomain({
+  api,
+  compose,
+  waitFor,
+  cell: CELL,
+  team,
+  worker,
+  workerHost,
+  workerResponseBody: 'tls-edge:worker-ok',
+  dynamicDir,
+  configRoot,
+  certDomains,
+  suffix,
 })
-assert.equal(response.status, 201, `custom hostname attach: ${JSON.stringify(response.body)}`)
-
-// Untested is the absence of a verdict, never a claim: before the first probe
-// the wire shape carries no TLS fields at all.
-{
-  const pre = await api('GET', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}`)
-  const preHost = pre.body.data.hostnames.find((host) => host.hostname === customHost)
-  assert.ok(preHost, 'custom hostname must appear in the worker detail')
-  assert.equal(preHost.tlsStatus, undefined, 'untested hostname must not serialize a TLS status')
-  assert.equal(preHost.tlsCheckedAt, undefined, 'untested hostname must not serialize a check time')
-}
-const verificationUpdate = compose([
-  'exec',
-  '-T',
-  'postgres',
-  'psql',
-  '-U',
-  'of',
-  '-d',
-  'of_plane',
-  '-v',
-  'ON_ERROR_STOP=1',
-  '-c',
-  `update plane_hostnames set status='VERIFIED', verified_at=now(), verification_token=null, verification_expires_at=null where hostname='${customHost}'`,
-])
-assert.match(
-  verificationUpdate,
-  /UPDATE 1/,
-  'custom hostname verification row must be marked verified'
-)
-await deployWorkerAndWait(`v2-${suffix}`)
-console.log('tls-edge e2e: post-verification publish applied')
-
-const customRoutePath = join(dynamicDir, `custom-tls-${customHost}.yml`)
-await waitFor(
-  () => {
-    if (!existsSync(customRoutePath)) return false
-    const content = readFileSync(customRoutePath, 'utf8')
-    return (
-      content.startsWith('# openflare-managed: custom-tls') &&
-      content.includes(`rule: 'Host(\`${customHost}\`)'`) &&
-      content.includes('service: tenant-ingress') &&
-      content.includes('certResolver: le-http') &&
-      content
-    )
-  },
-  'tls-materializer custom route convergence',
-  60_000,
-  250
-)
-console.log('tls-edge e2e: tls-materializer wrote the exact-host route')
-
-// Traefik's file provider must pick the route up live and HTTP-01 issuance
-// must complete against Pebble. challtestsrv resolves the customer host to
-// the edge container; the validation request never leaves the compose network.
-await waitFor(
-  () => certDomains('le-http').includes(customHost),
-  `HTTP-01 certificate for ${customHost}`,
-  180_000,
-  1000
-)
-await waitFor(
-  () => {
-    const response = curlEdge(customHost, '/')
-    return response.status === 200 && response.body === 'tls-edge:worker-ok' && response
-  },
-  `HTTPS custom-host route ${customHost}`,
-  90_000,
-  1000
-)
-console.log('tls-edge e2e: HTTP-01 custom hostname route reaches workerd')
-
-// (g) The plane-side TLS verification lifecycle converges on its own: the
-// sweep probes the verified hostname through challtestsrv DNS, completes a
-// real handshake against the edge with SNI, validates the Pebble chain and
-// name coverage, and persists the verdict the management API serializes.
-await waitFor(
-  async () => {
-    const detail = await api('GET', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}`)
-    const host = detail.body.data.hostnames.find((entry) => entry.hostname === customHost)
-    if (host?.tlsStatus !== 'ACTIVE') {
-      throw new Error(
-        `tlsStatus=${host?.tlsStatus ?? 'absent'} error=${host?.tlsError ?? 'none'} kind=${host?.tlsErrorKind ?? 'none'}`
-      )
-    }
-    return host
-  },
-  `TLS verification ACTIVE for ${customHost}`,
-  120_000,
-  2000
-).then((host) => {
-  assert.ok(host.tlsCheckedAt, 'ACTIVE verdict must carry tlsCheckedAt')
-  assert.ok(host.certExpiresAt, 'ACTIVE verdict must carry certExpiresAt')
-  // Pebble issues 90-day-ish certificates; a correct parse lands far in the
-  // future, never in the past and never at the fallback certificate.
-  const expiresMs = new Date(host.certExpiresAt).getTime()
-  assert.ok(
-    expiresMs > Date.now() + 7 * 86_400_000,
-    `certExpiresAt ${host.certExpiresAt} must be a real leaf expiry`
-  )
-  assert.equal(host.tlsError, null, 'ACTIVE verdict must not carry an error')
-})
-console.log('tls-edge e2e: plane TLS verification converged to ACTIVE with real expiry')
-
-// The on-demand endpoint serves the fresh verdict from the sweep rather than
-// re-probing, and its wire shape matches the worker detail exactly.
-{
-  const check = await api(
-    'POST',
-    `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames/${customHost}/tls-check`
-  )
-  assert.equal(check.status, 200, `tls-check: ${JSON.stringify(check.body)}`)
-  assert.equal(check.body.data.tlsStatus, 'ACTIVE', 'on-demand tls-check must report ACTIVE')
-  assert.ok(check.body.data.certExpiresAt, 'on-demand tls-check must carry certExpiresAt')
-}
-console.log('tls-edge e2e: on-demand tls-check endpoint verified')
 
 // Managed hostnames have no per-hostname TLS lifecycle: the wildcard covers
 // them and the endpoint says so instead of manufacturing a verdict.
@@ -469,19 +363,6 @@ console.log('tls-edge e2e: on-demand tls-check endpoint verified')
   assert.equal(managedCheck.status, 409, 'managed hostname tls-check must be a typed 409')
 }
 
-response = await api(
-  'DELETE',
-  `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames/${customHost}`
-)
-assert.equal(response.status, 200, `custom hostname delete: ${JSON.stringify(response.body)}`)
-await waitFor(
-  () => !existsSync(customRoutePath),
-  'tls-materializer custom route cleanup',
-  60_000,
-  250
-)
-console.log('tls-edge e2e: tls-materializer cleanup converged')
-
 console.log(
-  'tls-edge e2e: OK — DNS-01 wildcard/exact issuance, HTTPS edge routing, API non-exposure, HTTP-01 custom hostname materialization, plane TLS verification lifecycle and cleanup'
+  'tls-edge e2e: OK — DNS-01 wildcard/exact issuance, HTTPS edge routing, API non-exposure, custom-domain TXT verification + CNAME materialization, typed wrong-CNAME failure, recovery and cleanup'
 )

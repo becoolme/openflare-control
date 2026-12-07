@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "id": "queue-response",
+  "version": 1,
+  "owner": "queues",
+  "responseCoverage": [
+    {
+      "operation": "queue.create",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/queues",
+      "fields": [
+        "queue.http_pull",
+        "queue.http_max_retries",
+        "queue.http_dead_letter_queue",
+        "queue.http_dead_letter_queue_id"
+      ],
+      "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful creates; apps/console/test/e2e.backend.test.ts validates the real Console-consumed queue list shape",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "operation": "queue.patch",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/queues/{queueId}",
+      "fields": [
+        "queue.http_pull",
+        "queue.http_max_retries",
+        "queue.http_dead_letter_queue",
+        "queue.http_dead_letter_queue_id"
+      ],
+      "evidence": "apps/plane/src/contractMatrix/planeHttp.e2e.test.ts asserts exact default/null response fields on successful patches",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    },
+    {
+      "operation": "queue.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/queues",
+      "fields": [
+        "queues[].http_pull",
+        "queues[].http_max_retries",
+        "queues[].http_dead_letter_queue",
+        "queues[].http_dead_letter_queue_id"
+      ],
+      "evidence": "apps/console/test/e2e.backend.test.ts validates and records the real queue list response consumed through the Console proxy",
+      "basis": { "kind": "status-quo" },
+      "owner": "queues"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+# Source-build companion for the multi-node TEST lane — same role as
+# docker-compose.all-in-one.dev.yml for the base services: point the node
+# cell's services at the images the lane builds from source instead of the
+# published release set, so the node cell never silently runs a different
+# (released) runtime than the plane under test. No build sections: every
+# image here is already built for its base-service counterpart — same as
+# the of-sql-follower precedent in the dev overlay.
+#
+#   COMPOSE_FILE=docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:\
+#     docker-compose.all-in-one.multi-node.yml:docker-compose.all-in-one.multi-node.dev.yml
+
+services:
+  cell-init-node:
+    # Same plane-image content as cell-init (the entrypoint override is in
+    # the base multi-node overlay).
+    image: openflare-cell-init:local
+    pull_policy: never
+
+  of-host-node:
+    image: openflare-cell-host:local
+    pull_policy: never
+
+  cell-controller-node:
+    image: openflare-cell-controller:local
+    pull_policy: never
+
+  of-provider-node:
+    image: openflare-cell-provider:local
+    pull_policy: never
+
+  of-sql-node:
+    image: openflare-cell-sql:local
+    pull_policy: never

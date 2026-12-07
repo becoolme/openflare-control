@@ -37,6 +37,7 @@ import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
 import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
+import { registerVolumeBackups } from './volumeBackups.js'
 import { registerNotifications } from './notifications.js'
 import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
@@ -137,6 +138,8 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerLogs(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
   registerEdge(app, normalizedDeps)
+  // Before registerBackups: its /backups/:id would capture settings/volumes.
+  registerVolumeBackups(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)

@@ -323,6 +323,9 @@ test('enabled Standalone renders the [standalone] delivery dir', () => {
     runtimeDir: STANDALONE_RUNTIME_DIR,
     gatewayMapDir: STANDALONE_GATEWAY_MAP_DIR,
     networkIngressDir: STANDALONE_NETWORK_INGRESS_DIR,
+    publicTcpDir: '/run/openflare/public-tcp',
+    publicTcpStatusDir: '/run/openflare/public-tcp-status',
+    publicTcp: null,
   })
   const containers = containersSettings(enabledEnv)
   const text = renderStandaloneCellController(
@@ -331,7 +334,10 @@ test('enabled Standalone renders the [standalone] delivery dir', () => {
   )
   const rendered = parseToml(fillPlaceholders(text))
   assert.equal(rendered.containers, true)
-  assert.deepEqual({ ...rendered.standalone }, { dir: '/run/openflare/standalone' })
+  assert.deepEqual(
+    { ...rendered.standalone },
+    { dir: '/run/openflare/standalone', volume_backup: true }
+  )
   // Every pre-existing table survives untouched.
   const base = parseToml(fillPlaceholders(cellControllerTemplate))
   for (const key of Object.keys(base)) assert.deepEqual(rendered[key], base[key], key)
@@ -359,6 +365,63 @@ test('enabled Standalone renders of-host networkIngressDir', () => {
     if (key !== 'render') assert.deepEqual(rendered[key], before[key], key)
   }
   assert.throws(() => renderStandaloneOfHost(text, settings), /already sets networkIngressDir/)
+})
+
+test('Standalone public TCP is off unless an address is set', () => {
+  const containers = containersSettings(enabledEnv)
+  const base = { ...enabledEnv, OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1' }
+  for (const address of [undefined, '', '  ']) {
+    const settings = standaloneSettings({ ...base, OF_STANDALONE_PUBLIC_TCP_ADDRESS: address })
+    assert.equal(settings.publicTcp, null)
+    const text = renderStandaloneCellController(cellControllerTemplate, settings)
+    assert.doesNotMatch(text, /public_tcp/)
+  }
+  const settings = standaloneSettings({ ...base, OF_STANDALONE_PUBLIC_TCP_ADDRESS: '203.0.113.10' })
+  assert.deepEqual(settings.publicTcp, {
+    address: '203.0.113.10',
+    portMin: 20000,
+    portMax: 20999,
+  })
+  const text = renderStandaloneCellController(
+    renderContainersCellController(cellControllerTemplate, containers),
+    settings
+  )
+  const rendered = parseToml(fillPlaceholders(text))
+  assert.deepEqual(
+    { ...rendered.standalone, public_tcp: { ...rendered.standalone.public_tcp } },
+    {
+      dir: '/run/openflare/standalone',
+      volume_backup: true,
+      public_tcp: { address: '203.0.113.10', port_min: 20000, port_max: 20999 },
+    }
+  )
+  assert.deepEqual(
+    standaloneSettings({
+      ...base,
+      OF_STANDALONE_PUBLIC_TCP_ADDRESS: 'db.example.com',
+      OF_STANDALONE_PUBLIC_TCP_PORTS: '30000-30099',
+    }).publicTcp,
+    { address: 'db.example.com', portMin: 30000, portMax: 30099 }
+  )
+  for (const address of ['203.0.113.10:5432', 'http://x', 'a b', '-x.example']) {
+    assert.throws(
+      () => standaloneSettings({ ...base, OF_STANDALONE_PUBLIC_TCP_ADDRESS: address }),
+      /OF_STANDALONE_PUBLIC_TCP_ADDRESS/,
+      address
+    )
+  }
+  for (const ports of ['20000', '80-90', '30000-20000', '20000-70000', '20000-30000']) {
+    assert.throws(
+      () =>
+        standaloneSettings({
+          ...base,
+          OF_STANDALONE_PUBLIC_TCP_ADDRESS: '203.0.113.10',
+          OF_STANDALONE_PUBLIC_TCP_PORTS: ports,
+        }),
+      /OF_STANDALONE_PUBLIC_TCP_PORTS/,
+      ports
+    )
+  }
 })
 
 test('Standalone requires Containers and a boolean flag', () => {
@@ -488,6 +551,51 @@ test(
       },
     })
 
+    // Public TCP: the runner writes the map and reads the ingress status;
+    // of-tcp-ingress holds no capability at all (pool >= 1024).
+    assert.match(script, /--public-tcp-dir \/run\/openflare\/public-tcp/)
+    assert.match(
+      script,
+      /--public-tcp-status-file \/run\/openflare\/public-tcp-status\/public-tcp-status\.json/
+    )
+    assert.deepEqual(runnerMounts['/run/openflare/public-tcp'], {
+      source: 'cell-standalone-public-tcp',
+      ro: false,
+    })
+    assert.deepEqual(runnerMounts['/run/openflare/public-tcp-status'], {
+      source: 'cell-standalone-public-tcp-status',
+      ro: true,
+    })
+    const ingress = model.services['of-tcp-ingress']
+    assert.ok(ingress, 'tcp ingress service present')
+    assert.equal(ingress.image, runner.image, 'ships in the agent image')
+    assert.equal(ingress.network_mode, 'host')
+    assert.deepEqual(ingress.cap_drop, ['ALL'])
+    assert.deepEqual(ingress.cap_add ?? [], [])
+    assert.equal(ingress.read_only, true)
+    assert.equal(ingress.user, '10001:10001')
+    assert.ok((ingress.security_opt ?? []).some((o) => o.startsWith('no-new-privileges')))
+    assert.deepEqual(ingress.entrypoint, [
+      '/usr/local/bin/of-tcp-ingress',
+      '--map-dir',
+      '/run/openflare/public-tcp',
+      '--status-dir',
+      '/run/openflare/public-tcp-status',
+    ])
+    assert.deepEqual(mounts('of-tcp-ingress'), {
+      '/run/openflare/public-tcp': { source: 'cell-standalone-public-tcp', ro: true },
+      '/run/openflare/public-tcp-status': {
+        source: 'cell-standalone-public-tcp-status',
+        ro: false,
+      },
+    })
+    // Off by default: cell-init gets an empty address.
+    assert.equal(model.services['cell-init'].environment.OF_STANDALONE_PUBLIC_TCP_ADDRESS, '')
+    assert.equal(
+      model.services['cell-init'].environment.OF_STANDALONE_PUBLIC_TCP_PORTS,
+      '20000-20999'
+    )
+
     for (const [name, service] of Object.entries(model.services)) {
       if (name === 'of-container-agent' || name === 'of-container-runner') continue
       const hasSocket = (service.volumes ?? []).some((v) => v.source === '/var/run/docker.sock')
@@ -523,5 +631,6 @@ test('Containers overlay alone has no standalone runner', { skip: skipCompose },
   const model = JSON.parse(result.stdout)
   assert.equal(model.services['of-container-runner'], undefined)
   assert.equal(model.services['of-container-gateway'], undefined)
+  assert.equal(model.services['of-tcp-ingress'], undefined)
   assert.equal(model.volumes?.['cell-standalone'], undefined)
 })

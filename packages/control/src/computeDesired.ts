@@ -743,7 +743,7 @@ export function serializeBinding(
         if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw invalid('bindings.props')
         }
-        out.props = binding.props
+        out.props = parsed
       }
       return out
     }
@@ -981,20 +981,17 @@ function assertBindingWireShape(b: Record<string, unknown>): void {
     }
   }
   if (b.type === 'service' && b.props !== undefined) {
-    const text = b.props
-    if (typeof text !== 'string' || Buffer.byteLength(text) > OF_MAX_SERVICE_PROPS_BYTES) {
-      throw invalid('bindings.props')
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      throw invalid('bindings.props')
-    }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    const value = b.props
+    if (
+      value === null ||
+      typeof value !== 'object' ||
+      Array.isArray(value) ||
+      Buffer.byteLength(JSON.stringify(value)) > OF_MAX_SERVICE_PROPS_BYTES
+    ) {
       throw invalid('bindings.props')
     }
   }
+
   if (b.type === 'durableObject') {
     if (typeof b.className !== 'string' || !validDoClassName(b.className)) {
       throw invalid('bindings.className')
@@ -1674,8 +1671,13 @@ export function buildComputeDesiredPayload(input: {
             const target = servingContainers.get(binding.containerId as string)
             if (!target || worker.networkId === undefined) return true
             if (target.networkId !== worker.networkId) return true
-            const ports = target.ports as { name: string }[]
-            return binding.portName !== undefined && !ports.some((p) => p.name === binding.portName)
+            // The cell proxies containerService over HTTP: the target port
+            // (named, or any when unnamed) must be an `http` port.
+            const ports = target.ports as { name: string; protocol?: string }[]
+            const http = ports.filter((p) => p.protocol === 'http')
+            return binding.portName !== undefined
+              ? !http.some((p) => p.name === binding.portName)
+              : http.length === 0
           }
           if (binding.type === 'service') {
             return (

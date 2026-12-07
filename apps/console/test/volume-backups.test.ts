@@ -1,0 +1,533 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import {
+  computed,
+  defineComponent,
+  h,
+  onMounted,
+  onUnmounted,
+  reactive,
+  ref,
+  watch,
+  type Ref,
+} from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import VolumeBackups from '~/components/VolumeBackups.vue'
+import BackupSystemSettings from '~/components/BackupSystemSettings.vue'
+import BackupsPage from '~/pages/backups.vue'
+import VolumesPage from '~/pages/containers/s/[name]/volumes.vue'
+import UiBanner from '~/components/ui/Banner.vue'
+import UiButton from '~/components/ui/Button.vue'
+import UiIcon from '~/components/ui/Icon.vue'
+import { useAction } from '~/composables/useAction'
+import {
+  backupFailure,
+  policyFormFrom,
+  policyPayload,
+  policySummary,
+  restoreCommand,
+  settingsPayload,
+  unavailableReason,
+  type BackupableVolume,
+  type VolumeBackup,
+  type VolumeBackupPolicy,
+} from '~/utils/volumeBackups'
+
+const policy: VolumeBackupPolicy = {
+  enabled: true,
+  intervalHours: 6,
+  dailyAtUtc: null,
+  stopContainer: true,
+  retentionCount: 7,
+  retentionDays: 30,
+  destinationId: null,
+  nextRunAt: null,
+  updatedAt: '2026-12-07T10:00:00.000Z',
+  updatedBy: null,
+}
+
+const backup = (over: Partial<VolumeBackup> = {}): VolumeBackup => ({
+  id: 'vbk_1',
+  volumeId: 'vol_pg',
+  teamId: 'team-1',
+  cellId: 'cell-1',
+  containerId: 'ctr_pg',
+  volumeName: 'data',
+  containerName: 'db',
+  kind: 'manual',
+  status: 'DONE',
+  destinationId: 'dest1',
+  objectKey: 'p/volumes/team-1/vol_pg/2026-12-07T10-00-00-000Z-vbk_1.tar.zst.age',
+  bytes: 2048,
+  sha256: 'a'.repeat(64),
+  stoppedContainer: true,
+  error: null,
+  errorCode: null,
+  createdAt: '2026-12-07T10:00:00.000Z',
+  startedAt: null,
+  finishedAt: '2026-12-07T10:01:00.000Z',
+  deletedAt: null,
+  ...over,
+})
+
+const volume = (over: Partial<BackupableVolume> = {}): BackupableVolume => ({
+  volumeId: 'vol_pg',
+  teamId: 'team-1',
+  cellId: 'cell-1',
+  containerId: 'ctr_pg',
+  containerName: 'db',
+  name: 'data',
+  sizeGb: 10,
+  mountPath: '/var/lib/postgresql/data',
+  templateId: 'postgres',
+  deleted: false,
+  purged: false,
+  capability: true,
+  defaultStopContainer: true,
+  policy: null,
+  lastBackup: null,
+  lastSuccessAt: null,
+  active: false,
+  ...over,
+})
+
+describe('volume backup helpers', () => {
+  it('summarises policies', () => {
+    expect(policySummary(null)).toBe('No policy')
+    expect(policySummary({ ...policy, enabled: false })).toBe('Disabled')
+    expect(policySummary(policy)).toBe('every 6h · keep 7 / 30d · stops container')
+    expect(
+      policySummary({
+        ...policy,
+        intervalHours: null,
+        dailyAtUtc: 3,
+        retentionDays: 0,
+        stopContainer: false,
+      })
+    ).toBe('daily 03:00 UTC · keep 7')
+  })
+
+  it('explains why a volume cannot be backed up', () => {
+    const ok = { encryption: true, destinations: [{ id: 'd', name: 'r2' }] }
+    expect(unavailableReason(volume(), ok)).toBeNull()
+    expect(unavailableReason(volume({ deleted: true }), ok)).toBe('Volume deleted')
+    expect(unavailableReason(volume({ capability: false }), ok)).toMatch(/does not support/)
+    expect(unavailableReason(volume(), { ...ok, encryption: false })).toMatch(/age recipients/)
+    expect(unavailableReason(volume(), { ...ok, destinations: [] })).toMatch(/S3 destination/)
+  })
+
+  it('defaults the dialog from the selection', () => {
+    expect(policyFormFrom([volume()]).stopContainer).toBe(true)
+    expect(policyFormFrom([volume({ defaultStopContainer: false })]).stopContainer).toBe(false)
+    const f = policyFormFrom([
+      volume({ policy: { ...policy, intervalHours: null, dailyAtUtc: 4 } }),
+    ])
+    expect(f).toMatchObject({ cadence: 'daily', dailyAtUtc: 4, retentionDays: 30 })
+  })
+
+  it('validates and builds the policy body with exactly one cadence', () => {
+    const form = policyFormFrom([volume()])
+    const ok = policyPayload(form, ['vol_pg'])
+    expect(ok.body).toEqual({
+      volumeIds: ['vol_pg'],
+      enabled: true,
+      intervalHours: 24,
+      stopContainer: true,
+      retentionCount: 7,
+      retentionDays: 0,
+      destinationId: null,
+    })
+    const daily = policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 2, destinationId: 'd1' }, [
+      'vol_pg',
+    ])
+    expect(daily.body).toMatchObject({ dailyAtUtc: 2, destinationId: 'd1' })
+    expect(daily.body).not.toHaveProperty('intervalHours')
+    const bad = policyPayload(
+      { ...form, intervalHours: 0, retentionCount: 0, retentionDays: -1 },
+      []
+    )
+    expect(bad.body).toBeNull()
+    expect(bad.errors).toHaveLength(4)
+    expect(policyPayload({ ...form, cadence: 'daily', dailyAtUtc: 24 }, ['v']).errors).toEqual([
+      'Daily hour must be 0–23 (UTC).',
+    ])
+  })
+
+  it('validates system settings, blank meaning the env default', () => {
+    expect(
+      settingsPayload({ scheduleHours: '', retentionCount: null, retentionDays: 0 }).body
+    ).toEqual({
+      scheduleHours: null,
+      retentionCount: null,
+      retentionDays: 0,
+    })
+    expect(
+      settingsPayload({ scheduleHours: 24, retentionCount: 14, retentionDays: 30 }).body
+    ).toEqual({
+      scheduleHours: 24,
+      retentionCount: 14,
+      retentionDays: 30,
+    })
+    expect(
+      settingsPayload({ scheduleHours: 1.5, retentionCount: 0, retentionDays: 9999 }).errors
+    ).toHaveLength(3)
+  })
+
+  it('builds a copyable restore command only for intact successful backups', () => {
+    const cmd = restoreCommand(backup({ downloadUrl: "https://s3/x?sig=a'b" }))!
+    expect(cmd).toContain('./scripts/restore-volume.sh')
+    expect(cmd).toContain(`'https://s3/x?sig=a'\\''b'`)
+    expect(cmd).toContain(`--sha256 ${'a'.repeat(64)}`)
+    expect(cmd).toContain('--volume-id vol_pg')
+    expect(restoreCommand(backup())).toContain("'2026-12-07T10-00-00-000Z-vbk_1.tar.zst.age'")
+    expect(restoreCommand(backup({ status: 'FAILED' }))).toBeNull()
+    expect(restoreCommand(backup({ deletedAt: '2026-12-08T00:00:00Z' }))).toBeNull()
+    expect(restoreCommand(backup({ sha256: null }))).toBeNull()
+  })
+
+  it('splits the error code off the failure message', () => {
+    expect(
+      backupFailure({
+        error: 'E_VOLUME_BACKUP_NO_SPACE: 1 GiB free',
+        errorCode: 'E_VOLUME_BACKUP_NO_SPACE',
+      })
+    ).toEqual({ code: 'E_VOLUME_BACKUP_NO_SPACE', message: '1 GiB free' })
+    expect(backupFailure({ error: 'boom', errorCode: null })).toEqual({
+      code: null,
+      message: 'boom',
+    })
+    expect(backupFailure({ error: null, errorCode: null })).toBeNull()
+  })
+})
+
+// ------------------------------------------------------------ components
+
+const api = vi.fn()
+const copy = vi.fn()
+const route = reactive<{ params: Record<string, string>; query: Record<string, string> }>({
+  params: {},
+  query: {},
+})
+const asyncData = new Map<string, Ref<unknown>>()
+
+beforeEach(() => {
+  api.mockReset()
+  copy.mockReset()
+  route.params = {}
+  route.query = {}
+  asyncData.clear()
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    watch,
+    reactive,
+    onMounted,
+    onUnmounted,
+    definePageMeta: () => undefined,
+    useAction,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useCopy: () => ({ copy }),
+    useRoute: () => route,
+    useStandaloneContainer: () => ({
+      apiPath: ref('/api/v1/cells/cell-1/teams/team-1/containers/db'),
+    }),
+    // Resolves through the api mock like the real composable resolves
+    // through consoleApi; refresh re-runs the fetcher.
+    useLazyAsyncData: (key: string, fn: () => Promise<unknown>) => {
+      const data = ref<unknown>(null)
+      const error = ref<Error | null>(null)
+      const refresh = async () => {
+        try {
+          data.value = await fn()
+        } catch (e) {
+          error.value = e as Error
+        }
+      }
+      void refresh()
+      asyncData.set(key, data)
+      return { data, pending: ref(false), error, refresh }
+    },
+    consoleApi: api,
+  }))
+    vi.stubGlobal(name, value)
+})
+afterEach(() => vi.unstubAllGlobals())
+
+const mountIt = (c: Parameters<typeof mount>[0]) =>
+  mount(c, {
+    global: { components: { UiBanner, UiButton, UiIcon }, stubs: { teleport: true } },
+  })
+
+const listing = (
+  volumes: BackupableVolume[],
+  readiness = { encryption: true, destinations: [{ id: 'dest1', name: 'r2' }] }
+) => ({
+  volumes,
+  readiness,
+})
+
+describe('Backups → Apps', () => {
+  it('lists volumes with policy, capability, deleted label and failure code', async () => {
+    api.mockResolvedValue(
+      listing([
+        volume({
+          policy,
+          lastBackup: backup({
+            status: 'FAILED',
+            error: 'E_VOLUME_BACKUP_IO: read failed',
+            errorCode: 'E_VOLUME_BACKUP_IO',
+          }),
+        }),
+        volume({
+          volumeId: 'vol_gone',
+          name: 'old',
+          deleted: true,
+          purged: true,
+          capability: false,
+        }),
+      ])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    const pg = w.get('[data-volume="vol_pg"]')
+    expect(pg.get('[data-policy]').text()).toBe('every 6h · keep 7 / 30d · stops container')
+    expect(pg.get('[data-last]').text()).toContain('E_VOLUME_BACKUP_IO')
+    expect(pg.get('[data-last]').text()).toContain('read failed')
+    const gone = w.get('[data-volume="vol_gone"]')
+    expect(gone.text()).toContain('Volume deleted')
+    expect(gone.text()).toContain('unsupported')
+    expect(gone.get('input[type="checkbox"]').attributes('disabled')).toBeDefined()
+    expect(w.find('[data-not-ready]').exists()).toBe(false)
+  })
+
+  it('shows readiness banners and disables actions without encryption or a destination', async () => {
+    api.mockResolvedValue(listing([volume()], { encryption: false, destinations: [] }))
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    expect(w.find('[data-not-ready="encryption"]').exists()).toBe(true)
+    expect(w.find('[data-not-ready="destination"]').exists()).toBe(true)
+    const run = w.findAll('button').find((b) => b.text() === 'Run now')!
+    expect(run.attributes('disabled')).toBeDefined()
+    await w.get('input[aria-label="Select db/data"]').setValue(true)
+    const set = w.findAll('button').find((b) => b.text().startsWith('Set backup policy'))!
+    expect(set.attributes('disabled')).toBeDefined()
+  })
+
+  it('saves a batch policy for the selected volumes', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) =>
+      opts?.method === 'PUT'
+        ? { policies: {} }
+        : listing([
+            volume(),
+            volume({
+              volumeId: 'vol_web',
+              containerName: 'web',
+              templateId: 'nginx',
+              defaultStopContainer: false,
+            }),
+          ])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w.get('input[aria-label="Select all volumes"]').setValue(true)
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Set backup policy (2)')!
+      .trigger('click')
+    // A postgres volume in the selection turns stop-container on.
+    expect(
+      (w.get('input[aria-label="Stop the container during backup"]').element as HTMLInputElement)
+        .checked
+    ).toBe(true)
+    await w.get('select[aria-label="Schedule kind"]').setValue('daily')
+    await w.get('input[aria-label="Daily hour UTC"]').setValue(2)
+    await w.get('input[aria-label="Keep days"]').setValue(14)
+    await w.get('[data-policy-form]').trigger('submit')
+    await flushPromises()
+    const put = api.mock.calls.find((c) => c[1]?.method === 'PUT')!
+    expect(put[0]).toBe('/api/v1/backups/volumes/policies')
+    expect(JSON.parse(put[1].body)).toEqual({
+      volumeIds: ['vol_pg', 'vol_web'],
+      enabled: true,
+      dailyAtUtc: 2,
+      stopContainer: true,
+      retentionCount: 7,
+      retentionDays: 14,
+      destinationId: null,
+    })
+    expect(w.find('[data-policy-form]').exists()).toBe(false)
+  })
+
+  it('surfaces a refused run with its error', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (opts?.method === 'POST')
+        throw new Error('OF_VOLUME_BACKUP_BUSY: a backup of this volume is already running')
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Run now')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/backups/volumes/vol_pg/run',
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(w.text()).toContain('OF_VOLUME_BACKUP_BUSY')
+  })
+
+  it('opens the history with key, sha256, error code and a copyable restore command', async () => {
+    api.mockImplementation(async (path: string) =>
+      path.endsWith('/history')
+        ? {
+            backups: [
+              backup({ id: 'vbk_2', downloadUrl: 'https://s3.example/obj?X-Amz-Signature=abc' }),
+              backup({
+                id: 'vbk_3',
+                status: 'FAILED',
+                objectKey: null,
+                sha256: null,
+                error: 'E_VOLUME_BACKUP_NO_SPACE: disk full',
+                errorCode: 'E_VOLUME_BACKUP_NO_SPACE',
+              }),
+            ],
+          }
+        : listing([volume()])
+    )
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+    const done = w.get('[data-backup="vbk_2"]')
+    expect(done.text()).toContain('p/volumes/team-1/vol_pg/')
+    expect(done.text()).toContain('a'.repeat(64))
+    await done
+      .findAll('button')
+      .find((b) => b.text().includes('Copy restore command'))!
+      .trigger('click')
+    expect(copy.mock.calls[0]![0]).toContain("'https://s3.example/obj?X-Amz-Signature=abc'")
+    const failed = w.get('[data-backup="vbk_3"]')
+    expect(failed.text()).toContain('E_VOLUME_BACKUP_NO_SPACE')
+    expect(failed.text()).toContain('disk full')
+    expect(failed.text()).not.toContain('Copy restore command')
+  })
+})
+
+describe('Backups → System settings', () => {
+  it('loads and saves the schedule and retention', async () => {
+    api.mockImplementation(async (path: string, opts?: { method?: string; body?: string }) =>
+      opts?.method === 'PUT'
+        ? { settings: JSON.parse(opts.body!) }
+        : {
+            settings: {
+              scheduleHours: 24,
+              retentionCount: 14,
+              retentionDays: null,
+              updatedAt: null,
+            },
+          }
+    )
+    const w = mountIt(BackupSystemSettings)
+    await flushPromises()
+    expect(w.text()).toContain('Not included')
+    expect(
+      (w.get('input[aria-label="Schedule interval hours"]').element as HTMLInputElement).value
+    ).toBe('24')
+    await w.get('input[aria-label="Retention days"]').setValue(30)
+    await w.get('[data-backup-settings] form').trigger('submit')
+    await flushPromises()
+    const put = api.mock.calls.find((c) => c[1]?.method === 'PUT')!
+    expect(put[0]).toBe('/api/v1/backups/settings')
+    expect(JSON.parse(put[1].body)).toEqual({
+      scheduleHours: 24,
+      retentionCount: 14,
+      retentionDays: 30,
+    })
+  })
+
+  it('refuses out-of-range values without calling the API', async () => {
+    api.mockResolvedValue({
+      settings: { scheduleHours: null, retentionCount: null, retentionDays: null, updatedAt: null },
+    })
+    const w = mountIt(BackupSystemSettings)
+    await flushPromises()
+    await w.get('input[aria-label="Retention count"]').setValue(0)
+    await w.get('[data-backup-settings] form').trigger('submit')
+    await flushPromises()
+    expect(w.get('[role="alert"]').text()).toContain('Keep count must be 1–1000.')
+    expect(api.mock.calls.some((c) => c[1]?.method === 'PUT')).toBe(false)
+  })
+})
+
+describe('backups page tabs', () => {
+  const page = () =>
+    mount(BackupsPage, {
+      global: {
+        components: { UiBanner, UiButton, UiIcon },
+        stubs: {
+          teleport: true,
+          VolumeBackups: defineComponent({ setup: () => () => h('div', { 'data-apps-tab': '' }) }),
+          BackupSystemSettings: defineComponent({
+            setup: () => () => h('div', { 'data-system-tab': '' }),
+          }),
+        },
+      },
+    })
+
+  it('defaults to the system tab and keeps the system backup list there', async () => {
+    api.mockResolvedValue({ backups: [], destinations: [] })
+    const w = page()
+    await flushPromises()
+    expect(w.find('[data-system-tab]').exists()).toBe(true)
+    expect(w.find('[data-apps-tab]').exists()).toBe(false)
+    expect(w.text()).toContain('Offsite destinations')
+    expect(w.text()).toContain('Back up now')
+  })
+
+  it('switches to the apps tab from ?tab=apps', async () => {
+    route.query = { tab: 'apps' }
+    api.mockResolvedValue({ backups: [], destinations: [] })
+    const w = page()
+    await flushPromises()
+    expect(w.find('[data-apps-tab]').exists()).toBe(true)
+    expect(w.find('[data-system-tab]').exists()).toBe(false)
+    expect(w.text()).not.toContain('Back up now')
+  })
+})
+
+describe('container volumes page', () => {
+  it('shows each volume’s backup policy and last backup with a link to Backups', async () => {
+    route.params = { name: 'db' }
+    route.query = { team: 'team-1' }
+    api.mockImplementation(async (path: string) =>
+      path === '/api/v1/backups/volumes'
+        ? listing([volume({ policy, lastBackup: backup() })])
+        : {
+            volumes: [
+              {
+                volumeId: 'vol_pg',
+                name: 'data',
+                mountPath: '/var/lib/postgresql/data',
+                sizeGb: 10,
+                readOnly: false,
+              },
+              { volumeId: 'vol_x', name: 'cache', mountPath: '/cache', sizeGb: 1, readOnly: false },
+            ],
+          }
+    )
+    const w = mountIt(VolumesPage)
+    await flushPromises()
+    const rows = w.findAll('tr[data-volume]')
+    expect(rows[0]!.get('[data-backup-policy]').text()).toBe(
+      'every 6h · keep 7 / 30d · stops container'
+    )
+    expect(rows[0]!.get('[data-backup-last]').text()).toContain('done')
+    expect(rows[1]!.get('[data-backup-policy]').text()).toBe('—')
+    expect(rows[1]!.get('[data-backup-last]').text()).toBe('never')
+    expect(w.get('[data-backups-link]').attributes('href')).toBe('/backups?tab=apps')
+  })
+})

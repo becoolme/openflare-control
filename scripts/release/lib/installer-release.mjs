@@ -407,9 +407,11 @@ async function downloadAsset({ owner, repo, tag, asset, fetchImpl }) {
 }
 
 // Verify the installer asset contract of a published GitHub release.
-// Hard failures: missing install.sh / install.sh.sha256, sha256 mismatch,
-// embedded-tag mismatch, byte-reproducibility mismatch. The image digest
-// record is informational — its absence warns but does not fail.
+// Hard failures: missing install.sh / install.sh.sha256 / sigstore bundles,
+// sha256 mismatch, embedded-tag mismatch, byte-reproducibility mismatch.
+// The sigstore bundle assets are mandatory supply-chain evidence: since the
+// v2 evidence gate the installer and updater refuse releases whose evidence
+// is unsigned, so a release missing its bundles is a broken release.
 export async function verifyReleaseInstallerAssets({
   owner,
   repo,
@@ -429,11 +431,43 @@ export async function verifyReleaseInstallerAssets({
     asset: 'install.sh.sha256',
     fetchImpl,
   })
-  for (const result of [installSh, sha256Asset]) {
+  const installShBundle = await downloadAsset({
+    owner,
+    repo,
+    tag,
+    asset: 'install.sh.sigstore.json',
+    fetchImpl,
+  })
+  const digestsBundle = await downloadAsset({
+    owner,
+    repo,
+    tag,
+    asset: 'image-digests.txt.sigstore.json',
+    fetchImpl,
+  })
+  for (const result of [installSh, sha256Asset, installShBundle, digestsBundle]) {
     if (result.missing) {
       errors.push(
         `release ${tag} is missing ${result.url.split('/').pop()} — the installer asset contract is not published`
       )
+    }
+  }
+  // Bundle shape: both sigstore bundles must parse as bundle-json with the
+  // sigstore media type. Cryptographic verification happens in the installer
+  // and updater at install/update time; here the release-side contract check
+  // proves the assets exist and are well-formed before the release ships.
+  for (const [name, result] of [
+    ['install.sh.sigstore.json', installShBundle],
+    ['image-digests.txt.sigstore.json', digestsBundle],
+  ]) {
+    if (result.missing) continue
+    try {
+      const parsed = JSON.parse(result.text)
+      if (parsed?.mediaType !== 'application/vnd.dev.sigstore.bundle.v0.3+json') {
+        errors.push(`${name} has unexpected media type ${parsed?.mediaType ?? '<none>'}`)
+      }
+    } catch {
+      errors.push(`${name} is not parseable JSON`)
     }
   }
 
@@ -473,6 +507,18 @@ export async function verifyReleaseInstallerAssets({
       errors.push(
         `image-digests.txt has ${malformed.length} malformed digest line(s) — expected sha256:<64 lowercase hex>`
       )
+    }
+    // The signed commit binding is part of the evidence contract: exactly one
+    // well-formed `# commit: <40 hex>` line ties the record to the release
+    // commit so a moved tag cannot pair genuine evidence with different
+    // checkout content.
+    const bindings = digests.text.split('\n').filter((line) => line.startsWith('# commit: '))
+    if (bindings.length !== 1) {
+      errors.push(
+        `image-digests.txt carries ${bindings.length} commit binding lines — exactly one is required`
+      )
+    } else if (!/^# commit: [0-9a-f]{40}$/.test(bindings[0])) {
+      errors.push(`image-digests.txt commit binding is malformed: ${bindings[0]}`)
     }
   }
 

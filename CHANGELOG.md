@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Notification channels
+
+- **Telegram, ntfy, Pushover, Lark and Mattermost notification channels** join webhook/Slack/Discord/Gotify/email. Telegram uses the canonical Bot API `sendMessage` URL with `chat_id` in the query string, Pushover carries the application token and user key as query parameters, and ntfy publishes JSON at the server root with optional `?auth=` credentials for protected topics; Telegram and Pushover credential parameters are lifted into the request body at delivery time so they never appear in a request line, while ntfy's `?auth=` stays in the publish query string as the ntfy docs define it. Lark renders plain-text custom-bot messages and Mattermost renders Slack-shaped markdown. Every new kind is sealed at rest, masked in display, validated for shape at create/patch time, and covered by renderer unit tests plus end-to-end delivery tests.
+
+### Backups
+
+- **Container volume backups.** The console Backups page splits into _System_ and _Apps_ tabs. _Apps_ lists every standalone-container volume with its cell capability, policy and last backup; batch policies set an every-N-hours or daily-UTC schedule, an optional container stop for a consistent copy (on by default for Postgres/Redis templates), retention by count and days, and a destination. Cells archive the volume (`tar | zstd | age` to `OPENFLARE_BACKUP_AGE_RECIPIENTS`) and upload straight to S3 through plane-presigned multipart parts — S3 credentials never leave the plane. The history drawer shows the S3 key, sha256, error codes (`E_VOLUME_BACKUP_*` / `OF_VOLUME_BACKUP_*`) and a copyable `scripts/restore-volume.sh` command. New admin API: `GET /api/v1/backups/volumes`, `PUT`/`DELETE /api/v1/backups/volumes/policies`, `POST /api/v1/backups/volumes/{volumeId}/run`, `GET /api/v1/backups/volumes/{volumeId}/history`. Requires a runtime whose cells report `containerVolumeBackup` (`[standalone] volume_backup = true`, set by cell-init).
+- **System backup schedule and retention are console settings.** `GET`/`PUT /api/v1/backups/settings` stores the interval, retention count and new retention days; backup-runner reads them every minute and falls back to `OPENFLARE_BACKUP_SCHEDULE_HOURS` / `OPENFLARE_BACKUP_RETENTION_COUNT` / `OPENFLARE_BACKUP_RETENTION_DAYS` (new, default 0 = off). Retention now also deletes offsite S3 copies, and the newest successful backup is never pruned.
+
+### Containers
+
+- **Database templates expand to MySQL, MariaDB and MongoDB.** The standalone-container template catalog gains MySQL 8.4 LTS / 9, MariaDB 11.8 / 11.4 LTS and MongoDB 8 / 7 alongside PostgreSQL and Redis, with generated credentials, connection strings and CLI hints, engine-correct data volumes and the same repository/major upgrade guard. Template major lines may now be dotted (`8.4`), matching how MySQL and MariaDB publish their release lines; minor tags inside a line stay deployable while cross-line swaps keep failing with `OF_TEMPLATE_MAJOR_UPGRADE`. MySQL and MariaDB containers open root to the cell network (`%`) because the database is a network service; reachability beyond the environment stays governed by the network policy.
+
+## 2026-12-07 — 0.11.1: worker publication and standalone-container firewall hotfix
+
+- **Fix worker publication after upgrades across the `vrt` → `of` rename.** Schema apply now migrates databases whose `plane_workers.runtime` default or rows still carry the pre-rename label, so upgraded and newly inserted workers are projected as `OF` again. Publication also fails closed with `409 OF_PUBLICATION_TARGET_MISSING` when the targeted active worker is absent from the signed `compute.desired` payload, instead of reporting success for a worker the cell cannot serve.
+- **Fix the standalone container agent image.** The runtime contract pin advances to OpenFlare `ad3d19c` (becoolme/openflare#314). `openflare-container-agent` now includes the native nftables userspace, explicitly selects the nftables iptables backend, and carries `cap_net_admin` on both `/usr/sbin/nft` and the xtables helper; `of-container-gateway` carries `cap_net_bind_service`, firewall spawn errors name the missing program, and the read-only bridge IPv6 sysctl is best-effort after the nftables anti-spoofing rules. Standalone container firewall reconciliation no longer retries forever on a missing `/usr/sbin/nft`, and the gateway can bind ports 53/80 with only its declared container capability.
+- **Console container management polish.** Container forms keep link buttons readable, top-align hint rows and render instance-preset resources without overflow; registry credential creation and rotation use the shared form layout, wrap scope correctly and no longer appear stuck while rotating.
+
 ## 2026-12-06 — 0.11.0: `of` identity rename, pull-request previews, notifications, and D1 operations
 
 - **This is a breaking upgrade train.** `vrt` identifiers and data identities move to `of` without a compatibility fallback; read the first subsection before upgrading.

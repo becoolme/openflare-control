@@ -4,6 +4,8 @@ import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
+import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
   approvePreviewInput,
@@ -22,6 +24,7 @@ import {
 } from '../admin/projects.js'
 import {
   createD1DatabaseInput,
+  d1CsvImportQuery,
   d1InsightsQuery,
   d1InsightsSettingsInput,
   d1QueryInput,
@@ -35,6 +38,12 @@ import {
 } from '../admin/services/queues.js'
 import { createR2BucketInput } from '../admin/services/r2.js'
 import { createTeamInput, patchTeamInput } from '../admin/teams.js'
+import {
+  backupSettingsInput,
+  volumeBackupPolicyDeleteInput,
+  volumeBackupPolicyInput,
+  volumeBackupRunInput,
+} from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
 
 /**
@@ -80,6 +89,90 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const BackupSettings = named(
+  'BackupSettings',
+  z.looseObject({
+    scheduleHours: z.number().int().nullable(),
+    retentionCount: z.number().int().nullable(),
+    retentionDays: z.number().int().nullable(),
+    updatedAt: timestamp,
+  }),
+  'System (control-plane) backup settings. `null` falls back to the backup-runner env defaults; ' +
+    '`scheduleHours: 0` and `retentionDays: 0` turn the schedule / age rule off.'
+)
+
+export const VolumeBackup = named(
+  'VolumeBackup',
+  z.looseObject({
+    id: z.string(),
+    volumeId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    containerId: z.string(),
+    volumeName: z.string(),
+    containerName: z.string(),
+    opId: z.string().nullable(),
+    kind: z.enum(['manual', 'scheduled']),
+    status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
+    destinationId: z.string().nullable(),
+    objectKey: z.string().nullable(),
+    bytes: z.number().int().nullable(),
+    sha256: z.string().nullable(),
+    stoppedContainer: z.boolean().nullable(),
+    error: z.string().nullable(),
+    errorCode: z
+      .string()
+      .nullable()
+      .describe('`E_VOLUME_BACKUP_*` from the cell or `OF_VOLUME_BACKUP_*` from the plane.'),
+    createdAt: z.string(),
+    startedAt: timestamp,
+    finishedAt: timestamp,
+    deletedAt: timestamp,
+  }),
+  'One container volume backup attempt. The archive is tar + zstd, age-encrypted.'
+)
+
+export const VolumeBackupPolicy = named(
+  'VolumeBackupPolicy',
+  z.looseObject({
+    enabled: z.boolean(),
+    intervalHours: z.number().int().nullable(),
+    dailyAtUtc: z.number().int().nullable(),
+    stopContainer: z.boolean(),
+    retentionCount: z.number().int(),
+    retentionDays: z.number().int(),
+    destinationId: z.string().nullable(),
+    nextRunAt: timestamp,
+    updatedAt: z.string(),
+    updatedBy: z.string().nullable(),
+  }),
+  'Scheduled backup policy of one container volume.'
+)
+
+const BackupableVolume = named(
+  'BackupableVolume',
+  z.looseObject({
+    volumeId: z.string(),
+    teamId: z.string(),
+    cellId: z.string(),
+    containerId: z.string(),
+    containerName: z.string(),
+    name: z.string(),
+    sizeGb: z.number(),
+    mountPath: z.string().nullable(),
+    templateId: z.string().nullable(),
+    deleted: z.boolean(),
+    purged: z.boolean(),
+    capability: z.boolean(),
+    defaultStopContainer: z.boolean(),
+    policy: VolumeBackupPolicy.nullable(),
+    lastBackup: VolumeBackup.nullable(),
+    lastSuccessAt: timestamp,
+    active: z.boolean(),
+  }),
+  'A container volume with its backup policy and latest backup.'
 )
 
 export const Identity = named(
@@ -257,7 +350,11 @@ export const Queue = named(
     team_id: z.string(),
     cluster_id: z.string(),
     name: z.string(),
-    delivery_delay_seconds: z.number().int(),
+    delivery_delay_seconds: z.number().int().nullable(),
+    http_pull: z.boolean(),
+    http_max_retries: z.number().int(),
+    http_dead_letter_queue: z.string().nullable(),
+    http_dead_letter_queue_id: z.string().nullable(),
     created_at: z.string(),
   })
 )
@@ -285,6 +382,26 @@ const ContainerHostname = z.looseObject({
     .optional(),
 })
 
+export const ContainerPublicPort = named(
+  'ContainerPublicPort',
+  z.looseObject({
+    portName: z.string(),
+    hostPort: z.number().int(),
+    address: z
+      .string()
+      .nullable()
+      .describe('Public address of the cell; null when the cell has no public TCP pool.'),
+    allowCidrs: z.array(z.string()),
+    openToInternet: z.boolean(),
+    status: z.enum(['ACTIVE', 'SUSPENDED']),
+    listener: z.looseObject({ state: z.string(), error: z.string().nullable() }).nullable(),
+    createdBy: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'Raw TCP exposure of a container tcp port on the cell public address (no TLS).'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -299,6 +416,18 @@ export const Container = named(
     activeDeploymentId: z.string().nullable(),
     spec: z.looseObject({}).nullable(),
     hostnames: z.array(ContainerHostname),
+    publicPorts: z.array(ContainerPublicPort),
+    template: z
+      .looseObject({
+        id: z.string(),
+        major: z.string(),
+        connection: z
+          .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
+          .nullable()
+          .describe('Connection strings with the password masked.'),
+      })
+      .nullable()
+      .describe('Set when the container was created from a template.'),
     secrets: z.array(z.string()),
     runtime: z.looseObject({}).nullable(),
     createdAt: timestamp,
@@ -370,7 +499,18 @@ export const NotificationChannel = named(
   z.looseObject({
     id: z.string(),
     teamId: z.string().nullable(),
-    kind: z.enum(['webhook', 'slack', 'discord', 'gotify', 'email']),
+    kind: z.enum([
+      'webhook',
+      'slack',
+      'discord',
+      'gotify',
+      'telegram',
+      'ntfy',
+      'pushover',
+      'lark',
+      'mattermost',
+      'email',
+    ]),
     name: z.string(),
     enabled: z.boolean(),
     events: z.array(z.string()),
@@ -379,10 +519,7 @@ export const NotificationChannel = named(
     lastDelivery: z
       .looseObject({ status: z.string(), at: z.string(), error: z.string().nullable() })
       .nullable(),
-    url: z
-      .string()
-      .optional()
-      .describe('Webhook, Slack, Discord and Gotify channels only; masked.'),
+    url: z.string().optional().describe('Every channel kind except email; masked.'),
     recipients: z.array(z.string()).optional().describe('Email channels only.'),
   }),
   'A notification channel. `teamId` is null for installation-wide channels.'
@@ -480,6 +617,61 @@ const TN = '/api/v1/teams/:teamId/notifications/channels'
 
 /** Keyed by `METHOD <hono route path>`. */
 export const contracts: Record<string, OperationContract> = {
+  // ------------------------------------------------------------- backups
+  'GET /api/v1/backups/settings': {
+    summary: 'Get system backup settings',
+    response: z.looseObject({ settings: BackupSettings }),
+  },
+  'PUT /api/v1/backups/settings': {
+    summary: 'Update system backup settings',
+    description:
+      'Authoritative for backup-runner; omitted / `null` fields fall back to its env. ' +
+      'Backups matching either retention rule are deleted (local and S3), but the newest successful one is always kept.',
+    body: backupSettingsInput,
+    response: z.looseObject({ settings: BackupSettings }),
+  },
+  'GET /api/v1/backups/volumes': {
+    summary: 'List container volumes with backup policy and latest backup',
+    description:
+      'Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured.',
+    response: z.looseObject({
+      volumes: z.array(BackupableVolume),
+      readiness: z.looseObject({
+        encryption: z.boolean(),
+        destinations: z.array(z.looseObject({ id: z.string(), name: z.string() })),
+      }),
+    }),
+  },
+  'PUT /api/v1/backups/volumes/policies': {
+    summary: 'Set the backup policy of one or more container volumes',
+    description:
+      'Exactly one of `intervalHours` / `dailyAtUtc`. `stopContainer` defaults on for PostgreSQL/Redis templates.',
+    body: volumeBackupPolicyInput,
+    response: z.looseObject({ policies: z.record(z.string(), VolumeBackupPolicy) }),
+  },
+  'DELETE /api/v1/backups/volumes/policies': {
+    summary: 'Remove the backup policy of one or more container volumes',
+    description: 'Existing archives are kept and no longer pruned automatically.',
+    body: volumeBackupPolicyDeleteInput,
+    response: z.looseObject({ deleted: z.number().int() }),
+  },
+  'POST /api/v1/backups/volumes/:volumeId/run': {
+    summary: 'Back up a container volume now',
+    description:
+      '409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / `_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.',
+    body: volumeBackupRunInput,
+    bodyOptional: true,
+    status: 202,
+    response: z.looseObject({ backup: VolumeBackup }),
+  },
+  'GET /api/v1/backups/volumes/:volumeId/history': {
+    summary: 'List the backups of a container volume',
+    description:
+      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read).',
+    response: z.looseObject({
+      backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
+    }),
+  },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
     summary: 'Describe the calling credential',
@@ -760,6 +952,14 @@ export const contracts: Record<string, OperationContract> = {
     status: 202,
     response: asyncOp,
   },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
+    summary: 'Convert streamed CSV into a D1 SQL import asset',
+    description:
+      'Accepts raw UTF-8 CSV bytes, not a JSON body. Query validation is shared with the production handler; CSV bytes are validated by createD1CsvSqlStream.',
+    query: d1CsvImportQuery,
+    status: 201,
+    response: z.unknown(),
+  },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/insights': {
     summary: 'List D1 query insights',
     description:
@@ -1028,14 +1228,40 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'List standalone containers',
     response: z.looseObject({ containers: z.array(Container) }),
   },
+  [`GET /api/v1/cells/:cellId/teams/:teamId/container-templates`]: {
+    summary: 'List standalone container templates (PostgreSQL, Redis, ...)',
+    response: z.looseObject({
+      templates: z.array(
+        z.looseObject({
+          id: z.string(),
+          name: z.string(),
+          license: z.string(),
+          versions: z.array(
+            z.looseObject({ major: z.string(), image: z.string(), default: z.boolean() })
+          ),
+          available: z.boolean(),
+        })
+      ),
+      publicTcp: z.boolean(),
+    }),
+  },
   [`POST ${C}`]: {
-    summary: 'Create a standalone container',
-    body: createContainerInput,
+    summary: 'Create a standalone container (from an image or a template)',
+    body: z.union([createContainerInput, createFromTemplateInput]),
     status: 201,
     response: z.looseObject({
       container: Container,
       deployment: ContainerDeployment,
       revision,
+      generatedSecrets: z
+        .array(z.looseObject({ name: z.string(), value: z.string() }))
+        .optional()
+        .describe('Template creates only: generated passwords, returned once.'),
+      connection: z
+        .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
+        .nullable()
+        .optional()
+        .describe('Template creates only: connection strings including the password.'),
     }),
   },
   [`GET ${C}/:name`]: {
@@ -1060,6 +1286,25 @@ export const contracts: Record<string, OperationContract> = {
         .optional()
         .describe('Also purge attached volumes instead of retaining them.'),
     }),
+    response: deletedWithRevision,
+  },
+  [`GET ${C}/:name/public-ports`]: {
+    summary: 'List public TCP ports of a container',
+    response: z.looseObject({ publicPorts: z.array(ContainerPublicPort) }),
+  },
+  [`POST ${C}/:name/public-ports`]: {
+    summary: 'Expose a container tcp port on the cell public address',
+    body: exposePublicPortInput,
+    status: 201,
+    response: z.looseObject({ publicPort: ContainerPublicPort, revision }),
+  },
+  [`PATCH ${C}/:name/public-ports/:portName`]: {
+    summary: 'Change the source CIDR allowlist of a public TCP port',
+    body: updatePublicPortInput,
+    response: z.looseObject({ publicPort: ContainerPublicPort, revision }),
+  },
+  [`DELETE ${C}/:name/public-ports/:portName`]: {
+    summary: 'Stop exposing a public TCP port (host port enters a 24h cooldown)',
     response: deletedWithRevision,
   },
   [`GET ${C}/:name/deployments`]: {

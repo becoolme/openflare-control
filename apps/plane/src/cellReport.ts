@@ -89,6 +89,11 @@ const instanceSetSchema = z
     // workflow instance shape, where the runtime never emits it) so older
     // reports remain valid; absent means unknown, never "serving".
     takeover: z.enum(['waiting-for-lease', 'restoring', 'serving', 'failed']).optional(),
+    activeInstances: count.optional(),
+    workflowStates: z
+      .object({ running: count, waiting: count, completed: count, errored: count })
+      .strict()
+      .optional(),
   })
   .strict()
 
@@ -170,6 +175,7 @@ const d1StatsSchema = z
 
 const queueStatsSchema = z
   .object({
+    delivered: count.optional(),
     backlog: z.number().int(),
     backlogBytes: z.number().int(),
     oldestMessageTimestampMs: z.number().int().nullable(),

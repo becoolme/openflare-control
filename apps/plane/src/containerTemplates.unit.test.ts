@@ -1,0 +1,259 @@
+import { describe, expect, it } from 'vitest'
+import {
+  CONTAINER_TEMPLATES,
+  assertTemplateImage,
+  createFromTemplateInput,
+  expandTemplate,
+  generateTemplatePassword,
+  tagInMajor,
+  templateConnection,
+} from './containerTemplates.js'
+import { assertContainerSpec, createContainerInput, specFromCreate } from './containerSpec.js'
+
+const DIGEST = '@sha256:' + 'a'.repeat(64)
+const expand = (raw: unknown, password = 'p'.repeat(32)) =>
+  expandTemplate(createFromTemplateInput.parse(raw), password)
+
+describe('container templates', () => {
+  it('expands every version into a valid standard spec', () => {
+    for (const t of CONTAINER_TEMPLATES)
+      for (const v of t.versions) {
+        const out = expand({ name: 'db', template: { id: t.id, major: v.major } })
+        const body = createContainerInput.parse(out.body)
+        expect(body.image).toBe(v.image)
+        const spec = specFromCreate(body, `docker.io/library/${t.repository}${DIGEST}`)
+        expect(() => assertContainerSpec(spec, [t.passwordSecret])).not.toThrow()
+        expect(spec.ports).toEqual([{ ...t.port, protocol: 'tcp' }])
+        expect(spec.replicas).toBe(1)
+        expect(out.password).toEqual({ name: t.passwordSecret, value: 'p'.repeat(32) })
+      }
+  })
+
+  it('pins PostgreSQL defaults: v18, /var/lib/postgresql, 10 GB, database app', () => {
+    const t = CONTAINER_TEMPLATES.find((x) => x.id === 'postgres')!
+    expect(t.versions.find((v) => v.default)?.major).toBe('18')
+    const { body } = expand({ name: 'db', template: { id: 'postgres', major: '18' } })
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/postgresql', sizeGb: 10 }])
+    expect(body.env).toEqual([
+      { name: 'POSTGRES_USER', value: 'postgres' },
+      { name: 'POSTGRES_DB', value: 'app' },
+    ])
+    expect(body.healthCheck).toMatchObject({ kind: 'tcp', portName: 'pg', startPeriodSecs: 30 })
+    expect(body.instance).toBe('basic')
+  })
+
+  it('pins Redis defaults: AOF, password from env, 5 GB; cache mode drops the volume', () => {
+    const { body } = expand({ name: 'cache', template: { id: 'redis', major: '8' } })
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/data', sizeGb: 5 }])
+    expect(body.command?.[2]).toContain('--appendonly yes')
+    expect(body.command?.[2]).toContain('"$REDIS_PASSWORD"')
+    expect(body.command?.[2]?.startsWith('exec ')).toBe(true)
+    const cache = expand({
+      name: 'cache',
+      template: { id: 'redis', major: '8' },
+      templateInput: { persistence: false },
+    }).body
+    expect(cache.volumes).toEqual([])
+    expect(cache.command?.[2]).toContain('--appendonly no')
+  })
+
+  it('pins MySQL defaults: 8.4 LTS, root reachable in-cell, /var/lib/mysql', () => {
+    const t = CONTAINER_TEMPLATES.find((x) => x.id === 'mysql')!
+    expect(t.versions.find((v) => v.default)?.major).toBe('8.4')
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'mysql', major: '8.4' },
+      templateInput: { database: 'shop' },
+    })
+    expect(body.image).toBe('mysql:8.4')
+    expect(body.env).toEqual([
+      { name: 'MYSQL_DATABASE', value: 'shop' },
+      { name: 'MYSQL_ROOT_HOST', value: '%' },
+    ])
+    expect(body.secrets).toEqual([{ name: 'MYSQL_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
+    expect(body.ports).toEqual([{ name: 'mysql', containerPort: 3306, protocol: 'tcp' }])
+    expect(body.healthCheck).toMatchObject({ kind: 'tcp', startPeriodSecs: 30 })
+  })
+
+  it('pins MariaDB defaults: MARIADB_* spelling, 11.8 LTS default', () => {
+    const { body } = expand({ name: 'db', template: { id: 'mariadb', major: '11.8' } })
+    expect(body.image).toBe('mariadb:11.8')
+    expect(body.env).toEqual([
+      { name: 'MARIADB_DATABASE', value: 'app' },
+      { name: 'MARIADB_ROOT_HOST', value: '%' },
+    ])
+    expect(body.secrets).toEqual([{ name: 'MARIADB_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 }])
+  })
+
+  it('pins MongoDB defaults: v8, root user, /data/db', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'mongodb', major: '8' },
+      templateInput: { database: 'shop' },
+    })
+    expect(body.image).toBe('mongo:8')
+    expect(body.env).toEqual([
+      { name: 'MONGO_INITDB_ROOT_USERNAME', value: 'root' },
+      { name: 'MONGO_INITDB_DATABASE', value: 'shop' },
+    ])
+    expect(body.secrets).toEqual([{ name: 'MONGO_INITDB_ROOT_PASSWORD', value: 'p'.repeat(32) }])
+    expect(body.volumes).toEqual([{ name: 'data', mountPath: '/data/db', sizeGb: 10 }])
+    expect(body.healthCheck).toMatchObject({ kind: 'tcp', portName: 'mongo', startPeriodSecs: 10 })
+  })
+
+  it('accepts dotted major lines and rejects cross-line tags', () => {
+    expect(
+      expand({ name: 'db', template: { id: 'mysql', major: '8.4', tag: '8.4.3' } }).body.image
+    ).toBe('mysql:8.4.3')
+    expect(() =>
+      expand({ name: 'db', template: { id: 'mysql', major: '8.4', tag: '9.1' } })
+    ).toThrow(/not in the MySQL 8.4 line/)
+    expect(() =>
+      expand({ name: 'db', template: { id: 'mariadb', major: '11.8', tag: '11.4.2' } })
+    ).toThrow(/not in the MariaDB 11.8 line/)
+    expect(() =>
+      expand({
+        name: 'db',
+        template: { id: 'mysql', major: '8.4' },
+        templateInput: { persistence: false },
+      })
+    ).toThrow(/always keeps its data volume/)
+    expect(tagInMajor('8.4.3', '8.4')).toBe(true)
+    expect(tagInMajor('9.0', '8.4')).toBe(false)
+  })
+
+  it('renders MySQL/MariaDB/MongoDB connection strings', () => {
+    const mysql = expand({
+      name: 'db',
+      template: { id: 'mysql', major: '8.4' },
+      templateInput: { database: 'shop' },
+    }).body
+    const spec = {
+      env: mysql.env!,
+      ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templateConnection('mysql', 'db', spec, null)).toEqual({
+      internal: 'mysql://root:***@db.internal:3306/shop',
+      public: null,
+      cli: "mysql -h db.internal -P 3306 -u root -p'***' shop",
+    })
+    const mariadbSpec = {
+      env: [
+        { name: 'MARIADB_DATABASE', value: 'shop' },
+        { name: 'MARIADB_ROOT_HOST', value: '%' },
+      ],
+      ports: mysql.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(
+      templateConnection('mariadb', 'db', mariadbSpec, { address: '203.0.113.10', hostPort: 20002 })
+    ).toEqual({
+      internal: 'mysql://root:***@db.internal:3306/shop',
+      public: 'mysql://root:***@203.0.113.10:20002/shop',
+      cli: "mariadb -h 203.0.113.10 -P 20002 -u root -p'***' shop",
+    })
+    const mongo = expand({ name: 'mongo', template: { id: 'mongodb', major: '8' } }).body
+    expect(
+      templateConnection(
+        'mongodb',
+        'mongo',
+        { env: mongo.env!, ports: mongo.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+        null,
+        'pw'
+      )
+    ).toEqual({
+      internal: 'mongodb://root:pw@mongo.internal:27017/app?authSource=admin&directConnection=true',
+      public: null,
+      cli: 'mongosh "mongodb://root:pw@mongo.internal:27017/app?authSource=admin&directConnection=true"',
+    })
+  })
+
+  it('accepts exact tags inside the major only', () => {
+    expect(
+      expand({ name: 'db', template: { id: 'postgres', major: '18', tag: '18.7-bookworm' } }).body
+        .image
+    ).toBe('postgres:18.7-bookworm')
+    expect(() =>
+      expand({ name: 'db', template: { id: 'postgres', major: '18', tag: '19.0' } })
+    ).toThrow(/not in the PostgreSQL 18 line/)
+    expect(() => expand({ name: 'db', template: { id: 'postgres', major: '17' } })).toThrow(
+      /no version line/
+    )
+    expect(() => expand({ name: 'db', template: { id: 'redis', major: 'latest' } })).toThrow()
+    expect(tagInMajor('18', '18')).toBe(true)
+    expect(tagInMajor('180', '18')).toBe(false)
+  })
+
+  it('rejects options of the other engine', () => {
+    expect(() =>
+      expand({ name: 'c', template: { id: 'redis', major: '8' }, templateInput: { database: 'x' } })
+    ).toThrow(/does not apply to Redis/)
+    expect(() =>
+      expand({
+        name: 'db',
+        template: { id: 'postgres', major: '18' },
+        templateInput: { persistence: false },
+      })
+    ).toThrow(/always keeps/)
+  })
+
+  it('guards repository and major on image changes', () => {
+    expect(() => assertTemplateImage('postgres', '18', 'postgres:18.8')).not.toThrow()
+    expect(() =>
+      assertTemplateImage('postgres', '18', 'docker.io/library/postgres:18')
+    ).not.toThrow()
+    for (const image of [
+      'postgres:19',
+      'postgres',
+      `postgres${DIGEST}`,
+      'mysql:18',
+      'evil/postgres:18',
+      'postgres:180',
+    ])
+      expect(() => assertTemplateImage('postgres', '18', image), image).toThrow(
+        expect.objectContaining({ errorCode: 'OF_TEMPLATE_MAJOR_UPGRADE', status: 409 })
+      )
+  })
+
+  it('renders masked and public connection strings', () => {
+    const { body } = expand({
+      name: 'db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    const spec = {
+      env: body.env!,
+      ports: body.ports.map((p) => ({ ...p, protocol: 'tcp' as const })),
+    }
+    expect(templateConnection('postgres', 'db', spec, null)).toEqual({
+      internal: 'postgres://postgres:***@db.internal:5432/shop',
+      public: null,
+      cli: 'psql "postgres://postgres:***@db.internal:5432/shop"',
+    })
+    expect(
+      templateConnection('postgres', 'db', spec, { address: '2001:db8::1', hostPort: 20003 })
+        ?.public
+    ).toBe('postgres://postgres:***@[2001:db8::1]:20003/shop?sslmode=prefer')
+    const redis = expand({ name: 'cache', template: { id: 'redis', major: '8' } }).body
+    expect(
+      templateConnection(
+        'redis',
+        'cache',
+        { env: [], ports: redis.ports.map((p) => ({ ...p, protocol: 'tcp' as const })) },
+        { address: '203.0.113.10', hostPort: 20001 },
+        'pw'
+      )
+    ).toEqual({
+      internal: 'redis://:pw@cache.internal:6379',
+      public: 'redis://:pw@203.0.113.10:20001',
+      cli: "redis-cli -h 203.0.113.10 -p 20001 -a 'pw'",
+    })
+  })
+
+  it('generates 32-char alphanumeric passwords', () => {
+    const a = generateTemplatePassword()
+    expect(a).toMatch(/^[A-Za-z0-9]{32}$/)
+    expect(generateTemplatePassword()).not.toBe(a)
+  })
+})

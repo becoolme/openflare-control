@@ -2,8 +2,8 @@ import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
 import { auditHint } from '../audit.js'
 import { createReadStream } from 'node:fs'
-import { stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { realpath, stat } from 'node:fs/promises'
+import { join, sep } from 'node:path'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
@@ -137,13 +137,26 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
         'OF_BACKUP_DIR_UNAVAILABLE'
       )
     }
-    // ARTIFACT_SHAPE admits no slashes, so the join below cannot traverse —
-    // the shape check IS the path safety proof, not a helper of it.
+    // ARTIFACT_SHAPE admits no slashes, so lexical join cannot traverse.
+    // The shared directory is writable by the lower-privileged runner,
+    // though: resolve symlinks on both sides and require the real artifact
+    // to remain inside the real backup directory before streaming it.
     const path = join(deps.backupDir, file)
     let size: number
+    let artifactPath = path
     try {
-      size = (await stat(path)).size
-    } catch {
+      const [realDir, realArtifact] = await Promise.all([realpath(deps.backupDir), realpath(path)])
+      if (!realArtifact.startsWith(`${realDir}${sep}`)) {
+        throw new OfControlError(
+          409,
+          'Artifact file escapes the backup directory',
+          'OF_BACKUP_ARTIFACT_ESCAPE'
+        )
+      }
+      artifactPath = realArtifact
+      size = (await stat(realArtifact)).size
+    } catch (error) {
+      if (error instanceof OfControlError) throw error
       throw new OfControlError(
         409,
         'Artifact file is missing from the backup directory',
@@ -157,7 +170,7 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
     c.header('content-disposition', `attachment; filename="${file}"`)
     c.header('content-length', String(size))
     c.header('cache-control', 'no-store')
-    return c.body(Readable.toWeb(createReadStream(path)) as never)
+    return c.body(Readable.toWeb(createReadStream(artifactPath)) as never)
   })
 
   app.delete('/api/v1/backups/:id', async (c) => {

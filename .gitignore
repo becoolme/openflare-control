@@ -9,3 +9,6 @@ dist/
 # worktree-local symlinks (directories and links)
 node_modules
 .aio-config/
+
+# contract matrix execution reports (case evidence is written per run)
+contract/reports/
