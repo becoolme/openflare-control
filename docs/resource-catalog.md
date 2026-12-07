@@ -94,3 +94,5 @@ CSV 查询参数现在从 handler 的原校验对象导出为 `d1CsvImportQuery`
 合并后的 main 手动实测 [47868095505](https://github.com/becoolme/openflare-control/actions/runs/47868095505) 使用 Control `5d24e5828da11ef416f9f59260aeec0c59f50ed0` 与 Runtime `d7dbbc9827ed39b43b1e19d301bd346d9dad9783`。该次 `contract-matrix-real` artifact 已记录：binding 18/18；统计 14 passed、0 failed、1 Container prerequisite blocked，249 项字段断言通过；R2/用量 2/2。三个报告记录同一组实际镜像 SHA，binding/统计 harness 未在运行中变化。Container 的 7 项字段仍未实测通过；这些报告证明矩阵阶段结果，完整 job 的全栈回归及 D1 failover 状态以链接中的步骤为准。
 
 main CI 还检出旧 Console 浏览器测试仍把 Cells 当作顶层链接，因而超时；当前导航已将其放入 Settings 菜单。测试已改为真实点击 Settings → Cells，验证菜单关闭、Settings 选中、重新打开后 Cells 的唯一 `aria-current`，再返回 Workers；保留原断言与超时限制。本地真实 PostgreSQL/Chromium 已复现旧测试失败，修复后 Shell 浏览器和导航组件 20/20 通过。
+
+同一次完整 job 在 Workflow 生命周期回归检出第二个旧预期：六项真实统计实现已使持久化 sleep 期间的状态正确为 `waiting`，旧脚本却在 create/resume 后期待 `running`。脚本改为通过真实 `WF_GET` 明确等待 pause 前及 resume 后的 `waiting`，不再把异步 create 的瞬时回读当作稳定状态；测试 sleep 窗口改为 10 分钟以覆盖控制链延迟，随后仍立即验证 pause、terminate、durable delete 和 not-found，不等待这 10 分钟自然结束。完整 job 必须在新提交上重跑，前述矩阵阶段通过不代表该失败 job 整体通过。
