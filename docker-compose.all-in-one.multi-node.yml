@@ -1,0 +1,301 @@
+# All-in-one multi-node TEST lane overlay — a second, independent cell
+# stack ("the remote node") inside the same compose project, so the
+# positive multi-cell data path is exercised end-to-end on one docker
+# host:
+#
+#   client -> traefik -> cell-router -> route-index -> of-host-node -> workerd
+#
+#   docker compose -f docker-compose.all-in-one.yml \
+#     -f docker-compose.all-in-one.multi-node.yml up -d
+#
+# Why an overlay in one project instead of deploy/docker/node: a real
+# node is a second machine with its own network — unrepresentable on one
+# host by definition. What multi-server actually adds over the all-in-one
+# is a SECOND cell independently pulling, materializing and serving, with
+# the edge reaching its ingress over TCP — and all of that is real here:
+# the node cell has its own token, run/config/data volumes, of-sql/redis/
+# silo, and serves only what the plane publishes to it. What is not real
+# (and could never be on one host): cross-machine networking, TLS on the
+# pull path (the same plane-loopback tradeoff as the all-in-one itself),
+# and the OS-level install — all documented as drill-only in
+# docs/multi-server.zh-CN.md.
+#
+# Network design: everything sits on the default network so cell-router
+# dials the node ingress DIRECTLY at of-host-node:8080 — no forwarding
+# hop that production does not have. The one collision that creates is
+# the hardcoded data-plane aliases in the shared config templates
+# (of-sql.openflare.svc / silo.openflare.svc): both cells' instances
+# would answer to the same name. The node netns shadows them through
+# extra_hosts to the node instances' pinned addresses (the same trick
+# the containers overlay uses) — resolution is per-netns, so the local
+# cell is unaffected. The pinned octets assume the default OF_NET_SUBNET
+# 172.31.42.0/24, which the lane never overrides; .240s belong to the
+# containers overlay, .250 is traefik.
+
+x-of-cell-node: &of-cell-node
+  user: '${OF_UID:-10001}:${OF_GID:-10001}'
+  restart: unless-stopped
+
+# Resolution shadowing inside the node's netns. cell-controller-node and
+# of-provider-node share of-host-node's netns, so one extra_hosts block
+# covers all three consumers.
+x-node-data-hosts: &node-data-hosts
+  extra_hosts:
+    - 'of-sql.openflare.svc:${OF_NODE_SQL_IP:-172.31.42.232}'
+    - 'silo.openflare.svc:${OF_NODE_SILO_IP:-172.31.42.233}'
+
+services:
+  cell-init-node:
+    # Same bootstrap as the local cell, parameterized to the node cell id:
+    # creates the cell, mints its pull token, renders the four configs and
+    # seeds the secrets on the NODE volumes. The endpoint override is what
+    # makes the edge router dial of-host-node instead of of-host.
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-plane:${OPENFLARE_IMAGE_TAG:-v0.11.0}
+    user: '0:0'
+    depends_on:
+      plane:
+        condition: service_healthy
+    environment:
+      PLANE_URL: http://plane:8787
+      PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
+      PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
+      OF_CELL_ID: ${OF_NODE_CELL_ID:-node}
+      OF_CELL_ENDPOINT: 'of-host-node:8080'
+      OF_TRUSTED_CIDR: ${OF_TRUSTED_CIDR:-172.31.42.250/32}
+      OPENFLARE_CLOUDFLARE_EDGE_MODE: ${OPENFLARE_CLOUDFLARE_EDGE_MODE:-dns-only}
+      OPENFLARE_TRAEFIK_TRUSTED_IPS: ${OPENFLARE_TRAEFIK_TRUSTED_IPS:-}
+      # Scale-to-zero off: the lane must not fold cold-start latency into
+      # the routing assertions (the local cell already covers the default).
+      OPENFLARE_SCALE_TO_ZERO: '0'
+      OF_R2_BUCKET: ${OF_R2_BUCKET:-of-r2}
+    secrets:
+      - plane_admin_token
+      - plane_signing_secret
+    volumes:
+      - ./deploy/docker/all-in-one:/init:ro
+      - node-cell-run:/run/of
+      - node-cell-config:/etc/of
+      - node-cell-vectorize-data:/vectorize-data
+      # No edge-secrets mount: the token this run mints lands in
+      # container-local /run/edge and is discarded with it. Edge tokens
+      # are the router's affair, already provisioned by the local init.
+    networks: ['backend']
+    restart: 'no'
+    entrypoint: ['node', '/init/init-cell.mjs']
+
+  of-host-node:
+    <<: [*of-cell-node, *node-data-hosts]
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.11.0}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/of-host --config /etc/of/of-host.toml
+    environment:
+      OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+      OF_CACHE_UPPER_URL: ''
+    # Deliberately no published host port: the only legitimate client of
+    # this ingress is the cell-router, on the compose network — exactly
+    # the production multi-server reachability contract.
+    volumes:
+      - node-cell-run:/run/of
+      - node-cell-config:/etc/of:ro
+      - node-cell-data:/data
+    depends_on:
+      cell-init-node:
+        condition: service_completed_successfully
+      of-sql-node:
+        condition: service_started
+    healthcheck:
+      # Same contract as the local of-host: process up + metrics listener
+      # bound; serving readiness is the cell's desired ack, never a
+      # compose ordering primitive.
+      test:
+        [
+          'CMD-SHELL',
+          "test -d /proc/1 && grep -Eq '^ *[0-9]+: 0100007F:2516 [0-9A-F:]+ 0A ' /proc/net/tcp",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 20s
+
+  plane-loopback-node:
+    <<: *of-cell-node
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    network_mode: 'service:of-host-node'
+    depends_on:
+      of-host-node:
+        condition: service_healthy
+    command:
+      - 'tcp-listen:8787,fork,reuseaddr,bind=127.0.0.1'
+      - 'tcp:plane:8787'
+    healthcheck:
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 0100007F:2253 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  cell-controller-node:
+    <<: *of-cell-node
+    image: ${OPENFLARE_CELL_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.11.0}}
+    network_mode: 'service:of-host-node'
+    environment:
+      OF_KVROCKS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis-node:6379
+      OF_R2_PROVIDER_READY_URLS: http://127.0.0.1:9493/readyz/r2-mounts
+      # The mounts URL embeds the cell id — the node cell's id, not the
+      # local one's. Loopback reaches the plane through the forwarder.
+      OF_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${OF_NODE_CELL_ID:-node}/of/r2-mounts
+      OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
+      OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
+      OF_CACHE_PURGE_TOKEN: ${OF_CACHE_PURGE_TOKEN:?set OF_CACHE_PURGE_TOKEN}
+    volumes:
+      - node-cell-run:/run/of
+      - node-cell-config:/etc/of:ro
+      - node-cell-cc-data:/data
+      # Vectorize purge shares the provider's index-store volume.
+      - node-cell-vectorize-data:/vectorize-data
+      - node-cell-data:/host-data:ro
+    depends_on:
+      of-host-node:
+        condition: service_healthy
+      plane-loopback-node:
+        condition: service_started
+    healthcheck:
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 0100007F:2382 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  of-provider-node:
+    <<: *of-cell-node
+    image: ${OPENFLARE_PROVIDER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-provider:${OPENFLARE_IMAGE_TAG:-v0.11.0}}
+    entrypoint: ['/usr/local/bin/of-provider', '--config', '/etc/of/of-provider.toml']
+    network_mode: 'service:of-host-node'
+    environment:
+      OF_KVROCKS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis-node:6379
+      OF_R2_MOUNTS_URL: http://127.0.0.1:8787/api/internal/clusters/${OF_NODE_CELL_ID:-node}/of/r2-mounts
+      OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
+      OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
+    volumes:
+      - node-cell-run:/run/of
+      - node-cell-config:/etc/of:ro
+      - node-cell-data:/data:ro
+      # Vectorize's sqlite-vec index files: provider-owned mutable state.
+      - node-cell-vectorize-data:/vectorize-data
+    depends_on:
+      cell-init-node:
+        condition: service_completed_successfully
+      of-host-node:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 0100007F:4C57 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  of-sql-node:
+    <<: *of-cell-node
+    image: ${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-sql:${OPENFLARE_IMAGE_TAG:-v0.11.0}
+    entrypoint: ['/usr/local/bin/of-sql', '--config', '/etc/of/of-sql.toml']
+    volumes:
+      - node-cell-run:/run/of:ro
+      - node-cell-config:/etc/of:ro
+      - node-cell-sql-data:/data
+    depends_on:
+      # The config is rendered by cell-init-node; without the ordering the
+      # service crash-loops on a missing /etc/of/of-sql.toml until it lands
+      # (restart-self-healing, but noisy).
+      cell-init-node:
+        condition: service_completed_successfully
+    networks:
+      default:
+        ipv4_address: ${OF_NODE_SQL_IP:-172.31.42.232}
+    healthcheck:
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 00000000:1F92 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  redis-node:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    volumes: ['node-kv-data:/data']
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+    command:
+      - sh
+      - -c
+      - >-
+        case $$REDIS_PASSWORD in
+        *[!A-Za-z0-9._~-]*|'')
+        echo 'redis: REDIS_PASSWORD must be non-empty and within [A-Za-z0-9._~-]' >&2;
+        exit 1;;
+        esac;
+        umask 077;
+        printf 'requirepass %s\nappendonly yes\nsave ""\n' "$$REDIS_PASSWORD" > /tmp/redis.conf;
+        exec redis-server /tmp/redis.conf
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  silo-node:
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
+    restart: unless-stopped
+    command: ['server', '/data']
+    environment:
+      MINIO_ROOT_USER: ${OF_R2_ACCESS_KEY:?set OF_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${OF_R2_SECRET_KEY:?set OF_R2_SECRET_KEY}
+    volumes: ['node-r2-data:/data']
+    networks:
+      default:
+        ipv4_address: ${OF_NODE_SILO_IP:-172.31.42.233}
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -fs http://127.0.0.1:9000/minio/health/live || exit 1']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  silo-init-node:
+    image: ${S3_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z@sha256:c20d112390b9a9ce8c11b8af95ad35bcaa62f4759663c09c936cd8d2b511f329}
+    restart: 'no'
+    depends_on:
+      silo-node:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${OF_R2_ACCESS_KEY:?set OF_R2_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${OF_R2_SECRET_KEY:?set OF_R2_SECRET_KEY}
+      OF_R2_BUCKET: ${OF_R2_BUCKET:-of-r2}
+      OF_R2_BINDING_ACCESS_KEY: ${OF_R2_BINDING_ACCESS_KEY:?set OF_R2_BINDING_ACCESS_KEY}
+      OF_R2_BINDING_SECRET_KEY: ${OF_R2_BINDING_SECRET_KEY:?set OF_R2_BINDING_SECRET_KEY}
+    # mc needs the alias-shape name to resolve — pinned, same as the
+    # consumers' shadowing (this container has its own netns).
+    extra_hosts:
+      - 'silo.openflare.svc:${OF_NODE_SILO_IP:-172.31.42.233}'
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - >-
+        mc alias set local http://silo.openflare.svc:9000
+        "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" &&
+        mc mb --ignore-existing "local/$$OF_R2_BUCKET" &&
+        printf '%s' "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:*\"],\"Resource\":[\"arn:aws:s3:::$$OF_R2_BUCKET\",\"arn:aws:s3:::$$OF_R2_BUCKET/*\"]}]}" > /tmp/of-r2-binding.json &&
+        (mc admin policy create local of-r2-binding /tmp/of-r2-binding.json || true) &&
+        (mc admin user add local "$$OF_R2_BINDING_ACCESS_KEY" "$$OF_R2_BINDING_SECRET_KEY" || true) &&
+        mc admin policy attach local of-r2-binding --user "$$OF_R2_BINDING_ACCESS_KEY"
+
+volumes:
+  node-cell-run:
+  node-cell-config:
+  node-cell-data:
+  node-cell-cc-data:
+  node-cell-vectorize-data:
+  node-cell-sql-data:
+  node-kv-data:
+  node-r2-data:
