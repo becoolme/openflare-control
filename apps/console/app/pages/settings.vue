@@ -1019,7 +1019,7 @@ onBeforeUnmount(stopPolling)
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  background: var(--ok-bg, rgba(46, 160, 67, 0.15));
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
   color: var(--ok, #3fb950);
   border: 1px solid var(--ok, #3fb950);
 }

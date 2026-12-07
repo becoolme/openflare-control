@@ -4,8 +4,8 @@
  * walks every page reachable from the side nav (plus detail pages linked from
  * tables), opens each create/edit dialog, and runs the generic UI lint
  * (test/ui-lint) on every page and dialog: overflow, horizontal page scroll,
- * clipped text, accidental scrollbars, stacked boxes with no gap, and text
- * contrast (axe-core).
+ * clipped text, accidental scrollbars, stacked boxes with no gap, off-theme
+ * control colors, and text contrast (axe-core) — in both light and dark.
  *
  * Fails with a report of new findings. Fix the UI, mark the element with
  * `data-lint-ignore="<rule>"`, or add an entry to test/ui-lint/allowlist.ts.
@@ -92,6 +92,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
     const ctx = await browser.newContext({
       httpCredentials: { username: 'admin', password: PASSWORD },
       viewport: { width: 1280, height: 860 },
+      colorScheme: 'light',
     })
     const page = await ctx.newPage()
     await page.goto(url(path), { waitUntil: 'domcontentloaded' })
@@ -104,6 +105,19 @@ describe.skipIf(!run)('ui lint crawl', () => {
   async function settle(page: Page) {
     await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined)
     await page.waitForTimeout(400)
+  }
+
+  /** Lint in the light theme, then flip the same page to dark and lint again. */
+  async function lintThemes(page: Page, opts: Parameters<typeof lintPage>[1]) {
+    const setTheme = (t: string) =>
+      page.evaluate((t) => {
+        document.documentElement.dataset.theme = t
+      }, t)
+    const light = await lintPage(page, opts)
+    await setTheme('dark')
+    const dark = await lintPage(page, { ...opts, where: `${opts.where} [dark]` })
+    await setTheme('light')
+    return [...light, ...dark]
   }
 
   async function record(page: Page, vs: Violation[], shot: string) {
@@ -148,7 +162,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
   async function lintRoute(path: string): Promise<string[]> {
     const page = await openPage(path)
     try {
-      await record(page, await lintPage(page, { where: path }), path)
+      await record(page, await lintThemes(page, { where: path }), path)
       const buttons = page.locator('main button, main a.btn')
       const tried = new Set<string>()
       for (let i = 0; i < (await buttons.count()); i++) {
@@ -164,7 +178,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
           await page.waitForTimeout(350)
           await dlg.evaluate((el) => el.setAttribute('data-lint-root', ''))
           const where = `${path} dialog "${name}"`
-          await record(page, await lintPage(page, { where, root: '[data-lint-root]' }), where)
+          await record(page, await lintThemes(page, { where, root: '[data-lint-root]' }), where)
           await page.keyboard.press('Escape')
           await page.waitForTimeout(250)
           if (await dlg.isVisible().catch(() => false)) {
@@ -178,7 +192,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
           // Inline form expanded in place.
           await settle(page)
           const where = `${path} after "${name}"`
-          await record(page, await lintPage(page, { where, contrast: false }), where)
+          await record(page, await lintThemes(page, { where, contrast: false }), where)
         }
       }
       return await discover(page)

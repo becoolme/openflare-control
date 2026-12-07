@@ -110,6 +110,30 @@ describe('ui lint rules', () => {
     ).toContain('contrast')
   })
 
+  it('theme: control colors outside the palette, dark field on a light page', async () => {
+    const tokens = `<style>:root { --bg: #fafaf8; --s1: #ffffff; --b1: #d2d2ca; --t1: #0e0e10; --accent: #0e0e10; --on-accent: #fafaf8 }
+      body { background: var(--bg); color: var(--t1) }
+      .t button, .t input { background: var(--s1); color: var(--t1); border: 1px solid var(--b1) }
+      .t .p { background: var(--accent); color: var(--on-accent); border: 0 }</style>`
+    const ok = `<div class="t"><input value="x"> <button>Cancel</button> <button class="p">Save</button></div>`
+    expect(await rules(tokens + ok)).toEqual([])
+    // A blue button that is not a theme token.
+    expect(
+      await rules(
+        tokens +
+          `<div class="t"><button style="background:#2f81f7;color:#fff;border:0">Run</button></div>`
+      )
+    ).toContain('theme')
+    // A near-black input on the light page (its color is not a token either,
+    // but even a token like --t1 as a field background must be flagged).
+    expect(
+      await rules(
+        tokens +
+          `<div class="t"><input value="x" style="background:var(--t1);color:var(--bg)"></div>`
+      )
+    ).toContain('theme')
+  })
+
   it('data-lint-ignore opts an element out', async () => {
     expect(
       await rules(

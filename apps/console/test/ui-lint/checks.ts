@@ -15,6 +15,10 @@
  *                 or a dialog scrolls sideways.
  *  - no-gap       two stacked "boxy" elements (controls, bordered cards,
  *                 filled boxes) touch or overlap vertically.
+ *  - theme        a control paints a color that is not one of the page's
+ *                 theme tokens (custom properties on :root), or a field's
+ *                 background is far from the surface it sits on (a dark
+ *                 input on a light page).
  *  (contrast is checked with axe-core, see ./index.ts)
  *
  * Opt an element (and its subtree) out with `data-lint-ignore="rule …"` or
@@ -23,7 +27,7 @@
  */
 
 export type UiLintRule =
-  'overflow' | 'page-hscroll' | 'text-clip' | 'scrollbar' | 'no-gap' | 'contrast'
+  'overflow' | 'page-hscroll' | 'text-clip' | 'scrollbar' | 'no-gap' | 'theme' | 'contrast'
 
 export interface UiLintConfig {
   /** Only lint inside this element (e.g. an open dialog); default: document. */
@@ -40,6 +44,13 @@ export interface UiLintConfig {
   gapPx: number
   /** Ancestors whose children are meant to touch (tables, segmented groups…). */
   touchGroups: string
+  /** Controls whose colors must come from the theme palette. */
+  themed: string
+  /** Max per-channel RGB distance (summed) to count as a palette color. */
+  paletteTolerance: number
+  /** A field background may differ from its surface by at most this
+   * contrast ratio (light field on light page, dark on dark). */
+  fieldSurfaceRatio: number
 }
 
 export interface RawViolation {
@@ -59,6 +70,10 @@ export const DEFAULT_CONFIG: UiLintConfig = {
   gapPx: 2,
   touchGroups:
     'table, [role="tablist"], [role="menu"], [role="listbox"], [role="radiogroup"], [role="group"], [role="toolbar"], .seg, .btn-group, .input-group',
+  themed:
+    'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea, button, a.btn, [role="button"], [role="combobox"]',
+  paletteTolerance: 6,
+  fieldSurfaceRatio: 1.6,
 }
 
 export function inPageLint(cfg: UiLintConfig): RawViolation[] {
@@ -272,6 +287,119 @@ export function inPageLint(cfg: UiLintConfig): RawViolation[] {
           ? `overlaps ${sel(best.el)} by ${Math.round(-best.gap)}px`
           : `touches ${sel(best.el)} below it (gap ${Math.round(best.gap)}px)`
       push('no-gap', a.el, what)
+    }
+  }
+
+  // ---- theme -----------------------------------------------------------------
+  type RGBA = [number, number, number, number]
+  const probe = document.createElement('i')
+  probe.style.display = 'none'
+  document.body.appendChild(probe)
+  const rgba = (css: string): RGBA | null => {
+    const m = css.match(/rgba?\(([^)]+)\)/)
+    if (!m) return null
+    const [r, g, b, a = '1'] = m[1].split(/[\s,/]+/).filter(Boolean)
+    return [Number(r), Number(g), Number(b), Number(a)]
+  }
+  const resolve = (css: string): RGBA | null => {
+    probe.style.color = ''
+    probe.style.color = css
+    if (!probe.style.color) return null
+    return rgba(getComputedStyle(probe).color)
+  }
+  // The palette: every color-valued custom property on :root, as resolved
+  // for the current theme.
+  // Computed styles don't enumerate custom properties, so collect the names
+  // from the style sheets, then read each value off :root.
+  const names = new Set<string>()
+  const collect = (rules: CSSRuleList) => {
+    for (const r of rules) {
+      const st = (r as CSSStyleRule).style
+      if (st) for (let i = 0; i < st.length; i++) if (st[i].startsWith('--')) names.add(st[i])
+      if ((r as CSSGroupingRule).cssRules) collect((r as CSSGroupingRule).cssRules)
+    }
+  }
+  for (const sh of document.styleSheets) {
+    try {
+      collect(sh.cssRules)
+    } catch {
+      // cross-origin sheet
+    }
+  }
+  const palette: RGBA[] = []
+  const rootStyle = getComputedStyle(document.documentElement)
+  for (const name of names) {
+    const c = resolve(rootStyle.getPropertyValue(name).trim())
+    if (c) palette.push(c)
+  }
+  probe.remove()
+  const near = (a: RGBA, b: RGBA) =>
+    Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) <= cfg.paletteTolerance
+  const inPalette = (c: RGBA) => palette.some((p) => near(c, p))
+  const hex = (c: RGBA) =>
+    '#' +
+    c
+      .slice(0, 3)
+      .map((n) => Math.round(n).toString(16).padStart(2, '0'))
+      .join('') +
+    (c[3] < 1 ? ` @${c[3]}` : '')
+  const lum = (c: RGBA) => {
+    const f = (v: number) => {
+      v /= 255
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    }
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+  }
+  const ratio = (a: RGBA, b: RGBA) => {
+    const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m)
+    return (x + 0.05) / (y + 0.05)
+  }
+  /** The opaque background behind el (nearest ancestor that paints one). */
+  const surface = (el: Element): RGBA | null => {
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const c = rgba(getComputedStyle(p).backgroundColor)
+      if (c && c[3] > 0.9) return c
+    }
+    return rgba(getComputedStyle(document.documentElement).backgroundColor)
+  }
+  const isField = (el: Element) => el.matches('input, select, textarea, [role="combobox"]')
+
+  if (palette.length) {
+    for (const el of all(cfg.themed)) {
+      if (!visible(el) || ignored(el, 'theme')) continue
+      const cs = getComputedStyle(el)
+      const bad: string[] = []
+      const bg = rgba(cs.backgroundColor)
+      if (bg && bg[3] > 0.05 && cs.backgroundImage === 'none' && !inPalette(bg))
+        bad.push(`background ${hex(bg)}`)
+      const hasText =
+        !!((el as HTMLElement).innerText || '').trim() ||
+        !!(el as HTMLInputElement).value ||
+        !!el.getAttribute('placeholder')
+      const fg = rgba(cs.color)
+      if (hasText && fg && fg[3] > 0.05 && !inPalette(fg)) bad.push(`text ${hex(fg)}`)
+      for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) {
+        if (parseFloat(cs.getPropertyValue(`border-${side.toLowerCase()}-width`)) < 0.5) continue
+        if (cs.getPropertyValue(`border-${side.toLowerCase()}-style`) === 'none') continue
+        const bc = rgba(cs.getPropertyValue(`border-${side.toLowerCase()}-color`))
+        if (bc && bc[3] > 0.05 && !inPalette(bc)) {
+          bad.push(`border ${hex(bc)}`)
+          break
+        }
+      }
+      if (bad.length) push('theme', el, `color not in the theme palette: ${bad.join(', ')}`)
+      if (isField(el) && bg && bg[3] > 0.9) {
+        const s = surface(el)
+        if (s) {
+          const r = ratio(bg, s)
+          if (r > cfg.fieldSurfaceRatio)
+            push(
+              'theme',
+              el,
+              `field background ${hex(bg)} is ${r.toFixed(1)}:1 against its surface ${hex(s)} (max ${cfg.fieldSurfaceRatio})`
+            )
+        }
+      }
     }
   }
 
