@@ -1,0 +1,147 @@
+name: Release resource matrix
+
+# Run before publication via the release gate, or independently on a selected
+# branch/tag via workflow_dispatch. This workflow tests only; it never publishes.
+# Use the selected/caller source ref and its pinned Runtime, not cached results.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # All-in-one compose e2e: the whole stack (control plane + cell) really
+  # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
+  # and an ingress invoke through the real workerd image.
+  e2e-all-in-one:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      PLANE_ADMIN_TOKEN: aio-e2e-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: aio-e2e-signing-secret-0123456789
+      PLANE_SECRETS_KEY: aio-e2e-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: aio-e2e-console-password
+      POSTGRES_PASSWORD: aio-e2e-postgres-password
+      REDIS_PASSWORD: aio-e2e-redis-password
+      OF_CACHE_PURGE_TOKEN: aio-e2e-purge-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: aio-e2e-backup-token-0123456789abcdef00
+      OF_R2_ACCESS_KEY: aio-e2e-r2-access-key
+      OF_R2_SECRET_KEY: aio-e2e-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: aio-e2e-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: aio-e2e-r2-binding-secret-01
+      OPENFLARE_DIR: ${{ github.workspace }}/openflare
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-config
+      OF_CELL_ID: aio-e2e
+      # Release validation exercises the source-build path: the dev override layers build
+      # sections back onto the prebuilt base. Users ride the base alone.
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.contract-matrix.yml
+      COMPOSE_PROJECT_NAME: openflare-matrix-${{ github.run_id }}
+      CONTRACT_MATRIX_COMPOSE_PROJECT: openflare-matrix-${{ github.run_id }}
+      ACTIONS_CACHE_SERVICE_V2: 'true'
+    steps:
+      - uses: actions/checkout@v6
+      - id: contract
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract.outputs.sha }}
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter openflare-control build
+      - name: Verify the exact Runtime source pin
+        run: test "$(git -C "$OPENFLARE_DIR" rev-parse HEAD)" = "$(cat OPENFLARE_CONTRACT_REV)"
+      - name: Check resource catalog and structural matrix
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+        run: pnpm check:contract-matrix
+      - name: Fetch the pinned workerd binary
+        run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
+      # The source build is A4; ship-config keeps [cacheUpper] commented for
+      # the prebuilt image, so opt in only for this run and point it at the
+      # password-protected Redis. The e2e then restarts the host and proves
+      # the entry survives in the upper tier.
+      - name: Enable the shared cache upper tier (source build)
+        run: |
+          sed -i 's/^# \[cacheUpper\]$/[cacheUpper]/; s/^# urlEnv = /urlEnv = /; s/^# timeoutMs = /timeoutMs = /' deploy/docker/all-in-one/config/of-host.toml
+          echo "OF_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
+        # The plane's database credential is a file-backed compose secret —
+        # assemble it from the same POSTGRES_PASSWORD the postgres service uses.
+      - name: Write the database_url secret file
+        run: |
+          mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
+          printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+          # Same ownership contract the installer enforces: the plane container
+          # reads the bind-mounted file as uid 1000.
+          sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
+      # buildx docker-container builder + the Actions runtime env, so the
+      # compose builds read/write the type=gha layer cache wired up in
+      # .github/docker-compose.build-cache.yml.
+      - uses: docker/setup-buildx-action@v4
+      - uses: crazy-max/ghaction-github-runtime@v4
+      - run: docker compose up -d --build
+      - name: Record matrix image identities
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import { execFileSync } from 'node:child_process'
+          const images = {}
+          for (const name of ['of-host', 'cell-controller', 'of-provider', 'of-sql', 'plane']) {
+            const id = execFileSync('docker', ['compose', 'ps', '-q', name], { encoding: 'utf8' }).trim()
+            images[name] = execFileSync('docker', ['inspect', '--format', '{{.Image}}', id], { encoding: 'utf8' }).trim()
+          }
+          fs.appendFileSync(process.env.GITHUB_ENV, `OPENFLARE_IMAGE_PROVENANCE=${JSON.stringify(images)}\n`)
+          JS
+      - name: Real binding matrix
+        env:
+          E2E_PLANE_URL: http://127.0.0.1:8787
+          E2E_INGRESS_URL: http://127.0.0.1:8080
+          OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
+        run: pnpm test:contract-bindings
+      - name: Reset disposable matrix resources
+        run: |
+          docker compose down --volumes --remove-orphans
+          docker compose up -d silo-init
+          bootstrap_id=$(docker compose ps -a -q silo-init)
+          test "$(docker wait "$bootstrap_id")" = 0
+          docker compose up -d --wait --wait-timeout 180 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
+      - name: Real metric matrix (Container prerequisite reported separately)
+        env:
+          PLANE_URL: http://127.0.0.1:8787
+          OPENFLARE_INGRESS_URL: http://127.0.0.1:8080
+          OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
+        run: pnpm test:contract-metrics || node scripts/check-local-metric-report.mjs
+      - name: Reset resources after metric matrix
+        run: |
+          docker compose down --volumes --remove-orphans
+          docker compose up -d silo-init
+          bootstrap_id=$(docker compose ps -a -q silo-init)
+          test "$(docker wait "$bootstrap_id")" = 0
+          docker compose up -d --wait --wait-timeout 180 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
+      - name: Real R2 and usage matrix
+        env:
+          PLANE_URL: http://127.0.0.1:8787
+          INGRESS_URL: http://127.0.0.1:8080
+          OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
+        run: node scripts/contract-matrix-integrated.mjs --require
+      - name: Preserve real matrix reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-matrix-real
+          path: contract/reports/
+          if-no-files-found: warn
+      - name: Restore the full all-in-one service set
+        run: docker compose up -d
+      - run: node scripts/e2e-all-in-one.mjs
+      - name: D1 failover drill (Docker)
+        run: node scripts/e2e-d1-failover-docker.mjs
+      - if: always()
+        run: docker compose logs --no-color
+      - if: always()
+        run: docker compose down -v

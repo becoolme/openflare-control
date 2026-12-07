@@ -418,6 +418,11 @@ render_requirements() {
     { "key": "OPENFLARE_ENV_FILE" },
     { "key": "POSTGRES_PASSWORD", "secret": true },
     { "key": "REDIS_PASSWORD", "secret": true },
+    { "key": "OF_CACHE_PURGE_TOKEN", "secret": true },
+    { "key": "OF_R2_ACCESS_KEY", "secret": true },
+    { "key": "OF_R2_SECRET_KEY", "secret": true },
+    { "key": "OF_R2_BINDING_ACCESS_KEY", "secret": true },
+    { "key": "OF_R2_BINDING_SECRET_KEY", "secret": true },
     { "key": "PLANE_ADMIN_TOKEN", "secret": true },
     { "key": "PLANE_SIGNING_SECRET", "secret": true },
     { "key": "PLANE_SECRETS_KEY", "secret": true },
@@ -473,6 +478,11 @@ OPENFLARE_ENV_FILE=$DRILL_ENV_FILE
 OPENFLARE_REGISTRY=$REGISTRY
 POSTGRES_PASSWORD=drillpw
 REDIS_PASSWORD=drill-redis-secret
+OF_CACHE_PURGE_TOKEN=drill-cache-purge-secret
+OF_R2_ACCESS_KEY=drill-r2-access-key
+OF_R2_SECRET_KEY=drill-r2-secret-key
+OF_R2_BINDING_ACCESS_KEY=drill-r2-binding-access-key
+OF_R2_BINDING_SECRET_KEY=drill-r2-binding-secret-key
 PLANE_ADMIN_TOKEN=drill-plane-admin-token
 PLANE_SIGNING_SECRET=drill-plane-signing-secret
 PLANE_SECRETS_KEY=drill-plane-secrets-key

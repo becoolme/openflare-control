@@ -549,7 +549,7 @@ watch(
             ><template v-else>no dead-letter queue configured</template></UiMetricFoot
           ></UiMetricCard
         >
-        <UiMetricCard label="Delivered"
+        <UiMetricCard label="Acknowledged"
           ><template #value
             ><span v-if="stats?.delivered == null" class="q-nr">not reported yet</span
             ><UiNum v-else :value="stats.delivered" /></template

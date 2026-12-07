@@ -1,0 +1,1022 @@
+{
+  "schemaVersion": 1,
+  "id": "extended-binding-smokes",
+  "version": 1,
+  "owner": "runtime-bindings",
+  "scenarios": [
+    {
+      "id": "service-default-named-rpc",
+      "binding": "service-bindings",
+      "layer": "binding-smoke-real-workerd",
+      "fixtures": ["same-team-target", "caller"],
+      "probe": "scripts/verify-extended-bindings.mjs",
+      "owner": "service-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/service-bindings.md"
+      },
+      "expected": {
+        "direct": {
+          "via": "default"
+        },
+        "named": {
+          "via": "named",
+          "props": {
+            "region": "test",
+            "nested": {
+              "flag": true
+            }
+          }
+        },
+        "rpc": 5
+      },
+      "props": {
+        "region": "test",
+        "nested": {
+          "flag": true
+        }
+      },
+      "bindingRecordTemplate": {
+        "name": "CAP",
+        "type": "SERVICE",
+        "resourceId": "$resourceId",
+        "permissionRead": true,
+        "permissionWrite": true
+      }
+    },
+    {
+      "id": "secrets-lifecycle",
+      "binding": "secrets",
+      "layer": "binding-smoke-real-workerd",
+      "fixtures": ["secret-worker"],
+      "probe": "scripts/verify-extended-bindings.mjs",
+      "owner": "secrets",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/vars-and-secrets.md"
+      },
+      "steps": [
+        "absent",
+        "inject-hash-readback",
+        "rotate-hash-readback",
+        "keys-only-redaction",
+        "delete-absent"
+      ]
+    },
+    {
+      "id": "unsafe-eval-runtime",
+      "binding": "unsafe-eval",
+      "layer": "binding-smoke-real-workerd",
+      "fixtures": ["eval-worker"],
+      "probe": "scripts/verify-extended-bindings.mjs",
+      "owner": "unsafe-eval",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/unsafe.md"
+      },
+      "expected": {
+        "evaluated": 42,
+        "functionResult": 42
+      },
+      "bindingRecordTemplate": {
+        "name": "CAP",
+        "type": "UNSAFE_EVAL",
+        "resourceId": "$resourceId"
+      }
+    },
+    {
+      "id": "worker-loader-runtime",
+      "binding": "worker-loader",
+      "layer": "binding-smoke-real-workerd",
+      "fixtures": ["loader-worker"],
+      "probe": "scripts/verify-extended-bindings.mjs",
+      "owner": "worker-loader",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/worker-loaders.md"
+      },
+      "expected": {
+        "loaded": "dynamic-module-ok"
+      },
+      "bindingRecordTemplate": {
+        "name": "CAP",
+        "type": "WORKER_LOADER",
+        "resourceId": "$resourceId"
+      }
+    },
+    {
+      "id": "vectorize-roundtrip",
+      "binding": "vectorize",
+      "layer": "binding-smoke-real-workerd",
+      "fixtures": ["isolated-vector-index"],
+      "probe": "scripts/verify-extended-bindings.mjs",
+      "owner": "vectorize",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/vectorize.md"
+      },
+      "expected": {
+        "id": "known",
+        "score": 1
+      },
+      "bindingRecordTemplate": {
+        "name": "CAP",
+        "type": "VECTORIZE",
+        "resourceId": "$resourceId",
+        "permissionRead": true,
+        "permissionWrite": true,
+        "indexName": "$indexName",
+        "dimensions": 3,
+        "metric": "cosine"
+      }
+    },
+    {
+      "id": "websocket-echo-close",
+      "binding": "websockets",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/websockets.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {fetch(req){if(req.headers.get('Upgrade')!=='websocket')return new Response('upgrade required',{status:426});const [client,server]=Object.values(new WebSocketPair());server.accept();server.addEventListener('message',e=>server.send('echo:'+e.data));server.addEventListener('close',e=>server.close(e.code,e.reason));return new Response(null,{status:101,webSocket:client})}}",
+          "bindings": [],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "reject-plain",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "",
+              "value": "upgrade required",
+              "op": "equal"
+            }
+          ],
+          "text": true,
+          "status": 426
+        },
+        {
+          "id": "echo-and-close",
+          "op": "websocket",
+          "messages": ["hello", "中文", ""],
+          "assertions": [
+            {
+              "path": "closeCode",
+              "value": 1000,
+              "op": "equal"
+            },
+            {
+              "path": "messages",
+              "value": ["echo:hello", "echo:中文", "echo:"],
+              "op": "equal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workflow-create-complete",
+      "binding": "workflows",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/workflows.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "declare",
+          "op": "api",
+          "method": "POST",
+          "path": "{{base}}/workflows",
+          "status": 201,
+          "body": {
+            "name": "{{name}}",
+            "className": "MatrixFlow",
+            "binding": "WF"
+          }
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "import { WorkflowEntrypoint } from 'cloudflare:workers';export class MatrixFlow extends WorkflowEntrypoint {async run(event,step){const v=await step.do('persisted-step',async()=>event.payload.value+1);return {value:v}}}export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/create'){const i=await env.WF.create({id:'matrix-instance',params:{value:41}});return Response.json({id:i.id})}const i=await env.WF.get('matrix-instance');return Response.json(await i.status())}}",
+          "bindings": [],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "create",
+          "op": "request",
+          "path": "/create",
+          "assertions": [
+            {
+              "path": "id",
+              "value": "matrix-instance",
+              "op": "equal"
+            }
+          ]
+        },
+        {
+          "id": "completed",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "status",
+              "value": "complete",
+              "op": "equal"
+            },
+            {
+              "path": "output",
+              "value": {
+                "value": 42
+              },
+              "op": "equal"
+            }
+          ],
+          "wait": true
+        }
+      ]
+    },
+    {
+      "id": "pg-query-transaction",
+      "binding": "pg",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/pg.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "pg-create",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/pg",
+          "status": 201,
+          "body": {
+            "teamId": "{{team}}",
+            "name": "{{name}}",
+            "endpoint": "http://contract-upstream.openflare.svc:8899",
+            "tenantSlug": "matrix",
+            "token": "matrix-fixture-token"
+          },
+          "save": "pg"
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){const one=await env.DB.query('SELECT $1::int + 1 as n',[41]);await env.DB.execute('CREATE TABLE IF NOT EXISTS matrix_rows (marker text PRIMARY KEY, n integer)');const committed=await env.DB.transaction([{sql:'INSERT INTO matrix_rows VALUES ($1,43) ON CONFLICT (marker) DO UPDATE SET n=43',params:['{{team}}']},{sql:'SELECT n FROM matrix_rows WHERE marker=$1',params:['{{team}}']}]);const persisted=await env.DB.query('SELECT n FROM matrix_rows WHERE marker=$1',['{{team}}']);const tx=await env.DB.transaction([{sql:'SELECT $1::int as n',params:[7]},{sql:'SELECT $1::text as marker',params:['{{team}}']}]);let denied=false;try{await env.DB.prepare()}catch(e){denied=String(e).includes('BINDING_CAPABILITY_UNSUPPORTED')}let connectRejected=false,socket;try{socket=env.DB.connect('contract-pg:5432');socket.closed.catch(()=>{});await socket.opened;const writer=socket.writable.getWriter();await writer.write(new Uint8Array([0,0,0,8,4,210,22,47]));const reader=socket.readable.getReader();const first=await reader.read();connectRejected=first.done}catch{connectRejected=true}finally{if(socket)try{await socket.close()}catch{}}return Response.json({connectRejected,persisted:persisted.rows[0].n,committed:committed.results[1].rows[0].n,n:one.rows[0].n,tx:tx.results.map(x=>x.rows[0]),denied})}}",
+          "bindings": [
+            {
+              "name": "DB",
+              "type": "PG",
+              "resourceId": "ofpg:{{pg.pgTenant.pg_id}}"
+            }
+          ],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "actual-sql",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "n",
+              "value": 42,
+              "op": "equal"
+            },
+            {
+              "path": "tx",
+              "value": [
+                {
+                  "n": 7
+                },
+                {
+                  "marker": "{{team}}"
+                }
+              ],
+              "op": "equal"
+            },
+            {
+              "path": "denied",
+              "value": true,
+              "op": "equal"
+            },
+            {
+              "path": "persisted",
+              "op": "equal",
+              "value": 43
+            },
+            {
+              "path": "committed",
+              "op": "equal",
+              "value": 43
+            },
+            {
+              "path": "connectRejected",
+              "op": "equal",
+              "value": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "flagship-evaluate-update",
+      "binding": "flagship",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/flagship.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "put-flags",
+          "op": "api",
+          "method": "PUT",
+          "path": "{{root}}/teams/{{team}}/flagship/apps/{{name}}",
+          "status": 201,
+          "body": {
+            "config": {
+              "flags": {
+                "enabled": {
+                  "type": "boolean",
+                  "enabled": true,
+                  "variants": {
+                    "on": true
+                  },
+                  "defaultVariant": "on"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){return Response.json({on:await env.FLAGS.getBooleanValue('enabled',false),missing:await env.FLAGS.getStringValue('absent','fallback'),mismatch:(await env.FLAGS.getNumberDetails('enabled',17)).errorCode})}}",
+          "bindings": [
+            {
+              "name": "FLAGS",
+              "type": "FLAGSHIP",
+              "resourceId": "{{name}}"
+            }
+          ],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "evaluate",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "on",
+              "value": true,
+              "op": "equal"
+            },
+            {
+              "path": "missing",
+              "value": "fallback",
+              "op": "equal"
+            },
+            {
+              "path": "mismatch",
+              "value": "TYPE_MISMATCH",
+              "op": "equal"
+            }
+          ]
+        },
+        {
+          "id": "update-flags",
+          "op": "api",
+          "method": "PUT",
+          "path": "{{root}}/teams/{{team}}/flagship/apps/{{name}}",
+          "status": 201,
+          "body": {
+            "config": {
+              "flags": {
+                "enabled": {
+                  "type": "boolean",
+                  "enabled": true,
+                  "variants": {
+                    "on": false
+                  },
+                  "defaultVariant": "on"
+                }
+              }
+            }
+          }
+        },
+        {
+          "id": "publish-update",
+          "op": "publish"
+        },
+        {
+          "id": "updated-without-deploy",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "on",
+              "value": false,
+              "op": "equal"
+            }
+          ],
+          "wait": true
+        }
+      ]
+    },
+    {
+      "id": "images-info-transform",
+      "binding": "images",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/images.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "const bytes=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8DwHwQBEPgD/U6VwW8AAAAASUVORK5CYII='),c=>c.charCodeAt(0));export default {async fetch(req,env){const info=await env.IMAGES.info(new Blob([bytes]).stream());const down=await env.IMAGES.input(new Blob([bytes]).stream()).transform({width:4,height:2}).output({format:'image/png'});const downView=new DataView(await down.response().arrayBuffer());const out=await env.IMAGES.input(new Blob([bytes]).stream()).transform({width:4,height:2,fit:'cover'}).output({format:'image/png'});const data=await out.response().arrayBuffer();const view=new DataView(data);let invalid=false;try{await env.IMAGES.info(new Blob(['invalid']).stream())}catch{invalid=true}return Response.json({width:info.width,height:info.height,format:info.format,defaultWidth:downView.getUint32(16),defaultHeight:downView.getUint32(20),outWidth:view.getUint32(16),outHeight:view.getUint32(20),invalid})}}",
+          "bindings": [
+            {
+              "name": "IMAGES",
+              "type": "IMAGES",
+              "resourceId": "images"
+            }
+          ],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "transform-real-png",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "width",
+              "value": 2,
+              "op": "equal"
+            },
+            {
+              "path": "height",
+              "value": 1,
+              "op": "equal"
+            },
+            {
+              "path": "format",
+              "value": "image/png",
+              "op": "equal"
+            },
+            {
+              "path": "outWidth",
+              "value": 4,
+              "op": "equal"
+            },
+            {
+              "path": "outHeight",
+              "value": 2,
+              "op": "equal"
+            },
+            {
+              "path": "invalid",
+              "value": true,
+              "op": "equal"
+            },
+            {
+              "path": "defaultWidth",
+              "op": "equal",
+              "value": 2
+            },
+            {
+              "path": "defaultHeight",
+              "op": "equal",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "email-smtp-restrictions",
+      "binding": "send-email",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/send-email.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){const mail={from:'sender@example.com',to:['receiver@example.com'],subject:'{{team}}',text:'matrix message body'};let denied;try{await env.EMAIL.send({...mail,to:['denied@example.com']})}catch(e){denied=e.code}const accepted=await env.EMAIL.send(mail);return Response.json({accepted:typeof accepted.messageId==='string'&&accepted.messageId.length>0,denied})}}",
+          "bindings": [
+            {
+              "name": "EMAIL",
+              "type": "SEND_EMAIL",
+              "resourceId": "EMAIL",
+              "allowedDestinationAddresses": ["receiver@example.com"],
+              "allowedSenderAddresses": ["sender@example.com"]
+            }
+          ],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "provider-acceptance",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "accepted",
+              "value": true,
+              "op": "equal"
+            },
+            {
+              "path": "denied",
+              "value": "E_RECIPIENT_NOT_ALLOWED",
+              "op": "equal"
+            }
+          ]
+        },
+        {
+          "id": "smtp-received",
+          "op": "fixture",
+          "path": "/mail/{{team}}",
+          "assertions": [
+            {
+              "path": "length",
+              "value": 1,
+              "op": "equal"
+            },
+            {
+              "path": "0.body",
+              "value": "matrix message body",
+              "op": "mimeText"
+            },
+            {
+              "path": "0.to.0",
+              "value": "receiver@example.com",
+              "op": "includes"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "secrets-store-read-rotate",
+      "binding": "secrets-store",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/secrets-store.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "put-secret",
+          "op": "api",
+          "method": "PUT",
+          "path": "{{root}}/teams/{{team}}/secrets-store/default/api-key",
+          "status": 200,
+          "body": {
+            "value": "matrix-first"
+          }
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){const before=await env.SECRET.get();let readOnly=false,deleteRejected=false;try{await env.SECRET.put('must-not-write')}catch{readOnly=true}try{await env.SECRET.delete()}catch{deleteRejected=true}const value=await env.SECRET.get();return Response.json({value,readOnly,deleteRejected,unchanged:before===value})}}",
+          "bindings": [
+            {
+              "name": "SECRET",
+              "type": "SECRETS_STORE",
+              "resourceId": "secrets-store:default:api-key",
+              "storeId": "default",
+              "secretName": "api-key"
+            }
+          ],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "read-secret",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "value",
+              "value": "matrix-first",
+              "op": "equal"
+            },
+            {
+              "path": "readOnly",
+              "value": true,
+              "op": "equal"
+            },
+            {
+              "path": "deleteRejected",
+              "op": "equal",
+              "value": true
+            },
+            {
+              "path": "unchanged",
+              "op": "equal",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "rotate",
+          "op": "api",
+          "method": "PUT",
+          "path": "{{root}}/teams/{{team}}/secrets-store/default/api-key",
+          "status": 200,
+          "body": {
+            "value": "matrix-rotated"
+          }
+        },
+        {
+          "id": "publish-rotation",
+          "op": "publish"
+        },
+        {
+          "id": "rotated",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "value",
+              "value": "matrix-rotated",
+              "op": "equal"
+            }
+          ],
+          "wait": true
+        },
+        {
+          "id": "no-plaintext",
+          "op": "api",
+          "method": "GET",
+          "path": "{{root}}/teams/{{team}}/secrets-store",
+          "status": 200,
+          "assertions": [
+            {
+              "path": "",
+              "value": "matrix-rotated",
+              "op": "absentText"
+            }
+          ]
+        },
+        {
+          "id": "delete-referenced",
+          "op": "api",
+          "method": "DELETE",
+          "path": "{{root}}/teams/{{team}}/secrets-store/default/api-key",
+          "status": 409
+        }
+      ]
+    },
+    {
+      "id": "tail-event-delivery",
+      "binding": "tail-workers",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/tail-workers.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "create-{{name}}-tail",
+          "op": "worker",
+          "name": "{{name}}-tail"
+        },
+        {
+          "id": "tail-kv",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/kv/namespaces",
+          "status": 201,
+          "body": {
+            "teamId": "{{team}}",
+            "title": "{{name}}"
+          },
+          "save": "kv"
+        },
+        {
+          "id": "deploy-{{name}}-tail",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){return Response.json({seen:await env.KV.get('marker')})},async tail(events,env){for(const e of events)for(const l of e.logs??[])if(l.message?.includes('{{team}}'))await env.KV.put('marker','{{team}}')}}",
+          "bindings": [
+            {
+              "name": "KV",
+              "type": "KV",
+              "resourceId": {
+                "$ref": "kv.namespace.namespace_id"
+              }
+            }
+          ],
+          "save": "consumer",
+          "extra": {},
+          "name": "{{name}}-tail"
+        },
+        {
+          "id": "no-phantom-tail",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "seen",
+              "value": null,
+              "op": "equal"
+            }
+          ],
+          "host": "{{consumer.host}}"
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {fetch(){console.log('{{team}}');return Response.json({ok:true})}}",
+          "bindings": [],
+          "save": "deployed",
+          "extra": {
+            "tailConsumers": ["{{team}}:{{name}}-tail"]
+          }
+        },
+        {
+          "id": "producer",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "ok",
+              "value": true,
+              "op": "equal"
+            }
+          ]
+        },
+        {
+          "id": "tail-observed",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "seen",
+              "value": "{{team}}",
+              "op": "equal"
+            }
+          ],
+          "host": "{{consumer.host}}",
+          "wait": true
+        }
+      ]
+    },
+    {
+      "id": "analytics-parquet-query",
+      "binding": "analytics-engine",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/analytics-engine.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {fetch(req,env){env.AE.writeDataPoint({indexes:['{{team}}'],doubles:[42],blobs:['matrix-blob']});return Response.json({ok:true})}}",
+          "bindings": [
+            {
+              "name": "AE",
+              "type": "ANALYTICS_ENGINE",
+              "resourceId": "matrix_events"
+            }
+          ],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "write-datapoint",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "ok",
+              "value": true,
+              "op": "equal"
+            }
+          ]
+        },
+        {
+          "id": "query-parquet",
+          "op": "analyticsQuery",
+          "dataset": "matrix_events",
+          "sql": "SELECT blob1, double1 FROM matrix_events WHERE index1 = '{{team}}'",
+          "wait": true,
+          "timeoutMs": 300000,
+          "assertions": [
+            {
+              "path": "data.0.blob1",
+              "value": "matrix-blob",
+              "op": "equal"
+            },
+            {
+              "path": "data.0.double1",
+              "value": 42,
+              "op": "equal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "k2-produce-consume",
+      "binding": "k2",
+      "layer": "binding-smoke-real-workerd",
+      "owner": "runtime-bindings",
+      "basis": {
+        "kind": "pinned-protocol",
+        "ref": "openflare:docs/bindings/k2.md"
+      },
+      "fixtures": ["isolated-team", "real-workerd"],
+      "probe": "scripts/lib/live-recipes.mjs",
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "create-stream",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/k2/streams",
+          "status": 201,
+          "body": {
+            "teamId": "{{team}}",
+            "name": "{{name}}"
+          },
+          "save": "stream"
+        },
+        {
+          "id": "deploy-worker",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){const invalid=await env.K2.send([]);const sent=await env.K2.send([{content:'{{team}}',headers:{marker:'matrix'}},{content:new Uint8Array([0,1,255])}]);return Response.json({invalid:invalid.error.code,sent:sent.success})}}",
+          "bindings": [
+            {
+              "name": "K2",
+              "type": "K2",
+              "resourceId": {
+                "$ref": "stream.stream.stream_id"
+              }
+            }
+          ],
+          "save": "deployed",
+          "extra": {}
+        },
+        {
+          "id": "produce",
+          "op": "request",
+          "path": "/",
+          "assertions": [
+            {
+              "path": "invalid",
+              "value": "INVALID_BATCH",
+              "op": "equal"
+            },
+            {
+              "path": "sent",
+              "value": true,
+              "op": "equal"
+            }
+          ]
+        },
+        {
+          "id": "subscribe",
+          "op": "fixture",
+          "method": "POST",
+          "path": "/streams/{{stream.stream.stream_id}}/subscribe",
+          "body": {
+            "name": "matrix",
+            "startAt": "earliest"
+          },
+          "save": "sub",
+          "assertions": [
+            {
+              "path": "success",
+              "value": true,
+              "op": "equal"
+            }
+          ]
+        },
+        {
+          "id": "consume",
+          "op": "fixture",
+          "method": "POST",
+          "path": "/streams/{{stream.stream.stream_id}}/consume",
+          "body": {
+            "subscriptionId": {
+              "$ref": "sub.subscription.id"
+            },
+            "workerId": "matrix-probe",
+            "maxRecords": 10
+          },
+          "save": "batch",
+          "assertions": [
+            {
+              "path": "batch.records.length",
+              "value": 2,
+              "op": "equal"
+            },
+            {
+              "path": "batch.records.0.content",
+              "op": "equal",
+              "value": {
+                "$ref": "teamHex"
+              }
+            },
+            {
+              "path": "batch.records.1.content",
+              "value": "0001ff",
+              "op": "equal"
+            },
+            {
+              "path": "batch.records.0.headers",
+              "value": {
+                "marker": "matrix"
+              },
+              "op": "equal"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

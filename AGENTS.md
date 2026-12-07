@@ -11,3 +11,49 @@ mode, and `of deploy --url --token-file` already speaks HTTP to a remote target.
 Pending merges before CLI work: control#117 (wildcard DNS), openflare#189 (duplicateBundle),
 control#118 (default worker hostname — still needs e2e assertion + live verification).
 After openflare#189 merges: pin bump + runtime image rebuild.
+
+## Resource contracts and test matrix
+
+For resource, API, binding, Runtime protocol, or public statistics changes, follow
+[the resource catalog guide](docs/resource-catalog.md).
+
+- Define fields in the existing production Zod/serde Schema first. Keep field
+  types, required/default/null rules, enums, and bounds there; do not introduce a
+  second field schema in the resource catalog.
+- Register new resource IDs and owners in `contract/resources.v1.json`. Register
+  every new API operation (exact method/path), Control binding type, Runtime
+  `BindingDesired` variant/public protocol struct, and binding inventory family
+  under its resource. Update or remove references when renaming or deleting.
+- For a field added to an existing resource, update its authoritative Schema and
+  the existing test definitions/expectations, then regenerate the matrix. No
+  duplicate field entry is needed in the resource catalog. Derived parser cases
+  do not replace behavior, actual-use, isolation, or lifecycle tests.
+- Link new Control/Runtime test definition IDs through `testDefinitions` in the
+  catalog. Give binding/conformance scenarios their existing binding family ID;
+  add executable basic-use coverage for new bindings.
+- Register every new public statistics field in `contract/metrics.v1.json`, add
+  its executable readback/proof obligation to `contract/metric-scenarios.v1.json`,
+  and reuse `scripts/lib/metric-endpoints.mjs` for endpoint identities. Preserve
+  real environment blockers explicitly; never count blocked or missing evidence
+  as passed.
+- For cross-repository changes, update the Runtime schema/tests and the Control
+  catalog together; pin the committed Runtime revision through the existing
+  `OPENFLARE_CONTRACT_REV` process. CI must use that revision, not local patches.
+- Set `OPENFLARE_RUNTIME_DIR` to the intended Runtime checkout, run
+  `pnpm contract:matrix:generate`, review and commit the generated diff, then run
+  `pnpm check:contract-matrix` and relevant tests. To run all script tests without
+  their existing Runtime environment gates, also set `OPENFLARE_DIR` to that
+  checkout and run `pnpm test:scripts`. Changed runtime behavior additionally
+  requires the applicable real-use matrix, not only reference/parser checks.
+- Fix missing/duplicate ownership, dangling references, missing field obligations,
+  or stale generated files. Do not grow the shrink-only legacy baseline, weaken
+  assertions, or skip checks to make the gate pass.
+
+- CI policy: PR, main and merge-queue CI run resource catalog, Schema/structural
+  and unit checks. Full real binding/statistics/R2 matrices, all-in-one regression
+  and D1 failover run in `.github/workflows/release-matrix.yml`, called by the
+  blocking release gate before image or npm publication. Keep those checks
+  mandatory for releases; do not add them back to daily CI by default.
+  Independent full-test runs use this workflow's `workflow_dispatch` on the
+  selected branch/tag. Keep this entry read-only and test-only; do not invoke
+  publishers or add publication permissions/secrets to it.

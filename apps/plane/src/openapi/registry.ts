@@ -259,7 +259,11 @@ export const Queue = named(
     team_id: z.string(),
     cluster_id: z.string(),
     name: z.string(),
-    delivery_delay_seconds: z.number().int(),
+    delivery_delay_seconds: z.number().int().nullable(),
+    http_pull: z.boolean(),
+    http_max_retries: z.number().int(),
+    http_dead_letter_queue: z.string().nullable(),
+    http_dead_letter_queue_id: z.string().nullable(),
     created_at: z.string(),
   })
 )

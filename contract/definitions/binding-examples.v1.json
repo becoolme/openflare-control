@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "id": "binding-examples",
+  "version": 1,
+  "owner": "bindings",
+  "domains": {
+    "vectorize.dimensions": {
+      "id": "vectorize.dimensions",
+      "type": "integer",
+      "min": 1,
+      "max": 1536,
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    "vectorize.metric": {
+      "id": "vectorize.metric",
+      "type": "enum",
+      "values": ["cosine", "euclidean", "dot-product"],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    "service.entrypoint": {
+      "id": "service.entrypoint",
+      "type": "service-entrypoint",
+      "nullable": true,
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    },
+    "team.identifier": {
+      "id": "team.identifier",
+      "type": "lower-dns62",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "teams"
+    },
+    "service.props": {
+      "id": "service.props",
+      "type": "optional-text",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    }
+  },
+  "entries": [
+    {
+      "id": "binding.vectorize.dimensions",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "vectorize.dimensions",
+      "path": "dimensions",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    {
+      "id": "binding.vectorize.metric",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "vectorize.metric",
+      "path": "metric",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "vectorize"
+    },
+    {
+      "id": "binding.service.entrypoint",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "service.entrypoint",
+      "path": "entrypoint",
+      "onOmit": "absent",
+      "onNull": "keep-null",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    },
+    {
+      "id": "binding.service.props",
+      "adapter": "bindingRecord",
+      "layer": "structure",
+      "domain": "service.props",
+      "path": "props",
+      "onOmit": "absent",
+      "onNull": "keep-null",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "service-bindings"
+    },
+    {
+      "id": "team.create.teamId",
+      "adapter": "teamCreateInput",
+      "layer": "structure",
+      "domain": "team.identifier",
+      "path": "teamId",
+      "onOmit": "reject",
+      "onNull": "reject",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "teams",
+      "operation": "team.create"
+    }
+  ],
+  "operations": [
+    {
+      "id": "team.create",
+      "method": "POST",
+      "path": "/api/v1/teams",
+      "source": "admin/teams.ts#createTeamInput",
+      "input": ["team.create.teamId"],
+      "basis": {
+        "kind": "status-quo"
+      },
+      "owner": "teams"
+    }
+  ]
+}

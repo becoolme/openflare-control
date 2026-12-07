@@ -101,3 +101,9 @@ maxResultBytes = 1048576
 id = "pod-0"
 dir = "/run/of/pod-delivery"
 readyz = "http://127.0.0.1:9091"
+
+# Provider counters are separate from routable pods. Requires a cell image
+# supporting meter_sources; older controllers fail closed on this config.
+# [[meter_sources]]
+# id = "provider-0"
+# base = "http://127.0.0.1:9493"

@@ -438,6 +438,10 @@ export interface QueueStatsInfo {
 }
 
 export interface WorkflowStatsInfo {
+  runningInstances: number | null
+  waitingInstances: number | null
+  completedInstances: number | null
+  erroredInstances: number | null
   workflow: string
   className: string
   ops: number
