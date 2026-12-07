@@ -84,7 +84,10 @@ test('shipped cells wire vectorize storage end to end', () => {
   }
 })
 
-const sqlConfigs = ['deploy/k8s/base/config/of-sql.toml', 'deploy/k8s/overlays/example/config/of-sql.toml']
+const sqlConfigs = [
+  'deploy/k8s/base/config/of-sql.toml',
+  'deploy/k8s/overlays/example/config/of-sql.toml',
+]
 
 // timeTravelRetentionMs lives on of-sql's PersistenceConfig. ServiceConfig is
 // deny_unknown_fields, so a top-level key makes of-sql refuse to load and
