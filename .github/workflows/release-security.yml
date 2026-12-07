@@ -10,6 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  # Full resource behavior is release-only. Both artifact publishers already
+  # require this entire reusable workflow to succeed before publication.
+  resource-matrix:
+    uses: ./.github/workflows/release-matrix.yml
+
   # A release tag must be self-certifying even when an operator cuts it before
   # watching the main-branch CI run. Keep this aligned with ci.yml's quality
   # job; it runs in parallel with the security lanes and blocks prepare.

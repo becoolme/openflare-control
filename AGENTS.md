@@ -48,3 +48,9 @@ For resource, API, binding, Runtime protocol, or public statistics changes, foll
 - Fix missing/duplicate ownership, dangling references, missing field obligations,
   or stale generated files. Do not grow the shrink-only legacy baseline, weaken
   assertions, or skip checks to make the gate pass.
+
+- CI policy: PR, main and merge-queue CI run resource catalog, Schema/structural
+  and unit checks. Full real binding/statistics/R2 matrices, all-in-one regression
+  and D1 failover run in `.github/workflows/release-matrix.yml`, called by the
+  blocking release gate before image or npm publication. Keep those checks
+  mandatory for releases; do not add them back to daily CI by default.
