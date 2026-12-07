@@ -581,7 +581,10 @@ installer_repair_updater_or_die() {
     die_input 'E_REPAIR_UPDATER_COMPOSE' 'the updater service is absent from the compose model'
   fi
 
-  compose_fetch_release_image_digests_or_die
+  # Repair reuses the existing checkout rather than resolving the target tag,
+  # so the signed commit binding does not apply to it; signature verification
+  # of the digest evidence itself is unchanged.
+  compose_fetch_release_image_digests_or_die --skip-commit-binding
   expected=$(compose_expected_digest_for_image_or_die "$image" "$INSTALLER_TMPDIR/release-image-digests.txt")
 
   err="$INSTALLER_TMPDIR/repair-updater-pull.err"

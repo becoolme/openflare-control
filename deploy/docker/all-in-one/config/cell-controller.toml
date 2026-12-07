@@ -50,6 +50,13 @@ secretKeyEnv = "OF_R2_BINDING_SECRET_KEY"
 multipartTtlMs = 604800000
 conditionalWrites = true
 
+# Vectorize index purge — MUST mirror of-provider.toml [vectorize].dir.
+# The control plane refuses index deletion unless the cell reports both
+# storagePurge and vectorizePurge; this section is what makes those bits
+# honest. Purge derives tenant/index paths from signed op identity only.
+[storage_purge.vectorize]
+dir = "/vectorize-data/store"
+
 
 # Workers Cache invalidation — the CACHE_PURGE fan-out executor. The
 # token is the SAME secret of-host reads (OF_CACHE_PURGE_TOKEN env in

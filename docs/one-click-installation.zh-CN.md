@@ -895,7 +895,7 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
 - installer 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证当前不做半实现，具体端到端设计见 `docs/image-pinning.md` 的 “Signature verification status”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
@@ -1556,7 +1556,7 @@ install.sh
 install.sh.sha256
 ```
 
-必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名仍按 `docs/image-pinning.md` 的 deferral 设计单独实施，不做半实现。
+必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 

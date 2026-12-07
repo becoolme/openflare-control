@@ -131,13 +131,11 @@ forwardedProtoTrusted = ["10.42.0.0/16"]
 [ingress.clientIp]
 mode = "none"
 
-# Hold upgraded client sessions across tenant hibernation: the ingress
-# detaches the upstream, keeps the client socket, and replays the next
-# bounded frame window to the woken generation. Metric:
-# of_host_ws_session_end_total{reason="detached"|"reattached"|...}.
-[ingress.websocket]
-hibernation = true
-hibernationReplayBytes = 65536
+# An open client WebSocket keeps its tenant resident (ordinary in-flight
+# guard); Durable Objects hibernate in-process via ctx.acceptWebSocket.
+# Do not set `[ingress.websocket] hibernation`/`hibernationReplayBytes`:
+# the experimental detach/reattach path was removed from the runtime and
+# of-host rejects them as unknown keys.
 
 [limits]
 maxRssBytes = 536870912

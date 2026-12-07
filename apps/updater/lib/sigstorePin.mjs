@@ -1,0 +1,39 @@
+// Sigstore verification constants shared by the updater's release-evidence
+// verification. Keep in byte-identical sync with scripts/release/cosign-pin.env
+// and scripts/install/lib/sigstore.sh — scripts/test/sigstore-verification.test.mjs
+// fails on drift. The sha256 is authenticated upstream (see cosign-pin.env):
+// it is the digest of the cosign-linux-amd64 asset whose own sigstore bundle
+// verifies against sigstore's release identity, so the pin — not the download
+// transport — is what authenticates the verifier binary.
+//
+// Trust-chain position (docs/image-pinning.md): this updater image is itself
+// digest-verified release-train content, so the pin embedded here is trusted
+// by transitivity from the initial operator-verified install. The pin
+// authenticates the cosign binary, cosign authenticates the sigstore bundle,
+// the bundle authenticates the digest record, and the digest record
+// authenticates the pulled images. No step vouches for itself.
+
+export const COSIGN_VERSION = 'v3.1.6'
+export const COSIGN_LINUX_AMD64_SHA256 =
+  '318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6'
+
+export const SIGSTORE_OIDC_ISSUER = 'https://token.actions.githubusercontent.com'
+export const SIGSTORE_RELEASE_WORKFLOW_URL =
+  'https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml'
+
+/** Exact Fulcio certificate SAN the release evidence must be signed with:
+ *  the workflow identity at the exact release tag ref. Exactness is the
+ *  replay/downgrade defense: a bundle legitimately signed for a different
+ *  tag — even by the genuine release workflow — never satisfies this release. */
+export function releaseCertificateIdentity(tag) {
+  return `${SIGSTORE_RELEASE_WORKFLOW_URL}@refs/tags/${tag}`
+}
+
+export function cosignDownloadUrl({ version = COSIGN_VERSION, override = null } = {}) {
+  if (override) return override
+  return `https://github.com/sigstore/cosign/releases/download/${version}/cosign-linux-amd64`
+}
+
+export function cosignExpectedSha256({ override = null } = {}) {
+  return override ?? COSIGN_LINUX_AMD64_SHA256
+}

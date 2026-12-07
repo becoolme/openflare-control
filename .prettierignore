@@ -25,3 +25,6 @@ contract/generated/security-scope.json
 # Generated resource projections; byte-compared by contract:matrix:generate --check.
 contract/generated/resources.json
 contract/generated/resource-matrix.json
+
+# Sigstore fixture bundle (byte-exact signed evidence).
+scripts/test/fixtures/sigstore/image-digests.fixture.sigstore.json

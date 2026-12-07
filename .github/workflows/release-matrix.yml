@@ -141,6 +141,12 @@ jobs:
       - run: node scripts/e2e-all-in-one.mjs
       - name: D1 failover drill (Docker)
         run: node scripts/e2e-d1-failover-docker.mjs
+      # Multi-node enrollment e2e (#330): enrolls a second cell through the
+      # operator path against the live plane, then boots it inside this same
+      # compose project. Runs last: the drill kills/restarts cell-b services
+      # and the revocation finale deliberately revokes the cell's credential.
+      - name: Multi-node enrollment drill
+        run: node scripts/verify-multi-node.mjs
       - if: always()
         run: docker compose logs --no-color
       - if: always()

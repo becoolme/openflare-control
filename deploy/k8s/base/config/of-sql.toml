@@ -18,6 +18,13 @@ drainTimeoutMs = 30000
 bodyMaxBytes = 1048576
 
 [persistence]
+# Time-travel window. This is a PersistenceConfig key: of-sql rejects it
+# at the top level (deny_unknown_fields). Zero disables it: the restore
+# machinery then keeps only the two most recent snapshots and the console
+# Time Travel UI is effectively dead in the shipped install. 7 days; GC
+# keeps one snapshot per checkpoint inside the window plus one baseline
+# before it.
+timeTravelRetentionMs = 604800000
 # fs on the PVC — durable across reschedules. `s3` is the object-
 # store backend (lease/CAS) for multi-replica safety; `none` is
 # dev-only and refuses to start outside it.
