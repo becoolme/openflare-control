@@ -62,25 +62,36 @@ describe('ShellSideNav', () => {
   })
 
   it('hides opt-in sections the active cell has not enabled', () => {
-    for (const value of [null, {}, { containers: false }]) {
+    for (const value of [null, {}, { containers: false }, { standaloneContainers: false }]) {
       caps.value = value
       const nav = mountNav()
-      expect(nav.find('[data-k="Containers"]').exists()).toBe(false)
+      expect(nav.find('[data-k="Apps"]').exists()).toBe(false)
       expect(nav.find('[data-k="BrowserRun"]').exists()).toBe(false)
       expect(nav.find('[data-k="Workflows"]').exists()).toBe(true)
     }
+    // Worker-declared containers live on the worker; they add no nav entry.
     caps.value = { containers: true }
-    expect(mountNav().find('[data-k="Containers"]').attributes('href')).toBe('/containers')
+    expect(mountNav().find('[data-k="Apps"]').exists()).toBe(false)
     expect(mountNav().find('[data-k="Projects"]').exists()).toBe(false)
     caps.value = { browser: true, containers: true, standaloneContainers: true }
   })
 
-  it('shows Containers and Projects for standalone-only cells', () => {
+  it('shows Apps right after Workers and Projects for cells that run apps', () => {
     caps.value = { standaloneContainers: true }
     const nav = mountNav()
-    expect(nav.find('[data-k="Containers"]').exists()).toBe(true)
+    expect(nav.find('[data-k="Apps"]').attributes('href')).toBe('/apps')
     expect(nav.find('[data-k="Projects"]').attributes('href')).toBe('/projects')
+    const keys = nav.findAll('[data-k]').map((el) => el.attributes('data-k'))
+    expect(keys.indexOf('Apps')).toBe(keys.indexOf('Workers') + 1)
     caps.value = { browser: true, containers: true, standaloneContainers: true }
+  })
+
+  it('has no Containers entry any more', () => {
+    const keys = mountNav()
+      .findAll('[data-k]')
+      .map((el) => el.attributes('data-k'))
+    expect(keys).not.toContain('Containers')
+    expect(keys).toContain('Apps')
   })
 
   it('routes sections with pages through NuxtLink and keeps the rest as placeholders', () => {

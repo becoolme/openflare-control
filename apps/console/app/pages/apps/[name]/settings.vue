@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
+import { APPS_PAGE, presetFor, specDraftFrom, specErrors, specPayload, type ContainerSpecDraft, type StandaloneVolume } from '~/utils/standaloneContainers'
 definePageMeta({
-  nav: 'Containers',
-  crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
+  nav: 'Apps',
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'settings' }],
 })
 const route = useRoute()
 const router = useRouter()
@@ -79,11 +79,11 @@ async function submitDelete() {
   if (!c || !deleteReady.value) return
   const done = await action.run(
     () => consoleApi(`${apiPath.value}${purgeVolumes.value ? '?purgeVolumes=1' : ''}`, { method: 'DELETE' }),
-    { success: `container ${c.name} deleted${purgeVolumes.value ? ' with its volumes' : ''}` }
+    { success: `app ${c.name} deleted${purgeVolumes.value ? ' with its volumes' : ''}` }
   )
   if (done !== undefined) {
     deleteOpen.value = false
-    void router.push('/containers')
+    void router.push(APPS_PAGE)
   }
 }
 </script>
@@ -108,21 +108,21 @@ async function submitDelete() {
     </section>
 
     <section class="card" style="padding: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-color: var(--err)">
-      <div><div class="sec-t" style="font-size: 14px">Delete container</div><div class="muted" style="font-size: 12.5px">Stops it and removes its domains, variables and secrets. Volumes are kept unless you purge them.</div></div>
+      <div><div class="sec-t" style="font-size: 14px">Delete app</div><div class="muted" style="font-size: 12.5px">Stops it and removes its domains, variables and secrets. Volumes are kept unless you purge them.</div></div>
       <UiButton variant="primary" style="background: var(--err)" @click="openDelete"><UiIcon name="trash" :size="13" />Delete</UiButton>
     </section>
 
-    <UiDialog :open="deleteOpen" label="Delete container" width="440px" alert @close="deleteOpen = false">
+    <UiDialog :open="deleteOpen" label="Delete app" width="440px" alert @close="deleteOpen = false">
       <template #title>Delete {{ container.name }}?</template>
       <div class="dlg-body">
-        <p class="muted" style="font-size: 13px; margin: 0">The container, its deployments, domains, variables and secrets are removed. This cannot be undone.</p>
+        <p class="muted" style="font-size: 13px; margin: 0">The app, its deployments, domains, variables and secrets are removed. This cannot be undone.</p>
         <label class="csf-check"><input v-model="purgeVolumes" type="checkbox" aria-label="Also purge volumes" /> <span>Also <b>purge volumes</b> — their data is erased permanently</span></label>
         <label v-if="purgeVolumes" class="csf-f">Type <span class="mono">{{ container.name }}</span> to confirm
-          <input v-model="confirmText" class="inp mono" aria-label="Confirm container name" autocomplete="off" />
+          <input v-model="confirmText" class="inp mono" aria-label="Confirm app name" autocomplete="off" />
         </label>
         <div class="dlg-acts">
           <UiButton variant="secondary" @click="deleteOpen = false">Cancel</UiButton>
-          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : purgeVolumes ? 'Delete and purge' : 'Delete container' }}</UiButton>
+          <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value || !deleteReady" @click="submitDelete">{{ action.pending.value ? 'Deleting…' : purgeVolumes ? 'Delete and purge' : 'Delete app' }}</UiButton>
         </div>
       </div>
     </UiDialog>

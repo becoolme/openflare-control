@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
+import { APPS_PAGE, appSource, containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
 /**
- * Standalone container detail shell: header (identity, status, public URL or
+ * App (standalone container) detail shell: header (identity, status, public URL or
  * Internal) + tabs. Tabs share state through useStandaloneContainer.
  */
 const route = useRoute()
@@ -14,15 +14,15 @@ watch([name, activeCell, () => route.query.team], () => void refresh(), { immedi
 const container = computed(() => detail.value?.container ?? null)
 const tabs = computed(() =>
   [
-    { label: 'Overview', name: 'containers-s-name', path: '' },
-    { label: 'Deployments', name: 'containers-s-name-deployments', path: '/deployments' },
-    { label: 'Metrics', name: 'containers-s-name-metrics', path: '/metrics' },
-    { label: 'Logs', name: 'containers-s-name-logs', path: '/logs' },
-    { label: 'Variables', name: 'containers-s-name-variables', path: '/variables' },
-    { label: 'Domains', name: 'containers-s-name-domains', path: '/domains' },
-    { label: 'Volumes', name: 'containers-s-name-volumes', path: '/volumes' },
-    { label: 'Settings', name: 'containers-s-name-settings', path: '/settings' },
-  ].map((tab) => ({ ...tab, to: container.value ? standalonePath(container.value, tab.path) : '/containers' }))
+    { label: 'Overview', name: 'apps-name', path: '' },
+    { label: 'Deployments', name: 'apps-name-deployments', path: '/deployments' },
+    { label: 'Metrics', name: 'apps-name-metrics', path: '/metrics' },
+    { label: 'Logs', name: 'apps-name-logs', path: '/logs' },
+    { label: 'Variables', name: 'apps-name-variables', path: '/variables' },
+    { label: 'Domains', name: 'apps-name-domains', path: '/domains' },
+    { label: 'Volumes', name: 'apps-name-volumes', path: '/volumes' },
+    { label: 'Settings', name: 'apps-name-settings', path: '/settings' },
+  ].map((tab) => ({ ...tab, to: container.value ? standalonePath(container.value, tab.path) : APPS_PAGE }))
 )
 const host = computed(() => container.value?.hostnames?.[0] ?? null)
 const { copy } = useCopy()
@@ -30,16 +30,16 @@ const { copy } = useCopy()
 
 <template>
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px">
-    <UiSkeletonPage v-if="pending && !detail" label="Loading container…" />
+    <UiSkeletonPage v-if="pending && !detail" label="Loading app…" />
     <div v-else-if="unsupported" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Standalone containers unavailable</h1>
-      <p class="muted" style="font-size: 13.5px">Cell <span class="mono">{{ activeCell }}</span> does not support standalone containers yet.</p>
-      <NuxtLink class="lnk" to="/containers" style="font-size: 13.5px">← Back to containers</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">Apps unavailable</h1>
+      <p class="muted" style="font-size: 13.5px">Cell <span class="mono">{{ activeCell }}</span> does not support apps yet.</p>
+      <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">← Back to apps</NuxtLink>
     </div>
     <div v-else-if="notFound" style="padding: 30px 0">
-      <h1 style="font-size: 20px; margin: 0 0 8px">Container not found</h1>
-      <p class="muted" style="font-size: 13.5px">No container named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>
-      <NuxtLink class="lnk" to="/containers" style="font-size: 13.5px">← Back to containers</NuxtLink>
+      <h1 style="font-size: 20px; margin: 0 0 8px">App not found</h1>
+      <p class="muted" style="font-size: 13.5px">No app named <span class="mono">{{ name }}</span> exists on cell <span class="mono">{{ activeCell }}</span>. It may have been deleted.</p>
+      <NuxtLink class="lnk" :to="APPS_PAGE" style="font-size: 13.5px">← Back to apps</NuxtLink>
     </div>
     <div v-else-if="error" role="alert" style="padding: 30px 0; color: var(--err)">{{ error }}</div>
     <template v-else-if="container">
@@ -50,7 +50,7 @@ const { copy } = useCopy()
             <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
               <h1 style="margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.03em">{{ container.name }}</h1>
               <UiBadge :tone="containerStatusTone(container.status)" dot>{{ container.status }}</UiBadge>
-              <UiBadge tone="vio">standalone</UiBadge>
+              <UiBadge tone="neu" :data-source="appSource(container)">{{ appSource(container) }}</UiBadge>
               <UiBadge v-if="container.template" tone="info" data-template>{{ container.template.id }} {{ container.template.major }}</UiBadge>
               <UiBadge v-if="isInternal(container.hostnames)" tone="neu" data-internal>Internal</UiBadge>
             </div>

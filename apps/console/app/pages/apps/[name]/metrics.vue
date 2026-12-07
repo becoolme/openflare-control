@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import type { ContainerMetricsInfo, MetricSeries } from '../../../../composables/useConsoleApi'
+import type { ContainerMetricsInfo, MetricSeries } from '../../../composables/useConsoleApi'
 import { DEFAULT_METRIC_RANGE, metricWindow, type MetricRange } from '~/utils/metricRanges'
 import { formatBytes } from '~/utils/format'
 
 definePageMeta({
-  nav: 'Containers',
+  nav: 'Apps',
   crumbs: (r) => [
-    { label: 'containers', to: '/containers' },
+    { label: 'apps', to: '/apps' },
     { label: decodeURIComponent(String(r.params.name ?? '')) },
   ],
 })
@@ -20,9 +20,9 @@ const team = computed(() => teamId.value)
 /** Why nothing can be loaded, or null when a cell and team are known. */
 const missing = computed(() =>
   !activeCell.value
-    ? 'Select a cell to see container metrics.'
+    ? 'Select a cell to see app metrics.'
     : !team.value
-      ? 'Open this container from Containers so its team is known.'
+      ? 'Open this app from Apps so its team is known.'
       : null
 )
 
@@ -93,7 +93,7 @@ const perInterval = (v: number) => `${formatBytes(v)}/interval`
       role="alert"
       >{{ error }}</section
     >
-    <UiSkeletonPage v-else-if="pending && !data" label="Loading container metrics…" />
+    <UiSkeletonPage v-else-if="pending && !data" label="Loading app metrics…" />
     <div v-else-if="data" class="mc-grid-wrap">
       <MetricChart data-chart="cpu" title="CPU" :series="cpu" :format="cores" />
       <MetricChart data-chart="memory" title="Memory" :series="memory" :format="formatBytes" />

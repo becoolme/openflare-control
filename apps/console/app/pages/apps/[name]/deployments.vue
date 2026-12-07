@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { deploymentImage, type StandaloneDeployment } from '~/utils/standaloneContainers'
 definePageMeta({
-  nav: 'Containers',
-  crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
+  nav: 'Apps',
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
