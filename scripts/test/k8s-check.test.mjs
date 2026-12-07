@@ -57,3 +57,29 @@ test('shipped cells enable scale-to-zero with detached WebSocket sessions', () =
     assert.ok(replay >= 1024 && replay <= 1048576, `${file}: hibernationReplayBytes`)
   }
 })
+
+const configPairs = [
+  ['deploy/k8s/base/config/of-provider.toml', 'deploy/k8s/base/config/cell-controller.toml'],
+  [
+    'deploy/k8s/overlays/example/config/of-provider.toml',
+    'deploy/k8s/overlays/example/config/cell-controller.toml',
+  ],
+]
+
+// The cell reports the vectorize binding capability unconditionally at this
+// generation, so the shipped configs must never regress to the unwired
+// degraded state (deploys admitted, every op VECTORIZE_UNAVAILABLE) nor to
+// the half-wired one (indexes serve but the plane refuses deletion — 409 —
+// because vectorizePurge never reports).
+test('shipped cells wire vectorize storage end to end', () => {
+  for (const [provFile, cellFile] of configPairs) {
+    const prov = parse(readFileSync(provFile, 'utf8'))
+    const cell = parse(readFileSync(cellFile, 'utf8'))
+    assert.equal(typeof prov.vectorize?.dir, 'string', `${provFile}: [vectorize].dir`)
+    assert.equal(
+      cell.storage_purge?.vectorize?.dir,
+      prov.vectorize.dir,
+      `${cellFile}: [storage_purge.vectorize].dir must mirror ${provFile} [vectorize].dir`
+    )
+  }
+})
