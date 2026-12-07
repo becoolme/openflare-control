@@ -1674,8 +1674,13 @@ export function buildComputeDesiredPayload(input: {
             const target = servingContainers.get(binding.containerId as string)
             if (!target || worker.networkId === undefined) return true
             if (target.networkId !== worker.networkId) return true
-            const ports = target.ports as { name: string }[]
-            return binding.portName !== undefined && !ports.some((p) => p.name === binding.portName)
+            // The cell proxies containerService over HTTP: the target port
+            // (named, or any when unnamed) must be an `http` port.
+            const ports = target.ports as { name: string; protocol?: string }[]
+            const http = ports.filter((p) => p.protocol === 'http')
+            return binding.portName !== undefined
+              ? !http.some((p) => p.name === binding.portName)
+              : http.length === 0
           }
           if (binding.type === 'service') {
             return (

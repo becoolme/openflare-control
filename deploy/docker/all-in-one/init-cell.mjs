@@ -153,7 +153,15 @@ if (STANDALONE.enabled) {
   await chown(STANDALONE.runtimeDir, OF_UID, OF_GID)
   // Gateway map (runner writes, gateway reads) and per-network ingress
   // sockets (of-host binds, gateway connects): same uid/gid, group-only.
-  for (const d of [STANDALONE.gatewayMapDir, STANDALONE.networkIngressDir]) {
+  // Public TCP map (runner writes, of-tcp-ingress reads) and the ingress's
+  // listener status (ingress writes, runner reads): created even while public
+  // TCP is off, so turning it on needs no new volume or permission fix-up.
+  for (const d of [
+    STANDALONE.gatewayMapDir,
+    STANDALONE.networkIngressDir,
+    STANDALONE.publicTcpDir,
+    STANDALONE.publicTcpStatusDir,
+  ]) {
     await mkdir(d, { recursive: true, mode: 0o750 })
     await chown(d, OF_UID, OF_GID)
   }

@@ -137,6 +137,8 @@ set_valid_inputs() {
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
   OPENFLARE_STANDALONE_RUNTIME=runsc
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
   INSTALLER_DOCKER_SOCKET_GID=''
   OPENFLARE_GITHUB_WEBHOOK_HOST=''
   OPENFLARE_GITHUB_APP_ID=''
@@ -553,7 +555,8 @@ test_containers_inputs_env_and_compose() {
   fi
   grep -Fq 'rm -f -- ctr-of-container-agent' "$log" && grep -Fq 'rm -f -- ctr-of-ingress-loopback' "$log" &&
     grep -Fq 'rm -f -- ctr-of-container-runner' "$log" &&
-    grep -Fq 'rm -f -- ctr-of-container-gateway' "$log" || {
+    grep -Fq 'rm -f -- ctr-of-container-gateway' "$log" &&
+    grep -Fq 'rm -f -- ctr-of-tcp-ingress' "$log" || {
     test_fail "disabled containers services were not removed: $(cat "$log")"
     return 1
   }
@@ -582,8 +585,8 @@ test_containers_inputs_env_and_compose() {
     test_fail 'enabling containers errored while retiring plane-loopback'
     return 1
   fi
-  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway ' "$(cat "$log")" \
-    'enable removes only plane-loopback (and the runner + gateway while Standalone is off)' || return 1
+  assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway \nrm -f -- ctr-of-tcp-ingress ' "$(cat "$log")" \
+    'enable removes only plane-loopback (and the runner, gateway and TCP ingress while Standalone is off)' || return 1
   set_valid_inputs
 }
 
@@ -737,6 +740,56 @@ test_containers_disable_guard() {
   }
   set_valid_inputs
   INSTALLER_ALLOW_DISABLE_CONTAINERS_WITH_ACTIVE_WORKERS=0
+}
+
+test_standalone_public_tcp_inputs_and_env() {
+  test_begin 'standalone public TCP: off by default, validated, persisted only when set'
+  installer_init_defaults
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" 'public TCP is off by default' || return 1
+  assert_eq 20000-20999 "$OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS" 'default port pool' || return 1
+  installer_parse_args --enable-containers --enable-standalone-containers \
+    --standalone-public-tcp-address 203.0.113.10 --standalone-public-tcp-ports=21000-21099 --
+  assert_eq 203.0.113.10 "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" 'address flag parsing' || return 1
+  assert_eq 21000-21099 "$OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS" 'ports = form parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-0}" 'address marked explicit' || return 1
+
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+  expect_failure_with 'requires --enable-standalone-containers' validate_input_configuration || return 1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  local bad
+  for bad in 'http://203.0.113.10' '203.0.113.10:5432' 'a b' '-bad.example'; do
+    OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=$bad
+    expect_failure_with 'must be an IP address or host name' validate_input_configuration || return 1
+  done
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=db.example.com
+  for bad in 20000 80-90 30000-20000 20000-70000; do
+    OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=$bad
+    expect_failure_with '--standalone-public-tcp-ports' validate_input_configuration || return 1
+  done
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-30000
+  expect_failure_with 'more than 8192 ports' validate_input_configuration || return 1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=2001:db8::10
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+  validate_input_configuration
+
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  collect_or_generate_secrets
+  INSTALLER_DOCKER_SOCKET_GID=998
+  local content
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_ADDRESS=2001:db8::10' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999' || return 1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^OF_STANDALONE_PUBLIC_TCP_'; then
+    test_fail 'public TCP keys rendered while it is off'
+    return 1
+  fi
+  set_valid_inputs
 }
 
 test_standalone_containers_inputs_env_and_compose() {
@@ -3848,8 +3901,8 @@ test_compose_feature_removal_and_traefik_recreate() {
     return 1
   fi
   # With containers on, the only removals are the retired plane-loopback and
-  # the Standalone runner and gateway (Standalone stays off).
-  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway' ]] || {
+  # the Standalone runner, gateway and TCP ingress (Standalone stays off).
+  [[ $(cat "$log") == $'rm -f -- ctr-plane-loopback\nrm -f -- ctr-of-container-runner\nrm -f -- ctr-of-container-gateway\nrm -f -- ctr-of-tcp-ingress' ]] || {
     test_fail "enabled feature containers were touched: $(cat "$log")"
     return 1
   }
@@ -5420,6 +5473,7 @@ main() {
   test_containers_inputs_env_and_compose
   test_containers_preflight_fails_closed
   test_standalone_containers_inputs_env_and_compose
+  test_standalone_public_tcp_inputs_and_env
   test_containers_enable_on_existing_install
   test_containers_disable_guard
   test_reconfigure_fallback_and_precedence

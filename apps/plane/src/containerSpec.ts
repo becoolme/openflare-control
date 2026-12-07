@@ -47,7 +47,7 @@ export const CONTAINER_INSTANCE_PRESETS: Readonly<Record<string, InstanceSize>> 
 export interface ContainerPortSpec {
   name: string
   containerPort: number
-  protocol: 'http'
+  protocol: 'http' | 'tcp'
 }
 
 export interface ContainerHealthCheckSpec {
@@ -117,7 +117,7 @@ const port = z
   .object({
     name: portName,
     containerPort: z.number().int().min(1).max(65_535),
-    protocol: z.literal('http').optional(),
+    protocol: z.enum(['http', 'tcp']).optional(),
   })
   .strict()
 
@@ -237,6 +237,16 @@ export function resolveInstance(value: string | InstanceSize): {
 
 type SpecDraft = Omit<ContainerSpec, 'image'> & { image: string }
 
+/** Port names with `protocol: 'http'` (routable, HTTP-probeable). */
+export function httpPortNames(spec: Pick<ContainerSpec, 'ports'>): Set<string> {
+  return new Set(spec.ports.filter((p) => p.protocol === 'http').map((p) => p.name))
+}
+
+/** Port names with `protocol: 'tcp'` (raw TCP, may be exposed publicly). */
+export function tcpPortNames(spec: Pick<ContainerSpec, 'ports'>): Set<string> {
+  return new Set(spec.ports.filter((p) => p.protocol === 'tcp').map((p) => p.name))
+}
+
 /**
  * Cross-field validation of a fully-merged spec. `secretNames` are the
  * container's secret keys (they share the env namespace with vars).
@@ -252,6 +262,11 @@ export function assertContainerSpec(spec: SpecDraft, secretNames: Iterable<strin
   if (containerPorts.size !== spec.ports.length) invalid('duplicate containerPort')
   if (spec.healthCheck) {
     if (!ports.has(spec.healthCheck.portName)) invalid('healthCheck.portName')
+    if (
+      spec.healthCheck.kind === 'http' &&
+      !spec.ports.some((p) => p.name === spec.healthCheck?.portName && p.protocol === 'http')
+    )
+      invalid('healthCheck.portName must name an http port for http checks')
     if (spec.healthCheck.kind === 'tcp' && spec.healthCheck.path !== undefined)
       invalid('healthCheck.path is only valid for http checks')
   }
@@ -288,7 +303,7 @@ export function specFromCreate(body: CreateContainerInput, resolvedImage: string
     ports: body.ports.map((p) => ({
       name: p.name,
       containerPort: p.containerPort,
-      protocol: 'http',
+      protocol: p.protocol ?? 'http',
     })),
     instance: size,
     instancePreset: preset,
@@ -326,7 +341,7 @@ export function specFromPatch(
     next.ports = patch.ports.map((p) => ({
       name: p.name,
       containerPort: p.containerPort,
-      protocol: 'http',
+      protocol: p.protocol ?? 'http',
     }))
   if (patch.instance !== undefined) {
     const { instance: size, preset } = resolveInstance(patch.instance)
