@@ -63,6 +63,19 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   await authorizeMemberRoute(c, deps, { login: String(account.login), credentialHash })
 }
 
+/** The `/api/v1/auth/` routes a member may call (all scoped to the caller). */
+const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]> = [
+  ['GET', /^\/api\/v1\/auth\/session$/],
+  ['GET', /^\/api\/v1\/auth\/sessions$/],
+  ['DELETE', /^\/api\/v1\/auth\/sessions\/[^/]+$/],
+  ['POST', /^\/api\/v1\/auth\/sessions\/revoke-others$/],
+  ['POST', /^\/api\/v1\/auth\/sign-out$/],
+]
+
+export function memberAuthRoute(method: string, pathname: string): boolean {
+  return MEMBER_AUTH_ROUTES.some(([m, path]) => m === method && path.test(pathname))
+}
+
 /**
  * Route rules for an authenticated member principal, shared by the `ofm_`
  * credential paths above and by member console sessions. Sets `member` on
@@ -80,7 +93,9 @@ export async function authorizeMemberRoute(
   const url = new URL(c.req.url)
   const read = c.req.method === 'GET'
   // The member's own console sessions; the handlers scope to the caller.
-  if (url.pathname.startsWith('/api/v1/auth/')) return
+  // An explicit list: a new `/api/v1/auth/` route stays admin-only until it
+  // is added here on purpose.
+  if (memberAuthRoute(c.req.method, url.pathname)) return
   if (
     read &&
     ['/api/v1/identity', '/api/v1/identity/workers', '/api/v1/openapi.json'].includes(url.pathname)

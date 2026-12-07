@@ -28,27 +28,42 @@ credential header (the password is the credential). The plane checks it (`admin`
 credential), then returns a random `ofs_` token once and stores only its
 SHA-256 in `plane_console_sessions`.
 
-- A session resolves to its principal on every request. Members are
-  re-checked each time, so revoking or rotating a member credential ends the
-  member's sessions; signing out or revoking a session takes effect on the
-  next request. Expired (7 days), idle (12 hours) and revoked sessions get
+- A session resolves to its principal on every request. Each row stores the
+  fingerprint of the credential that opened it (`credential_fingerprint`: the
+  member's credential hash, or an HMAC of `CONSOLE_AUTH_PASSWORD` keyed by
+  the admin token), and the session is valid only while that still matches.
+  Revoking or rotating a member credential, or changing the console password
+  or admin token, therefore ends the affected sessions, including one whose
+  sign-in raced the rotation; signing out or revoking a session takes effect
+  on the next request. Expired (7 days), idle (12 hours) and revoked sessions get
   `401 OF_SESSION_INVALID`.
 - `ofs_` tokens are only accepted under the `Session` scheme, never as a
   Bearer credential. Session management
   (`/api/v1/auth/session`, `/auth/sessions`, `/auth/sessions/:id`,
   `/auth/sessions/revoke-others`, `/auth/sign-out`) only acts on the calling
-  principal's own sessions; another principal's session id is a 404.
+  principal's own sessions; another principal's session id is a 404. These
+  are the only `/api/v1/auth/` routes on a member's allow-list.
+- Sign-in refuses any `Authorization` header except the master bearer the
+  console uses to relay the client address (`403
+OF_SIGN_IN_AUTHORIZATION_REFUSED`), so a session or member credential can
+  never be exchanged for a new token. The console recognises its own
+  sign-in/sign-out paths after percent-decoding, so an encoded spelling still
+  gets the cookie handling instead of being proxied.
 - A session's `aal` (authentication assurance level) is `1` for password
   sign-in; later factors raise it without changing this model.
-- Failed sign-ins are limited per login and per client address (five failures
-  in five minutes, then a lockout from one minute doubling to one hour). The
+- Failed sign-ins are limited per (login, client address) and per client
+  address, IPv6 grouped by /64 (five failures in five minutes, then a lockout
+  from one minute doubling to one hour), and per login across all addresses
+  (50 failures in an hour, then 15 minutes doubling to one hour). Locked keys
+  and keys with strikes are never evicted from the in-memory table. The
   relayed `x-openflare-client-ip` is honoured only with the master token; the
   console strips any browser-supplied copy.
 - Audit events: `auth.sign_in`, `auth.sign_in_failed` (login and address,
   never the password), `auth.sign_out`, `auth.session.revoked`.
 
 Pinned by `authSessions.e2e.test.ts` (admin session = master, member session
-= member permissions, expiry, idle expiry, revocation, CSRF, rate limits) and
+= member permissions, expiry, idle expiry, revocation, credential
+fingerprints, CSRF, sign-in Authorization refusal, rate limits) and
 the console's `e2e.backend.test.ts`.
 
 ## Tenancy boundary

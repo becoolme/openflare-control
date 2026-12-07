@@ -158,6 +158,10 @@ create table if not exists plane_console_sessions (
   user_agent text,
   revoked_at timestamptz
 );
+-- The credential the session was opened with: a member's credential hash, or
+-- an HMAC of the console password for the admin. A session whose fingerprint
+-- no longer matches (or is null) is dead.
+alter table plane_console_sessions add column if not exists credential_fingerprint text;
 create index if not exists plane_console_sessions_principal
   on plane_console_sessions(principal_kind, login, created_at desc);
 create index if not exists plane_console_sessions_expiry

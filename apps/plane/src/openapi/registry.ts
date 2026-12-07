@@ -1073,7 +1073,7 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/auth/sign-in': {
     summary: 'Sign in to the console',
     description:
-      'Unauthenticated. The admin signs in as `admin` with the console password (CONSOLE_AUTH_PASSWORD); a member signs in with their login and `ofm_` credential. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Failures are limited per login and per client address (429 with Retry-After).',
+      'Unauthenticated. The admin signs in as `admin` with the console password (CONSOLE_AUTH_PASSWORD); a member signs in with their login and `ofm_` credential. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Any Authorization header other than the master bearer is refused (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Failures are limited per login at one client address, per client address (IPv6 per /64) and per login across all addresses (429 with Retry-After). The session ends when the credential that opened it changes.',
     body: signInInput,
     status: 201,
     public: true,

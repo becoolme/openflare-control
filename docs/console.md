@@ -52,20 +52,30 @@ console puts the token in a cookie and never shows it to the page:
 | Plain HTTP on `localhost`/`127.0.0.0/8`/`::1` | `of_session`; `HttpOnly; SameSite=Strict; Path=/` (development only) |
 | Any other plain-HTTP origin                   | sign-in refused with `400 OF_CONSOLE_INSECURE_ORIGIN`                |
 
+The browser's `Origin` decides as well as the `Host` header: an `https:`
+Origin always gets `__Host-of_session`, and the plain `of_session` cookie
+needs both a loopback Host and (when the request has one) a loopback `http:`
+Origin. An HTTPS console only ever reads `__Host-of_session`; a plain
+`of_session` (which a sibling subdomain could plant) is ignored there.
+
 - Sessions end after 12 hours idle (`PLANE_CONSOLE_SESSION_IDLE_TTL_S`) or 7
   days in total (`PLANE_CONSOLE_SESSION_TTL_S`), whichever comes first. Both
   are plane settings in seconds.
 - Sign-out, revoking a session (Settings → Sign-in sessions, or Workspace for
   members) and rotating or revoking a member credential take effect on the
-  next request. A signed-out navigation is redirected to
+  next request. Changing `CONSOLE_AUTH_PASSWORD` (or `PLANE_ADMIN_TOKEN`)
+  ends every admin session once the plane restarts with the new value. A signed-out navigation is redirected to
   `/sign-in?next=<page>`; an API call gets `401 OF_SESSION_REQUIRED` or
   `OF_SESSION_INVALID`.
 - Every state-changing request, including sign-in and sign-out, must carry
   `x-openflare-console-request: 1`; the console answers `403` without it.
-- Failed sign-ins are limited per login and per client address: after five
-  failures in five minutes the plane answers `429` with `Retry-After`. The
-  lockout starts at one minute and doubles up to one hour. It is kept in the
-  plane process's memory.
+- Failed sign-ins are limited per login at one client address, and per
+  client address (IPv6 per /64): after five failures in five minutes the
+  plane answers `429` with `Retry-After`. The lockout starts at one minute
+  and doubles up to one hour. Failures elsewhere do not lock a user out from
+  their own address. Across all addresses, 50 failures for one login within
+  an hour lock that login everywhere for 15 minutes (doubling up to an hour).
+  The limits are kept in the plane process's memory.
 - Sign-ins, failures, sign-outs and revocations are recorded in the audit log
   as `auth.sign_in`, `auth.sign_in_failed`, `auth.sign_out` and
   `auth.session.revoked`.

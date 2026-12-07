@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
@@ -20,7 +20,14 @@ import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.
  *
  * A session ends at the first of: its absolute lifetime (default 7 days),
  * its idle timeout (default 12 hours, slid forward at most once a minute),
- * sign-out, revocation, or (members) credential rotation/revocation.
+ * sign-out, revocation, or a change of the credential it was opened with.
+ * Each row stores `credential_fingerprint`: for a member the SHA-256 of the
+ * `ofm_` credential that signed in (the same value as
+ * `plane_members.credential_hash`), for the admin an HMAC of the console
+ * password keyed by the admin token. A session is only valid while that
+ * fingerprint still matches, so rotating a member credential or changing
+ * CONSOLE_AUTH_PASSWORD (or PLANE_ADMIN_TOKEN) ends the affected sessions,
+ * including one minted while the rotation raced the sign-in.
  */
 
 export const SESSION_TOKEN = /^ofs_[0-9a-f]{64}$/
@@ -102,6 +109,22 @@ export async function legacyBasicPermitted(
   return true
 }
 
+/** The admin sessions' credential fingerprint: an HMAC of the console
+ * password keyed by the admin token (a database read alone cannot test
+ * password guesses against it). Null when admin sign-in is disabled. */
+export function adminCredentialFingerprint(deps: AdminDeps): string | null {
+  if (!deps.consolePassword) return null
+  return createHmac('sha256', deps.adminToken ?? '')
+    .update('openflare-console-admin-password-v1\0')
+    .update(deps.consolePassword)
+    .digest('hex')
+}
+
+function sameFingerprint(a: unknown, b: string | null): boolean {
+  if (typeof a !== 'string' || !b || a.length !== b.length) return false
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b))
+}
+
 /** Revoke every live session of one principal; returns how many ended. */
 export async function revokePrincipalSessions(
   deps: AdminDeps,
@@ -134,15 +157,26 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   const idHash = sha256(token)
   const [session] = await rows(
     deps,
-    `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at, m.credential_hash
+    `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at,
+            s.credential_fingerprint, m.credential_hash
        from plane_console_sessions s
        left join plane_members m
          on s.principal_kind = 'member' and m.login = s.login and m.revoked_at is null
+        and m.credential_hash = s.credential_fingerprint
       where s.id_hash=$1 and s.revoked_at is null
         and s.expires_at > now() and s.idle_expires_at > now()`,
     [idHash]
   )
-  if (!session || (session.principal_kind === 'member' && !session.credential_hash))
+  // A member session lives only while the member still holds the very
+  // credential that opened it; an admin session only while the console
+  // password (and admin token) it was opened under are unchanged.
+  const valid =
+    session &&
+    (session.principal_kind === 'member'
+      ? Boolean(session.credential_hash)
+      : session.principal_kind === 'admin' &&
+        sameFingerprint(session.credential_fingerprint, adminCredentialFingerprint(deps)))
+  if (!session || !valid)
     throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
   if (!['GET', 'HEAD'].includes(c.req.method) && c.req.header(CONSOLE_REQUEST_HEADER) !== '1')
     throw new OfControlError(403, 'Missing console request header')
@@ -192,15 +226,30 @@ interface LimiterEntry {
 }
 
 /**
- * Sign-in failure limiter, keyed per login and per client address. Five
- * failures within five minutes lock the key for 1 minute; every further
- * lockout doubles (capped at one hour). The strike count resets after an
- * hour without failures, and a successful sign-in clears its login key.
- * In-memory and per process: a restart forgets it, which only ever errs
- * toward the caller and is bounded by the next five failures.
+ * Sign-in failure limiter. Each key counts failures in a sliding window; a
+ * full window locks the key (base lock, doubling per strike up to a cap).
+ * The strike count resets after a quiet period. The routes use two:
+ *
+ *  - fast: per (login, client address) and per client address. Five
+ *    failures within five minutes lock the key for 1 minute, doubling up to
+ *    an hour. Keying the login together with the address means a stranger
+ *    cannot lock the real user out from elsewhere.
+ *  - global, per login: 50 failures within an hour lock the login for every
+ *    address (15 minutes, doubling up to an hour), so guessing spread over
+ *    many addresses stays bounded.
+ *
+ * A successful sign-in clears its (login, address) key. In-memory and per
+ * process: a restart forgets it, which only ever errs toward the caller and
+ * is bounded by the next window of failures.
+ *
+ * Over `maxEntries` the oldest idle keys are dropped, but never a key that
+ * is locked or still carries strikes: otherwise a flood of throwaway keys
+ * could evict an attacker's own lockout. Such keys cost the attacker a full
+ * window of failures each and expire after the strike reset period.
  */
 export class SignInLimiter {
   private readonly entries = new Map<string, LimiterEntry>()
+  private pruneFloor = 0
   constructor(
     private readonly options: {
       maxFailures?: number
@@ -259,7 +308,7 @@ export class SignInLimiter {
       this.entries.delete(key)
       this.entries.set(key, entry)
     }
-    this.prune(now)
+    this.prune(now, keys)
     return started
   }
 
@@ -267,18 +316,84 @@ export class SignInLimiter {
     this.entries.delete(key)
   }
 
-  private prune(now: number): void {
+  /** Locked, or holding strikes that have not reset yet. */
+  private holds(entry: LimiterEntry, now: number): boolean {
+    if (entry.lockedUntil > now) return true
+    return entry.strikes > 0 && now - entry.lastFailure <= (this.options.strikeResetMs ?? 3600_000)
+  }
+
+  /** Bring the map back under `maxEntries`, never dropping a held key or
+   * one of `current` (the keys just failed). */
+  private prune(now: number, current: readonly string[]): void {
     const max = this.options.maxEntries ?? 10_000
-    if (this.entries.size <= max) return
+    if (this.entries.size <= Math.max(max, this.pruneFloor)) return
+    const windowMs = this.options.windowMs ?? 5 * 60_000
     for (const [key, entry] of this.entries) {
-      if (entry.lockedUntil <= now && now - entry.lastFailure > (this.options.windowMs ?? 300_000))
+      if (!this.holds(entry, now) && now - entry.lastFailure > windowMs && !current.includes(key))
         this.entries.delete(key)
     }
-    // Still over: drop the least recently failed keys (Map keeps insertion order).
-    for (const key of this.entries.keys()) {
+    // Still over: drop the least recently failed keys that hold no lock or
+    // strikes (Map keeps insertion order).
+    for (const [key, entry] of this.entries) {
       if (this.entries.size <= max) break
-      this.entries.delete(key)
+      if (!this.holds(entry, now) && !current.includes(key)) this.entries.delete(key)
     }
+    // Only held (or current) keys left: rescan after another 10% growth,
+    // not on every failure.
+    this.pruneFloor = this.entries.size > max ? this.entries.size + Math.ceil(max / 10) : 0
+  }
+}
+
+/** Expand an IPv6 address to its eight 16-bit groups, or null. */
+function ipv6Groups(ip: string): number[] | null {
+  let text = ip.toLowerCase()
+  const v4 = text.match(/(\d+)\.(\d+)\.(\d+)\.(\d+)$/)
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number) as [number, number, number, number]
+    text = `${text.slice(0, v4.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`
+  }
+  const halves = text.split('::')
+  if (halves.length > 2) return null
+  const groups = (part: string | undefined) =>
+    part ? part.split(':').map((group) => parseInt(group, 16)) : []
+  const head = groups(halves[0])
+  const tail = groups(halves[1])
+  const fill = 8 - head.length - tail.length
+  if (halves.length === 1 ? fill !== 0 : fill < 0) return null
+  const all = [...head, ...new Array<number>(fill).fill(0), ...tail]
+  return all.some((group) => !Number.isInteger(group) || group < 0 || group > 0xffff) ? null : all
+}
+
+/**
+ * The limiter's name for a client address. IPv6 clients are grouped by
+ * their /64 (one end site usually holds a whole /64, so per-address keys
+ * would be free to rotate); IPv4-mapped IPv6 is the IPv4 address.
+ */
+export function limiterAddress(ip: string): string {
+  const bare = ip.split('%')[0]!
+  if (isIP(bare) !== 6) return ip
+  const groups = ipv6Groups(bare)
+  if (!groups) return ip
+  if (groups.slice(0, 5).every((g) => g === 0) && groups[5] === 0xffff) {
+    return [groups[6]! >> 8, groups[6]! & 0xff, groups[7]! >> 8, groups[7]! & 0xff].join('.')
+  }
+  return `${groups
+    .slice(0, 4)
+    .map((g) => g.toString(16))
+    .join(':')}::/64`
+}
+
+/** Limiter keys for one sign-in attempt. The address goes first in the
+ * pair key: it never contains a space, so no login can collide with it. */
+export function signInLimiterKeys(
+  login: string,
+  ip: string | null
+): { pair: string; address: string | null; login: string } {
+  const address = ip ? limiterAddress(ip) : ''
+  return {
+    pair: `login-at:${address} ${login}`,
+    address: address ? `ip:${address}` : null,
+    login: `login:${login}`,
   }
 }
 
@@ -304,22 +419,45 @@ function passwordMatches(given: string, expected: string): boolean {
   return timingSafeEqual(a, b)
 }
 
+/** The principal a login + password names, with the fingerprint of the
+ * credential that proved it (stored on the session row). */
 async function verifyCredentials(
   deps: AdminDeps,
   login: string,
   password: string
-): Promise<SessionPrincipal | null> {
+): Promise<{ principal: SessionPrincipal; fingerprint: string } | null> {
   if (login === 'admin' && deps.consolePassword && passwordMatches(password, deps.consolePassword))
-    return { kind: 'admin', login: 'admin' }
+    return {
+      principal: { kind: 'admin', login: 'admin' },
+      fingerprint: adminCredentialFingerprint(deps)!,
+    }
   if (/^ofm_[0-9a-f]{64}$/.test(password)) {
+    const credentialHash = sha256(password)
     const [member] = await rows(
       deps,
       'select login from plane_members where credential_hash=$1 and revoked_at is null',
-      [sha256(password)]
+      [credentialHash]
     )
-    if (member && member.login === login) return { kind: 'member', login }
+    if (member && member.login === login)
+      return { principal: { kind: 'member', login }, fingerprint: credentialHash }
   }
   return null
+}
+
+/** Sign-in carries its own credential. The only Authorization it accepts is
+ * the admin bearer the console uses to relay the client address; a session
+ * or member credential here would let a page that holds one mint a fresh
+ * token into a JS-readable body. */
+function assertSignInAuthorization(c: Context, deps: AdminDeps): void {
+  const header = c.req.header('authorization')
+  if (header === undefined || header === '') return
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  if (bearer && deps.adminToken && isAdminToken(bearer, deps.adminToken)) return
+  throw new OfControlError(
+    403,
+    'Sign-in takes no credential header',
+    'OF_SIGN_IN_AUTHORIZATION_REFUSED'
+  )
 }
 
 /** Browser address for the limiter and the audit row. The console relays it
@@ -349,20 +487,29 @@ function rateLimited(c: Context, retryAfter: number): Response {
 
 export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
   const limiter = new SignInLimiter()
+  const loginLimiter = new SignInLimiter({
+    maxFailures: 50,
+    windowMs: 3600_000,
+    baseLockMs: 15 * 60_000,
+    maxLockMs: 3600_000,
+  })
   const failureEvents = new EventBudget()
 
   app.post('/api/v1/auth/sign-in', async (c) => {
     // This handler writes its own audit rows (with the relayed client
     // address); the middleware must not add an `auth.failed` row per 401.
     c.set('auditHandled', true)
+    assertSignInAuthorization(c, deps)
     const body = parse(signInInput, await readJson(c, 8 * 1024))
     const login = body.login
     const ip = signInClientIp(c, deps)
-    const keys = [`login:${login}`, ...(ip ? [`ip:${ip}`] : [])]
-    const wait = limiter.retryAfter(keys)
+    const limiterKeys = signInLimiterKeys(login, ip)
+    const keys = [limiterKeys.pair, ...(limiterKeys.address ? [limiterKeys.address] : [])]
+    const wait = Math.max(limiter.retryAfter(keys), loginLimiter.retryAfter([limiterKeys.login]))
     if (wait > 0) return rateLimited(c, wait)
 
-    const principal = await verifyCredentials(deps, login, body.password)
+    const verified = await verifyCredentials(deps, login, body.password)
+    const principal = verified?.principal ?? null
     const audit = async (event: {
       action: string
       outcome: 'success' | 'failed'
@@ -389,8 +536,8 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       }
     }
 
-    if (!principal) {
-      const locked = limiter.fail(keys)
+    if (!verified || !principal) {
+      const locked = Math.max(limiter.fail(keys), loginLimiter.fail([limiterKeys.login]))
       if (failureEvents.take() || locked) {
         // Name a real principal only; an unknown login is attacker-chosen text.
         let actor: SessionPrincipal | null = null
@@ -418,7 +565,7 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(401, 'Invalid login or password', 'OF_SIGN_IN_FAILED')
     }
 
-    limiter.succeed(`login:${login}`)
+    limiter.succeed(limiterKeys.pair)
     const token = 'ofs_' + randomBytes(32).toString('hex')
     const idHash = sha256(token)
     const { idleMs, absoluteMs } = sessionTtls(deps)
@@ -426,12 +573,22 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
     const [row] = await rows(
       deps,
       `insert into plane_console_sessions
-         (id_hash, principal_kind, login, aal, expires_at, idle_expires_at, ip, user_agent)
+         (id_hash, principal_kind, login, aal, expires_at, idle_expires_at, ip, user_agent,
+          credential_fingerprint)
        values ($1, $2, $3, 1,
                now() + make_interval(secs => $4::double precision),
-               now() + make_interval(secs => $5::double precision), $6, $7)
+               now() + make_interval(secs => $5::double precision), $6, $7, $8)
        returning *`,
-      [idHash, principal.kind, principal.login, absoluteMs / 1000, idleMs / 1000, ip, userAgent]
+      [
+        idHash,
+        principal.kind,
+        principal.login,
+        absoluteMs / 1000,
+        idleMs / 1000,
+        ip,
+        userAgent,
+        verified.fingerprint,
+      ]
     )
     await audit({
       action: 'auth.sign_in',

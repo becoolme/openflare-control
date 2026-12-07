@@ -399,4 +399,142 @@ maybe('console sign-in sessions e2e', () => {
     expect((await signIn(viewer, viewerCredential, relay)).status).toBe(429)
     expect((await signIn(viewer, viewerCredential)).status).toBe(201)
   })
+
+  it('a member session dies when its credential changes, even without a revoke', async () => {
+    const login = `sess-race-${suffix}`
+    const created = await ok('POST', '/api/v1/members', { login, teamId: teamA, role: 'viewer' })
+    const t = await token(login, created.data.credential)
+    const { rows } = await pool.query(
+      'select credential_fingerprint from plane_console_sessions where id_hash=$1',
+      [sha256(t)]
+    )
+    expect(rows[0].credential_fingerprint).toBe(sha256(created.data.credential))
+    expect((await call('GET', '/api/v1/identity', session(t))).status).toBe(200)
+    // The rotation committed between sign-in's credential check and its
+    // insert: the row carries the old fingerprint and revoke missed it.
+    await pool.query('update plane_members set credential_hash=$2 where login=$1', [
+      login,
+      sha256('ofm_' + randomBytes(32).toString('hex')),
+    ])
+    expect((await call('GET', '/api/v1/identity', session(t))).status).toBe(401)
+    // Rows without a fingerprint (opened before it existed) are dead too.
+    const fresh = await call('POST', `/api/v1/members/${login}/rotate`, admin)
+    const t2 = await token(login, fresh.body.data.credential)
+    await pool.query(
+      'update plane_console_sessions set credential_fingerprint=null where id_hash=$1',
+      [sha256(t2)]
+    )
+    expect((await call('GET', '/api/v1/identity', session(t2))).status).toBe(401)
+  })
+
+  it('changing the console password (or admin token) ends admin sessions', async () => {
+    const make = (consolePassword: string, adminToken = ADMIN) =>
+      createApp({
+        store: createPlaneStore(pool),
+        pool,
+        adminToken,
+        consolePassword,
+        signing: resolvePlaneSigningKey('sessions-signing-secret-test-00000001'),
+        secrets: createSecretsCipher('sessions-secrets-key-test-0000000001'),
+        bundleStore: new NoBundles(),
+        metrics: testMetricsStore(),
+      })
+    const t = await token('admin', PASSWORD)
+    const { rows } = await pool.query(
+      'select credential_fingerprint from plane_console_sessions where id_hash=$1',
+      [sha256(t)]
+    )
+    expect(rows[0].credential_fingerprint).toMatch(/^[0-9a-f]{64}$/)
+    expect(rows[0].credential_fingerprint).not.toContain(PASSWORD)
+    const probe = (target: ReturnType<typeof createApp>, bearer: string) =>
+      target.request('/api/v1/auth/session', { headers: session(bearer) })
+    expect((await probe(app, t)).status).toBe(200)
+    const rotated = make('sessions-console-password-rotated-000001')
+    expect((await probe(rotated, t)).status).toBe(401)
+    expect((await probe(make(PASSWORD, ADMIN + 'x'), t)).status).toBe(401)
+    expect((await probe(make(PASSWORD), t)).status).toBe(200)
+    const disabled = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      signing: resolvePlaneSigningKey('sessions-signing-secret-test-00000001'),
+      secrets: createSecretsCipher('sessions-secrets-key-test-0000000001'),
+      bundleStore: new NoBundles(),
+      metrics: testMetricsStore(),
+    })
+    expect((await probe(disabled, t)).status).toBe(401)
+  })
+
+  it('sign-in refuses a session or member credential in Authorization', async () => {
+    const adminToken = await token('admin', PASSWORD)
+    for (const path of ['/api/v1/auth/sign-in', '/api/v1/auth/sign%2Din']) {
+      for (const authorization of [
+        `Session ${adminToken}`,
+        `Bearer ${viewerCredential}`,
+        `Basic ${Buffer.from(`admin:${PASSWORD}`).toString('base64')}`,
+        'Bearer not-the-admin-token',
+      ]) {
+        const res = await call(
+          'POST',
+          path,
+          { authorization, 'content-type': 'application/json' },
+          { login: 'admin', password: PASSWORD }
+        )
+        expect(res.status, `${path} ${authorization.split(' ')[0]}`).toBe(403)
+        expect(res.body.error.code).toBe('OF_SIGN_IN_AUTHORIZATION_REFUSED')
+        expect(res.body.data).toBeNull()
+      }
+    }
+    expect((await signIn('admin', PASSWORD, { authorization: `Bearer ${ADMIN}` })).status).toBe(201)
+  })
+
+  it('failures from one address do not lock the same login elsewhere', async () => {
+    const login = `sess-pair-${suffix}`
+    const created = await ok('POST', '/api/v1/members', { login, teamId: teamA, role: 'viewer' })
+    const from = (ip: string) => ({ authorization: `Bearer ${ADMIN}`, 'x-openflare-client-ip': ip })
+    for (let i = 0; i < 4; i++)
+      expect((await signIn(login, 'ofm_' + '0'.repeat(64), from('203.0.113.21'))).status).toBe(401)
+    expect((await signIn(login, 'ofm_' + '0'.repeat(64), from('203.0.113.21'))).status).toBe(429)
+    expect((await signIn(login, created.data.credential, from('203.0.113.21'))).status).toBe(429)
+    expect((await signIn(login, created.data.credential, from('203.0.113.22'))).status).toBe(201)
+  })
+
+  it('groups IPv6 clients by /64', async () => {
+    const from = (ip: string) => ({ authorization: `Bearer ${ADMIN}`, 'x-openflare-client-ip': ip })
+    for (let i = 0; i < 5; i++)
+      await signIn(`v6-nobody-${i}-${suffix}`, 'x', from(`2001:db8:6:1::${i + 1}`))
+    expect((await signIn(viewer, viewerCredential, from('2001:db8:6:1:ffff::9'))).status).toBe(429)
+    expect((await signIn(viewer, viewerCredential, from('2001:db8:6:2::1'))).status).toBe(201)
+  })
+
+  it('caps failures per login across addresses: 50 in an hour lock it everywhere', async () => {
+    const login = `sess-global-${suffix}`
+    const created = await ok('POST', '/api/v1/members', { login, teamId: teamA, role: 'viewer' })
+    const from = (ip: string) => ({ authorization: `Bearer ${ADMIN}`, 'x-openflare-client-ip': ip })
+    const statuses: number[] = []
+    for (let i = 0; i < 50; i++) {
+      // Four failures per address stays under the per-address limit.
+      const ip = `198.18.${Math.floor(i / 4)}.1`
+      statuses.push((await signIn(login, 'ofm_' + '0'.repeat(64), from(ip))).status)
+    }
+    expect(statuses.slice(0, 49).every((status) => status === 401)).toBe(true)
+    expect(statuses[49]).toBe(429)
+    const locked = await signIn(login, created.data.credential, from('198.18.200.1'))
+    expect(locked.status).toBe(429)
+    expect(Number(locked.headers.get('retry-after'))).toBeGreaterThan(14 * 60)
+    // Only that login: others still sign in from the same addresses.
+    expect((await signIn(viewer, viewerCredential, from('198.18.0.1'))).status).toBe(201)
+  })
+
+  it('a member session reaches only the listed auth routes', async () => {
+    const t = await token(viewer, viewerCredential)
+    expect((await call('GET', '/api/v1/auth/sessions', session(t))).status).toBe(200)
+    for (const [method, path] of [
+      ['GET', '/api/v1/auth/not-a-route'],
+      ['POST', '/api/v1/auth/session'],
+      ['GET', '/api/v1/auth/sessions/0123456789abcdef'],
+    ] as const) {
+      expect((await call(method, path, session(t, true))).status, `${method} ${path}`).toBe(403)
+    }
+  })
 })
