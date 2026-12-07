@@ -1522,6 +1522,11 @@
           "typed": false
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
           "schema": null,
           "typed": false
@@ -1685,6 +1690,11 @@
       "testDefinitions": [
         {
           "repo": "control",
+          "id": "d1-csv-import-asset",
+          "source": "contract/definitions/d1-csv-import-asset.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "d1-insights-typed",
           "source": "contract/definitions/d1-insights-typed.v1.json"
         }
@@ -1739,6 +1749,18 @@
         "derived.operation.POST_api_v1_cells_cellId_d1_databases.body.teamId.omit",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases.body.teamId.pattern-negative",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases.body.teamId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.null",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.null",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.omit",
+        "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.expiresAt.above-max",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.expiresAt.below-min",
         "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_query.body.expiresAt.max",

@@ -82,6 +82,13 @@ export const d1QueryInput = z
   })
   .strict()
 
+export const d1CsvImportQuery = z
+  .object({
+    table: z.string().min(1).max(D1_CSV_MAX_IDENTIFIER_CHARS),
+    nullValue: z.string().max(D1_CSV_MAX_NULL_MARKER_CHARS).optional(),
+  })
+  .strict()
+
 export const d1InsightsSettingsInput = z.object({ enabled: z.boolean() }).strict()
 
 export const d1InsightsQuery = z
@@ -869,15 +876,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = c.req.param('databaseId')
     parse(databaseId, id)
-    const query = parse(
-      z
-        .object({
-          table: z.string().min(1).max(D1_CSV_MAX_IDENTIFIER_CHARS),
-          nullValue: z.string().max(D1_CSV_MAX_NULL_MARKER_CHARS).optional(),
-        })
-        .strict(),
-      c.req.query()
-    )
+    const query = parse(d1CsvImportQuery, c.req.query())
     if (!validD1CsvIdentifier(query.table)) {
       throw new OfControlError(
         400,

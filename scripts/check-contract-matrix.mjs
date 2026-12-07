@@ -128,9 +128,7 @@ const sourceFiles = walk(path.join(root, 'apps/plane/src'))
 const sources = new Map(sourceFiles.map((file) => [file, readFileSync(file, 'utf8')]))
 const allSource = [...sources.values()].join('\n')
 for (const operation of matrix.operations) {
-  const routePath = operation.path
-    .replaceAll('{cellId}', ':cellId')
-    .replaceAll('{queueId}', ':queueId')
+  const routePath = operation.path.replace(/\{([A-Za-z0-9_]+)\}/g, ':$1')
   const needle = `.${operation.method.toLowerCase()}('${routePath}'`
   if (!allSource.includes(needle)) {
     fail(

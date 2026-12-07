@@ -2367,7 +2367,8 @@
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv": {
       "post": {
         "operationId": "post_cells_by_cellId_d1_databases_by_databaseId_import_assets_csv",
-        "summary": "Create csv",
+        "summary": "Convert streamed CSV into a D1 SQL import asset",
+        "description": "Accepts raw UTF-8 CSV bytes, not a JSON body. Query validation is shared with the production handler; CSV bytes are validated by createD1CsvSqlStream.",
         "tags": [
           "cells",
           "d1"
@@ -2388,11 +2389,43 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "table",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          {
+            "name": "nullValue",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
           }
         ],
         "responses": {
-          "200": {
-            "$ref": "#/components/responses/Untyped"
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {}
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -2412,7 +2445,7 @@
           "d1:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights": {

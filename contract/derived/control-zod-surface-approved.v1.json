@@ -824,6 +824,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations"
     },
     {
@@ -9476,6 +9480,43 @@
         {
           "path": "database.team_id",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "nullValue",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "table",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "<root>",
+          "type": "unknown",
           "optional": false,
           "nullable": false,
           "defaulted": false

@@ -721,6 +721,28 @@ export class PlaneOpenApiClient {
     )
   }
 
+  async postCellsByCellidD1DatabasesByDatabaseidImportAssetsCsv(args: {
+    path: {
+      cellId: string
+      databaseId: string
+    }
+    query?: {
+      table: string
+      nullValue?: string
+    }
+  }): Promise<{
+    data: unknown
+  }> {
+    return this.request<{
+      data: unknown
+    }>(
+      'POST',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/d1/databases/${encodeURIComponent(args.path['databaseId'])}/import-assets/csv`,
+      { table: args.query?.['table'], nullValue: args.query?.['nullValue'] },
+      undefined
+    )
+  }
+
   async getCellsByCellidD1DatabasesByDatabaseidInsights(args: {
     path: {
       cellId: string
@@ -5626,4 +5648,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 298 as const
+export const generatedOpenApiOperationCount = 299 as const

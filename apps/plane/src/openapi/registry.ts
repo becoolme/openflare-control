@@ -24,6 +24,7 @@ import {
 } from '../admin/projects.js'
 import {
   createD1DatabaseInput,
+  d1CsvImportQuery,
   d1InsightsQuery,
   d1InsightsSettingsInput,
   d1QueryInput,
@@ -797,6 +798,14 @@ export const contracts: Record<string, OperationContract> = {
     body: d1QueryInput,
     status: 202,
     response: asyncOp,
+  },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
+    summary: 'Convert streamed CSV into a D1 SQL import asset',
+    description:
+      'Accepts raw UTF-8 CSV bytes, not a JSON body. Query validation is shared with the production handler; CSV bytes are validated by createD1CsvSqlStream.',
+    query: d1CsvImportQuery,
+    status: 201,
+    response: z.unknown(),
   },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/insights': {
     summary: 'List D1 query insights',

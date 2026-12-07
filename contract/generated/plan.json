@@ -549,6 +549,63 @@
     },
     {
       "schemaVersion": 1,
+      "id": "d1-csv-import-asset",
+      "version": 1,
+      "owner": "d1",
+      "operations": [
+        {
+          "id": "d1.import-assets.csv",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+          "source": "admin/services/d1.ts#registerD1Service",
+          "input": [],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/d1CsvImport.test.ts",
+            "apps/plane/src/d1Transfer.e2e.test.ts"
+          ],
+          "description": "Streaming raw CSV is validated by createD1CsvSqlStream and the existing handler query validator, not a JSON body. Existing parser and real HTTP tests cover chunking, quoting/UTF-8, input/output size limits, artifact attestations, capability rejection and failed conversion cleanup. No CSV field constraints are duplicated here."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "d1.import-assets.csv",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+          "io": "query",
+          "fields": [
+            "table",
+            "nullValue"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production d1CsvImportQuery imported by the OpenAPI registry; derived parser replay plus src/d1Transfer.e2e.test.ts CSV requests."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "d1.import-assets.csv",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+          "fields": [
+            "<root>"
+          ],
+          "owner": "d1",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Response payload remains opaque in the registry; src/d1Transfer.e2e.test.ts verifies actual artifact digests, byte counts, rows and columns."
+        }
+      ],
+      "file": "d1-csv-import-asset.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "d1-insights-typed",
       "version": 1,
       "owner": "d1-insights",
@@ -2301,6 +2358,22 @@
       "owner": "teams"
     },
     {
+      "id": "d1.import-assets.csv",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "source": "admin/services/d1.ts#registerD1Service",
+      "input": [],
+      "owner": "d1",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/d1CsvImport.test.ts",
+        "apps/plane/src/d1Transfer.e2e.test.ts"
+      ],
+      "description": "Streaming raw CSV is validated by createD1CsvSqlStream and the existing handler query validator, not a JSON body. Existing parser and real HTTP tests cover chunking, quoting/UTF-8, input/output size limits, artifact attestations, capability rejection and failed conversion cleanup. No CSV field constraints are duplicated here."
+    },
+    {
       "id": "queue.create",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/queues",
@@ -2391,7 +2464,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2051,
+    "generatedCases": 2063,
     "deferred": []
   },
   "cases": [
@@ -46609,6 +46682,490 @@
         },
         "outcome": "success",
         "sourceIp": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "nullValue",
+      "derivedField": {
+        "path": "nullValue",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "nullValue",
+      "derivedField": {
+        "path": "nullValue",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "nullValue",
+      "derivedField": {
+        "path": "nullValue",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "nullValue",
+      "derivedField": {
+        "path": "nullValue",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.nullValue.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "nullValue",
+      "derivedField": {
+        "path": "nullValue",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 128
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "table",
+      "derivedField": {
+        "path": "table",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "table",
+      "derivedField": {
+        "path": "table",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "table",
+      "derivedField": {
+        "path": "table",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "table",
+      "derivedField": {
+        "path": "table",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "table",
+      "derivedField": {
+        "path": "table",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "table",
+      "derivedField": {
+        "path": "table",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_d1_databases_databaseId_import_assets_csv.query.table.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
+      "operationPart": "query",
+      "path": "table",
+      "derivedField": {
+        "path": "table",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "nullValue": "valid",
+        "table": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -176992,6 +177549,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "c6d8a2f8bf4b6f268d86e6560a182136877e93ffdf6eda355502681b0abd4340",
-  "planDigest": "c3cc0375c1ca0aef6c4b21b1c62decaf75dca18f5984bc1a42f3a72f992c9e3e"
+  "definitionsDigest": "3119dc0c6d50883f9276b26b516be8cd6abe757f6ac75011b41bb0f6cca880c2",
+  "planDigest": "c3cea65e5d4b6b890c5de38c128f4dded581080ee2a79e506f47aab9b76c033e"
 }

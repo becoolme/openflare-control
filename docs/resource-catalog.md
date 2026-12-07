@@ -18,7 +18,7 @@
 
 目录中的数组为空表示该资源当前没有该层引用，不能理解为该层已通过测试。API 的 `typed: false` 表示路由存在，但未在现有类型化 registry 中声明；本次仅建立其资源归属，不提升既有覆盖状态。共享 definition 只表示测试定义涉及该资源，不等价于所有字段都已覆盖。
 
-当前目录连接 49 个资源、301 个 API、23 类 Control binding、25 个 Runtime binding variant、55 个 Runtime struct（25 个 binding payload 自动解析，30 个显式资源引用）、28 类基础使用义务、16 个统计端点 / 200 个字段、15 个统计场景、8 个 Control 和 4 个 Runtime 测试定义，以及 21 个 conformance case 定义。资源中包含管理功能，因此资源数不等于 binding 数。
+当前目录连接 49 个资源、302 个 API、23 类 Control binding、25 个 Runtime binding variant、55 个 Runtime struct（25 个 binding payload 自动解析，30 个显式资源引用）、28 类基础使用义务、16 个统计端点 / 200 个字段、15 个统计场景、9 个 Control 和 4 个 Runtime 测试定义，以及 21 个 conformance case 定义。资源中包含管理功能，因此资源数不等于 binding 数。
 
 ## 生成和遗漏检查
 
@@ -42,7 +42,7 @@ pnpm test:scripts
 - 目录资源出现字段规则等未知属性，失败，要求引用 Schema。
 - 生成的资源索引或引用矩阵过期，失败。
 
-生成的 [`resource-matrix.json`](../contract/generated/resource-matrix.json) 为每个资源建立一条引用完整性检查，共 49 条；同一 gate 执行目录校验并校验此文件。它与当前 2184 条行为/结构矩阵分别计数，`discovery-report.json.resources` 报告引用检查分母，不把引用完整性加入实测覆盖分子。
+生成的 [`resource-matrix.json`](../contract/generated/resource-matrix.json) 为每个资源建立一条引用完整性检查，共 49 条；同一 gate 执行目录校验并校验此文件。它与当前 2196 条行为/结构矩阵分别计数，`discovery-report.json.resources` 报告引用检查分母，不把引用完整性加入实测覆盖分子。
 
 CI `quality` 的 **Contract matrix and resource catalog** 步骤运行 `pnpm check:contract-matrix`，任何目录遗漏或生成差异都会阻断；脚本测试 job 运行反例测试。生成文件应审阅后随源码提交，生成命令不执行 commit。
 
@@ -79,10 +79,14 @@ gh workflow run release-matrix.yml --repo becoolme/openflare-control --ref vX.Y.
 
 本次仅改变资源索引和检查，不重新宣称已有实际使用场景通过。Container 的 7 项真实指标仍保留本地 gVisor / standaloneContainers 环境阻塞；其字段与执行义务保留在原统计定义中。基础使用与指标实测证据仍见 [Runtime 真实统计](runtime-live-statistics.md)。
 
-本地验证结果：24 个目录测试通过；完整脚本测试 261/261、0 skip（同时设置 `OPENFLARE_DIR` 与 `OPENFLARE_RUNTIME_DIR`）；现有结构回放 2128/2128、矩阵敏感性反例 9/9；全仓 lint、format 检查通过。另从 Git archive 提取 CI 固定 Runtime `2659cb7af96e539805cae4d8427ba8addad276fe` 的定义重新编译目录，49 条资源引用检查通过，两份生成文件与当前输出逐字节一致。
+本地验证结果：24 个目录测试通过；完整脚本测试 279/279、0 skip（同时设置 `OPENFLARE_DIR` 与 `OPENFLARE_RUNTIME_DIR`）；现有结构回放 2140/2140、矩阵敏感性反例 9/9；全仓 lint、format 检查通过。另从 Git archive 提取 CI 固定 Runtime `2659cb7af96e539805cae4d8427ba8addad276fe` 的定义重新编译目录，49 条资源引用检查通过，两份生成文件与当前输出逐字节一致。
 
 发布触发策略另有 18 个测试：覆盖日常快速检查保留、完整实测通过 release gate 或独立手动入口运行，以及移除/条件跳过 gate、发布绕过依赖、删除真实测试、误加 PR 触发等反例。迁移验证还对比了原 CI job 与新 release job：除移除日常 `needs: quality` 并增加发布结构预检外，所有实测、报告、镜像身份及清理步骤一致。
 
 同步主干 Container 公网 TCP 后，当前 Runtime pin 为 `d7dbbc9827ed39b43b1e19d301bd346d9dad9783`，同时包含公网 TCP 和此前六项真实统计实现。新增 5 个 API 与 `ContainerPublicTcpDesired` 已归属 Container；字段测试引用原 Zod，旧基线只删除过时字段。根 union 的各分支 Schema 也纳入发现与审阅快照，Container 的原始 spec / 模板分支分别自动生成字段测试，声明式 fixture 补充跨分支拒绝场景。CIDR pipeline 的合法样例使用 CIDR 数组。未知根 union 缺少声明式 fixture、fixture 重复或断链都会失败。
 
 此前六项指标的完整实测报告仍对应原实现 pin `2659cb7af96e539805cae4d8427ba8addad276fe`；它们不是新集成 pin 的新实测结果。三个指标实现源文件在此次 Runtime 主干合并中没有变化；新 pin 的完整实测由合并后的手动入口或发布 gate 重新执行。本机剩余磁盘空间约 2 GiB，此轮未重建本地 Rust/Docker 栈；编译和集成检查交由两仓库 CI 验证。
+
+合并后首次 `main` 手动运行的预检检出 D1 CSV 导入 API 未登记（该 API 在合并前由另一条主干提交引入）。已补 `d1-csv-import-asset` 定义和 D1 资源归属，并重新生成表面快照、资源索引和 Console client。CSV 是原始流式请求，定义引用现有 `createD1CsvSqlStream`、handler query validator、`d1CsvImport.test.ts` 与 `d1Transfer.e2e.test.ts`，不复制 CSV 字段约束或伪装成 JSON body Schema。路由源检查同时修正为支持任意 `{parameter}`，不再只识别 cellId/queueId。
+
+CSV 查询参数现在从 handler 的原校验对象导出为 `d1CsvImportQuery`，由 handler 和 OpenAPI registry 共用，边界不变。矩阵自动派生查询字段测试；流式 CSV body 继续由原解析器及 13 个解析测试验证，opaque artifact 响应由既有真实 HTTP 测试验证。当前本机 Docker daemon 不可用，带 PostgreSQL 的 HTTP 测试由 main CI 的 Plane lane 执行；完整实际使用矩阵在 GitHub 独立环境重跑。

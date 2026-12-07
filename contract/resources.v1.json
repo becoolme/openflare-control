@@ -232,6 +232,7 @@
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/exports/{opId}/download-url",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets/csv",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
         "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
@@ -812,7 +813,8 @@
       "queue-delay": ["queues"],
       "queue-message": ["queues"],
       "queue-response": ["queues"],
-      "container-public-tcp-typed": ["containers"]
+      "container-public-tcp-typed": ["containers"],
+      "d1-csv-import-asset": ["d1"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
