@@ -73,7 +73,9 @@ describe('partSizeFor', () => {
     expect(partSizeFor(1)).toBe(64 * MIB)
     expect(partSizeFor(1000)).toBeGreaterThanOrEqual(64 * MIB)
     expect(partSizeFor(1000) * 9000).toBeGreaterThanOrEqual(1000 * 1024 * MIB)
-    expect(partSizeFor(10_000_000)).toBe(5 * 1024 * MIB)
+    // The cell accepts 5 MiB..=256 MiB per part (it buffers one part).
+    expect(partSizeFor(3000)).toBe(256 * MIB)
+    expect(partSizeFor(10_000_000)).toBe(256 * MIB)
   })
 })
 

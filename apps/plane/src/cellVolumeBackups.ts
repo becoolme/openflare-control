@@ -6,7 +6,6 @@ import { insertAuditEvent } from './audit.js'
 import { readJson, readJsonOrEmpty } from './admin/context.js'
 import {
   S3RequestError,
-  abortMultipartUpload,
   completeMultipartUpload,
   createMultipartUpload,
   presignUploadPart,
@@ -49,6 +48,13 @@ const completeInput = z
       .max(VOLUME_BACKUP_MAX_PARTS),
     bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict()
+const startInput = z
+  .object({
+    bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    parts: z.number().int().min(1).max(VOLUME_BACKUP_MAX_PARTS),
   })
   .strict()
 const abortInput = z.object({ error: z.string().max(2000).optional() }).strict()
@@ -129,15 +135,26 @@ export function registerCellVolumeBackupRoutes(
 ): void {
   const base = '/api/internal/clusters/:clusterId/of/volume-backups/:opId'
 
-  // Open (or re-open, idempotently) the multipart upload.
+  // Open the multipart upload. A second start for the same op (the
+  // controller restarted and lost its in-flight upload) replaces the earlier
+  // upload: the new one is recorded first, then the old one is aborted (or
+  // its completed object deleted), so the row never points at a dead upload.
   app.post(`${base}/start`, async (c) => {
     try {
       const cellId = await auth(c)
       const opId = bad(opIdShape, c.req.param('opId')) as string
+      const body = bad(startInput, await readJson(c, 4096)) as z.output<typeof startInput>
       const row = await activeBackup(deps, cellId, opId)
       const partSizeBytes = Number((row.op_payload as Row | null)?.partSizeBytes ?? 0)
-      if (row.upload_id && row.object_key) {
-        return c.json({ data: { objectKey: String(row.object_key), partSizeBytes } })
+      // The cell splits with the op's partSizeBytes; anything else means it
+      // is not uploading what the plane minted.
+      const expectedParts =
+        partSizeBytes > 0 ? Math.max(1, Math.ceil(body.bytes / partSizeBytes)) : null
+      if (expectedParts !== null && body.parts !== expectedParts) {
+        throw new OfControlError(
+          400,
+          `parts must be ceil(bytes / partSizeBytes) = ${expectedParts}`
+        )
       }
       const target = row.destination_id
         ? await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
@@ -158,20 +175,38 @@ export function registerCellVolumeBackupRoutes(
       }
       const res = await deps.pool.query(
         `update plane_volume_backups
-            set status='UPLOADING', object_key=$2, upload_id=$3,
-                started_at=coalesce(started_at, now())
-          where id=$1 and upload_id is null and status in ('PENDING','RUNNING')
-          returning object_key`,
-        [row.id, key, uploadId]
+            set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
+                upload_completed_at=null, started_at=coalesce(started_at, now())
+          where id=$1 and upload_id is not distinct from $4
+            and status in ('PENDING','RUNNING','UPLOADING')
+          returning id`,
+        [row.id, key, uploadId, row.upload_id ?? null]
       )
       if (!res.rowCount) {
-        // A concurrent start won; drop our upload and answer with theirs.
-        await abortMultipartUpload(target.dest, key, uploadId).catch(() => undefined)
-        const again = await activeBackup(deps, cellId, opId)
-        if (!again.object_key) throw new OfControlError(409, 'Volume backup start raced')
-        return c.json({ data: { objectKey: String(again.object_key), partSizeBytes } })
+        // A concurrent start (or the op ending) won: give our upload back.
+        await releaseUpload(
+          deps,
+          { ...row, object_key: key, upload_id: uploadId, upload_completed_at: null },
+          { clear: false }
+        )
+        throw new OfControlError(
+          409,
+          'Volume backup start raced with another start',
+          'OF_VOLUME_BACKUP_CONFLICT'
+        )
       }
-      await audit(deps, cellId, row, 'backup.volume.upload_start', { objectKey: key })
+      if (row.upload_id) {
+        // Best effort: an orphaned multipart upload only costs storage until
+        // the bucket lifecycle rule (or a manual abort) clears it.
+        await releaseUpload(deps, row, { clear: false })
+      }
+      await audit(deps, cellId, row, 'backup.volume.upload_start', {
+        objectKey: key,
+        bytes: body.bytes,
+        sha256: body.sha256,
+        parts: body.parts,
+        ...(row.upload_id ? { replacedObjectKey: row.object_key } : {}),
+      })
       return c.json({ data: { objectKey: key, partSizeBytes } })
     } catch (error) {
       return errorResponse(c, error)
@@ -288,23 +323,32 @@ export function registerCellVolumeBackupRoutes(
     }
   })
 
+  // The cell gives the upload back (any upload failure, or expiry while
+  // uploading). The backup itself is finalized by the op ack that follows,
+  // which carries the real E_VOLUME_BACKUP_* code, or by op expiry.
   app.post(`${base}/abort`, async (c) => {
     try {
       const cellId = await auth(c)
       const opId = bad(opIdShape, c.req.param('opId')) as string
       const body = bad(abortInput, await readJsonOrEmpty(c)) as z.output<typeof abortInput>
       const row = await activeBackup(deps, cellId, opId)
-      const error = body.error?.trim() || 'the cell aborted the upload'
-      const { rows } = await deps.pool.query(
-        `update plane_volume_backups set status='FAILED', error=$2, finished_at=now()
-          where id=$1 and status in ('PENDING','RUNNING','UPLOADING') returning *`,
-        [row.id, error]
-      )
-      const failed = rows[0] as Row | undefined
-      if (failed) {
-        await releaseUpload(deps, failed)
-        await notifyVolumeBackupFailed(deps.pool, failed, 'aborted', error)
-        await audit(deps, cellId, failed, 'backup.volume.upload_abort', { error }, 'failed')
+      if (row.upload_id) {
+        const released = await releaseUpload(deps, row)
+        await deps.pool.query(
+          `update plane_volume_backups
+              set status='RUNNING', object_key=null, bytes=null, sha256=null,
+                  upload_completed_at=null
+            where id=$1 and upload_id is null and status in ('PENDING','RUNNING','UPLOADING')`,
+          [row.id]
+        )
+        await audit(
+          deps,
+          cellId,
+          row,
+          'backup.volume.upload_abort',
+          { objectKey: row.object_key, released, ...(body.error ? { error: body.error } : {}) },
+          'failed'
+        )
       }
       return c.json({ data: { aborted: true } })
     } catch (error) {

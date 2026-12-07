@@ -185,8 +185,7 @@ export class S3RequestError extends Error {
   }
 }
 
-const xmlEscape = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const xmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 function xmlTag(xml: string, tag: string): string | null {
   const m = new RegExp(`<${tag}>([^<]*)</${tag}>`).exec(xml)
@@ -300,7 +299,9 @@ export async function completeMultipartUpload(
   const body =
     '<CompleteMultipartUpload>' +
     parts
-      .map((p) => `<Part><PartNumber>${p.n}</PartNumber><ETag>${xmlEscape(p.etag)}</ETag></Part>`)
+      // ETags go back exactly as S3 returned them, quotes included; text
+      // content needs only &, < and > escaped (what the AWS SDKs send).
+      .map((p) => `<Part><PartNumber>${p.n}</PartNumber><ETag>${xmlText(p.etag)}</ETag></Part>`)
       .join('') +
     '</CompleteMultipartUpload>'
   const res = await send(dest, 'POST', objectUrl(dest, key, { uploadId }), body)

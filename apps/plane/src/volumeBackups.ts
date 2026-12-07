@@ -22,7 +22,10 @@ export const VOLUME_BACKUP_DOWNLOAD_URL_TTL_SEC = 60 * 60
 export const VOLUME_BACKUP_MAX_PARTS = 10_000
 const MIB = 1024 * 1024
 const MIN_PART_BYTES = 64 * MIB
-const MAX_PART_BYTES = 5 * 1024 * MIB
+/** The cell buffers one part in memory before its PUT and refuses ops whose
+ * partSizeBytes is outside 5 MiB..=256 MiB (runtime volume_backup.rs). */
+export const VOLUME_BACKUP_MAX_PART_BYTES = 256 * MIB
+const MAX_PART_BYTES = VOLUME_BACKUP_MAX_PART_BYTES
 /** Templates whose data files are only crash-consistent while running. */
 export const DATABASE_TEMPLATES: ReadonlySet<string> = new Set(['postgres', 'redis'])
 export const ACTIVE_STATUSES = ['PENDING', 'RUNNING', 'UPLOADING'] as const
@@ -424,7 +427,11 @@ export async function notifyVolumeBackupFailed(db: Db, row: Row, outcome: string
  * verified by a DONE ack. Best effort — a failure is retried by the next
  * sweep through the `upload_id` still being set.
  */
-export async function releaseUpload(deps: VolumeBackupDeps, row: Row): Promise<boolean> {
+export async function releaseUpload(
+  deps: VolumeBackupDeps,
+  row: Row,
+  opts: { clear?: boolean } = {}
+): Promise<boolean> {
   if (!row.upload_id || !row.object_key || !row.destination_id) return true
   const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
   if (target) {
@@ -435,7 +442,12 @@ export async function releaseUpload(deps: VolumeBackupDeps, row: Row): Promise<b
       return false
     }
   }
-  await deps.pool.query('update plane_volume_backups set upload_id=null where id=$1', [row.id])
+  if (opts.clear !== false) {
+    await deps.pool.query(
+      'update plane_volume_backups set upload_id=null where id=$1 and upload_id=$2',
+      [row.id, row.upload_id]
+    )
+  }
   return true
 }
 
