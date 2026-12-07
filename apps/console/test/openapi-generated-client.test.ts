@@ -14,8 +14,39 @@ const response = (status: number, body: unknown): PlaneFetchResponse => ({
 })
 
 describe('generated complete OpenAPI client', () => {
-  it('covers the complete published operation inventory', () => {
-    expect(generatedOpenApiOperationCount).toBe(293)
+  it('covers the complete published operation inventory', async () => {
+    const spec = JSON.parse(
+      readFileSync(join(process.cwd(), '../../docs/openapi.json'), 'utf8')
+    ) as {
+      paths: Record<string, Record<string, unknown>>
+    }
+    const methods = new Set(['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'])
+    const expected = Object.entries(spec.paths)
+      .flatMap(([path, item]) =>
+        Object.keys(item)
+          .filter((method) => methods.has(method))
+          .map(
+            (method) =>
+              `${method.toUpperCase()} ${path.replace(/\{([^}]+)\}/g, (_, name: string) => `contract-${name}`)}`
+          )
+      )
+      .sort()
+    expect(generatedOpenApiOperationCount).toBe(expected.length)
+    const observed: string[] = []
+    const client = new PlaneOpenApiClient('https://plane.example', async (url, init) => {
+      observed.push(`${init.method} ${new URL(url).pathname}`)
+      return response(200, { data: null })
+    })
+    const path = new Proxy<Record<string, string>>(
+      {},
+      { get: (_, name) => `contract-${String(name)}` }
+    )
+    for (const name of Object.getOwnPropertyNames(PlaneOpenApiClient.prototype)) {
+      if (name === 'constructor' || name === 'request') continue
+      const invoke = Reflect.get(client, name) as (args: unknown) => Promise<unknown>
+      await invoke.call(client, { path, query: {}, body: {} })
+    }
+    expect(observed.sort()).toEqual(expected)
   })
 
   it('interpolates path parameters, forwards query params, and preserves typed responses', async () => {
