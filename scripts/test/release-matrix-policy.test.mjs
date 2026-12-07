@@ -42,10 +42,40 @@ function checkPolicy(workflows) {
     )
   }
   const matrix = workflows['release-matrix']
-  assert.deepEqual(Object.keys(matrix.on), ['workflow_call'], 'full matrix is release-call-only')
+  assert.deepEqual(
+    Object.keys(matrix.on).sort(),
+    ['workflow_call', 'workflow_dispatch'],
+    'full matrix is release-call-or-manual-only'
+  )
+  assert.deepEqual(matrix.permissions, { contents: 'read' }, 'matrix token must be read-only')
   const real = matrix.jobs['e2e-all-in-one']
   mandatory(real, 'real resource matrix')
+  const sourceCheckout = real.steps.find((s) => s.uses?.startsWith('actions/checkout@'))
+  assert.ok(sourceCheckout, 'source checkout required')
+  assert.equal(sourceCheckout.with?.ref, undefined, 'checkout must use native selected/caller ref')
+  assert.equal(sourceCheckout.with?.repository, undefined, 'checkout must use caller repository')
+  assert.doesNotMatch(
+    JSON.stringify(matrix),
+    /secrets\.|secrets:|secrets\s*=/,
+    'standalone tests must not consume publishing secrets'
+  )
   const steps = commands(real)
+  for (const job of Object.values(matrix.jobs)) {
+    assert.equal(job.permissions, undefined, 'matrix must not widen token permissions')
+    assert.equal(job.uses, undefined, 'test job must not call a publishing workflow')
+    assert.doesNotMatch(
+      commands(job),
+      /\bgh\s+(release|workflow\s+run|api)\b|\b(?:npm|pnpm)\s+[^\n]*\bpublish\b|\bdocker\s+(?:push|[^\n]*--push)\b|(?:cut-release\.mjs|scripts\/release\/)/,
+      'standalone matrix must not publish or dispatch another workflow'
+    )
+    for (const step of job.steps ?? []) {
+      assert.notEqual(step.with?.push, true, 'matrix actions must not push images')
+      assert.ok(
+        !step.uses?.startsWith('./.github/workflows/'),
+        'matrix must not call a release workflow'
+      )
+    }
+  }
   for (const command of [
     'pnpm check:contract-matrix',
     'pnpm test:contract-bindings',
@@ -85,6 +115,16 @@ function checkPolicy(workflows) {
     ['release-npm', 'publish'],
   ]) {
     const publisher = workflows[name]
+    assert.equal(
+      publisher.on.workflow_run,
+      undefined,
+      'publishers must not follow standalone matrix completion'
+    )
+    assert.equal(
+      publisher.on.repository_dispatch,
+      undefined,
+      'publishers must not consume matrix dispatch events'
+    )
     mandatory(publisher.jobs.security, `${name} gate`)
     assert.equal(publisher.jobs.security.uses, './.github/workflows/release-security.yml')
     mandatory(publisher.jobs[target], `${name} publication admission`)
@@ -152,7 +192,71 @@ for (const [name, mutate, message] of [
     (w) => {
       w['release-matrix'].on.pull_request = null
     },
-    /release-call-only/,
+    /release-call-or-manual-only/,
+  ],
+  [
+    'manual trigger removed',
+    (w) => {
+      delete w['release-matrix'].on.workflow_dispatch
+    },
+    /release-call-or-manual-only/,
+  ],
+  [
+    'selected ref overridden',
+    (w) => {
+      w['release-matrix'].jobs['e2e-all-in-one'].steps[0].with = { ref: 'main' }
+    },
+    /native selected\/caller ref/,
+  ],
+  [
+    'publishing permissions added',
+    (w) => {
+      w['release-matrix'].permissions.packages = 'write'
+    },
+    /matrix token must be read-only/,
+  ],
+  [
+    'publishing command added',
+    (w) => {
+      w['release-matrix'].jobs['e2e-all-in-one'].steps.push({ run: 'gh release create v1.2.3' })
+    },
+    /must not publish or dispatch/,
+  ],
+  [
+    'publishing workflow called',
+    (w) => {
+      w['release-matrix'].jobs['e2e-all-in-one'].steps.push({
+        uses: './.github/workflows/release-images.yml',
+      })
+    },
+    /must not call a release workflow/,
+  ],
+  [
+    'publisher follows manual test completion',
+    (w) => {
+      w['release-images'].on.workflow_run = {
+        workflows: ['Release resource matrix'],
+        types: ['completed'],
+      }
+    },
+    /must not follow standalone matrix completion/,
+  ],
+  [
+    'separate publisher job with write permission added',
+    (w) => {
+      w['release-matrix'].jobs.publisher = {
+        permissions: { packages: 'write' },
+        steps: [{ run: 'docker push example/image:tag' }],
+      }
+    },
+    /matrix must not widen token permissions/,
+  ],
+  [
+    'separate publisher job without extra permission added',
+    (w) => {
+      w['release-matrix'].jobs.publisher = { steps: [{ run: 'gh release create v1.2.3' }] }
+    },
+    /must not publish or dispatch/,
   ],
   [
     'fast catalog check removed',

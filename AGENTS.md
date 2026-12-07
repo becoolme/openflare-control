@@ -54,3 +54,6 @@ For resource, API, binding, Runtime protocol, or public statistics changes, foll
   and D1 failover run in `.github/workflows/release-matrix.yml`, called by the
   blocking release gate before image or npm publication. Keep those checks
   mandatory for releases; do not add them back to daily CI by default.
+  Independent full-test runs use this workflow's `workflow_dispatch` on the
+  selected branch/tag. Keep this entry read-only and test-only; do not invoke
+  publishers or add publication permissions/secrets to it.

@@ -46,9 +46,24 @@ pnpm test:scripts
 
 CI `quality` 的 **Contract matrix and resource catalog** 步骤运行 `pnpm check:contract-matrix`，任何目录遗漏或生成差异都会阻断；脚本测试 job 运行反例测试。生成文件应审阅后随源码提交，生成命令不执行 commit。
 
-日常 CI（PR、main push、merge queue）保留上述快速检查和现有单元/其他回归。完整真实 binding、统计、R2/用量矩阵、all-in-one 回归及 D1 failover 已移至 `.github/workflows/release-matrix.yml`。它仅接受 `workflow_call`，由 `release-security.yml` 调用；镜像发布（`v*` tag 或手动发布）和 npm 手动发布都必须等待整个 release gate 成功，才会构建发布流程或发布产物。矩阵失败会阻断发布，不在发布完成后补跑。实际执行仍使用发布调用方的 source ref 与该版本 `OPENFLARE_CONTRACT_REV`，保留镜像身份、报告及清理步骤；不缓存“上次通过”的实测结果。
+日常 CI（PR、main push、merge queue）保留上述快速检查和现有单元/其他回归。完整真实 binding、统计、R2/用量矩阵、all-in-one 回归及 D1 failover 已移至 `.github/workflows/release-matrix.yml`。它接受 `workflow_call`（由 `release-security.yml` 调用）和独立的 `workflow_dispatch`；镜像发布（`v*` tag 或手动发布）和 npm 手动发布都必须等待整个 release gate 成功，才会构建发布流程或发布产物。矩阵失败会阻断发布，不在发布完成后补跑。实际执行仍使用发布调用方的 source ref 与该版本 `OPENFLARE_CONTRACT_REV`，保留镜像身份、报告及清理步骤；不缓存“上次通过”的实测结果。
 
 此前完整 CI 约 44 分钟主要来自该长任务；拆分后日常不再等待这条串行实测链路。具体日常耗时以新的 CI 结果为准。
+
+## 手动运行完整测试（不发布）
+
+合并到默认分支后，在 GitHub **Actions → Release resource matrix → Run workflow** 中选择分支并运行。分支或 tag 均可通过 CLI 指定：
+
+```sh
+# 分支
+gh workflow run release-matrix.yml --repo becoolme/openflare-control --ref main
+# tag：替换成包含该 workflow_dispatch 定义的实际版本 tag
+gh workflow run release-matrix.yml --repo becoolme/openflare-control --ref vX.Y.Z
+```
+
+使用 GitHub 原生 ref，不另外输入一个与 workflow 版本不同的源码 ref。所选分支/tag 必须包含支持手动运行的 workflow 和对应测试定义。默认 checkout 会读取该 ref 的源码，再从其 `OPENFLARE_CONTRACT_REV` 检出 Runtime；发布调用仍使用调用方的版本。手动运行不会触发镜像/npm 发布、创建 release 或推送 tag；token 仅有 `contents: read`，没有发布凭据。完整 binding、统计、R2/用量、all-in-one、D1 failover 及前置结构检查都会运行，并上传 `contract-matrix-real` 报告。失败会令该次测试运行失败。
+
+手动按钮需要 workflow 文件存在于默认分支；不要通过手动运行 `Release images` 或 npm 发布 workflow 来代替独立测试入口。参见 [GitHub 手动触发说明](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)。
 
 ## 新增资源、字段或测试
 
@@ -64,6 +79,6 @@ CI `quality` 的 **Contract matrix and resource catalog** 步骤运行 `pnpm che
 
 本次仅改变资源索引和检查，不重新宣称已有实际使用场景通过。Container 的 7 项真实指标仍保留本地 gVisor / standaloneContainers 环境阻塞；其字段与执行义务保留在原统计定义中。基础使用与指标实测证据仍见 [Runtime 真实统计](runtime-live-statistics.md)。
 
-本地验证结果：24 个目录测试通过；完整脚本测试 250/250、0 skip（同时设置 `OPENFLARE_DIR` 与 `OPENFLARE_RUNTIME_DIR`）；现有结构回放 2057/2057、矩阵敏感性反例 9/9；全仓 lint、format 检查通过。另从 Git archive 提取 CI 固定 Runtime `2659cb7af96e539805cae4d8427ba8addad276fe` 的定义重新编译目录，49 条资源引用检查通过，两份生成文件与当前输出逐字节一致。
+本地验证结果：24 个目录测试通过；完整脚本测试 258/258、0 skip（同时设置 `OPENFLARE_DIR` 与 `OPENFLARE_RUNTIME_DIR`）；现有结构回放 2057/2057、矩阵敏感性反例 9/9；全仓 lint、format 检查通过。另从 Git archive 提取 CI 固定 Runtime `2659cb7af96e539805cae4d8427ba8addad276fe` 的定义重新编译目录，49 条资源引用检查通过，两份生成文件与当前输出逐字节一致。
 
-发布触发策略另有 10 个测试：覆盖日常快速检查保留、完整实测仅由 release gate 调用，以及移除/条件跳过 gate、发布绕过依赖、删除真实测试、误加 PR 触发等反例。迁移验证还对比了原 CI job 与新 release job：除移除日常 `needs: quality` 并增加发布结构预检外，所有实测、报告、镜像身份及清理步骤一致。
+发布触发策略另有 18 个测试：覆盖日常快速检查保留、完整实测通过 release gate 或独立手动入口运行，以及移除/条件跳过 gate、发布绕过依赖、删除真实测试、误加 PR 触发等反例。迁移验证还对比了原 CI job 与新 release job：除移除日常 `needs: quality` 并增加发布结构预检外，所有实测、报告、镜像身份及清理步骤一致。

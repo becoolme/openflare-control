@@ -1,9 +1,11 @@
 name: Release resource matrix
 
-# Called only by the release gate. Run against the caller's exact source ref
-# and pinned Runtime before any image/npm publication; never reuse test results.
+# Run before publication via the release gate, or independently on a selected
+# branch/tag via workflow_dispatch. This workflow tests only; it never publishes.
+# Use the selected/caller source ref and its pinned Runtime, not cached results.
 on:
   workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read

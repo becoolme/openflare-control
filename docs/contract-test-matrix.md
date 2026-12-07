@@ -177,7 +177,9 @@ production pins.
 The full binding/metric/R2 matrix, all-in-one regression and D1 failover live in
 `.github/workflows/release-matrix.yml`. The shared release gate calls it before
 image/npm publication; daily PR/main/merge-queue CI retains the fast catalog and
-structural checks. See [resource catalog scheduling](resource-catalog.md).
+structural checks. Independent full tests can also be run with `workflow_dispatch`
+on a selected branch/tag, without publication. See
+[manual runs and scheduling](resource-catalog.md).
 
 - The control gate must run on every control change touching plane schemas/routes, matrix
   definitions, generated artifacts, or matrix tooling.
