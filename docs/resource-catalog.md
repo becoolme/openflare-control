@@ -89,4 +89,8 @@ gh workflow run release-matrix.yml --repo becoolme/openflare-control --ref vX.Y.
 
 合并后首次 `main` 手动运行的预检检出 D1 CSV 导入 API 未登记（该 API 在合并前由另一条主干提交引入）。已补 `d1-csv-import-asset` 定义和 D1 资源归属，并重新生成表面快照、资源索引和 Console client。CSV 是原始流式请求，定义引用现有 `createD1CsvSqlStream`、handler query validator、`d1CsvImport.test.ts` 与 `d1Transfer.e2e.test.ts`，不复制 CSV 字段约束或伪装成 JSON body Schema。路由源检查同时修正为支持任意 `{parameter}`，不再只识别 cellId/queueId。
 
-CSV 查询参数现在从 handler 的原校验对象导出为 `d1CsvImportQuery`，由 handler 和 OpenAPI registry 共用，边界不变。矩阵自动派生查询字段测试；流式 CSV body 继续由原解析器及 13 个解析测试验证，opaque artifact 响应由既有真实 HTTP 测试验证。当前本机 Docker daemon 不可用，带 PostgreSQL 的 HTTP 测试由 main CI 的 Plane lane 执行；完整实际使用矩阵在 GitHub 独立环境重跑。
+CSV 查询参数现在从 handler 的原校验对象导出为 `d1CsvImportQuery`，由 handler 和 OpenAPI registry 共用，边界不变。矩阵自动派生查询字段测试；流式 CSV body 继续由原解析器及 13 个解析测试验证，opaque artifact 响应由既有真实 HTTP 测试验证。修复提交 `5d24e582` 的 main CI Plane lane 已通过 3125 项测试，包含 13 项 CSV 解析和 7 项 D1 transfer HTTP 测试。
+
+合并后的 main 手动实测 [47868095505](https://github.com/becoolme/openflare-control/actions/runs/47868095505) 使用 Control `5d24e5828da11ef416f9f59260aeec0c59f50ed0` 与 Runtime `d7dbbc9827ed39b43b1e19d301bd346d9dad9783`。该次 `contract-matrix-real` artifact 已记录：binding 18/18；统计 14 passed、0 failed、1 Container prerequisite blocked，249 项字段断言通过；R2/用量 2/2。三个报告记录同一组实际镜像 SHA，binding/统计 harness 未在运行中变化。Container 的 7 项字段仍未实测通过；这些报告证明矩阵阶段结果，完整 job 的全栈回归及 D1 failover 状态以链接中的步骤为准。
+
+main CI 还检出旧 Console 浏览器测试仍把 Cells 当作顶层链接，因而超时；当前导航已将其放入 Settings 菜单。测试已改为真实点击 Settings → Cells，验证菜单关闭、Settings 选中、重新打开后 Cells 的唯一 `aria-current`，再返回 Workers；保留原断言与超时限制。本地真实 PostgreSQL/Chromium 已复现旧测试失败，修复后 Shell 浏览器和导航组件 20/20 通过。
