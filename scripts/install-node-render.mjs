@@ -50,17 +50,32 @@ const OUT_DIR = env('NODE_OUT_DIR')
 // Remote nodes must never render insecure plane transport: the cell
 // binaries fail closed on non-loopback http anyway, but catching it at
 // render time turns a boot-looping node into an immediate operator error.
-// The loopback exception mirrors of-host's own validation exactly (the
-// host prefixes it accepts after http://): a loopback plane URL never
+// The loopback exception accepts the same hosts of-host does
+// (127.0.0.1, [::1], localhost): a loopback plane URL never
 // leaves the machine's netns, so plaintext there is not insecure transport
 // — it is the all-in-one plane-loopback pattern, which a remote node can
 // legitimately reproduce with a local tunnel/forwarder. `allow_insecure_http`
 // in the controller config follows the same verdict: true exactly for the
 // loopback case, false for TLS.
-const LOOPBACK_HTTP_HOSTS = ['127.0.0.1', '[::1]', 'localhost']
-const isLoopbackHttp =
-  PLANE_URL.startsWith('http://') &&
-  LOOPBACK_HTTP_HOSTS.some((h) => PLANE_URL.slice('http://'.length).startsWith(h))
+// The host is compared exactly after URL parsing: a prefix match would let
+// `http://localhost.evil.com` or `http://127.0.0.1.nip.io` through as
+// "loopback" and ship a plaintext control plane to a remote host.
+const LOOPBACK_HTTP_HOSTS = new Set(['127.0.0.1', '[::1]', 'localhost'])
+function isLoopbackHttpUrl(raw) {
+  let u
+  try {
+    u = new URL(raw)
+  } catch {
+    return false
+  }
+  return (
+    u.protocol === 'http:' &&
+    u.username === '' &&
+    u.password === '' &&
+    LOOPBACK_HTTP_HOSTS.has(u.hostname)
+  )
+}
+const isLoopbackHttp = isLoopbackHttpUrl(PLANE_URL)
 if (!PLANE_URL.startsWith('https://') && !isLoopbackHttp) {
   throw new Error(
     `NODE_PLANE_URL must use https (got ${PLANE_URL}) — remote cells refuse plaintext non-loopback control planes`
