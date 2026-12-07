@@ -525,9 +525,9 @@ compose_remove_disabled_feature_services_or_die() {
     # with the plane's 127.0.0.1:8787 in the host netns). Its profile is
     # inactive, so compose up would leave the stale container behind.
     disabled+=(plane-loopback)
-    [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]] || disabled+=(of-container-runner of-container-gateway)
+    [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]] || disabled+=(of-container-runner of-container-gateway of-tcp-ingress)
   else
-    disabled+=(of-container-agent of-ingress-loopback of-container-runner of-container-gateway)
+    disabled+=(of-container-agent of-ingress-loopback of-container-runner of-container-gateway of-tcp-ingress)
   fi
   ((${#disabled[@]} > 0)) || return 0
 

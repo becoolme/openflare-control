@@ -1,6 +1,7 @@
 import type { Ref } from 'vue'
 import { ConsoleApiError } from './useConsoleApi'
 import {
+  normalizeStandaloneContainer,
   standaloneApiPath,
   type StandaloneContainer,
   type StandaloneContainerRow,
@@ -141,6 +142,9 @@ export function useStandaloneContainer(name: Ref<string>) {
       commit({
         detail: {
           ...detail,
+          container: normalizeStandaloneContainer(
+            detail.container as unknown as Record<string, unknown>
+          ),
           vars: detail.vars ?? vars.vars ?? [],
           secretKeys: detail.secretKeys ?? secretList.keys,
           fileSecretKeys: detail.fileSecretKeys ?? secretList.fileKeys,

@@ -9,10 +9,13 @@ import type { ContainerInstanceType } from './containers'
 export type ContainerKind = 'worker' | 'standalone'
 export type RestartPolicy = 'always' | 'onFailure'
 
+export type PortProtocol = 'http' | 'tcp'
+
 export interface ContainerPort {
   name: string
   containerPort: number
-  protocol: 'http'
+  /** Older planes omit it (http). */
+  protocol?: PortProtocol
 }
 
 export interface ContainerHealthCheck {
@@ -65,6 +68,7 @@ export interface StandaloneContainerRow {
   teamId: string
   image: string
   status: string
+  /** Plain names; `normalizeStandaloneRow` flattens the plane's objects. */
   hostnames: string[]
   workerName?: string | null
   projectName?: string | null
@@ -98,6 +102,14 @@ export interface StandaloneContainer {
   readonlyRootfs?: boolean
   status: string
   hostnames?: string[]
+  /** Hostname records (status, TXT verification) when the plane serves them. */
+  domains?: StandaloneDomain[]
+  /** Digest-pinned reference the active deployment runs. */
+  imageDigest?: string | null
+  env?: { name: string; value: string }[]
+  volumes?: ContainerVolumeSpec[]
+  runtime?: StandaloneRuntime | null
+  secrets?: string[]
   activeDeploymentId?: string | null
   /** True when the image's configured user is root (uid 0); null = unknown. */
   runsAsRoot?: boolean | null
@@ -105,15 +117,126 @@ export interface StandaloneContainer {
   diskEnforced?: boolean | null
   createdAt?: string | null
   updatedAt?: string | null
+  /** Public TCP exposures (containers-public-tcp-design); absent on older planes. */
+  publicPorts?: ContainerPublicPort[]
+  /** Set when created from a template; `connection` masks the password. */
+  template?: { id: string; major: string; connection: TemplateConnection | null } | null
+}
+
+export interface ContainerPublicPort {
+  portName: string
+  hostPort: number
+  /** Cell public address; null while the cell does not serve public TCP. */
+  address: string | null
+  allowCidrs: string[]
+  openToInternet: boolean
+  /** SUSPENDED: kept but not served (cell disabled public TCP or moved the pool). */
+  status: 'ACTIVE' | 'SUSPENDED'
+  listener?: { state: string; error: string | null } | null
+  createdAt?: string | null
+  updatedAt?: string | null
+}
+
+export interface TemplateConnection {
+  internal: string
+  public: string | null
+  cli: string
 }
 
 export interface StandaloneDeployment {
   deploymentId: string
-  status: string
-  image: string
+  /** CREATE, CONFIG, RESTART, ROLLBACK, … */
+  cause?: string | null
+  createdBy?: string | null
   active?: boolean
-  reason?: string | null
   createdAt: string
+  spec?: { image?: string; imageDigest?: string | null } | null
+  /** Older mocked shape. */
+  status?: string
+  image?: string
+  reason?: string | null
+}
+
+export interface StandaloneDomain {
+  hostname: string
+  portName: string
+  /** PENDING until the TXT challenge passes; VERIFIED for managed names. */
+  status?: string
+  kind?: string
+  verification?: { name: string; value: string; expiresAt?: string | null } | null
+}
+
+export interface StandaloneInstance {
+  id: string
+  state: string
+  restarts?: number
+  startedAt?: string | null
+  lastExit?: { code?: number | null; reason?: string | null; at?: string | null } | null
+}
+
+export interface StandaloneRuntime {
+  deploymentId?: string | null
+  desiredReplicas?: number
+  readyReplicas?: number
+  error?: string | null
+  observedAt?: string | null
+  instances?: StandaloneInstance[]
+}
+
+type RawHostname = string | StandaloneDomain
+
+export function hostnameText(h: RawHostname): string {
+  return typeof h === 'string' ? h : h.hostname
+}
+
+/** Image the deployment ran: its digest when known. */
+export function deploymentImage(d: StandaloneDeployment): string | null {
+  return d.spec?.imageDigest ?? d.spec?.image ?? d.image ?? null
+}
+
+function isInstanceSize(v: unknown): v is ContainerInstanceType {
+  return !!v && typeof v === 'object' && 'vcpuMicros' in v && 'memoryMib' in v && 'diskMb' in v
+}
+
+/**
+ * The plane serves `{…identity, spec:{image,ports,instance,instanceSize,…},
+ * hostnames:[{hostname,…}], runtime}`; the console works on one flat shape.
+ * Already-flat input passes through unchanged.
+ */
+export function normalizeStandaloneContainer(raw: Record<string, unknown>): StandaloneContainer {
+  const spec = (raw.spec && typeof raw.spec === 'object' ? raw.spec : {}) as Record<string, unknown>
+  const pick = <T>(key: string): T | undefined => (raw[key] ?? spec[key]) as T | undefined
+  const rawHosts = (raw.hostnames ?? []) as RawHostname[]
+  const runtime = (raw.runtime ?? null) as StandaloneRuntime | null
+  const instance = [raw.instance, spec.instanceSize, spec.instance].find(isInstanceSize)
+  return {
+    ...(raw as unknown as StandaloneContainer),
+    image: pick<string>('image') ?? '',
+    imageDigest: pick<string>('imageDigest') ?? null,
+    imageCredentialRef: pick<string>('imageCredentialRef') ?? null,
+    command: pick<string[]>('command') ?? null,
+    args: pick<string[]>('args') ?? null,
+    env: pick('env') ?? [],
+    ports: pick<ContainerPort[]>('ports') ?? [],
+    instance: instance ?? { vcpuMicros: 0, memoryMib: 0, diskMb: 0 },
+    replicas: pick<number>('replicas') ?? 1,
+    readyReplicas: (raw.readyReplicas as number | undefined) ?? runtime?.readyReplicas ?? null,
+    healthCheck: pick<ContainerHealthCheck>('healthCheck') ?? null,
+    volumes: pick('volumes') ?? [],
+    restartPolicy: pick<RestartPolicy>('restartPolicy') ?? 'always',
+    readonlyRootfs: pick<boolean>('readonlyRootfs'),
+    hostnames: rawHosts.map(hostnameText),
+    domains: rawHosts.map((h) => (typeof h === 'string' ? { hostname: h, portName: '' } : h)),
+    publicPorts: (raw.publicPorts as ContainerPublicPort[] | undefined) ?? [],
+    runtime,
+  }
+}
+
+export function normalizeStandaloneRow<T extends { kind?: string; hostnames?: unknown }>(
+  row: T
+): T {
+  if (row.kind !== 'standalone') return row
+  return { ...row, hostnames: ((row.hostnames ?? []) as RawHostname[]).map(hostnameText) }
 }
 
 export interface StandaloneVolume {
@@ -181,7 +304,7 @@ export interface ContainerSpecDraft {
   imageCredentialRef: string
   command: string
   args: string
-  ports: { name: string; containerPort: number | null }[]
+  ports: { name: string; containerPort: number | null; protocol?: PortProtocol }[]
   instancePreset: string
   replicas: number
   healthCheck: {
@@ -253,7 +376,11 @@ export function specDraftFrom(c: StandaloneContainer): ContainerSpecDraft {
     imageCredentialRef: c.imageCredentialRef ?? '',
     command: (c.command ?? []).join(' '),
     args: (c.args ?? []).join(' '),
-    ports: c.ports.map((p) => ({ name: p.name, containerPort: p.containerPort })),
+    ports: c.ports.map((p) => ({
+      name: p.name,
+      containerPort: p.containerPort,
+      protocol: p.protocol ?? 'http',
+    })),
     instancePreset: presetFor(c.instance) ?? 'custom',
     replicas: c.replicas,
     healthCheck: c.healthCheck
@@ -289,6 +416,9 @@ export function specErrors(d: ContainerSpecDraft, volumeCount: number): string[]
     if (!Number.isInteger(p.containerPort) || p.containerPort! < 1 || p.containerPort! > 65535)
       errors.push(`Port "${p.name}" needs a container port between 1 and 65535.`)
   }
+  const tcp = d.ports.filter((p) => p.protocol === 'tcp')
+  if (hcOnTcpHttp(d)) errors.push('An HTTP health check cannot target a TCP port.')
+  if (tcp.length > 4) errors.push('At most 4 TCP ports.')
   if (!Number.isInteger(d.replicas) || d.replicas < 1 || d.replicas > 8)
     errors.push('Replicas must be between 1 and 8.')
   if (volumeCount > 0 && d.replicas !== 1)
@@ -313,6 +443,15 @@ export function specErrors(d: ContainerSpecDraft, volumeCount: number): string[]
   return errors
 }
 
+function hcOnTcpHttp(d: ContainerSpecDraft): boolean {
+  const hc = d.healthCheck
+  return (
+    hc.enabled &&
+    hc.kind === 'http' &&
+    d.ports.some((p) => p.name === hc.portName && p.protocol === 'tcp')
+  )
+}
+
 export function createErrors(d: CreateDraft): string[] {
   const errors: string[] = []
   if (!DNS_LABEL.test(d.name))
@@ -333,6 +472,8 @@ export function createErrors(d: CreateDraft): string[] {
       if (seen.has(host)) errors.push(`Domain ${host} is listed twice.`)
       seen.add(host)
       if (!portNames.has(dom.portName)) errors.push(`Domain ${host} must route to an exposed port.`)
+      else if (d.ports.find((p) => p.name === dom.portName)?.protocol === 'tcp')
+        errors.push(`Domain ${host} must route to an HTTP port.`)
     }
   }
   const envNames = new Set<string>()
@@ -383,7 +524,7 @@ export function specPayload(d: ContainerSpecDraft, current?: ContainerInstanceTy
     ports: d.ports.map((p) => ({
       name: p.name,
       containerPort: p.containerPort!,
-      protocol: 'http' as const,
+      protocol: p.protocol ?? 'http',
     })),
     instance: instanceFor(d, current),
     replicas: d.replicas,
@@ -516,4 +657,131 @@ export interface EnvironmentGraph {
 export function projectsApiPath(teamId: string, project?: string): string {
   const base = `/api/v1/teams/${encodeURIComponent(teamId)}/projects`
   return project === undefined ? base : `${base}/${encodeURIComponent(project)}`
+}
+
+/* ---------- templates (containers-templates-design) ---------- */
+
+export interface ContainerTemplateInfo {
+  id: 'postgres' | 'redis' | string
+  name: string
+  description: string
+  license: string
+  versions: { major: string; image: string; default: boolean; note?: string }[]
+  defaults: { volumeGb: number; instance: string; database?: string; persistence?: boolean }
+  port: { name: string; containerPort: number; protocol: 'tcp' }
+  /** False when the cell cannot run TCP ports yet. */
+  available: boolean
+  unavailableReason?: string
+}
+
+export interface TemplateDraft {
+  name: string
+  project: string
+  environment: string
+  templateId: string
+  major: string
+  database: string
+  volumeGb: number
+  persistence: boolean
+}
+
+export function templatesApiPath(cell: string, teamId: string): string {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/container-templates`
+}
+
+export function templateDraftFor(
+  t: ContainerTemplateInfo,
+  prev?: Partial<TemplateDraft>
+): TemplateDraft {
+  return {
+    name: prev?.name || t.id,
+    project: prev?.project ?? '',
+    environment: prev?.environment ?? '',
+    templateId: t.id,
+    major: (t.versions.find((v) => v.default) ?? t.versions[0])?.major ?? '',
+    database: t.defaults.database ?? '',
+    volumeGb: t.defaults.volumeGb,
+    persistence: t.defaults.persistence ?? true,
+  }
+}
+
+const PG_DATABASE = /^[a-z_][a-z0-9_]{0,62}$/
+
+export function templateErrors(d: TemplateDraft): string[] {
+  const errors: string[] = []
+  if (!DNS_LABEL.test(d.name))
+    errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
+  if (d.project && !DNS_LABEL.test(d.project))
+    errors.push('Project name must be a lowercase DNS label.')
+  if (d.environment && !DNS_LABEL.test(d.environment))
+    errors.push('Environment name must be a lowercase DNS label.')
+  if (!d.major) errors.push('Choose a version.')
+  if (d.templateId === 'postgres' && !PG_DATABASE.test(d.database))
+    errors.push('Database name must start with a letter or "_"; lowercase letters, digits, "_".')
+  const needsVolume = d.templateId !== 'redis' || d.persistence
+  if (needsVolume && (!Number.isInteger(d.volumeGb) || d.volumeGb < 1 || d.volumeGb > 100))
+    errors.push('Volume size must be between 1 and 100 GB.')
+  return errors
+}
+
+/** Body for a template `POST …/containers`. */
+export function templatePayload(d: TemplateDraft) {
+  const isRedis = d.templateId === 'redis'
+  return {
+    name: d.name,
+    ...(d.project ? { project: d.project } : {}),
+    ...(d.environment ? { environment: d.environment } : {}),
+    template: { id: d.templateId, major: d.major },
+    templateInput: {
+      ...(isRedis ? { persistence: d.persistence } : { database: d.database }),
+      ...(!isRedis || d.persistence ? { volumeGb: d.volumeGb } : {}),
+    },
+  }
+}
+
+/* ---------- public TCP (containers-public-tcp-design) ---------- */
+
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/
+
+/** Split a comma/space/newline separated allow-list. */
+export function splitCidrs(text: string): string[] {
+  return [
+    ...new Set(
+      text
+        .split(/[\s,]+/)
+        .map((x) => x.trim())
+        .filter(Boolean)
+    ),
+  ]
+}
+
+/** Light client-side check; the plane does the authoritative parse. */
+export function cidrError(cidr: string): string | null {
+  const [addr, bits, extra] = cidr.split('/')
+  if (extra !== undefined || !addr) return `"${cidr}" is not a CIDR.`
+  const v4 = IPV4.test(addr)
+  const v6 = !v4 && addr.includes(':') && /^[0-9a-fA-F:.]+$/.test(addr)
+  if (!v4 && !v6) return `"${cidr}" is not an IP address or CIDR.`
+  if (bits !== undefined) {
+    const n = Number(bits)
+    if (!/^\d{1,3}$/.test(bits) || n > (v4 ? 32 : 128))
+      return `"${cidr}" has an invalid prefix length.`
+  }
+  return null
+}
+
+/** Does the allow-list admit every address? */
+export function opensToInternet(cidrs: readonly string[]): boolean {
+  return cidrs.some((c) => {
+    const [addr, bits] = c.split('/')
+    if (bits !== '0') return false
+    return addr !== undefined && (IPV4.test(addr) || addr.includes(':'))
+  })
+}
+
+export function publicEndpoint(
+  p: Pick<ContainerPublicPort, 'address' | 'hostPort'>
+): string | null {
+  if (!p.address) return null
+  return `${p.address.includes(':') ? `[${p.address}]` : p.address}:${p.hostPort}`
 }

@@ -26,6 +26,17 @@
 #                                   opt-in (installer: --standalone-runtime runc):
 #                                   no sandbox between tenant images and the
 #                                   host kernel — never on a shared host.
+#   OF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+#                                 Public TCP for standalone containers
+#                                 (containers-public-tcp-design). OFF while
+#                                 unset: no [standalone.public_tcp] table, no
+#                                 capability, and of-tcp-ingress stays idle
+#                                 with no listener. Set it to the address
+#                                 tenants dial (installer:
+#                                 --standalone-public-tcp-address).
+#   OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+#                                 Host port pool (default; >= 1024, at most
+#                                 8192 ports). Open it in the host firewall.
 #
 # ---- Privilege boundary (design §8.9) ------------------------------------
 #   * Only of-container-agent and of-container-runner see the real Docker
@@ -50,6 +61,11 @@
 #   /run/of/render-inputs      read-only in the runner (cell-run volume).
 #   /run/openflare/gateway      runner writes map.json (0640); read-only in
 #                               of-container-gateway.
+#   /run/openflare/public-tcp   runner writes public-tcp.json (0640);
+#                               read-only in of-tcp-ingress.
+#   /run/openflare/public-tcp-status
+#                               of-tcp-ingress writes public-tcp-status.json;
+#                               read-only in the runner.
 #   /run/openflare/network-ingress
 #                               of-host [render] networkIngressDir: one
 #                               net-<hash>.sock (0660) per tenant network with
@@ -61,6 +77,14 @@
 #   (:80) to of-host's per-network socket. Host netns, uid 10001, only
 #   CAP_NET_BIND_SERVICE (file capability in the image, so no
 #   no-new-privileges here); no Docker socket, no firewall access.
+#
+# ---- Public TCP ingress (containers-public-tcp-design) -------------------
+#   of-tcp-ingress binds one host port per exposed container port (pool
+#   >= 1024, so no capabilities at all), admits only the exposure's source
+#   CIDRs and relays bytes to the container's bridge address. No TLS is
+#   terminated. Host netns, uid 10001, cap_drop ALL, no-new-privileges, no
+#   Docker socket. With public TCP off the map is always empty: it binds
+#   nothing.
 
 x-of-cell-standalone: &of-cell-standalone
   user: '${OF_UID:-10001}:${OF_GID:-10001}'
@@ -68,13 +92,17 @@ x-of-cell-standalone: &of-cell-standalone
 
 services:
   cell-init:
-    environment:
-      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
     volumes:
       - cell-standalone:/run/openflare/standalone
       - cell-standalone-sockets:/run/openflare/containers
       - cell-standalone-gateway:/run/openflare/gateway
       - cell-standalone-network-ingress:/run/openflare/network-ingress
+      - cell-standalone-public-tcp:/run/openflare/public-tcp
+      - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status
+    environment:
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
+      OF_STANDALONE_PUBLIC_TCP_ADDRESS: ${OF_STANDALONE_PUBLIC_TCP_ADDRESS:-}
+      OF_STANDALONE_PUBLIC_TCP_PORTS: ${OF_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
 
   # Rendered with a `[standalone]` section by cell-init (only with this
   # overlay), which is what makes it report capabilities.standaloneContainers.
@@ -109,6 +137,8 @@ services:
       - cell-standalone:/run/openflare/standalone
       - cell-standalone-sockets:/run/openflare/containers
       - cell-standalone-gateway:/run/openflare/gateway
+      - cell-standalone-public-tcp:/run/openflare/public-tcp
+      - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status:ro
       - cell-run:/run/of:ro
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
@@ -131,6 +161,8 @@ services:
           --docker-socket /var/run/docker.sock \
           --runtime "$$OF_STANDALONE_RUNTIME" \
           --gateway-map-dir /run/openflare/gateway \
+          --public-tcp-dir /run/openflare/public-tcp \
+          --public-tcp-status-file /run/openflare/public-tcp-status/public-tcp-status.json \
           "$$@"
 
   # Project gateway: per-environment `.internal` DNS and container -> Worker
@@ -157,8 +189,33 @@ services:
       - --ingress-dir
       - /run/openflare/network-ingress
 
+  # Public TCP ingress. Same image; reads only the runner's public-tcp.json
+  # and dials only container bridge addresses.
+  of-tcp-ingress:
+    <<: *of-cell-standalone
+    profiles: ['containers']
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.11.0}}
+    network_mode: host
+    cap_drop: ['ALL']
+    security_opt: ['no-new-privileges:true']
+    read_only: true
+    volumes:
+      - cell-standalone-public-tcp:/run/openflare/public-tcp:ro
+      - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status
+    depends_on:
+      cell-init:
+        condition: service_completed_successfully
+    entrypoint:
+      - /usr/local/bin/of-tcp-ingress
+      - --map-dir
+      - /run/openflare/public-tcp
+      - --status-dir
+      - /run/openflare/public-tcp-status
+
 volumes:
   cell-standalone:
   cell-standalone-sockets:
   cell-standalone-gateway:
   cell-standalone-network-ingress:
+  cell-standalone-public-tcp:
+  cell-standalone-public-tcp-status:

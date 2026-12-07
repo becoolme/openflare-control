@@ -13,6 +13,9 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NewContainerPage from '~/pages/containers/new.vue'
 import SettingsPage from '~/pages/containers/s/[name]/settings.vue'
+import StandalonePublicAccess from '~/components/StandalonePublicAccess.vue'
+import UiSegment from '~/components/ui/Segment.vue'
+import UiSegmented from '~/components/ui/Segmented.vue'
 import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
@@ -23,7 +26,10 @@ import { useAction } from '~/composables/useAction'
 const api = vi.fn()
 const push = vi.fn()
 const refresh = vi.fn()
+const copy = vi.fn()
 let hasStandalone = true
+let caps: Record<string, unknown> = {}
+let templateCatalog: unknown = null
 
 const container = {
   name: 'api',
@@ -40,7 +46,10 @@ beforeEach(() => {
   api.mockReset()
   push.mockReset()
   refresh.mockReset()
+  copy.mockReset()
   hasStandalone = true
+  caps = {}
+  templateCatalog = null
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -52,15 +61,17 @@ beforeEach(() => {
     useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
     useCellSelection: () => ({ activeCell: ref('cell-1') }),
     useCellCapabilities: () => ({
+      caps: computed(() => caps),
       has: (k: string) => k === 'standaloneContainers' && hasStandalone,
     }),
+    useCopy: () => ({ copy }),
     useTeamSelection: () => ({
       activeTeam: ref('team-1'),
       teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
       refresh: vi.fn(),
     }),
-    useLazyAsyncData: () => ({
-      data: ref([]),
+    useLazyAsyncData: (key: () => string) => ({
+      data: ref(key().startsWith('container-templates') ? templateCatalog : []),
       pending: ref(false),
       error: ref(null),
       refresh: vi.fn(),
@@ -83,7 +94,16 @@ function mountPage(page: Component) {
     defineComponent({ setup: () => () => h(Suspense, null, { default: () => h(page) }) }),
     {
       global: {
-        components: { ContainerSpecForm, UiBadge, UiBanner, UiButton, UiIcon },
+        components: {
+          ContainerSpecForm,
+          StandalonePublicAccess,
+          UiBadge,
+          UiBanner,
+          UiButton,
+          UiIcon,
+          UiSegment,
+          UiSegmented,
+        },
         stubs: { teleport: true },
       },
     }
@@ -135,6 +155,216 @@ describe('new standalone container wizard', () => {
     const w = mountPage(NewContainerPage)
     await flushPromises()
     expect(w.text()).toContain('does not report support for standalone containers')
+  })
+})
+
+const catalog = {
+  publicTcp: true,
+  templates: [
+    {
+      id: 'postgres',
+      name: 'PostgreSQL',
+      description: 'PostgreSQL relational database (official image).',
+      license: 'PostgreSQL License',
+      versions: [
+        { major: '18', image: 'postgres:18', default: true },
+        { major: '19', image: 'postgres:19', default: false, note: 'New major.' },
+      ],
+      defaults: { volumeGb: 10, instance: 'basic', database: 'app' },
+      port: { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+      available: true,
+    },
+    {
+      id: 'redis',
+      name: 'Redis',
+      description: 'Redis.',
+      license: 'AGPLv3 / RSALv2 / SSPLv1',
+      versions: [{ major: '8', image: 'redis:8', default: true }],
+      defaults: { volumeGb: 5, instance: 'basic', persistence: true },
+      port: { name: 'redis', containerPort: 6379, protocol: 'tcp' },
+      available: true,
+    },
+  ],
+}
+
+describe('new container from a template', () => {
+  it('posts the template body and shows the password once', async () => {
+    templateCatalog = catalog
+    api.mockImplementation(async (_path: string, opts?: { method?: string }) =>
+      opts?.method === 'POST'
+        ? {
+            container: { name: 'db', teamId: 'team-1' },
+            generatedSecrets: [{ name: 'POSTGRES_PASSWORD', value: 'pw123' }],
+            connection: {
+              internal: 'postgres://postgres:pw123@db.internal:5432/shop',
+              public: null,
+              cli: 'psql "postgres://postgres:pw123@db.internal:5432/shop"',
+            },
+          }
+        : { projects: [] }
+    )
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('input[aria-label="Image reference"]').exists()).toBe(false)
+    expect(w.get('[data-template="postgres"]').attributes('aria-pressed')).toBe('true')
+    await w.get('input[aria-label="Template container name"]').setValue('db')
+    await w.get('select[aria-label="Version"]').setValue('19')
+    expect(w.get('[data-version-note]').text()).toBe('New major.')
+    await w.get('input[aria-label="Database"]').setValue('shop')
+    await w.get('input[aria-label="Volume size"]').setValue(20)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
+    expect(post[1].body).toEqual({
+      name: 'db',
+      template: { id: 'postgres', major: '19' },
+      templateInput: { database: 'shop', volumeGb: 20 },
+    })
+    expect(push).not.toHaveBeenCalled()
+    expect(w.get('[data-generated-secret]').text()).toContain('pw123')
+    expect(w.get('[data-connection="internal"]').text()).toContain('db.internal:5432/shop')
+    const copyBtn = w.get('[data-generated-secret] button')
+    await copyBtn.trigger('click')
+    expect(copy).toHaveBeenCalledWith('pw123')
+    await w
+      .findAll('button')
+      .find((b) => b.text().includes("I've saved it"))!
+      .trigger('click')
+    expect(push).toHaveBeenCalledWith('/containers/s/db?team=team-1')
+  })
+
+  it('sends redis persistence and drops the volume when off', async () => {
+    templateCatalog = catalog
+    api.mockImplementation(async (_p: string, opts?: { method?: string }) =>
+      opts?.method === 'POST'
+        ? { container: { name: 'cache', teamId: 'team-1' } }
+        : { projects: [] }
+    )
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('[data-template="redis"]').trigger('click')
+    await w.get('input[aria-label="Template container name"]').setValue('cache')
+    await w.get('input[aria-label="Persistence"]').setValue(false)
+    expect(w.find('input[aria-label="Volume size"]').exists()).toBe(false)
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
+    expect(post[1].body).toEqual({
+      name: 'cache',
+      template: { id: 'redis', major: '8' },
+      templateInput: { persistence: false },
+    })
+  })
+
+  it('switches to the custom image form', async () => {
+    templateCatalog = catalog
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Custom image')!
+      .trigger('click')
+    expect(w.find('input[aria-label="Image reference"]').exists()).toBe(true)
+  })
+})
+
+describe('public TCP access card', () => {
+  const base = '/api/v1/cells/cell-1/teams/team-1/containers/db'
+  const db = {
+    ...container,
+    name: 'db',
+    ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
+    template: {
+      id: 'postgres',
+      major: '18',
+      connection: {
+        internal: 'postgres://postgres:***@db.internal:5432/app',
+        public: null,
+        cli: 'psql',
+      },
+    },
+    publicPorts: [] as unknown[],
+  }
+  function mountCard(c: unknown) {
+    return mount(StandalonePublicAccess, {
+      props: { container: c as never, apiPath: base },
+      global: { components: { UiBadge, UiBanner, UiButton, UiIcon }, stubs: { teleport: true } },
+    })
+  }
+
+  it('shows the masked connection and an internal tcp port', () => {
+    caps = { standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20999] } }
+    const w = mountCard(db)
+    expect(w.get('[data-connection-card]').text()).toContain('postgres://postgres:***@db.internal')
+    expect(w.get('[data-internal-port="pg"]').text()).toContain('db.internal:5432')
+  })
+
+  it('requires confirmation before opening to the internet', async () => {
+    caps = { standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20999] } }
+    api.mockResolvedValue({})
+    const w = mountCard(db)
+    await w.get('[data-internal-port="pg"] button').trigger('click')
+    await w.get('textarea[aria-label="Allowed CIDRs"]').setValue('0.0.0.0/0')
+    const expose = () => w.findAll('button').find((b) => b.text() === 'Expose')!
+    expect(expose().attributes('disabled')).toBeDefined()
+    await w.get('input[aria-label="Confirm open to internet"]').setValue(true)
+    expect(expose().attributes('disabled')).toBeUndefined()
+    await expose().trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${base}/public-ports`, {
+      method: 'POST',
+      body: { portName: 'pg', allowCidrs: ['0.0.0.0/0'], confirmOpenToInternet: true },
+    })
+    expect(w.emitted('changed')).toHaveLength(1)
+  })
+
+  it('rejects malformed CIDRs', async () => {
+    caps = { standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20999] } }
+    const w = mountCard(db)
+    await w.get('[data-internal-port="pg"] button').trigger('click')
+    await w.get('textarea[aria-label="Allowed CIDRs"]').setValue('10.0.0.1/40 nope')
+    expect(w.text()).toContain('invalid prefix length')
+    expect(w.text()).toContain('"nope" is not an IP address')
+  })
+
+  it('lists an exposed port and unexposes it', async () => {
+    api.mockResolvedValue({})
+    const w = mountCard({
+      ...db,
+      publicPorts: [
+        {
+          portName: 'pg',
+          hostPort: 20100,
+          address: '203.0.113.10',
+          allowCidrs: ['198.51.100.0/24'],
+          openToInternet: false,
+          status: 'ACTIVE',
+          listener: { state: 'listening', error: null },
+        },
+      ],
+    })
+    const row = w.get('[data-public-port="pg"]')
+    expect(row.text()).toContain('203.0.113.10:20100')
+    expect(row.text()).toContain('198.51.100.0/24')
+    expect(row.text()).toContain('listening')
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Make internal')!
+      .trigger('click')
+    await w
+      .findAll('button')
+      .filter((b) => b.text() === 'Make internal')
+      .at(-1)!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${base}/public-ports/pg`, { method: 'DELETE' })
+  })
+
+  it('disables exposing when the cell offers no public TCP', () => {
+    const w = mountCard(db)
+    expect(w.text()).toContain('does not offer public TCP')
+    expect(w.get('[data-internal-port="pg"] button').attributes('disabled')).toBeDefined()
   })
 })
 

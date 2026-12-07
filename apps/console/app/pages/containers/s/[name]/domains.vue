@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { DNS_LABEL, type ContainerDomain } from '~/utils/standaloneContainers'
+import { DNS_LABEL, standalonePath, type StandaloneDomain } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Containers',
   crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
@@ -8,21 +8,24 @@ const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, apiPath, refresh } = useStandaloneContainer(name)
 const action = useAction()
-const domains = ref<ContainerDomain[]>([])
+const domains = ref<StandaloneDomain[]>([])
+const { copy } = useCopy()
 const loadError = ref<string | null>(null)
 async function load() {
   const path = apiPath.value
   if (!path) return
   loadError.value = null
   try {
-    const res = await consoleApi<{ domains: ContainerDomain[] }>(`${path}/domains`)
+    const res = await consoleApi<{ domains: StandaloneDomain[] }>(`${path}/domains`)
     if (path === apiPath.value) domains.value = res.domains ?? []
   } catch (e) {
     if (path === apiPath.value) loadError.value = e instanceof Error ? e.message : String(e)
   }
 }
 watch(apiPath, () => void load(), { immediate: true })
-const ports = computed(() => detail.value?.container.ports ?? [])
+// Domains route HTTP only; TCP ports are reached through Public TCP.
+const ports = computed(() => (detail.value?.container.ports ?? []).filter((p) => (p.protocol ?? 'http') === 'http'))
+const container = computed(() => detail.value?.container ?? null)
 const hostname = ref('')
 const portName = ref('')
 watch(ports, (p) => { if (!portName.value) portName.value = p[0]?.name ?? '' }, { immediate: true })
@@ -44,6 +47,17 @@ async function add() {
   }
 }
 const removing = ref<string | null>(null)
+const verifying = ref<string | null>(null)
+async function verify(h: string) {
+  verifying.value = h
+  try {
+    const done = await action.run(() => consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}/verify`, { method: 'POST' }), { success: `${h} verified` })
+    if (done !== undefined) await Promise.all([load(), refresh()])
+  } finally {
+    verifying.value = null
+  }
+}
+const statusTone = (s: string | undefined) => (s === 'VERIFIED' || s === 'ACTIVE' ? 'ok' : s === 'PENDING' ? 'warn' : 'neu')
 async function remove() {
   const h = removing.value
   if (!h) return
@@ -62,12 +76,26 @@ async function remove() {
     <table class="tbl">
       <tbody>
         <tr v-if="!domains.length && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiBadge tone="neu">Internal</UiBadge> No public domain — only Workers and containers in the same environment can reach it.</td></tr>
-        <tr v-for="d in domains" :key="d.hostname" :data-domain="d.hostname">
-          <td class="mono"><a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit">{{ d.hostname }}</a></td>
-          <td class="mono sm dim">→ {{ d.portName }}</td>
-          <td style="text-align: right; width: 90px"><UiButton variant="secondary" size="sm" @click="removing = d.hostname">Remove</UiButton></td>
-        </tr>
-        <tr>
+        <template v-for="d in domains" :key="d.hostname">
+          <tr :data-domain="d.hostname">
+            <td class="mono"><a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit">{{ d.hostname }}</a> <UiBadge v-if="d.status" :tone="statusTone(d.status)">{{ d.status.toLowerCase() }}</UiBadge></td>
+            <td class="mono sm dim">→ {{ d.portName }}</td>
+            <td style="text-align: right; white-space: nowrap">
+              <UiButton v-if="d.verification" variant="secondary" size="sm" :disabled="verifying === d.hostname" @click="verify(d.hostname)">{{ verifying === d.hostname ? 'Checking…' : 'Verify' }}</UiButton>
+              <UiButton variant="secondary" size="sm" style="margin-left: 6px" @click="removing = d.hostname">Remove</UiButton>
+            </td>
+          </tr>
+          <tr v-if="d.verification" :data-verification="d.hostname">
+            <td colspan="3" style="padding: 4px 16px 14px">
+              <div class="muted sm" style="margin-bottom: 6px">Add this TXT record at your DNS provider, then select Verify.</div>
+              <div class="dom-txt">
+                <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" :size="12" label="Copy name" @click="copy(d.verification.name)" />
+                <span class="muted">Value</span><span class="mono">{{ d.verification.value }}</span><UiIconButton icon="copy" :size="12" label="Copy value" @click="copy(d.verification.value)" />
+              </div>
+            </td>
+          </tr>
+        </template>
+        <tr v-if="ports.length">
           <td><input v-model="hostname" class="inp mono" placeholder="api.example.com" aria-label="Hostname" style="width: 100%" @keydown.enter="add" /></td>
           <td>
             <UiSelect v-model="portName" aria-label="Port">
@@ -76,9 +104,11 @@ async function remove() {
           </td>
           <td style="text-align: right"><UiButton variant="primary" size="sm" :disabled="action.pending.value || !hostname.trim() || !!hostError" @click="add">Add</UiButton></td>
         </tr>
+        <tr v-else-if="container" data-no-http>
+          <td colspan="3" class="muted sm" style="padding: 14px 16px">This container exposes no HTTP port, so it cannot serve a domain. <template v-if="container.ports.some((p) => p.protocol === 'tcp')">Reach its TCP ports from outside the cell with <NuxtLink :to="standalonePath(container)" class="lnk">Public TCP</NuxtLink> on Overview.</template></td>
+        </tr>
       </tbody>
     </table>
-    <p v-if="hostError" role="alert" style="color: var(--err); font-size: 12.5px; padding: 0 16px 12px; margin: 0">{{ hostError }}</p>
   </section>
   <UiDialog :open="!!removing" label="Remove domain" width="400px" alert @close="removing = null">
     <template #title>Remove {{ removing }}?</template>
@@ -91,3 +121,16 @@ async function remove() {
     </div>
   </UiDialog>
 </template>
+
+<style scoped>
+.dom-txt {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+  font-size: 12.5px;
+}
+.dom-txt .mono {
+  overflow-wrap: anywhere;
+}
+</style>
