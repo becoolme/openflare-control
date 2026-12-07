@@ -19,6 +19,10 @@ export function discoverRuntimeBindings(source) {
   return variants.map((m) => ({ variant: m[1], schema: m[2] }))
 }
 
+export function discoverRuntimeSchemas(source) {
+  return [...source.matchAll(/^\s*pub\s+struct\s+(\w+)\b/gm)].map((m) => m[1])
+}
+
 export function loadResourceInputs(root, runtimeRoot, surface, matrix) {
   const conformance = []
   for (const family of fs
@@ -43,11 +47,9 @@ export function loadResourceInputs(root, runtimeRoot, surface, matrix) {
     conformance,
     surface,
     matrix,
-    runtimeSchemas: [
-      ...fs
-        .readFileSync(path.join(runtimeRoot, 'snapshot-protocol/src/compute_desired.rs'), 'utf8')
-        .matchAll(/^pub struct (\w+)\s*\{/gm),
-    ].map((m) => m[1]),
+    runtimeSchemas: discoverRuntimeSchemas(
+      fs.readFileSync(path.join(runtimeRoot, 'snapshot-protocol/src/compute_desired.rs'), 'utf8')
+    ),
     runtimeBindings: discoverRuntimeBindings(
       fs.readFileSync(path.join(runtimeRoot, 'snapshot-protocol/src/compute_desired.rs'), 'utf8')
     ),

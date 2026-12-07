@@ -60,4 +60,4 @@ CI `quality` 的 **Contract matrix and resource catalog** 步骤运行 `pnpm che
 
 本次仅改变资源索引和检查，不重新宣称已有实际使用场景通过。Container 的 7 项真实指标仍保留本地 gVisor / standaloneContainers 环境阻塞；其字段与执行义务保留在原统计定义中。基础使用与指标实测证据仍见 [Runtime 真实统计](runtime-live-statistics.md)。
 
-本地验证结果：23 个目录测试通过；完整脚本测试 239/239、0 skip（同时设置 `OPENFLARE_DIR` 与 `OPENFLARE_RUNTIME_DIR`）；现有结构回放 2057/2057、矩阵敏感性反例 9/9；全仓 lint、format 检查通过。另从 Git archive 提取 CI 固定 Runtime `2659cb7af96e539805cae4d8427ba8addad276fe` 的定义重新编译目录，49 条资源引用检查通过，两份生成文件与当前输出逐字节一致。
+本地验证结果：24 个目录测试通过；完整脚本测试 240/240、0 skip（同时设置 `OPENFLARE_DIR` 与 `OPENFLARE_RUNTIME_DIR`）；现有结构回放 2057/2057、矩阵敏感性反例 9/9；全仓 lint、format 检查通过。另从 Git archive 提取 CI 固定 Runtime `2659cb7af96e539805cae4d8427ba8addad276fe` 的定义重新编译目录，49 条资源引用检查通过，两份生成文件与当前输出逐字节一致。

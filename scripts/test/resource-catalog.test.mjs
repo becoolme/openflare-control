@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compileResources, discoverRuntimeBindings } from '../../contract/lib/resources.mjs'
+import {
+  compileResources,
+  discoverRuntimeBindings,
+  discoverRuntimeSchemas,
+} from '../../contract/lib/resources.mjs'
 
 const endpoint = 'GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats'
 function fixture() {
@@ -227,4 +231,13 @@ test('conformance cases and Runtime payload schemas must resolve', () => {
   )
   input.runtimeSchemas = ['TenantDesired']
   assert.ok(compileResources(input).errors.some((e) => e.includes('missing schema D1Binding')))
+})
+
+test('Runtime struct discovery includes generic, tuple and unit declarations', () => {
+  assert.deepEqual(
+    discoverRuntimeSchemas(
+      'pub struct New<T> { value: T }\npub struct Tuple(String);\npub struct Unit;'
+    ),
+    ['New', 'Tuple', 'Unit']
+  )
 })
