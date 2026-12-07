@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
 import {
+  APPS_PAGE,
+  NEW_APP_PAGE,
   autoDomainPreview,
   createErrors,
   createPayload,
@@ -19,12 +21,30 @@ import {
   type TemplateDraft,
 } from '~/utils/standaloneContainers'
 definePageMeta({
-  nav: 'Containers',
-  crumbs: () => [{ label: 'containers', to: '/containers' }, { label: 'new' }],
+  nav: 'Apps',
+  crumbs: () => [{ label: 'apps', to: '/apps' }, { label: 'new' }],
 })
 
+const route = useRoute()
 const router = useRouter()
 const { activeCell } = useCellSelection()
+
+/* ---------- source ----------
+ * The chooser comes first. An image (official template or custom) is the only
+ * source today; `?source=image` opens its form. */
+const SOURCES = [
+  {
+    id: 'image',
+    title: 'Deploy an image',
+    description: 'Run an official template or any OCI image from a registry as a long-lived service.',
+    icon: 'layers',
+  },
+] as const
+type SourceId = (typeof SOURCES)[number]['id']
+const source = computed<SourceId | null>(() =>
+  SOURCES.some((s) => s.id === route.query.source) ? (route.query.source as SourceId) : null
+)
+const sourceLink = (id: SourceId) => ({ path: NEW_APP_PAGE, query: { ...route.query, source: id } })
 const { has } = useCellCapabilities()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
@@ -166,7 +186,7 @@ async function submitTemplate() {
   const teamId = team.value
   const res = await action.run(
     () => consoleApi<TemplateCreated>(standaloneApiPath(cell, teamId), { method: 'POST', body: templatePayload(tdraft) }),
-    { success: `container ${tdraft.name} created` }
+    { success: `app ${tdraft.name} created` }
   )
   if (res === undefined) {
     serverError.value = action.error.value ?? 'Create failed'
@@ -187,7 +207,7 @@ async function submit() {
   const body = createPayload(draft)
   const res = await action.run(
     () => consoleApi<{ container: StandaloneContainer }>(standaloneApiPath(cell, teamId), { method: 'POST', body }),
-    { success: `container ${draft.name} created` }
+    { success: `app ${draft.name} created` }
   )
   if (res === undefined) {
     serverError.value = action.error.value ?? 'Create failed'
@@ -199,18 +219,29 @@ async function submit() {
 </script>
 
 <template>
-  <div class="wrap pg-containers-new" style="display: flex; flex-direction: column; gap: 18px; max-width: 880px">
+  <div class="wrap pg-containers-new pg-apps-new" style="display: flex; flex-direction: column; gap: 18px; max-width: 880px">
     <div>
-      <div class="gl" style="margin-bottom: 6px">Containers</div>
-      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New container</h1>
-      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">Run an image as a long-lived service. Worker containers are declared in wrangler config instead.</p>
+      <div class="gl" style="margin-bottom: 6px">Apps</div>
+      <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+        <template v-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
+      </p>
     </div>
 
     <UiBanner v-if="!has('standaloneContainers') || unsupported" tone="warn" icon="warn" role="status">
-      Cell <span class="mono">{{ activeCell || '—' }}</span> does not report support for standalone containers. Creating one will be refused until the cell is upgraded.
+      Cell <span class="mono">{{ activeCell || '—' }}</span> does not report support for apps. Creating one will be refused until the cell is upgraded.
     </UiBanner>
 
-    <section v-if="created" class="card csf-sec" data-template-created>
+    <section v-if="!source" class="nc-src-grid" aria-label="App source" data-source-chooser>
+      <NuxtLink v-for="s in SOURCES" :key="s.id" :to="sourceLink(s.id)" class="card nc-src" :data-source="s.id">
+        <UiIcon :name="s.icon" />
+        <span style="font-weight: 600">{{ s.title }}</span>
+        <span class="muted" style="font-size: 12.5px">{{ s.description }}</span>
+      </NuxtLink>
+    </section>
+
+    <section v-else-if="created" class="card csf-sec" data-template-created>
       <div class="ch-h"><span class="t">{{ created.container.name }} created</span><UiBadge tone="ok" dot>deploying</UiBadge></div>
       <UiBanner tone="warn" icon="lock" role="status">This password is shown <b>only once</b>. Copy it now — afterwards it can only be replaced, not read.</UiBanner>
       <div class="nc-kv">
@@ -229,8 +260,8 @@ async function submit() {
           </div>
         </template>
       </div>
-      <p class="csf-hint">Reachable from Workers and containers in the same environment. To connect from outside, expose the port publicly on the container's Overview tab.</p>
-      <div style="display: flex; justify-content: flex-end"><UiButton variant="primary" type="button" @click="router.push(standalonePath(created.container))">I've saved it — open container</UiButton></div>
+      <p class="csf-hint">Reachable from Workers and containers in the same environment. To connect from outside, expose the port publicly on the app's Overview tab.</p>
+      <div style="display: flex; justify-content: flex-end"><UiButton variant="primary" type="button" @click="router.push(standalonePath(created.container))">I've saved it — open app</UiButton></div>
     </section>
 
     <form v-else style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
@@ -243,7 +274,7 @@ async function submit() {
         <div class="csf-row csf-row-top">
           <label v-if="mode === 'custom'" class="csf-f"><span class="csf-l">Name</span>
             <input v-model="draft.name" class="inp mono" placeholder="api" aria-label="Name" autofocus spellcheck="false" />
-            <span class="csf-hint">Lowercase DNS label; also the container's hostname inside its environment.</span>
+            <span class="csf-hint">Lowercase DNS label; also the app's hostname inside its environment.</span>
           </label>
           <label class="csf-f"><span class="csf-l">Team</span>
             <UiSelect v-model="team" aria-label="Team">
@@ -273,7 +304,7 @@ async function submit() {
             <input v-else v-model="draft.environment" class="inp mono" placeholder="production" aria-label="Environment" />
           </label>
         </div>
-        <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the container are created for it.</p>
+        <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the app are created for it.</p>
       </section>
 
       <template v-if="mode === 'template'">
@@ -302,7 +333,7 @@ async function submit() {
           <div class="ch-h"><span class="t">{{ selectedTemplate.name }} settings</span></div>
           <div class="csf-row csf-row-top">
             <label class="csf-f"><span class="csf-l">Name</span>
-              <input v-model="tdraft.name" class="inp mono" :placeholder="selectedTemplate.id" aria-label="Template container name" spellcheck="false" />
+              <input v-model="tdraft.name" class="inp mono" :placeholder="selectedTemplate.id" aria-label="Template app name" spellcheck="false" />
               <span class="csf-hint">Other services connect to <span class="mono">{{ tdraft.name || selectedTemplate.id }}.internal:{{ selectedTemplate.port.containerPort }}</span>.</span>
             </label>
             <label class="csf-f" style="max-width: 160px"><span class="csf-l">Version</span>
@@ -312,7 +343,7 @@ async function submit() {
             </label>
           </div>
           <p v-if="selectedVersion?.note" class="csf-hint" data-version-note>{{ selectedVersion.note }}</p>
-          <p class="csf-hint">Image <span class="mono">{{ selectedVersion?.image }}</span> — the latest {{ tdraft.major }}.x at deploy time. Minor updates stay within {{ tdraft.major }}; a new major needs a new container and a dump/restore.</p>
+          <p class="csf-hint">Image <span class="mono">{{ selectedVersion?.image }}</span> — the latest {{ tdraft.major }}.x at deploy time. Minor updates stay within {{ tdraft.major }}; a new major needs a new app and a dump/restore.</p>
           <div class="csf-row">
             <label v-if="selectedTemplate.id !== 'redis'" class="csf-f">Database<input v-model="tdraft.database" class="inp mono" aria-label="Database" spellcheck="false" /></label>
             <label v-if="selectedTemplate.id === 'redis'" class="csf-check" style="padding-bottom: 8px"><input v-model="tdraft.persistence" type="checkbox" aria-label="Persistence" /> persist to disk (AOF)</label>
@@ -364,7 +395,7 @@ async function submit() {
       </section>
 
       <section class="card csf-sec">
-        <div class="ch-h"><span class="t">Volumes</span><span class="muted" style="font-size: 12px">retained when the container is deleted, unless purged</span></div>
+        <div class="ch-h"><span class="t">Volumes</span><span class="muted" style="font-size: 12px">retained when the app is deleted, unless purged</span></div>
         <div v-for="(v, i) in draft.volumes" :key="i" class="csf-row" data-volume-row>
           <label class="csf-f">Name<input v-model="v.name" class="inp mono" :aria-label="`Volume ${i + 1} name`" /></label>
           <label class="csf-f">Mount path<input v-model="v.mountPath" class="inp mono" :aria-label="`Volume ${i + 1} mount path`" /></label>
@@ -382,8 +413,8 @@ async function submit() {
       </ul>
       <p v-if="serverError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ serverError }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
-        <UiButton variant="secondary" type="button" to="/containers">Cancel</UiButton>
-        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Creating…' : 'Create container' }}</UiButton>
+        <UiButton variant="secondary" type="button" :to="APPS_PAGE">Cancel</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value">{{ action.pending.value ? 'Creating…' : 'Create app' }}</UiButton>
       </div>
     </form>
   </div>
@@ -402,6 +433,23 @@ async function submit() {
   justify-content: space-between;
   align-items: center;
   gap: 16px;
+}
+.nc-src-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.nc-src {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  color: inherit;
+  text-decoration: none;
+}
+.nc-src:hover,
+.nc-src:focus-visible {
+  border-color: var(--accent);
 }
 .nc-tpl-grid {
   display: grid;

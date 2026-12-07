@@ -2,8 +2,8 @@
 import { containerInstanceLabel } from '~/utils/containers'
 import { containerStatusTone, isInternal, standalonePath } from '~/utils/standaloneContainers'
 definePageMeta({
-  nav: 'Containers',
-  crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
+  nav: 'Apps',
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')) }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -56,7 +56,7 @@ onBeforeUnmount(() => clearTimeout(timer))
 
     <section class="card" style="padding: 0" data-instances>
       <div class="ch-h" style="padding: 12px 16px; margin: 0; border-bottom: 1px solid var(--b1)"><span class="t">Instances</span><NuxtLink :to="standalonePath(c, '/logs')" class="muted" style="font-size: 12.5px">logs →</NuxtLink></div>
-      <p v-if="!instances.length" class="muted" style="font-size: 13px; padding: 14px 16px; margin: 0">{{ runtime ? 'No instance is running.' : 'The cell has not reported this container yet. Instances appear a few seconds after a deployment.' }}</p>
+      <p v-if="!instances.length" class="muted" style="font-size: 13px; padding: 14px 16px; margin: 0">{{ runtime ? 'No instance is running.' : 'The cell has not reported this app yet. Instances appear a few seconds after a deployment.' }}</p>
       <table v-else class="tbl">
         <thead><tr><th>Instance</th><th>State</th><th>Restarts</th><th>Started</th><th>Last exit</th></tr></thead>
         <tbody>

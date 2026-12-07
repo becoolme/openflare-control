@@ -13,11 +13,11 @@ function consoleRoutes(namespace: string) {
   const values: Record<string, string> = {
     '/workers/[name]': '/workers/shop',
     '/durable-objects/[class]': '/durable-objects/Cart',
-    '/containers/[class]': '/containers/Cart',
-    // standalone container + project pages render their not-found /
-    // unsupported states until the plane serves them; the controls still
-    // have to be the console's own
-    '/containers/s/[name]': '/containers/s/web',
+    // old /containers/:class URLs resolve the declaring worker
+    '/containers/[...path]': '/containers/Cart',
+    // app + project pages render their not-found / unsupported states until
+    // the plane serves them; the controls still have to be the console's own
+    '/apps/[name]': '/apps/web',
     '/projects/[project]': '/projects/shop',
     '/r2/[bucket]': '/r2/design-test',
     '/kv/[namespace]': '/kv/' + namespace,
@@ -34,13 +34,15 @@ function consoleRoutes(namespace: string) {
     for (const [pattern, example] of Object.entries(values)) path = path.replace(pattern, example)
     expect(path, 'Seed a catalog record for this route').not.toContain('[')
     const query =
-      path.startsWith('/workers/shop') || path.startsWith('/containers/s/web')
+      path.startsWith('/workers/shop') || path.startsWith('/apps/web')
         ? '?team=design'
         : ['/workflows/shop-flow', '/durable-objects/Cart', '/containers/Cart'].includes(path)
           ? '?workerId=design:shop'
           : ''
     paths.add(path + query)
   }
+  // The new-app form sits behind the source chooser.
+  paths.add('/apps/new?source=image')
   return paths
 }
 

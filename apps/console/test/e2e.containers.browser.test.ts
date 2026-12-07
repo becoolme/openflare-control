@@ -1,8 +1,10 @@
 // @vitest-environment node
 /**
- * Browser e2e for the Containers page: real plane + real console server +
- * Chromium. Containers are declared through deploy-source (the same path the
- * CLI uses), activated, and must then show up on /containers for the cell.
+ * Browser e2e for Apps and worker containers: real plane + real console
+ * server + Chromium. Worker containers are declared through deploy-source
+ * (the same path the CLI uses), activated, and must then show up on the
+ * worker's Containers tab. Standalone apps live under /apps, and the old
+ * /containers URLs redirect to both.
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -141,12 +143,17 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       contentType: 'application/json',
       body: JSON.stringify(status < 300 ? { data } : data),
     })
-    await page.route(`**/api/v1/cells/${cellId}/containers`, async (route) => {
-      const res = await route.fetch()
-      const body = (await res.json()) as { data: { containers: unknown[] } }
-      body.data.containers.push(row)
-      await route.fulfill(json(body.data))
-    })
+    // The list: /apps asks for `?kind=standalone`, which the plane answers
+    // without worker rows.
+    await page.route(
+      (u) => u.pathname === `/api/v1/cells/${cellId}/containers`,
+      async (route) => {
+        const res = await route.fetch()
+        const body = (await res.json()) as { data: { containers: unknown[] } }
+        body.data.containers.push(row)
+        await route.fulfill(json(body.data))
+      }
+    )
     const base = `**/api/v1/cells/${cellId}/teams/${team}/containers`
     const posted: unknown[] = []
     await page.route(`**/api/v1/cells/${cellId}/teams/${team}/container-templates`, (route) =>
@@ -279,29 +286,60 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     return posted
   }
 
-  it('standalone rows join the list, are labelled Internal and filter by kind', async () => {
-    const page = await openPage('/containers')
+  it('/apps lists standalone apps only, with their source and an Internal label', async () => {
+    const page = await openPage('/apps')
     await mockStandalone(page)
     await page.reload({ waitUntil: 'domcontentloaded' })
-    const row = page.locator('[data-standalone="web"]')
+    const row = page.locator('[data-app="web"]')
     await expect.poll(() => row.count(), T).toBe(1)
     const text = (await row.innerText()).replace(/\s+/g, ' ')
-    expect(text).toContain('Standalone')
     expect(text).toContain('Internal')
     expect(text).toContain('web / production')
-    await page.getByLabel('Container kind').getByRole('button', { name: 'Standalone' }).click()
-    await expect.poll(() => page.locator('[data-container]').count(), T).toBe(0)
-    expect(await row.count()).toBe(1)
-    await page.getByLabel('Container kind').getByRole('button', { name: 'Worker' }).click()
+    expect(await row.locator('[data-source="image"]').count()).toBe(1)
+    // Worker-declared containers live on their worker, not here.
+    expect(await page.locator('[data-app]').count()).toBe(1)
+    expect(await page.getByText('Sandbox', { exact: true }).count()).toBe(0)
+    expect(await page.getByRole('link', { name: 'New app' }).count()).toBeGreaterThan(0)
+    // The sidebar points at /apps and has no Containers entry.
+    expect(await page.locator('.side a[href="/apps"]').count()).toBeGreaterThan(0)
+    expect(await page.locator('.side [data-k="Containers"]').count()).toBe(0)
+    await page.getByLabel('Filter apps').fill('nothing-matches')
     await expect.poll(() => row.count(), T).toBe(0)
-    expect(await page.locator('[data-container]').count()).toBeGreaterThan(0)
+    expect(await page.getByText('0 apps').count()).toBe(1)
     await page.context().close()
   })
 
-  it('standalone detail shows the tabs, Internal label and deployments', async () => {
-    const page = await openPage('/containers')
+  it('/apps shows an empty state with a New app button', async () => {
+    const page = await openPage('/apps')
+    await page.route(
+      (u) => u.pathname === `/api/v1/cells/${cellId}/containers`,
+      (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: { containers: [] } }),
+        })
+    )
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const empty = page.locator('[data-apps-empty]')
+    await empty.waitFor(T)
+    await empty.getByRole('link', { name: 'New app' }).click()
+    await page.waitForURL((u) => u.pathname === '/apps/new', T)
+    await page.locator('[data-source-chooser]').waitFor(T)
+    await page.context().close()
+  })
+
+  it('a cell without standalone apps says so on /apps', async () => {
+    const page = await openPage('/apps', emptyCell)
+    await page.locator('[data-apps-unavailable]').waitFor(T)
+    expect(await page.locator('[data-app]').count()).toBe(0)
+    await page.context().close()
+  })
+
+  it('app detail shows the tabs, Internal label and deployments', async () => {
+    const page = await openPage('/apps')
     await mockStandalone(page)
-    await page.goto(`/containers/s/web?team=${team}`, { waitUntil: 'domcontentloaded' })
+    await page.goto(`/apps/web?team=${team}`, { waitUntil: 'domcontentloaded' })
     await expect.poll(() => page.locator('[data-internal]').count(), T).toBe(1)
     expect(await page.locator('[data-warn="root"]').count()).toBe(1)
     await expect.poll(() => page.locator('[data-instance="web-0"]').count(), T).toBe(1)
@@ -317,6 +355,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     ])
       expect(await page.getByRole('link', { name: tab, exact: true }).count()).toBeGreaterThan(0)
     await page.getByRole('link', { name: 'Deployments', exact: true }).click()
+    await page.waitForURL((u) => u.pathname === '/apps/web/deployments', T)
     await expect.poll(() => page.locator('[data-deployment]').count(), T).toBe(2)
     expect(await page.locator('[data-deployment="dep_1"]').innerText()).toContain('created')
     await page.getByRole('link', { name: 'Logs', exact: true }).click()
@@ -325,33 +364,39 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.context().close()
   })
 
-  it('the wizard posts the container and opens its detail', async () => {
-    const page = await openPage('/containers/new')
+  it('/apps/new asks for a source first, then the image form creates the app', async () => {
+    const page = await openPage('/apps/new')
     const posted = await mockStandalone(page)
     await page.reload({ waitUntil: 'domcontentloaded' })
-    // The wizard opens on the template catalog; a custom image is one click away.
+    const chooser = page.locator('[data-source-chooser]')
+    await chooser.waitFor(T)
+    // Only sources that exist today get a card.
+    expect(await chooser.locator('[data-source]').count()).toBe(1)
+    await chooser.locator('[data-source="image"]').click()
+    await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
+    // The form opens on the template catalog; a custom image is one click away.
     await page.getByRole('button', { name: 'Custom image' }).click()
     await page.getByLabel('Name', { exact: true }).fill('web')
     await page.getByLabel('Image reference').fill('ghcr.io/acme/web:1')
     await expect
       .poll(() => page.locator('[data-domain-preview]').innerText(), T)
       .toContain(`web.${team}.`)
-    await page.getByRole('button', { name: 'Create container' }).click()
-    await page.waitForURL((u) => u.pathname === '/containers/s/web', T)
+    await page.getByRole('button', { name: 'Create app' }).click()
+    await page.waitForURL((u) => u.pathname === '/apps/web', T)
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatchObject({ name: 'web', image: 'ghcr.io/acme/web:1', autoDomain: true })
     await page.context().close()
   })
 
   it('a template creates a database and shows its password once', async () => {
-    const page = await openPage('/containers/new')
+    const page = await openPage('/apps/new?source=image')
     const posted = await mockStandalone(page)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.locator('[data-template="postgres"]').click()
-    await page.getByLabel('Template container name').fill('db')
+    await page.getByLabel('Template app name').fill('db')
     await page.getByLabel('Version').selectOption('19')
     await expect.poll(() => page.locator('[data-version-note]').count(), T).toBe(1)
-    await page.getByRole('button', { name: 'Create container' }).click()
+    await page.getByRole('button', { name: 'Create app' }).click()
     const created = page.locator('[data-template-created]')
     await expect.poll(() => created.count(), T).toBe(1)
     expect(await created.locator('[data-generated-secret]').innerText()).toContain('pw-once-123')
@@ -360,8 +405,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     )
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatchObject({ name: 'db', template: { id: 'postgres', major: '19' } })
-    await page.getByRole('button', { name: /open container/ }).click()
-    await page.waitForURL((u) => u.pathname === '/containers/s/db', T)
+    await page.getByRole('button', { name: /open app/ }).click()
+    await page.waitForURL((u) => u.pathname === '/apps/db', T)
     await page.context().close()
   })
 
@@ -371,74 +416,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(JSON.stringify(r.body)).not.toContain('ghcr-pull')
   })
 
-  it('lists declared containers with image, instance type and ceiling', async () => {
-    const page = await openPage('/containers')
-    const sandbox = page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
-    await expect.poll(() => sandbox.count(), T).toBe(1)
-    const text = (await sandbox.innerText()).replace(/\s+/g, ' ')
-    expect(text).toContain('Sandbox')
-    expect(text).toContain('sandbox-api')
-    expect(text).toContain('registry.example.com/team/app')
-    expect(text).toContain(`sha256:${'ab'.repeat(6)}`)
-    expect(text).toContain('1 vCPU · 4 GiB · 8 GB')
-    expect(text).toContain('5')
-
-    const runner = page.locator(`[data-container="${team}:runner:Runner"]`)
-    const rtext = (await runner.innerText()).replace(/\s+/g, ' ')
-    expect(rtext).toContain('2 named images')
-    expect(rtext).toContain('node, python')
-    expect(rtext).toContain('per object')
-    expect(rtext).toContain('—')
-
-    // Runner has no ceiling, so the aggregate ceiling is unknown; nothing
-    // reports live instances yet.
-    expect(await page.getByText('not reported yet').count()).toBeGreaterThan(0)
-    expect(await page.getByText('2 containers').count()).toBe(1)
-    // sidebar entry points at the page
-    expect(await page.locator('a[href="/containers"]').count()).toBeGreaterThan(0)
-    await page.context().close()
-  })
-
-  it('filter narrows by class, worker and image', async () => {
-    const page = await openPage('/containers')
-    const rows = page.locator('[data-container]')
-    await expect.poll(() => rows.count(), T).toBe(2)
-    const filter = page.getByLabel('Filter containers')
-    await filter.fill('runner')
-    await expect.poll(() => rows.count(), T).toBe(1)
-    await filter.fill('team/py')
-    await expect.poll(() => rows.count(), T).toBe(1)
-    expect(await rows.first().getAttribute('data-container')).toBe(`${team}:runner:Runner`)
-    await filter.fill('team/app')
-    await expect.poll(() => rows.count(), T).toBe(2)
-    await filter.fill('nothing-matches')
-    await expect.poll(() => rows.count(), T).toBe(0)
-    expect(await page.getByText('0 containers').count()).toBe(1)
-    await page.context().close()
-  })
-
-  it('worker link opens the worker detail', async () => {
-    const page = await openPage('/containers')
-    const row = page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
-    await expect.poll(() => row.count(), T).toBe(1)
-    await row.getByRole('link', { name: 'sandbox-api' }).click()
-    await expect.poll(() => new URL(page.url()).pathname, T).toBe('/workers/sandbox-api')
-    await page.context().close()
-  })
-
-  it('a cell without containers shows the empty state', async () => {
-    const page = await openPage('/containers', emptyCell)
-    await expect.poll(() => page.getByText('No containers declared').count(), T).toBe(1)
-    expect(await page.locator('[data-container]').count()).toBe(0)
-    await page.context().close()
-  })
-  it('class link opens the detail: declaration, history and DO link', async () => {
-    const page = await openPage('/containers')
-    const row = page.locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
-    await expect.poll(() => row.count(), T).toBe(1)
-    await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
-    await expect.poll(() => new URL(page.url()).pathname, T).toBe('/containers/Sandbox')
-    expect(new URL(page.url()).searchParams.get('workerId')).toBe(`${team}:sandbox-api`)
+  it("a worker's Containers tab shows its declaration, history and DO link", async () => {
+    const page = await openPage(`/workers/sandbox-api/containers?team=${team}`)
     await expect.poll(() => page.locator('[data-image]').count(), T).toBe(1)
     expect(await page.locator('[data-image]').innerText()).toBe(IMAGE)
     const body = (await page.locator('main, body').first().innerText()).replace(/\s+/g, ' ')
@@ -447,6 +426,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     expect(body).toContain('configured') // registry credential present, ref not shown
     expect(body).not.toContain('ghcr-pull')
     expect(body).toContain('not reported yet')
+    // One class: no class picker.
+    expect(await page.locator('[data-class-link]').count()).toBe(0)
     const versions = page.locator('[data-version]')
     expect(await versions.count()).toBe(1)
     expect(await versions.first().innerText()).toContain('active')
@@ -455,25 +436,79 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.context().close()
   })
 
-  it('detail lists named images for per-object scheduling', async () => {
-    const page = await openPage(
-      `/containers/Runner?workerId=${encodeURIComponent(`${team}:runner`)}`
-    )
+  it('the Containers tab lists named images for per-object scheduling', async () => {
+    const page = await openPage(`/workers/runner/containers?team=${team}`)
     await expect.poll(() => page.locator('[data-named-image]').count(), T).toBe(2)
     expect(await page.locator('[data-named-image="python"]').innerText()).toContain(PY_IMAGE)
     expect(await page.getByText('durable_object · image chosen per object').count()).toBe(1)
     await page.context().close()
   })
 
-  it('detail shows not-found for an undeclared class', async () => {
-    const page = await openPage('/containers/Nope')
-    await expect.poll(() => page.getByText('Container not found').count(), T).toBe(1)
+  it('only workers that declare containers get a Containers tab', async () => {
+    await ok('POST', `/api/v1/cells/${cellId}/workers`, { teamId: team, name: 'plain' })
+    await ok('POST', `/api/v1/cells/${cellId}/teams/${team}/workers/plain/deploy-source`, {
+      modules: [
+        {
+          name: 'main.js',
+          type: 'esModule',
+          text: 'export default{fetch(){return new Response("ok")}}',
+        },
+      ],
+    })
+    const tab = (p: Page) => p.getByRole('link', { name: 'Containers', exact: true })
+    const page = await openPage(`/workers/sandbox-api?team=${team}`)
+    await expect.poll(() => tab(page).count(), T).toBe(1)
+    await tab(page).click()
+    await page.waitForURL((u) => u.pathname === '/workers/sandbox-api/containers', T)
+    await page.locator('[data-container-class="Sandbox"]').waitFor(T)
+    await page.context().close()
+
+    const plain = await openPage(`/workers/plain?team=${team}`)
+    await plain.getByRole('link', { name: 'Bindings', exact: true }).waitFor(T)
+    expect(await tab(plain).count()).toBe(0)
+    await plain.context().close()
+  })
+
+  it('old /containers URLs redirect to their new homes', async () => {
+    const page = await openPage(`/containers?project=shop`)
+    await page.waitForURL((u) => u.pathname === '/apps', T)
+    expect(new URL(page.url()).searchParams.get('project')).toBe('shop')
+
+    await page.goto(`/containers/new?team=${team}`, { waitUntil: 'domcontentloaded' })
+    await page.waitForURL((u) => u.pathname === '/apps/new', T)
+    expect(new URL(page.url()).searchParams.get('source')).toBe('image')
+
+    await page.goto('/containers/registry-credentials', { waitUntil: 'domcontentloaded' })
+    await page.waitForURL((u) => u.pathname === '/apps/registry-credentials', T)
+
+    await mockStandalone(page)
+    await page.goto(`/containers/s/web/deployments?team=${team}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    await page.waitForURL((u) => u.pathname === '/apps/web/deployments', T)
+    expect(new URL(page.url()).searchParams.get('team')).toBe(team)
+    await expect.poll(() => page.locator('[data-deployment]').count(), T).toBe(2)
+
+    // A worker container class goes to the declaring worker's Containers tab.
+    await page.goto(`/containers/Runner?workerId=${encodeURIComponent(`${team}:runner`)}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    await page.waitForURL((u) => u.pathname === '/workers/runner/containers', T)
+    expect(new URL(page.url()).searchParams.get('class')).toBe('Runner')
+    await expect.poll(() => page.locator('[data-named-image]').count(), T).toBe(2)
     await page.context().close()
   })
 
-  it('detail with several declaring workers asks to pick one; the list disambiguates', async () => {
-    // a second worker activates a version declaring the same class name —
-    // /containers/<class> without ?workerId cannot guess between them
+  it('an old URL for an undeclared class says it was not found', async () => {
+    const page = await openPage('/containers/Nope')
+    await page.locator('[data-problem="404"]').waitFor(T)
+    expect(await page.getByText('Container not found').count()).toBe(1)
+    await page.context().close()
+  })
+
+  it('an old class URL declared by several workers asks which worker to open', async () => {
+    // A second worker activates a version declaring the same class name, so
+    // /containers/<class> without ?workerId cannot pick one.
     await deployWithContainers('sandbox-dup', 'Sandbox', [
       {
         className: 'Sandbox',
@@ -483,24 +518,21 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       },
     ])
     const page = await openPage('/containers/Sandbox')
-    await expect.poll(() => page.getByText('Several workers declare this class').count(), T).toBe(1)
-    // the way out is the list, whose rows carry the declaring workerId
-    await page.getByRole('link', { name: 'containers list' }).click()
-    await page.waitForURL((u) => u.pathname === '/containers', T)
-    const rows = page.locator('[data-container$=":Sandbox"]')
-    await expect.poll(() => rows.count(), T).toBe(2)
-    // opening the original declarer from the list lands on a working detail
-    await page
-      .locator(`[data-container="${team}:sandbox-api:Sandbox"]`)
-      .getByRole('link', { name: 'Sandbox', exact: true })
-      .click()
-    await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
-    await expect.poll(() => page.getByText('Several workers declare this class').count(), T).toBe(0)
-    await expect.poll(() => page.locator('h1').first().textContent(), T).toBe('Sandbox')
+    await page.locator('[data-problem="409"]').waitFor(T)
+    const workers = page.locator('[data-declaring-worker]')
+    await expect.poll(() => workers.count(), T).toBe(2)
+    await page.locator('[data-declaring-worker="sandbox-api"]').click()
+    await page.waitForURL((u) => u.pathname === '/workers/sandbox-api/containers', T)
+    await expect.poll(() => page.locator('[data-image]').innerText(), T).toBe(IMAGE)
+    // With ?workerId= the old URL still lands on one worker.
+    await page.goto(`/containers/Sandbox?workerId=${encodeURIComponent(`${team}:sandbox-dup`)}`, {
+      waitUntil: 'domcontentloaded',
+    })
+    await page.waitForURL((u) => u.pathname === '/workers/sandbox-dup/containers', T)
     await page.context().close()
   })
 
-  it('the Container template deploys a worker whose container shows up on /containers', async () => {
+  it('the Container template deploys a worker whose container shows on its Containers tab', async () => {
     const page = await openPage('/workers', tplCell)
     await page.getByRole('button', { name: /^Container/ }).click()
     const dialog = page.getByRole('dialog', { name: 'Create worker' })
@@ -509,12 +541,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await dialog.getByRole('button', { name: 'Create and deploy' }).click()
     await dialog.waitFor({ state: 'detached', timeout: 20_000 })
 
-    await page.goto('/containers', { waitUntil: 'domcontentloaded' })
-    const row = page.locator(`[data-container="${team}:box:Sandbox"]`)
-    await expect.poll(() => row.count(), T).toBe(1)
-    expect(await row.innerText()).toContain('nginx')
-    await row.getByRole('link', { name: 'Sandbox', exact: true }).click()
-    await page.waitForURL(/\/containers\/Sandbox\?workerId=/, T)
+    await page.goto(`/workers/box/containers?team=${team}`, { waitUntil: 'domcontentloaded' })
+    await page.locator('[data-container-class="Sandbox"]').waitFor(T)
+    await expect.poll(() => page.locator('[data-image]').innerText(), T).toContain('nginx')
     await page.getByText('SQLite storage').waitFor(T)
     await page.context().close()
   }, 60_000)
@@ -525,17 +554,22 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     ])
   }
 
-  it('a cell without containers hides the Containers nav and template', async () => {
-    // A cell with containers shows both.
+  it('Apps needs standalone apps; the Container template needs containers', async () => {
+    // A cell with standalone apps lists Apps right after Workers.
+    const apps = await openPage('/workers')
+    await apps.locator('.side [data-k="Apps"]').waitFor(T)
+    await apps.context().close()
+
+    // A cell with worker containers only shows the template but not Apps.
     const withCaps = await openPage('/workers', tplCell)
-    await withCaps.locator('.side [data-k="Containers"]').waitFor(T)
     await withCaps.getByRole('button', { name: /^Container/ }).waitFor(T)
+    expect(await withCaps.locator('.side [data-k="Apps"]').count()).toBe(0)
     await withCaps.context().close()
 
     await setCaps(noCapCell, { kv: true, d1: true })
     const page = await openPage('/workers', noCapCell)
     await page.getByRole('button', { name: /^Hello World/ }).waitFor(T)
-    expect(await page.locator('.side [data-k="Containers"]').count()).toBe(0)
+    expect(await page.locator('.side [data-k="Apps"]').count()).toBe(0)
     expect(await page.locator('.side [data-k="Workflows"]').count()).toBe(1)
     expect(await page.getByRole('button', { name: /^Container/ }).count()).toBe(0)
     // Other templates the cell cannot run stay visible but disabled.
