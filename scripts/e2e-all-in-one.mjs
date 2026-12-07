@@ -19,6 +19,7 @@ import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { verifyD1Insights } from './verify-d1-insights.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
+import { verifyR2 } from './verify-r2.mjs'
 import { verifyInvocationMetrics } from './verify-invocation-metrics.mjs'
 import { verifyWorkerLogs } from './verify-logs.mjs'
 import { verifyEnrollNode } from './verify-enroll-node.mjs'
@@ -654,6 +655,15 @@ await verifyEnrollNode({
   adminToken: ADMIN,
   localCell: CELL,
   name: 'enr-' + suffix,
+})
+await verifyR2({
+  api,
+  waitFor,
+  ingressBase: INGRESS,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: 'r2-' + suffix,
 })
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 // Vectorize restarts of-provider for its persistence proof; keep it last so
