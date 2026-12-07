@@ -295,7 +295,7 @@ function materializeDeploymentEnv({ fixture, checkoutDir, configRoot, envFile })
 
 function checkoutRelease(tag, directory, repo) {
   if (existsSync(directory)) rmSync(directory, { recursive: true, force: true })
-  run('git', ['clone', '--quiet', '--filter=blob:none', '--branch', tag, repo, directory], {
+  run('git', ['clone', '--quiet', '--branch', tag, repo, directory], {
     timeout: 180_000,
   })
   return run('git', ['-C', directory, 'rev-parse', 'HEAD']).trim()
