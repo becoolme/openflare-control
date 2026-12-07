@@ -182,7 +182,7 @@ describe('standalone container helpers', () => {
 
   it('builds console and API paths', () => {
     expect(standalonePath({ name: 'api', teamId: 't 1' }, '/settings')).toBe(
-      '/containers/s/api/settings?team=t%201'
+      '/apps/api/settings?team=t%201'
     )
     expect(standaloneApiPath('c', 't', 'api')).toBe('/api/v1/cells/c/teams/t/containers/api')
     expect(standaloneApiPath('c', 't')).toBe('/api/v1/cells/c/teams/t/containers')
