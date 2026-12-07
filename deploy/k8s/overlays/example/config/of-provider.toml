@@ -57,6 +57,17 @@ authSecretFile = "/run/of/secrets/of-sql-auth-secret"
 # pre-creates it 0700). Absent => every ASSETS route is 503 ASSETS_ROUTE_UNAVAILABLE.
 dir = "/data/assets"
 
+# Vectorize: sqlite-vec index files, one DB per server-minted index under
+# <dir>/<tenant>/<indexId>.vec.db. Lives on the dedicated of-vectorize-state
+# PVC — writable by the provider, unlike the read-only /data static-asset
+# mount — and shared with the cell-controller for bounded STORAGE_PURGE
+# deletion. Keep cell-controller.toml [storage_purge.vectorize] pointed at
+# this exact dir (of-k8s-check asserts the same volume+path on both mounts).
+# Absent => every vectorize op fails closed VECTORIZE_UNAVAILABLE even though
+# this cell generation reports the vectorize binding capability.
+[vectorize]
+dir = "/vectorize-data/store"
+
 [pg]
 # Written 0600 by the cell-controller's render-inputs channel into
 # the pod-shared dir — the provider is its only reader.

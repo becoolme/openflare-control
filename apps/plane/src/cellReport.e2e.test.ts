@@ -562,6 +562,39 @@ maybe('cell report e2e', () => {
     expect((await call('GET', `${base}/workflows/Nope/instances`)).status).toBe(404)
     expect((await call('GET', `${base}/durable-objects/Nope/instances`)).status).toBe(404)
 
+    // Additive upgraded-runtime facts replace legacy nulls; the old report
+    // above still proves rolling compatibility. Counters remain resource scoped.
+    const upgraded = await fixtureReport()
+    upgraded.sampledAtMs = Math.max(Date.now(), report.sampledAtMs + 1)
+    upgraded.resources.sampledAtMs = upgraded.sampledAtMs
+    upgraded.resources.queues[queueId].delivered = 7
+    upgraded.resources.workflows[workerId].OrderWorkflow.workflowStates = {
+      running: 1,
+      waiting: 1,
+      completed: 1,
+      errored: 1,
+    }
+    // A transport-truncated list still carries complete collected counts.
+    upgraded.resources.workflows[workerId].OrderWorkflow.instanceCount = 4
+    upgraded.resources.workflows[workerId].OrderWorkflow.truncated = true
+    upgraded.resources.durableObjects[workerId].MyDO.activeInstances = 1
+    expect((await call('POST', `/api/internal/clusters/${cell}/of/metrics`, upgraded)).status).toBe(
+      200
+    )
+    expect((await call('GET', `${base}/queues/${queueId}/stats`)).body.data.delivered).toBe(7)
+    expect(
+      (await call('GET', `${base}/teams/${team}/workers/${worker}/workflows/OrderWorkflow/stats`))
+        .body.data
+    ).toMatchObject({
+      runningInstances: 1,
+      waitingInstances: 1,
+      completedInstances: 1,
+      erroredInstances: 1,
+    })
+    expect(
+      (await call('GET', `${base}/durable-objects/MyDO/stats`)).body.data.activeInstances
+    ).toBe(1)
+
     // R2 stats: the API enqueues R2_STATS; ack it while the request waits.
     const waiting = call('GET', `${base}/r2/buckets/${bucket}/stats?waitMs=5000`)
     let op: any = null

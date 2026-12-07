@@ -125,6 +125,20 @@ point: ACME issuance has not completed. Remediation hints in the console are
 written for the common case; operators with exotic network topologies should
 confirm reachability from an external vantage point before acting on them.
 
+**End-to-end coverage boundary.** The canonical custom-domain materialization
+proof lives in the `e2e-tls-edge` lane, not the plain all-in-one lane, because
+Traefik ACME, tls-materializer and the active TLS probe are only composed in
+the TLS profile. The lane uses a test-only CoreDNS authority for exact
+ownership TXT and customer CNAME answers, mirrors the same answers into
+pebble-challtestsrv because Pebble's validator is pinned there, then drives
+the real verify endpoint, signed cell publication, exact-host route render,
+HTTP-01 issuance, HTTPS response and plane TLS verdict. A wrong CNAME after a
+previously working chain must move the verdict to typed `FAILED` state rather
+than leave a silent success. The harness deliberately does **not** cover
+public registrar propagation, a public CA's external vantage point, or Docker
+NAT/hairpin behavior; those remain operator-visible vantage-point caveats of
+the single-plane probe.
+
 ## Secrets at rest
 
 `PLANE_SECRETS_KEY` (at least 32 characters) roots the AES-256-GCM cipher for
@@ -278,7 +292,7 @@ tenants hibernate after `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` milliseconds
 (default `600000`, ten minutes); HTTP, cron, queue and alarm traffic wakes
 them on demand. The runtime remains fail-closed: active requests, pending
 `waitUntil` work, unsafe Durable Object alarm state and workflows do not
-hibernate. WebSocket hibernation remains a separate ingress opt-in.
+hibernate, and an open client WebSocket keeps its tenant resident.
 
 New installations persist the policy explicitly as:
 

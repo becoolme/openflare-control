@@ -5,6 +5,7 @@ import { containerInstanceLabel, containerPath, splitContainerImage } from '~/ut
 import {
   containerStatusTone,
   isInternal,
+  normalizeStandaloneRow,
   isStandaloneRow,
   standalonePath,
   type ContainerListRow,
@@ -30,7 +31,7 @@ const { data, pending, error } = useLazyAsyncData(
       const res = await consoleApi<{ containers: ContainerListRow[] }>(
         `/api/v1/cells/${encodeURIComponent(activeCell.value)}/containers`
       )
-      return { containers: res.containers ?? [], supported: true }
+      return { containers: (res.containers ?? []).map(normalizeStandaloneRow), supported: true }
     } catch (e) {
       // The control plane predates Containers: say so instead of failing.
       if (e instanceof ConsoleApiError && (e.status === 404 || e.status === 501)) {

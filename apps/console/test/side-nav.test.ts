@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import SideNav from '~/components/shell/SideNav.vue'
-import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
+import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 
 // SideNav relies on Nuxt auto-imports for the update hint; stub them out here.
 vi.stubGlobal('useUpdateAvailable', () => ({ latest: ref<string | null>(null) }))
@@ -36,6 +36,29 @@ describe('ShellSideNav', () => {
     expect(keys).toEqual(
       [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER].map((item) => item.key)
     )
+  })
+
+  it('opens the Settings pages in a popover from the Settings row', async () => {
+    const nav = mountNav('Audit')
+    expect(nav.find('.nv-pop').exists()).toBe(false)
+    const trigger = nav.find('button[data-k="Settings"]')
+    expect(trigger.classes()).toContain('on')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    await trigger.trigger('click')
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    const items = nav.findAll('.nv-pop [role="menuitem"]')
+    expect(items.map((item) => item.attributes('data-k'))).toEqual([
+      'General',
+      ...NAV_SETTINGS.map((item) => item.key),
+    ])
+    expect(items[0]!.attributes('href')).toBe('/settings')
+    const audit = nav.find('.nv-pop [data-k="Audit"]')
+    expect(audit.attributes('aria-current')).toBe('page')
+    expect(audit.attributes('href')).toBe('/audit')
+    await audit.trigger('click')
+    expect(nav.find('.nv-pop').exists()).toBe(false)
+    expect(mountNav('Workers').find('button[data-k="Settings"]').classes()).not.toContain('on')
+    expect(nav.find('[data-k="Notifications"]').exists()).toBe(true)
   })
 
   it('hides opt-in sections the active cell has not enabled', () => {

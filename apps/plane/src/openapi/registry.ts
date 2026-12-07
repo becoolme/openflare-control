@@ -4,6 +4,8 @@ import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
+import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
   approvePreviewInput,
@@ -22,6 +24,7 @@ import {
 } from '../admin/projects.js'
 import {
   createD1DatabaseInput,
+  d1CsvImportQuery,
   d1InsightsQuery,
   d1InsightsSettingsInput,
   d1QueryInput,
@@ -257,7 +260,11 @@ export const Queue = named(
     team_id: z.string(),
     cluster_id: z.string(),
     name: z.string(),
-    delivery_delay_seconds: z.number().int(),
+    delivery_delay_seconds: z.number().int().nullable(),
+    http_pull: z.boolean(),
+    http_max_retries: z.number().int(),
+    http_dead_letter_queue: z.string().nullable(),
+    http_dead_letter_queue_id: z.string().nullable(),
     created_at: z.string(),
   })
 )
@@ -285,6 +292,26 @@ const ContainerHostname = z.looseObject({
     .optional(),
 })
 
+export const ContainerPublicPort = named(
+  'ContainerPublicPort',
+  z.looseObject({
+    portName: z.string(),
+    hostPort: z.number().int(),
+    address: z
+      .string()
+      .nullable()
+      .describe('Public address of the cell; null when the cell has no public TCP pool.'),
+    allowCidrs: z.array(z.string()),
+    openToInternet: z.boolean(),
+    status: z.enum(['ACTIVE', 'SUSPENDED']),
+    listener: z.looseObject({ state: z.string(), error: z.string().nullable() }).nullable(),
+    createdBy: z.string().nullable(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'Raw TCP exposure of a container tcp port on the cell public address (no TLS).'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -299,6 +326,18 @@ export const Container = named(
     activeDeploymentId: z.string().nullable(),
     spec: z.looseObject({}).nullable(),
     hostnames: z.array(ContainerHostname),
+    publicPorts: z.array(ContainerPublicPort),
+    template: z
+      .looseObject({
+        id: z.string(),
+        major: z.string(),
+        connection: z
+          .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
+          .nullable()
+          .describe('Connection strings with the password masked.'),
+      })
+      .nullable()
+      .describe('Set when the container was created from a template.'),
     secrets: z.array(z.string()),
     runtime: z.looseObject({}).nullable(),
     createdAt: timestamp,
@@ -370,7 +409,18 @@ export const NotificationChannel = named(
   z.looseObject({
     id: z.string(),
     teamId: z.string().nullable(),
-    kind: z.enum(['webhook', 'slack', 'discord', 'gotify', 'email']),
+    kind: z.enum([
+      'webhook',
+      'slack',
+      'discord',
+      'gotify',
+      'telegram',
+      'ntfy',
+      'pushover',
+      'lark',
+      'mattermost',
+      'email',
+    ]),
     name: z.string(),
     enabled: z.boolean(),
     events: z.array(z.string()),
@@ -379,10 +429,7 @@ export const NotificationChannel = named(
     lastDelivery: z
       .looseObject({ status: z.string(), at: z.string(), error: z.string().nullable() })
       .nullable(),
-    url: z
-      .string()
-      .optional()
-      .describe('Webhook, Slack, Discord and Gotify channels only; masked.'),
+    url: z.string().optional().describe('Every channel kind except email; masked.'),
     recipients: z.array(z.string()).optional().describe('Email channels only.'),
   }),
   'A notification channel. `teamId` is null for installation-wide channels.'
@@ -760,6 +807,14 @@ export const contracts: Record<string, OperationContract> = {
     status: 202,
     response: asyncOp,
   },
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv': {
+    summary: 'Convert streamed CSV into a D1 SQL import asset',
+    description:
+      'Accepts raw UTF-8 CSV bytes, not a JSON body. Query validation is shared with the production handler; CSV bytes are validated by createD1CsvSqlStream.',
+    query: d1CsvImportQuery,
+    status: 201,
+    response: z.unknown(),
+  },
   'GET /api/v1/cells/:cellId/d1/databases/:databaseId/insights': {
     summary: 'List D1 query insights',
     description:
@@ -1028,14 +1083,40 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'List standalone containers',
     response: z.looseObject({ containers: z.array(Container) }),
   },
+  [`GET /api/v1/cells/:cellId/teams/:teamId/container-templates`]: {
+    summary: 'List standalone container templates (PostgreSQL, Redis, ...)',
+    response: z.looseObject({
+      templates: z.array(
+        z.looseObject({
+          id: z.string(),
+          name: z.string(),
+          license: z.string(),
+          versions: z.array(
+            z.looseObject({ major: z.string(), image: z.string(), default: z.boolean() })
+          ),
+          available: z.boolean(),
+        })
+      ),
+      publicTcp: z.boolean(),
+    }),
+  },
   [`POST ${C}`]: {
-    summary: 'Create a standalone container',
-    body: createContainerInput,
+    summary: 'Create a standalone container (from an image or a template)',
+    body: z.union([createContainerInput, createFromTemplateInput]),
     status: 201,
     response: z.looseObject({
       container: Container,
       deployment: ContainerDeployment,
       revision,
+      generatedSecrets: z
+        .array(z.looseObject({ name: z.string(), value: z.string() }))
+        .optional()
+        .describe('Template creates only: generated passwords, returned once.'),
+      connection: z
+        .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
+        .nullable()
+        .optional()
+        .describe('Template creates only: connection strings including the password.'),
     }),
   },
   [`GET ${C}/:name`]: {
@@ -1060,6 +1141,25 @@ export const contracts: Record<string, OperationContract> = {
         .optional()
         .describe('Also purge attached volumes instead of retaining them.'),
     }),
+    response: deletedWithRevision,
+  },
+  [`GET ${C}/:name/public-ports`]: {
+    summary: 'List public TCP ports of a container',
+    response: z.looseObject({ publicPorts: z.array(ContainerPublicPort) }),
+  },
+  [`POST ${C}/:name/public-ports`]: {
+    summary: 'Expose a container tcp port on the cell public address',
+    body: exposePublicPortInput,
+    status: 201,
+    response: z.looseObject({ publicPort: ContainerPublicPort, revision }),
+  },
+  [`PATCH ${C}/:name/public-ports/:portName`]: {
+    summary: 'Change the source CIDR allowlist of a public TCP port',
+    body: updatePublicPortInput,
+    response: z.looseObject({ publicPort: ContainerPublicPort, revision }),
+  },
+  [`DELETE ${C}/:name/public-ports/:portName`]: {
+    summary: 'Stop exposing a public TCP port (host port enters a 24h cooldown)',
     response: deletedWithRevision,
   },
   [`GET ${C}/:name/deployments`]: {

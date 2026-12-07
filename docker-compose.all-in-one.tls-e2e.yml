@@ -5,33 +5,46 @@
 # This file is intentionally test-only. It replaces neither the installer nor
 # production Cloudflare DNS-01 configuration; it wires Traefik's lego exec
 # provider to pebble-challtestsrv so CI can prove real ACME issuance without
-# public DNS or a public IP. The fixed high addresses live inside the compose
-# file's already-pinned test subnet (172.31.42.0/24).
+# public DNS or a public IP. The fixed high addresses default inside the compose
+# file's already-pinned test subnet (172.31.42.0/24); the OF_*_IP overrides move
+# together with OF_NET_SUBNET only for parallel local harness validation.
 
 services:
   plane:
     environment:
       # CI proves the plane-side TLS verification lifecycle end to end. The
-      # probe resolves customer hosts through challtestsrv (not Docker's
-      # embedded resolver, which knows nothing about them) and trusts the
+      # probe resolves customer hosts through the lane's CoreDNS fixture (not
+      # Docker's embedded resolver, which knows nothing about them) and trusts the
       # ephemeral Pebble issuance root the driver exports and restarts the
       # plane for. The fast interval keeps the lane quick; production keeps
       # the conservative defaults.
       PLANE_TLS_PROBE_INTERVAL_MS: '5000'
       PLANE_TLS_PROBE_TIMEOUT_MS: '5000'
-      PLANE_TLS_PROBE_DNS_SERVERS: '172.31.42.251'
+      # Customer-domain resolution is part of the verification chain under
+      # test, so both ownership TXT lookups (the container resolver below)
+      # and the active TLS probe use the lane's authoritative CoreDNS fixture
+      # rather than Docker's embedded resolver or the ACME challenge server.
+      PLANE_TLS_PROBE_DNS_SERVERS: '${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}'
       PLANE_TLS_PROBE_CA_FILE: /plane-tls-ca/ca.pem
+    # Docker's embedded resolver still terminates compose service names and
+    # uses this fixture as upstream for customer zones. The fixture forwards
+    # other non-authoritative names to its own container's embedded resolver,
+    # so even direct fixture clients keep compose service discovery.
+    dns:
+      - '${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}'
     volumes:
       # Not read-only: the e2e driver installs the ephemeral Pebble issuance
       # root here through `compose exec` after Pebble boots (the root does not
       # exist earlier), then restarts the plane to pick it up. Test-only.
       - type: bind
-        source: ./aio-tls-config/plane-tls-ca
+        source: ${OPENFLARE_CONFIG_ROOT:-./aio-tls-config}/plane-tls-ca
         target: /plane-tls-ca
         bind:
           create_host_path: true
     depends_on:
       pebble-challtestsrv:
+        condition: service_started
+      custom-domain-dns:
         condition: service_started
 
   tls-materializer:
@@ -63,6 +76,44 @@ services:
       pebble-challtestsrv:
         condition: service_started
 
+  # Authoritative DNS fixture for customer zones in the custom-domain proof.
+  # Unlike pebble-challtestsrv — whose wildcard default exists only so Pebble's
+  # HTTP-01 validator can reach the edge — this server answers the exact TXT
+  # and CNAME records the verifier writes. It also terminates the worker-base
+  # CNAME chain at the edge address and forwards non-authoritative names to
+  # the embedded Docker resolver visible inside its own container, letting the
+  # plane use it as the real customer-zone resolver rather than an
+  # application-test shortcut.
+  custom-domain-dns:
+    profiles: ['tls']
+    image: ${COREDNS_IMAGE:-coredns/coredns:1.12.2@sha256:af8c8d35a5d184b386c4a6d1a012c8b218d40d1376474c7d071bb6c07201f47d}
+    restart: unless-stopped
+    # No healthcheck, deliberately: same distroless-image constraint as the
+    # base worker-dns service. A wedged fixture surfaces honestly as failed
+    # DNS verification/probe assertions rather than as a false healthy signal.
+    command: ['-conf', '/Corefile']
+    volumes:
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-./aio-tls-config}/custom-domain-dns/Corefile
+        target: /Corefile
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${OPENFLARE_CONFIG_ROOT:-./aio-tls-config}/custom-domain-dns
+        target: /zones
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      # Loopback-only diagnostic/client endpoint used by the verifier to prove
+      # the same DNS chain the plane observes inside the compose network.
+      - '127.0.0.1:${CUSTOM_DOMAIN_DNS_PORT:-15355}:53/udp'
+      - '127.0.0.1:${CUSTOM_DOMAIN_DNS_PORT:-15355}:53/tcp'
+    networks:
+      default:
+        ipv4_address: ${CUSTOM_DOMAIN_DNS_IP:-172.31.42.249}
+
   pebble:
     profiles: ['tls']
     image: ${PEBBLE_IMAGE:-ghcr.io/letsencrypt/pebble:2.10.3@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef}
@@ -72,7 +123,7 @@ services:
       - '/test/pebble-config.json'
       - '-strict'
       - '-dnsserver'
-      - '172.31.42.251:8053'
+      - '${OF_CHALLTESTSRV_IP:-172.31.42.251}:8053'
     environment:
       # CI needs deterministic speed, not Pebble's randomized anti-client
       # behaviors. Validation itself remains enabled and real.
@@ -92,7 +143,7 @@ services:
       - '127.0.0.1:15000:15000'
     networks:
       default:
-        ipv4_address: 172.31.42.252
+        ipv4_address: ${OF_PEBBLE_IP:-172.31.42.252}
 
   pebble-challtestsrv:
     profiles: ['tls']
@@ -116,4 +167,4 @@ services:
       - '127.0.0.1:8055:8055'
     networks:
       default:
-        ipv4_address: 172.31.42.251
+        ipv4_address: ${OF_CHALLTESTSRV_IP:-172.31.42.251}

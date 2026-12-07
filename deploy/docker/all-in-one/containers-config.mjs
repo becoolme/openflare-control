@@ -133,6 +133,13 @@ export const STANDALONE_DELIVERY_DIR = '/run/openflare/standalone'
 export const STANDALONE_RUNTIME_DIR = '/run/openflare/containers'
 export const STANDALONE_GATEWAY_MAP_DIR = '/run/openflare/gateway'
 export const STANDALONE_NETWORK_INGRESS_DIR = '/run/openflare/network-ingress'
+// Public TCP (containers-public-tcp-design): the runner writes
+// public-tcp.json into STANDALONE_PUBLIC_TCP_DIR, of-tcp-ingress reads it and
+// writes its listener status into STANDALONE_PUBLIC_TCP_STATUS_DIR.
+export const STANDALONE_PUBLIC_TCP_DIR = '/run/openflare/public-tcp'
+export const STANDALONE_PUBLIC_TCP_STATUS_DIR = '/run/openflare/public-tcp-status'
+export const DEFAULT_PUBLIC_TCP_PORTS = '20000-20999'
+const MAX_PUBLIC_TCP_POOL = 8192
 
 // Resolve from cell-init's environment. Requires Containers: the overlay is
 // only ever layered on the containers overlay, and the runner shares its
@@ -154,7 +161,41 @@ export function standaloneSettings(env = process.env, containers = containersSet
     runtimeDir: STANDALONE_RUNTIME_DIR,
     gatewayMapDir: STANDALONE_GATEWAY_MAP_DIR,
     networkIngressDir: STANDALONE_NETWORK_INGRESS_DIR,
+    publicTcpDir: STANDALONE_PUBLIC_TCP_DIR,
+    publicTcpStatusDir: STANDALONE_PUBLIC_TCP_STATUS_DIR,
+    publicTcp: publicTcpSettings(env),
   }
+}
+
+// Public TCP is OFF unless OF_STANDALONE_PUBLIC_TCP_ADDRESS names the
+// address tenants dial (the host's public IP or a DNS name). Off = no
+// [standalone.public_tcp] table, so cell-controller reports no
+// standaloneContainersPublicTcp capability and the plane allocates nothing.
+// Mirrors cell-controller's own validation so a bad value fails in cell-init.
+export function publicTcpSettings(env = process.env) {
+  const address = (env.OF_STANDALONE_PUBLIC_TCP_ADDRESS ?? '').trim()
+  if (address === '') return null
+  const hostName =
+    address.length <= 253 &&
+    /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/.test(
+      address
+    )
+  if (isIP(address) === 0 && !hostName) {
+    fail(`OF_STANDALONE_PUBLIC_TCP_ADDRESS must be an IP address or host name, got: ${address}`)
+  }
+  const ports = (env.OF_STANDALONE_PUBLIC_TCP_PORTS ?? '').trim() || DEFAULT_PUBLIC_TCP_PORTS
+  const m = /^(\d{1,5})-(\d{1,5})$/.exec(ports)
+  const portMin = m ? Number(m[1]) : NaN
+  const portMax = m ? Number(m[2]) : NaN
+  if (!m || portMin < 1024 || portMax > 65535 || portMin > portMax) {
+    fail(
+      `OF_STANDALONE_PUBLIC_TCP_PORTS must be MIN-MAX with 1024 <= MIN <= MAX <= 65535, got: ${ports}`
+    )
+  }
+  if (portMax - portMin + 1 > MAX_PUBLIC_TCP_POOL) {
+    fail(`OF_STANDALONE_PUBLIC_TCP_PORTS covers more than ${MAX_PUBLIC_TCP_POOL} ports: ${ports}`)
+  }
+  return { address, portMin, portMax }
 }
 
 // of-host: per-network internal ingress for container -> Worker calls.
@@ -179,5 +220,9 @@ export function renderStandaloneCellController(template, settings) {
     fail('cell-controller.toml template already contains a [standalone] table')
   }
   const body = template.endsWith('\n') ? template : `${template}\n`
-  return `${body}\n# Standalone containers runner delivery (opt-in, rendered by cell-init).\n[standalone]\ndir = "${settings.deliveryDir}"\n`
+  const pub = settings.publicTcp
+  const publicTcp = pub
+    ? `\n# Public TCP for standalone containers (opt-in, rendered by cell-init).\n[standalone.public_tcp]\naddress = "${pub.address}"\nport_min = ${pub.portMin}\nport_max = ${pub.portMax}\n`
+    : ''
+  return `${body}\n# Standalone containers runner delivery (opt-in, rendered by cell-init).\n[standalone]\ndir = "${settings.deliveryDir}"\n${publicTcp}`
 }

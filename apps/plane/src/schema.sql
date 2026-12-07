@@ -209,6 +209,17 @@ alter table plane_workers add column if not exists environment_name text;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
+-- The vrt→of rename changed the runtime label inside `create table if not
+-- exists`, which never re-applies on an upgraded database: those keep the
+-- pre-rename column default, so every worker inserted after the upgrade was
+-- stamped 'VRT' — joining the pre-upgrade rows that already carried it. The
+-- cell projection selects runtime='OF', making all of them invisible to
+-- compute.desired. The label is purely descriptive (this plane operates
+-- exactly one worker runtime and no write path ever sets the column
+-- explicitly), so re-pinning the default and relabeling the legacy rows is
+-- lossless and converges on first boot after the upgrade.
+alter table plane_workers alter column runtime set default 'OF';
+update plane_workers set runtime='OF' where runtime='VRT';
 
 create table if not exists plane_worker_tokens (
   id uuid primary key default gen_random_uuid(),
@@ -1704,6 +1715,38 @@ create table if not exists plane_container_instances (
   primary key (container_id, instance_id)
 );
 create index if not exists plane_container_instances_cell on plane_container_instances(cluster_id);
+-- Runner-reported public TCP exposure states (`listening` / `bind_failed` …),
+-- replaced on every status push like the rest of the runtime row.
+alter table plane_container_runtime add column if not exists public_tcp jsonb;
+-- Containers created from a template (containers-templates-design §2).
+alter table plane_containers add column if not exists template_id text;
+alter table plane_containers add column if not exists template_major text;
+
+-- Public TCP exposures of standalone container `tcp` ports
+-- (containers-public-tcp-design §4.3). Kept apart from the deployment spec
+-- so a redeploy or rollback never moves a host port. A released row keeps
+-- its port out of the pool until `reusable_after` (cooldown) so a stale
+-- client never reaches another tenant's service on a recycled port.
+create table if not exists plane_container_public_ports (
+  id bigserial primary key,
+  cluster_id text not null,
+  team_id text not null,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  port_name text not null,
+  host_port integer not null check (host_port between 1024 and 65535),
+  allow_cidrs jsonb not null,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  released_at timestamptz,
+  reusable_after timestamptz
+);
+create unique index if not exists plane_container_public_ports_active
+  on plane_container_public_ports(cluster_id, host_port) where released_at is null;
+create unique index if not exists plane_container_public_ports_one_per_port
+  on plane_container_public_ports(container_id, port_name) where released_at is null;
+create index if not exists plane_container_public_ports_cooldown
+  on plane_container_public_ports(cluster_id, reusable_after) where released_at is not null;
 
 -- Metrics moved to the SQLite metrics store: plane_cell_metrics no longer
 -- receives reports. Archive the tenant CPU still held only in its raw rows
@@ -1811,7 +1854,7 @@ end $$;
 create table if not exists plane_notification_channels (
   channel_id text primary key,
   team_id text references plane_teams(team_id) on delete cascade,
-  kind text not null check (kind in ('webhook','slack','discord','gotify','email')),
+  kind text not null check (kind in ('webhook','slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost','email')),
   name text not null,
   enabled boolean not null default true,
   url_sealed text,
@@ -1820,14 +1863,14 @@ create table if not exists plane_notification_channels (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check ((kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
-      or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
+      or (kind in ('slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost') and url_sealed is not null and secret_sealed is null)
       or (kind = 'email' and cardinality(recipients) > 0))
 );
 do $$
 begin
   if not exists (
     select 1 from pg_constraint
-      where conname = 'plane_notification_channels_kind_v4'
+      where conname = 'plane_notification_channels_kind_v5'
         and conrelid = 'plane_notification_channels'::regclass
   ) then
     alter table plane_notification_channels
@@ -1837,12 +1880,14 @@ begin
     alter table plane_notification_channels
       drop constraint if exists plane_notification_channels_kind_v3;
     alter table plane_notification_channels
-      add constraint plane_notification_channels_kind_v4
-      check (kind in ('webhook','slack','discord','gotify','email'));
+      drop constraint if exists plane_notification_channels_kind_v4;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_kind_v5
+      check (kind in ('webhook','slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost','email'));
   end if;
   if not exists (
     select 1 from pg_constraint
-      where conname = 'plane_notification_channels_shape_v4'
+      where conname = 'plane_notification_channels_shape_v5'
         and conrelid = 'plane_notification_channels'::regclass
   ) then
     alter table plane_notification_channels
@@ -1852,9 +1897,11 @@ begin
     alter table plane_notification_channels
       drop constraint if exists plane_notification_channels_shape_v3;
     alter table plane_notification_channels
-      add constraint plane_notification_channels_shape_v4 check (
+      drop constraint if exists plane_notification_channels_shape_v4;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_shape_v5 check (
         (kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
-        or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
+        or (kind in ('slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost') and url_sealed is not null and secret_sealed is null)
         or (kind = 'email' and cardinality(recipients) > 0)
       );
   end if;

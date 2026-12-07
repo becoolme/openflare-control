@@ -122,6 +122,14 @@ a {
   color: inherit;
   text-decoration: none;
 }
+/* `.app a` outranks `.btn-p`/`.btn-s`, so a button rendered as a link
+ * (UiButton with `to`/`href`) would lose its text color. */
+.app a.btn-p {
+  color: var(--on-accent);
+}
+.app a.btn-s {
+  color: var(--t1);
+}
 .top {
   display: flex;
   align-items: center;

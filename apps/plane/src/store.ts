@@ -14,6 +14,7 @@ import {
   OF_DO_TOMBSTONE_MAX,
   OF_DO_TOMBSTONE_RETENTION_MS,
   OfControlError,
+  publicTcpCapabilityOf,
   type OfAckStatus,
   type OfAckTenantFailure,
   type OfBindingRecord,
@@ -1445,13 +1446,36 @@ class PlaneCellTx {
         order by c.container_id`,
       [this.clusterId]
     )
-    if ((live.length || tombstones.length) && !(await this.hasStandaloneCapability()))
+    const caps = await this.standaloneCapabilities()
+    if ((live.length || tombstones.length) && caps?.standaloneContainers !== true)
       throw new OfControlError(
         409,
         'Cell lacks capability: standaloneContainers',
         'standalone_containers_unsupported'
       )
+    if (
+      caps?.containerTcpPorts !== true &&
+      live.some((r) => (r.spec as ContainerSpec).ports.some((p) => p.protocol === 'tcp'))
+    )
+      throw new OfControlError(
+        409,
+        'Cell lacks capability: containerTcpPorts',
+        'container_tcp_ports_unsupported'
+      )
     const ids = live.map((r) => String(r.container_id))
+    // Public TCP exposures render only while the cell serves them and the
+    // allocated port is still inside its pool; otherwise they are SUSPENDED
+    // (kept, shown in the API) without failing the publication.
+    const publicTcpPool = publicTcpCapabilityOf(caps)
+    const publicPortRows = publicTcpPool
+      ? await this.rows(
+          `select container_id, port_name, host_port, allow_cidrs from plane_container_public_ports
+            where cluster_id=$1 and released_at is null and container_id = any($2::text[])
+              and host_port between $3 and $4
+            order by container_id, port_name`,
+          [this.clusterId, ids, publicTcpPool.portRange[0], publicTcpPool.portRange[1]]
+        )
+      : []
     // Sequential: `this` runs on one transaction client.
     const secretRows = await this.rows(
       `select container_id, key, as_file from plane_container_secrets
@@ -1480,6 +1504,7 @@ class PlaneCellTx {
     const secretsBy = group(secretRows)
     const routesBy = group(routeRows)
     const volumesBy = group(volumeRows)
+    const publicPortsBy = group(publicPortRows)
     const networks = new Map<
       string,
       { tenantId: string; networkId: string; egress: 'internet' | 'none' }
@@ -1498,6 +1523,16 @@ class PlaneCellTx {
       const volumeIds = new Map(
         (volumesBy.get(id) ?? []).map((v) => [String(v.name), String(v.volume_id)])
       )
+      const tcpPortNames = new Set(
+        spec.ports.filter((p) => p.protocol === 'tcp').map((p) => p.name)
+      )
+      const publicTcp = (publicPortsBy.get(id) ?? [])
+        .filter((r) => tcpPortNames.has(String(r.port_name)))
+        .map((r) => ({
+          portName: String(r.port_name),
+          hostPort: Number(r.host_port),
+          allowCidrs: (r.allow_cidrs as string[]) ?? [],
+        }))
       containers.push({
         tenantId,
         containerId: id,
@@ -1521,6 +1556,7 @@ class PlaneCellTx {
           hostname: String(r.hostname),
           portName: String(r.container_port),
         })),
+        ...(publicTcp.length ? { publicTcp } : {}),
         instance: spec.instance,
         replicas: spec.replicas,
         ...(spec.healthCheck ? { healthCheck: spec.healthCheck } : {}),
@@ -1555,11 +1591,15 @@ class PlaneCellTx {
   }
 
   async hasStandaloneCapability(): Promise<boolean> {
+    return (await this.standaloneCapabilities())?.standaloneContainers === true
+  }
+
+  async standaloneCapabilities(): Promise<OfCellCapabilities | null> {
     const [cell] = await this.rows(
       'select capabilities from plane_cells where cluster_id=$1 for share',
       [this.clusterId]
     )
-    return (cell?.capabilities as OfCellCapabilities | null)?.standaloneContainers === true
+    return (cell?.capabilities as OfCellCapabilities | null) ?? null
   }
 
   async assertServiceTargetsInTx(workerId: string, versionId: string): Promise<void> {
@@ -1636,8 +1676,26 @@ class PlaneCellTx {
   async readWorkerForDelete(): Promise<null> {
     return null
   }
-  async readWorkerState(): Promise<null> {
-    return null
+  /** Re-read the worker row inside the cell lock. The publication
+   * target-presence check derives "is this worker supposed to serve" from
+   * the post-mutation state — deliberately without the runtime column: a
+   * serving row missing from compute.desired is a projection bug the
+   * publish must surface, never a legitimate absence. */
+  async readWorkerState(workerId: string): Promise<{
+    status: string
+    statusReason: string | null
+    activeOfVersionId: string | null
+  } | null> {
+    const [row] = await this.rows(
+      'select status, status_reason, active_version_id from plane_workers where id=$1 and cluster_id=$2',
+      [workerId, this.clusterId]
+    )
+    if (!row) return null
+    return {
+      status: String(row.status),
+      statusReason: row.status_reason == null ? null : String(row.status_reason),
+      activeOfVersionId: row.active_version_id == null ? null : String(row.active_version_id),
+    }
   }
   async clearCellApplyMark(): Promise<void> {
     return

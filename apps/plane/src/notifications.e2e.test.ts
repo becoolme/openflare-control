@@ -423,6 +423,168 @@ maybe('notifications e2e', () => {
     )
   })
 
+  it('manages Telegram channels and lifts chat_id into the sendMessage body', async () => {
+    const canonical = `${base}/bot123456:telegram-secret-token/sendMessage?chat_id=-100999`
+    const created = await api('POST', globalChannels, {
+      kind: 'telegram',
+      name: 'tg-ops',
+      url: canonical,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.url).toBe(`${base}/bot…/sendMessage?…`)
+    expect(JSON.stringify(created.body)).not.toContain('telegram-secret-token')
+    expect(JSON.stringify(created.body)).not.toContain('-100999')
+
+    // Shape validation: missing chat_id, wrong API method.
+    for (const bad of [
+      `${base}/bot123456:telegram-secret-token/sendMessage`,
+      `${base}/bot123456:telegram-secret-token/getUpdates?chat_id=-100999`,
+    ]) {
+      const rejected = await api('POST', globalChannels, {
+        kind: 'telegram',
+        name: 'tg-bad',
+        url: bad,
+        events: ['backup.failed'],
+      })
+      expect(rejected.status).toBe(400)
+    }
+
+    const id = created.body.data.id
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+      statusCode: 204,
+    })
+    const got = received[0]!
+    // The query is stripped; chat_id travels inside the JSON body.
+    expect(got.path).toBe('/bot123456:telegram-secret-token/sendMessage')
+    const body = JSON.parse(got.body)
+    expect(body.chat_id).toBe('-100999')
+    expect(body.parse_mode).toBe('HTML')
+    expect(body.text).toContain('OpenFlare: Test notification')
+    expect(body.text).toContain('installation-wide')
+  })
+
+  it('manages Pushover channels and lifts credentials into the body', async () => {
+    const canonical = `${base}/1/messages.json?token=pushover-app-token-000000000&user=pushover-user-key-0000000000`
+    const created = await api('POST', globalChannels, {
+      kind: 'pushover',
+      name: 'push-ops',
+      url: canonical,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.url).toBe(`${base}/1/messages.json?…`)
+    expect(JSON.stringify(created.body)).not.toContain('pushover-app-token')
+
+    const missing = await api('POST', globalChannels, {
+      kind: 'pushover',
+      name: 'push-bad',
+      url: `${base}/1/messages.json?token=only-token`,
+      events: ['backup.failed'],
+    })
+    expect(missing.status).toBe(400)
+
+    const id = created.body.data.id
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+    })
+    const got = received[0]!
+    expect(got.path).toBe('/1/messages.json')
+    const body = JSON.parse(got.body)
+    expect(body.token).toBe('pushover-app-token-000000000')
+    expect(body.user).toBe('pushover-user-key-0000000000')
+    expect(body.title).toBe('OpenFlare: Test notification')
+    expect(body.priority).toBe(-1)
+  })
+
+  it('manages ntfy channels and publishes JSON at the server root', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'ntfy',
+      name: 'ntfy-ops',
+      url: `${base}/secret-topic?auth=ntfy-auth-secret`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(created.body)).not.toContain('secret-topic')
+
+    for (const bad of [`${base}/`, `${base}/a/b`]) {
+      const rejected = await api('POST', globalChannels, {
+        kind: 'ntfy',
+        name: 'ntfy-bad',
+        url: bad,
+        events: ['backup.failed'],
+      })
+      expect(rejected.status).toBe(400)
+    }
+
+    const id = created.body.data.id
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+    })
+    const got = received[0]!
+    // JSON publish goes to the server root; the auth query rides along.
+    expect(got.path).toBe('/?auth=ntfy-auth-secret')
+    const body = JSON.parse(got.body)
+    expect(body.topic).toBe('secret-topic')
+    expect(body.title).toBe('OpenFlare: Test notification')
+    expect(body.priority).toBe(2)
+    expect(body.tags).toEqual(['information_source'])
+  })
+
+  it('manages Lark channels and posts lark-shaped text messages', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'lark',
+      name: 'lark-ops',
+      url: `${base}/open-apis/bot/v2/hook/lark-secret-token`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.url).toBe(`${base}/…`)
+    const id = created.body.data.id
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+    })
+    const body = JSON.parse(received[0]!.body)
+    expect(body.msg_type).toBe('text')
+    expect(body.content.text).toContain('OpenFlare: Test notification')
+    expect(body.content.text).toContain('installation-wide')
+  })
+
+  it('manages Mattermost channels and posts slack-shaped markdown', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'mattermost',
+      name: 'mm-ops',
+      url: `${base}/hooks/mattermost-secret-token`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    const id = created.body.data.id
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+    })
+    expect(received[0]!.path).toBe('/hooks/mattermost-secret-token')
+    const body = JSON.parse(received[0]!.body)
+    expect(body.username).toBe('OpenFlare')
+    expect(body.text).toContain('**OpenFlare: Test notification**')
+    expect(body.text).toContain('installation-wide')
+
+    // kind patch rules: url applies to url channels, recipients stay email-only.
+    const patched = await api('PATCH', `${globalChannels}/${id}`, {
+      url: `${base}/hooks/mattermost-rotated-token`,
+    })
+    expect(patched.status).toBe(200)
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+    })
+    expect(received[1]!.path).toBe('/hooks/mattermost-rotated-token')
+    const recipients = await api('PATCH', `${globalChannels}/${id}`, {
+      recipients: ['a@example.com'],
+    })
+    expect(recipients.status).toBe(400)
+  })
+
   it('fans out by team and subscription, dedupes, retries and terminates', async () => {
     const mk = async (path: string, name: string, events: string[]) =>
       (await api('POST', path, { kind: 'webhook', name, url: `${base}/${name}`, events })).body.data
