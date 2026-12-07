@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { probePublicationConverged } from './lib/publication-convergence.mjs'
 
 /** Check the actual binding values across a staged edit, publication, and rollback. */
 export async function verifyJsonBindings({ api, waitFor, ingress, cell, team, name }) {
@@ -11,9 +12,8 @@ export async function verifyJsonBindings({ api, waitFor, ingress, cell, team, na
   }
   async function applied(revision) {
     await waitFor(
-      async () =>
-        (await data('GET', root + '/publications/' + revision)).publication.ackStatus === 'APPLIED',
-      'JSON binding revision ' + revision,
+      () => probePublicationConverged({ data, root, revision }),
+      'JSON binding revision ' + revision + ' converged',
       180000
     )
   }

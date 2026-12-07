@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { probePublicationConverged } from './lib/publication-convergence.mjs'
 import { execFileSync } from 'node:child_process'
 
 /**
@@ -181,9 +182,8 @@ export async function verifyHyperdrive({ api, waitFor, ingress, composeArgs, cel
   }
   async function applied(revision) {
     await waitFor(
-      async () =>
-        (await data('GET', root + '/publications/' + revision)).publication.ackStatus === 'APPLIED',
-      'hyperdrive revision ' + revision,
+      () => probePublicationConverged({ data, root, revision }),
+      'hyperdrive revision ' + revision + ' converged',
       180000
     )
   }
@@ -194,19 +194,25 @@ export async function verifyHyperdrive({ api, waitFor, ingress, composeArgs, cel
   // clear cause rather than as an opaque query error minutes later.
   let caPem
   try {
-    caPem = execFileSync(
-      'docker',
-      [
-        'compose',
-        ...composeArgs,
-        'exec',
-        '-T',
-        'hyperdrive-pg',
-        'cat',
-        '/tmp/hyperdrive-pg-tls/ca.crt',
-      ],
-      { encoding: 'utf8', maxBuffer: 64 * 1024 }
-    )
+    caPem = process.env.HYPERDRIVE_PG_CONTAINER
+      ? execFileSync(
+          'docker',
+          ['exec', process.env.HYPERDRIVE_PG_CONTAINER, 'cat', '/tmp/hyperdrive-pg-tls/ca.crt'],
+          { encoding: 'utf8', maxBuffer: 64 * 1024 }
+        )
+      : execFileSync(
+          'docker',
+          [
+            'compose',
+            ...composeArgs,
+            'exec',
+            '-T',
+            'hyperdrive-pg',
+            'cat',
+            '/tmp/hyperdrive-pg-tls/ca.crt',
+          ],
+          { encoding: 'utf8', maxBuffer: 64 * 1024 }
+        )
   } catch (error) {
     throw new Error(
       'hyperdrive-pg fixture unreadable — the full matrix requires the dev overlay ' +

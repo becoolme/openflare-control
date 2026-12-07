@@ -14,7 +14,14 @@ import { randomBytes } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { OfControlError, type OfCellCapabilities } from 'openflare-control'
+import {
+  OfControlError,
+  cidrIsAnyAddress,
+  parseCidr,
+  publicTcpCapabilityOf,
+  type OfCellCapabilities,
+  type OfPublicTcpCapability,
+} from 'openflare-control'
 import { listLogs, logQuery } from './logs.js'
 import {
   type AdminDeps,
@@ -44,12 +51,23 @@ import {
   domainEntry,
   envName,
   envValue,
+  httpPortNames,
   patchContainerInput,
   publicSpec,
   specFromCreate,
   specFromPatch,
+  tcpPortNames,
 } from '../containerSpec.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
+import {
+  CONTAINER_TEMPLATES,
+  assertTemplateImage,
+  createFromTemplateInput,
+  expandTemplate,
+  templateCatalogEntry,
+  templateConnection,
+  type ExpandedTemplate,
+} from '../containerTemplates.js'
 import { loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
@@ -88,6 +106,53 @@ const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
 const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
 
 const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
+
+/** Public TCP exposures (containers-public-tcp-design §4.3, §6.1). */
+export const MAX_PUBLIC_PORTS_PER_CONTAINER = 4
+export const MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL = 16
+/** A released host port is not handed to anyone for this long, so stale
+ * clients never reach another tenant's database. */
+export const PUBLIC_PORT_COOLDOWN_MS = DAY_MS
+
+const allowCidrsInput = z
+  .array(z.string().min(1).max(64))
+  .min(1)
+  .max(32)
+  .transform((list, ctx) => {
+    const out = [...new Set(list.map((v) => v.trim()))]
+    for (const cidr of out)
+      if (!parseCidr(cidr))
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `invalid CIDR '${cidr}' (host bits must be zero, e.g. 198.51.100.7/32)`,
+        })
+    return out
+  })
+
+export const exposePublicPortInput = z
+  .object({
+    portName: z.string().min(1).max(64),
+    allowCidrs: allowCidrsInput,
+    /** Required when the allow-list admits every address (0.0.0.0/0, ::/0). */
+    confirmOpenToInternet: z.boolean().optional(),
+  })
+  .strict()
+
+export const updatePublicPortInput = z
+  .object({
+    allowCidrs: allowCidrsInput,
+    confirmOpenToInternet: z.boolean().optional(),
+  })
+  .strict()
+
+function assertInternetConfirmed(allowCidrs: readonly string[], confirmed: boolean | undefined) {
+  if (allowCidrs.some(cidrIsAnyAddress) && confirmed !== true)
+    throw new OfControlError(
+      400,
+      'allowCidrs opens the port to the whole internet; resend with confirmOpenToInternet: true',
+      'OF_CONFIRMATION_REQUIRED'
+    )
+}
 
 export function actorOf(c: Context): string {
   const member = c.get('member') as { login?: string } | undefined
@@ -132,6 +197,22 @@ async function assertCapability(db: Db, cell: string): Promise<void> {
       409,
       'Cell lacks capability: standaloneContainers',
       'standalone_containers_unsupported'
+    )
+}
+
+async function cellCapabilities(db: Db, cell: string): Promise<OfCellCapabilities | null> {
+  const [row] = await rows(db, 'select capabilities from plane_cells where cluster_id=$1', [cell])
+  return (row?.capabilities as OfCellCapabilities | null) ?? null
+}
+
+/** `tcp` ports render only onto cells that understand the protocol. */
+async function assertTcpPortsSupported(db: Db, cell: string, spec: ContainerSpec): Promise<void> {
+  if (!spec.ports.some((p) => p.protocol === 'tcp')) return
+  if ((await cellCapabilities(db, cell))?.containerTcpPorts !== true)
+    throw new OfControlError(
+      409,
+      'Cell lacks capability: containerTcpPorts',
+      'container_tcp_ports_unsupported'
     )
 }
 
@@ -182,6 +263,53 @@ async function hostnamesOf(db: Db, containerIds: string[]): Promise<Map<string, 
   return out
 }
 
+async function publicPortsOf(db: Db, containerIds: string[]): Promise<Map<string, Row[]>> {
+  const out = new Map<string, Row[]>()
+  if (containerIds.length === 0) return out
+  const list = await rows(
+    db,
+    `select container_id, port_name, host_port, allow_cidrs, created_by, created_at, updated_at
+       from plane_container_public_ports
+      where container_id = any($1::text[]) and released_at is null
+      order by port_name`,
+    [containerIds]
+  )
+  for (const r of list) {
+    const id = s(r.container_id)
+    out.set(id, [...(out.get(id) ?? []), r])
+  }
+  return out
+}
+
+/** `ACTIVE` while the cell serves the pool and the port is inside it;
+ * `SUSPENDED` (kept, not rendered) otherwise. */
+function mapPublicPort(
+  r: Row,
+  pool: OfPublicTcpCapability | null,
+  runtime: ContainerRuntimeView | null
+) {
+  const hostPort = Number(r.host_port)
+  const portName = s(r.port_name)
+  const active = !!pool && hostPort >= pool.portRange[0] && hostPort <= pool.portRange[1]
+  const observed = runtime?.publicTcp.find(
+    (p) => p.portName === portName && p.hostPort === hostPort
+  )
+  return {
+    portName,
+    hostPort,
+    address: pool?.address ?? null,
+    allowCidrs: (r.allow_cidrs as string[]) ?? [],
+    openToInternet: ((r.allow_cidrs as string[]) ?? []).some(cidrIsAnyAddress),
+    status: active ? ('ACTIVE' as const) : ('SUSPENDED' as const),
+    /** Ingress listener state the cell last reported (`listening`,
+     * `bind_failed:<errno>`, …); null until reported. */
+    listener: observed ? { state: observed.state, error: observed.error } : null,
+    createdBy: r.created_by == null ? null : s(r.created_by),
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+  }
+}
+
 const mapHostname = (r: Row) => ({
   hostname: s(r.hostname),
   portName: s(r.container_port),
@@ -202,8 +330,12 @@ function mapContainer(
   r: Row,
   hostnames: Row[],
   secrets: Row[],
-  runtime: ContainerRuntimeView | null
+  runtime: ContainerRuntimeView | null,
+  publicPorts: Row[] = [],
+  pool: OfPublicTcpCapability | null = null
 ) {
+  const mappedPorts = publicPorts.map((p) => mapPublicPort(p, pool, runtime))
+  const spec = r.spec ? (r.spec as ContainerSpec) : null
   return {
     containerId: s(r.container_id),
     name: s(r.name),
@@ -214,14 +346,43 @@ function mapContainer(
     environmentId: s(r.environment_id),
     status: s(r.status),
     activeDeploymentId: r.active_deployment_id == null ? null : s(r.active_deployment_id),
-    spec: r.spec ? publicSpec(r.spec as ContainerSpec) : null,
+    spec: spec ? publicSpec(spec) : null,
+    /** Set when created from a template; `connection` masks the password. */
+    template:
+      r.template_id == null
+        ? null
+        : {
+            id: s(r.template_id),
+            major: s(r.template_major),
+            connection: spec
+              ? templateConnectionOf(s(r.template_id), s(r.name), spec, mappedPorts)
+              : null,
+          },
     hostnames: hostnames.map(mapHostname),
+    publicPorts: mappedPorts,
     secrets: secrets.map((x) => s(x.key)),
     /** Runner-reported state; null until the cell first reports it. */
     runtime,
     createdAt: iso(r.created_at),
     updatedAt: iso(r.updated_at),
   }
+}
+
+function templateConnectionOf(
+  templateId: string,
+  name: string,
+  spec: ContainerSpec,
+  ports: ReturnType<typeof mapPublicPort>[],
+  password?: string
+) {
+  const exposed = ports.find((p) => p.status === 'ACTIVE' && p.address !== null)
+  return templateConnection(
+    templateId,
+    name,
+    spec,
+    exposed ? { address: exposed.address!, hostPort: exposed.hostPort } : null,
+    password
+  )
 }
 
 const mapDeployment = (r: Row, activeId: string | null) => ({
@@ -236,12 +397,20 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
 async function viewOf(db: Db, team: string, cell: string, name: string) {
   const row = await loadContainer(db, team, cell, name)
   const id = s(row.container_id)
-  const [hosts, secrets, runtime] = await Promise.all([
-    hostnamesOf(db, [id]),
-    secretKeys(db, id),
-    containerRuntimeOf(db, [id]),
-  ])
-  return mapContainer(row, hosts.get(id) ?? [], secrets, runtime.get(id) ?? null)
+  // Sequential: `db` may be a single PoolClient.
+  const hosts = await hostnamesOf(db, [id])
+  const secrets = await secretKeys(db, id)
+  const runtime = await containerRuntimeOf(db, [id])
+  const ports = await publicPortsOf(db, [id])
+  const pool = publicTcpCapabilityOf(await cellCapabilities(db, cell))
+  return mapContainer(
+    row,
+    hosts.get(id) ?? [],
+    secrets,
+    runtime.get(id) ?? null,
+    ports.get(id) ?? [],
+    pool
+  )
 }
 
 async function insertDeployment(
@@ -270,7 +439,7 @@ async function assertRoutedPortsKept(
   containerId: string,
   spec: ContainerSpec
 ): Promise<void> {
-  const names = new Set(spec.ports.map((p) => p.name))
+  const names = httpPortNames(spec)
   const used = await rows(
     client,
     'select hostname, container_port from plane_hostnames where container_id=$1',
@@ -280,9 +449,47 @@ async function assertRoutedPortsKept(
   if (orphan)
     throw new OfControlError(
       409,
-      `Port '${s(orphan.container_port)}' is routed by ${s(orphan.hostname)}; remove the domain first`,
+      `Port '${s(orphan.container_port)}' is routed by ${s(orphan.hostname)}; it must stay an http port — remove the domain first`,
       'OF_CONTAINER_PORT_IN_USE'
     )
+}
+
+/** Publicly exposed ports may not disappear or stop being `tcp`. */
+async function assertPublicPortsKept(
+  client: PoolClient,
+  containerId: string,
+  spec: ContainerSpec
+): Promise<void> {
+  const names = tcpPortNames(spec)
+  const used = await rows(
+    client,
+    `select port_name, host_port from plane_container_public_ports
+      where container_id=$1 and released_at is null`,
+    [containerId]
+  )
+  const orphan = used.find((p) => !names.has(s(p.port_name)))
+  if (orphan)
+    throw new OfControlError(
+      409,
+      `Port '${s(orphan.port_name)}' is exposed publicly on host port ${Number(orphan.host_port)}; it must stay a tcp port — turn off public access first`,
+      'OF_CONTAINER_PORT_IN_USE'
+    )
+}
+
+/** Release every active exposure of a container (24h cooldown). */
+async function releasePublicPorts(
+  client: PoolClient,
+  containerId: string,
+  portName?: string
+): Promise<Row[]> {
+  return rows(
+    client,
+    `update plane_container_public_ports
+        set released_at=now(), reusable_after=now() + ($3::bigint * interval '1 millisecond'), updated_at=now()
+      where container_id=$1 and released_at is null and ($2::text is null or port_name=$2)
+      returning port_name, host_port`,
+    [containerId, portName ?? null, PUBLIC_PORT_COOLDOWN_MS]
+  )
 }
 
 async function issueChallenge(client: PoolClient, hostnameId: string) {
@@ -394,7 +601,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         spec,
         secrets.map((x) => s(x.key))
       )
+      await assertTcpPortsSupported(client, s(row.cluster_id), spec)
       await assertRoutedPortsKept(client, id, spec)
+      await assertPublicPortsKept(client, id, spec)
       const dep = await insertDeployment(client, id, spec, cause, actorOf(c))
       await writeAudit(client, c, {
         teamId: team,
@@ -407,10 +616,34 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   }
 
+  // ------------------------------------------------------------- templates
+  app.get('/api/v1/cells/:cellId/teams/:teamId/container-templates', async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    await requireTeam(deps, team)
+    const caps = await cellCapabilities(deps, cell)
+    const tcp = caps?.containerTcpPorts === true && caps.standaloneContainers === true
+    return c.json({
+      data: {
+        templates: CONTAINER_TEMPLATES.map((t) => ({
+          ...templateCatalogEntry(t),
+          available: tcp,
+          ...(tcp ? {} : { unavailableReason: 'container_tcp_ports_unsupported' }),
+        })),
+        publicTcp: publicTcpCapabilityOf(caps) !== null,
+      },
+    })
+  })
+
   // ---------------------------------------------------------------- create
   app.post(base, async (c) => {
     const { cellId: cell, teamId: team } = c.req.param()
-    const body = parse(createContainerInput, await readJson(c))
+    const raw = await readJson(c)
+    // A template request expands server-side into a plain create body.
+    const template: ExpandedTemplate | null =
+      raw && typeof raw === 'object' && !Array.isArray(raw) && 'template' in raw
+        ? expandTemplate(parse(createFromTemplateInput, raw))
+        : null
+    const body = parse(createContainerInput, template ? template.body : raw)
     await requireTeam(deps, team)
     await assertCapability(deps, cell)
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
@@ -420,14 +653,20 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     if (new Set(secretNames).size !== secretNames.length)
       throw new OfControlError(400, 'Invalid request: duplicate secret')
     assertContainerSpec(spec, secretNames)
-    const portNames = new Set(spec.ports.map((p) => p.name))
+    const portNames = httpPortNames(spec)
     const domains = (body.domains ?? []).map((d) => {
       if (!portNames.has(d.portName))
-        throw new OfControlError(400, `Invalid request: domains.portName '${d.portName}'`)
+        throw new OfControlError(
+          400,
+          `Invalid request: domains.portName '${d.portName}' must name an http port`
+        )
       return { hostname: customHost(d.hostname), portName: d.portName }
     })
+    const autoDomainPort = spec.ports.find((p) => p.protocol === 'http')?.name
     let managed: string | null = null
     if (body.autoDomain === true) {
+      if (!autoDomainPort)
+        throw new OfControlError(400, 'Invalid request: autoDomain requires an http port')
       managed = defaultHostnameFor(deps, body.name)
       if (!managed)
         throw new OfControlError(
@@ -450,6 +689,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         },
         async (client) => {
           await assertCapability(client, cell)
+          await assertTcpPortsSupported(client, cell, spec)
           const [worker] = await rows(
             client,
             `select 1 from plane_workers where id=$1 and cluster_id=$2 and status<>'DELETED'`,
@@ -466,9 +706,18 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           try {
             await client.query('savepoint ctr_insert')
             await client.query(
-              `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
-               values ($1,$2,$3,$4,$5)`,
-              [containerId, team, cell, env.environmentId, body.name]
+              `insert into plane_containers
+                 (container_id, team_id, cluster_id, environment_id, name, template_id, template_major)
+               values ($1,$2,$3,$4,$5,$6,$7)`,
+              [
+                containerId,
+                team,
+                cell,
+                env.environmentId,
+                body.name,
+                template?.templateId ?? null,
+                template?.major ?? null,
+              ]
             )
             await client.query('release savepoint ctr_insert')
           } catch (error) {
@@ -496,7 +745,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           if (managed)
             await claimHostname(client, {
               containerId,
-              containerPort: spec.ports[0]!.name,
+              containerPort: autoDomainPort!,
               hostname: managed,
               kind: 'MANAGED',
               status: 'VERIFIED',
@@ -522,6 +771,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               environment: env.name,
               deploymentId: s(deployment.deployment_id),
               image: spec.image,
+              ...(template ? { template: { id: template.templateId, major: template.major } } : {}),
               secrets: secretNames,
               domains: [...(managed ? [managed] : []), ...domains.map((d) => d.hostname)],
             },
@@ -537,6 +787,19 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           container,
           deployment: mapDeployment(mutation.result, container.activeDeploymentId),
           revision: mutation.revision,
+          // Shown once: container secrets are write-only afterwards.
+          ...(template
+            ? {
+                generatedSecrets: [template.password],
+                connection: templateConnection(
+                  template.templateId,
+                  body.name,
+                  spec,
+                  null,
+                  template.password.value
+                ),
+              }
+            : {}),
         },
       },
       201
@@ -558,10 +821,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       [team, cell]
     )
     const ids = list.map((r) => s(r.container_id))
-    const [hosts, runtime] = await Promise.all([
+    const [hosts, runtime, publicPorts, caps] = await Promise.all([
       hostnamesOf(deps, ids),
       containerRuntimeOf(deps, ids),
+      publicPortsOf(deps, ids),
+      cellCapabilities(deps, cell),
     ])
+    const pool = publicTcpCapabilityOf(caps)
     const secrets = ids.length
       ? await rows(
           deps,
@@ -576,7 +842,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             r,
             hosts.get(s(r.container_id)) ?? [],
             secrets.filter((x) => x.container_id === r.container_id),
-            runtime.get(s(r.container_id)) ?? null
+            runtime.get(s(r.container_id)) ?? null,
+            publicPorts.get(s(r.container_id)) ?? [],
+            pool
           )
         ),
       },
@@ -598,6 +866,12 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const patch = parse(patchContainerInput, await readJsonOrEmpty(c))
     const current = await loadContainer(deps, team, cell, name)
     const currentSpec = current.spec as ContainerSpec | null
+    if (
+      patch.image !== undefined &&
+      current.template_id != null &&
+      (currentSpec?.volumes.length ?? 0) > 0
+    )
+      assertTemplateImage(s(current.template_id), s(current.template_major), patch.image)
     const credentialRef =
       patch.imageCredentialRef === undefined
         ? currentSpec?.imageCredentialRef
@@ -799,8 +1073,11 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
       const id = s(row.container_id)
       const spec = row.spec as ContainerSpec
-      if (!spec.ports.some((p) => p.name === body.portName))
-        throw new OfControlError(400, `Invalid request: portName '${body.portName}'`)
+      if (!spec.ports.some((p) => p.name === body.portName && p.protocol === 'http'))
+        throw new OfControlError(
+          400,
+          `Invalid request: portName '${body.portName}' must name an http port`
+        )
       const claim = await claimHostname(client, {
         containerId: id,
         containerPort: body.portName,
@@ -982,6 +1259,187 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  // --------------------------------------------------------- public ports
+  /** Refuse unless the cell serves public TCP; returns its pool. */
+  async function requirePublicTcpPool(db: Db, cell: string): Promise<OfPublicTcpCapability> {
+    const pool = publicTcpCapabilityOf(await cellCapabilities(db, cell))
+    if (!pool)
+      throw new OfControlError(
+        409,
+        'Cell lacks capability: standaloneContainersPublicTcp',
+        'public_tcp_unsupported'
+      )
+    return pool
+  }
+
+  async function activePublicPort(client: Db, containerId: string, portName: string) {
+    const [row] = await rows(
+      client,
+      `select * from plane_container_public_ports
+        where container_id=$1 and port_name=$2 and released_at is null`,
+      [containerId, portName]
+    )
+    return row ?? null
+  }
+
+  app.get(`${base}/:name/public-ports`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const container = await viewOf(deps, team, cell, name)
+    return c.json({ data: { publicPorts: container.publicPorts } })
+  })
+
+  app.post(`${base}/:name/public-ports`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parse(exposePublicPortInput, await readJson(c))
+    assertInternetConfirmed(body.allowCidrs, body.confirmOpenToInternet)
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const id = s(row.container_id)
+      const pool = await requirePublicTcpPool(client, cell)
+      const spec = row.spec as ContainerSpec
+      if (!tcpPortNames(spec).has(body.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: portName '${body.portName}' must name a tcp port`
+        )
+      if (await activePublicPort(client, id, body.portName))
+        throw new OfControlError(
+          409,
+          `Port '${body.portName}' is already exposed`,
+          'OF_PUBLIC_PORT_EXISTS'
+        )
+      // Serialize allocation per cell (the unique index is the backstop).
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-public-ports:${cell}`,
+      ])
+      const [counts] = await rows(
+        client,
+        `select count(*) filter (where container_id=$2)::int as per_container,
+                count(*) filter (where team_id=$3)::int as per_team
+           from plane_container_public_ports
+          where cluster_id=$1 and released_at is null`,
+        [cell, id, team]
+      )
+      if (Number(counts?.per_container ?? 0) >= MAX_PUBLIC_PORTS_PER_CONTAINER)
+        throw new OfControlError(
+          409,
+          `A container may expose at most ${MAX_PUBLIC_PORTS_PER_CONTAINER} public ports`,
+          'OF_PUBLIC_PORT_LIMIT'
+        )
+      if (Number(counts?.per_team ?? 0) >= MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL)
+        throw new OfControlError(
+          409,
+          `A team may expose at most ${MAX_PUBLIC_PORTS_PER_TEAM_PER_CELL} public ports per cell`,
+          'OF_PUBLIC_PORT_LIMIT'
+        )
+      const [free] = await rows(
+        client,
+        `select g.p as host_port from generate_series($2::int, $3::int) as g(p)
+          where not exists (
+            select 1 from plane_container_public_ports pp
+             where pp.cluster_id=$1 and pp.host_port=g.p
+               and (pp.released_at is null or pp.reusable_after > now()))
+          order by g.p limit 1`,
+        [cell, pool.portRange[0], pool.portRange[1]]
+      )
+      if (!free)
+        throw new OfControlError(
+          409,
+          "No free public port left in this cell's pool",
+          'OF_PUBLIC_PORT_POOL_EXHAUSTED'
+        )
+      const hostPort = Number(free.host_port)
+      const [inserted] = await rows(
+        client,
+        `insert into plane_container_public_ports
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7) returning *`,
+        [cell, team, id, body.portName, hostPort, JSON.stringify(body.allowCidrs), actorOf(c)]
+      )
+      const openToInternet = body.allowCidrs.some(cidrIsAnyAddress)
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.publicPort.expose',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          name,
+          portName: body.portName,
+          hostPort,
+          allowCidrs: body.allowCidrs,
+          ...(openToInternet ? { openToInternet: true } : {}),
+        },
+      })
+      return mapPublicPort(inserted!, pool, null)
+    })
+    return c.json({ data: { publicPort: mutation.result, revision: mutation.revision } }, 201)
+  })
+
+  app.patch(`${base}/:name/public-ports/:portName`, async (c) => {
+    const { cellId: cell, teamId: team, name, portName } = c.req.param()
+    const body = parse(updatePublicPortInput, await readJson(c))
+    assertInternetConfirmed(body.allowCidrs, body.confirmOpenToInternet)
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const id = s(row.container_id)
+      const current = await activePublicPort(client, id, portName)
+      if (!current)
+        throw new OfControlError(
+          404,
+          `Port '${portName}' is not exposed`,
+          'OF_PUBLIC_PORT_NOT_FOUND'
+        )
+      const [updated] = await rows(
+        client,
+        `update plane_container_public_ports set allow_cidrs=$2, updated_at=now()
+          where id=$1 returning *`,
+        [current.id, JSON.stringify(body.allowCidrs)]
+      )
+      const openToInternet = body.allowCidrs.some(cidrIsAnyAddress)
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.publicPort.update',
+        targetKind: 'container',
+        targetId: id,
+        detail: {
+          name,
+          portName,
+          hostPort: Number(current.host_port),
+          previousAllowCidrs: current.allow_cidrs,
+          allowCidrs: body.allowCidrs,
+          ...(openToInternet ? { openToInternet: true } : {}),
+        },
+      })
+      return mapPublicPort(
+        updated!,
+        publicTcpCapabilityOf(await cellCapabilities(client, cell)),
+        null
+      )
+    })
+    return c.json({ data: { publicPort: mutation.result, revision: mutation.revision } })
+  })
+
+  app.delete(`${base}/:name/public-ports/:portName`, async (c) => {
+    const { teamId: team, name, portName } = c.req.param()
+    const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
+      const id = s(row.container_id)
+      const released = await releasePublicPorts(client, id, portName)
+      if (released.length === 0)
+        throw new OfControlError(
+          404,
+          `Port '${portName}' is not exposed`,
+          'OF_PUBLIC_PORT_NOT_FOUND'
+        )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.publicPort.unexpose',
+        targetKind: 'container',
+        targetId: id,
+        detail: { name, portName, hostPort: Number(released[0]!.host_port) },
+      })
+      return null
+    })
+    return c.json({ data: { deleted: true, revision: mutation.revision } })
+  })
+
   // ---------------------------------------------------------------- delete
   app.delete(`${base}/:name`, async (c) => {
     const { teamId: team, name } = c.req.param()
@@ -1015,6 +1473,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         )
         await client.query('delete from plane_hostnames where container_id=$1', [id])
         await client.query('delete from plane_container_secrets where container_id=$1', [id])
+        const releasedPorts = await releasePublicPorts(client, id)
         const tombRevision = revision ?? 0
         await client.query(
           `insert into plane_container_deletions (team_id, cluster_id, container_id, revision)
@@ -1046,7 +1505,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           action: 'container.delete',
           targetKind: 'container',
           targetId: id,
-          detail: { name, purgeVolumes: purge },
+          detail: {
+            name,
+            purgeVolumes: purge,
+            ...(releasedPorts.length
+              ? { releasedPublicPorts: releasedPorts.map((p) => Number(p.host_port)) }
+              : {}),
+          },
         })
         return id
       },

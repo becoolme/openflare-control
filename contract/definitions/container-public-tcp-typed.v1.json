@@ -1,0 +1,393 @@
+{
+  "schemaVersion": 1,
+  "id": "container-public-tcp-typed",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "fields": ["allowCidrs", "confirmOpenToInternet"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior",
+      "io": "body"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": ["<root>"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior",
+      "io": "body"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "fields": ["allowCidrs", "confirmOpenToInternet", "portName"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior",
+      "io": "body"
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "fields": ["deleted", "revision"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/container-templates",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-templates",
+      "fields": [
+        "publicTcp",
+        "templates[].available",
+        "templates[].id",
+        "templates[].license",
+        "templates[].name",
+        "templates[].versions[].default",
+        "templates[].versions[].image",
+        "templates[].versions[].major"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "containers[].publicPorts[].address",
+        "containers[].publicPorts[].allowCidrs[]",
+        "containers[].publicPorts[].createdAt",
+        "containers[].publicPorts[].createdBy",
+        "containers[].publicPorts[].hostPort",
+        "containers[].publicPorts[].listener.error",
+        "containers[].publicPorts[].listener.state",
+        "containers[].publicPorts[].openToInternet",
+        "containers[].publicPorts[].portName",
+        "containers[].publicPorts[].status",
+        "containers[].publicPorts[].updatedAt",
+        "containers[].template.connection.cli",
+        "containers[].template.connection.internal",
+        "containers[].template.connection.public",
+        "containers[].template.id",
+        "containers[].template.major"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "container.publicPorts[].address",
+        "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].createdAt",
+        "container.publicPorts[].createdBy",
+        "container.publicPorts[].hostPort",
+        "container.publicPorts[].listener.error",
+        "container.publicPorts[].listener.state",
+        "container.publicPorts[].openToInternet",
+        "container.publicPorts[].portName",
+        "container.publicPorts[].status",
+        "container.publicPorts[].updatedAt",
+        "container.template.connection.cli",
+        "container.template.connection.internal",
+        "container.template.connection.public",
+        "container.template.id",
+        "container.template.major"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "fields": [
+        "publicPorts[].address",
+        "publicPorts[].allowCidrs[]",
+        "publicPorts[].createdAt",
+        "publicPorts[].createdBy",
+        "publicPorts[].hostPort",
+        "publicPorts[].listener.error",
+        "publicPorts[].listener.state",
+        "publicPorts[].openToInternet",
+        "publicPorts[].portName",
+        "publicPorts[].status",
+        "publicPorts[].updatedAt"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "container.publicPorts[].address",
+        "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].createdAt",
+        "container.publicPorts[].createdBy",
+        "container.publicPorts[].hostPort",
+        "container.publicPorts[].listener.error",
+        "container.publicPorts[].listener.state",
+        "container.publicPorts[].openToInternet",
+        "container.publicPorts[].portName",
+        "container.publicPorts[].status",
+        "container.publicPorts[].updatedAt",
+        "container.template.connection.cli",
+        "container.template.connection.internal",
+        "container.template.connection.public",
+        "container.template.id",
+        "container.template.major"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "fields": [
+        "publicPort.address",
+        "publicPort.allowCidrs[]",
+        "publicPort.createdAt",
+        "publicPort.createdBy",
+        "publicPort.hostPort",
+        "publicPort.listener.error",
+        "publicPort.listener.state",
+        "publicPort.openToInternet",
+        "publicPort.portName",
+        "publicPort.status",
+        "publicPort.updatedAt",
+        "revision"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "connection.cli",
+        "connection.internal",
+        "connection.public",
+        "container.publicPorts[].address",
+        "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].createdAt",
+        "container.publicPorts[].createdBy",
+        "container.publicPorts[].hostPort",
+        "container.publicPorts[].listener.error",
+        "container.publicPorts[].listener.state",
+        "container.publicPorts[].openToInternet",
+        "container.publicPorts[].portName",
+        "container.publicPorts[].status",
+        "container.publicPorts[].updatedAt",
+        "container.template.connection.cli",
+        "container.template.connection.internal",
+        "container.template.connection.public",
+        "container.template.id",
+        "container.template.major",
+        "generatedSecrets[].name",
+        "generatedSecrets[].value"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "container.publicPorts[].address",
+        "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].createdAt",
+        "container.publicPorts[].createdBy",
+        "container.publicPorts[].hostPort",
+        "container.publicPorts[].listener.error",
+        "container.publicPorts[].listener.state",
+        "container.publicPorts[].openToInternet",
+        "container.publicPorts[].portName",
+        "container.publicPorts[].status",
+        "container.publicPorts[].updatedAt",
+        "container.template.connection.cli",
+        "container.template.connection.internal",
+        "container.template.connection.public",
+        "container.template.id",
+        "container.template.major"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "fields": [
+        "publicPort.address",
+        "publicPort.allowCidrs[]",
+        "publicPort.createdAt",
+        "publicPort.createdBy",
+        "publicPort.hostPort",
+        "publicPort.listener.error",
+        "publicPort.listener.state",
+        "publicPort.openToInternet",
+        "publicPort.portName",
+        "publicPort.status",
+        "publicPort.updatedAt",
+        "revision"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Approved production Zod parser matrix; apps/plane/src/standaloneContainers.e2e.test.ts and containerTemplates.unit.test.ts cover public TCP and template API behavior"
+    }
+  ],
+  "rootUnionFixtures": [
+    {
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "part": "body",
+      "cases": [
+        {
+          "label": "raw-container",
+          "value": {
+            "name": "contract-container",
+            "image": "nginx:alpine",
+            "ports": [
+              {
+                "name": "http",
+                "protocol": "http",
+                "containerPort": 8080
+              }
+            ],
+            "instance": "lite"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "postgres-template",
+          "value": {
+            "name": "contract-db",
+            "template": {
+              "id": "postgres",
+              "major": "18"
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "redis-template",
+          "value": {
+            "name": "contract-cache",
+            "template": {
+              "id": "redis",
+              "major": "8"
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "unknown-template",
+          "value": {
+            "name": "contract-db",
+            "template": {
+              "id": "unknown",
+              "major": "18"
+            }
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-image",
+          "value": {
+            "name": "contract-container",
+            "ports": [
+              {
+                "name": "http",
+                "protocol": "http",
+                "containerPort": 8080
+              }
+            ],
+            "instance": "lite"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "mixed-branches",
+          "value": {
+            "name": "contract-container",
+            "image": "nginx:alpine",
+            "ports": [
+              {
+                "name": "http",
+                "protocol": "http",
+                "containerPort": 8080
+              }
+            ],
+            "instance": "lite",
+            "template": {
+              "id": "postgres",
+              "major": "18"
+            }
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-template",
+          "value": {
+            "name": "contract-db"
+          },
+          "outcome": "reject"
+        }
+      ],
+      "deriveBranchFields": true
+    }
+  ]
+}

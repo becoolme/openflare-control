@@ -1,0 +1,648 @@
+/** Generates parser-layer cases from the approved derived Zod surface. The
+ * expectations are data in the approved snapshot, not the schema being parsed
+ * during the test run, so an unreviewed schema drift cannot approve itself.
+ */
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+
+export function validString(field) {
+  const c = field.constraints ?? {}
+  const pattern = String(c.pattern ?? '')
+  if (field.type === 'literal') return field.values?.[0]
+  if (field.type === 'enum') return field.values?.[0]
+  if (pattern === '^[0-9a-z]{26}$' || pattern === '^[a-z0-9]{26}$') return 'a'.repeat(26)
+  if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
+  if (pattern === '^[0-9a-f]{32}$') return 'a'.repeat(32)
+  if (pattern.startsWith('^ofpg:')) return 'ofpg:resource'
+  if (pattern.includes('[a-z0-9-]{0,62}:')) return 'team-a:worker-a'
+  if (pattern === '^[a-z0-9_.]{1,120}(\\.\\*)?$') return 'console.contract_probe'
+  if (pattern === '^(console|update)\\.[a-z0-9_.]{1,100}$') return 'console.contract_probe'
+  if (pattern === '^[1-9][0-9]{0,18}$') return '1'
+  if (pattern === '^\\d+$') return '1000'
+  if (pattern === '^[0-9]{1,3}$') return '10'
+  if (pattern === '^[0-9]{1,3}(\\.[0-9]{1,3})?$') return '8.4'
+  if (pattern === '^\\d{4}-\\d{2}-\\d{2}$') return '2025-01-01'
+  if (pattern.includes('T(?:') || pattern.includes('T(?:')) return '2025-01-01T00:00:00Z'
+  if (pattern === '^[!-~]{10,512}$') return 'a'.repeat(32)
+  if (pattern === '^[!-~]{16,256}$') return 'a'.repeat(32)
+  if (pattern === '^[0-9]{1,39}$') return '1'
+  if (pattern === '^[0-9a-f]{40}$' || pattern === '^(?!0{40}$)[0-9a-f]{40}$') return 'a'.repeat(40)
+  if (pattern === '^[0-9a-f]{64}$') return 'a'.repeat(64)
+  if (pattern === '^\\/[\\x21-\\x7e]*$') return '/valid'
+  if (pattern === '^[a-z]{2}(?:-[a-z0-9]+)+-\\d+$') return 'ab-c-1'
+  if (pattern.includes('00000000-0000-0000-0000-000000000000'))
+    return '00000000-0000-0000-0000-000000000000'
+  if (pattern === '^[A-Za-z0-9_.:@-]{1,100}$') return 'actor@example.test'
+  if (pattern === '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') return 'valid-name'
+  if (pattern === '^[a-z0-9][a-z0-9-]{0,62}$') return 'valid-name'
+  if (pattern === '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$') return 'valid.name'
+  if (pattern === '^vol_[0-9a-z]{1,64}$') return 'vol_contract'
+  if (c.minLength && c.minLength > 1) return 'a'.repeat(c.minLength)
+  return 'valid'
+}
+
+export function validValue(field) {
+  const c = field.constraints ?? {}
+  if (field.type === 'string') return validString(field)
+  if (field.type === 'boolean') return true
+  if (field.type === 'number') return typeof c.minimum === 'number' ? c.minimum : 1
+  if (field.type === 'literal' || field.type === 'enum') return field.values?.[0]
+  if (field.type === 'union' || field.type === 'unknown') return undefined
+  return 'valid'
+}
+
+function semanticValidValue(field) {
+  if (field.path === 'template.tag') return '18.7'
+  if (field.path === 'allowCidrs') return ['198.51.100.0/24']
+  if (field.path === 'assetsBasePath') return '/assets/'
+  if (field.path === 'assetsRunWorkerFirst[]') return '/'
+  if (field.path === 'volumes[].mountPath') return '/data'
+  if (field.path === 'vars.*') return 'record-value'
+  if (field.path === 'details.*') return 'record-value'
+  if (field.path === 'instance') return 'lite'
+  if (field.path === 'params[]') return 'contract-param'
+  if (field.path === 'backend')
+    return {
+      type: 's3',
+      bucket: 'contract-bucket',
+      region: 'us-east-1',
+      credentials: { accessKeyId: 'contract-key', secretAccessKey: 'contract-secret' },
+    }
+  if (field.path === 'bindings[]') return { name: 'Q', type: 'QUEUE', resourceId: 'a'.repeat(26) }
+  if (field.path === 'modules[]')
+    return { name: 'main.js', type: 'esModule', text: 'export default {}' }
+  return validValue(field)
+}
+
+function boundedLengthValue(field, length) {
+  const bucketPattern = '^[a-z]{2}(?:-[a-z0-9]+)+-\\d+$'
+  if (String(field.constraints?.pattern ?? '') === bucketPattern) {
+    if (length < 6) return null
+    // ab + repeated '-a' groups + '-1'; adjust the final group length to hit length exactly.
+    const base = `ab${'-a'.repeat(Math.max(1, Math.floor((length - 5) / 2)))}-1`
+    if (base.length === length) return base
+    if (base.length < length) return `${base.slice(0, -1)}${'1'.repeat(length - base.length + 1)}`
+    return null
+  }
+  if (field.path === 'template.tag') return '18.7'
+  if (field.path === 'allowCidrs') return ['198.51.100.0/24']
+  if (field.path === 'assetsBasePath') {
+    if (length <= 2) return '/'
+    return `/${'a'.repeat(length - 2)}/`
+  }
+  const pattern = String(field.constraints?.pattern ?? '')
+  if (pattern.startsWith('^\\/')) return `/${'a'.repeat(Math.max(0, length - 1))}`
+  return 'a'.repeat(length)
+}
+
+export function wrongTypeValue(field) {
+  if (field.type === 'number') return field.constraints?.coerce ? 'not-a-number' : '1'
+  if (field.type === 'boolean') return 1
+  return 1
+}
+
+export function regexNegative(field) {
+  const pattern = String(field.constraints?.pattern ?? '')
+  if (!pattern) return null
+  if (pattern.startsWith('^ofpg:')) return 'wrong-prefix:resource'
+  if (pattern.includes('[a-z0-9-]{0,62}:')) return 'missing-colon'
+  return 'not valid!'
+}
+
+export function expectationForDerived(field, input) {
+  if (input.expectReject) return { outcome: 'reject', reason: input.reason }
+  if (input.kind === 'omit') {
+    if (!field.optional && !field.defaulted)
+      return { outcome: 'reject', reason: 'required-omitted' }
+    return field.defaulted
+      ? { outcome: 'accept', presence: 'default', value: field.defaultValue }
+      : { outcome: 'accept', presence: 'absent' }
+  }
+  if (input.kind === 'null') {
+    return field.nullable || field.path.includes('*')
+      ? { outcome: 'accept', presence: 'keep-null' }
+      : { outcome: 'reject', reason: 'null-not-nullable' }
+  }
+  return { outcome: 'accept', presence: 'value', value: input.value }
+}
+
+function addCase(cases, binding, field, base, input) {
+  const suffix = input.label
+  cases.push({
+    id: `derived.binding.${binding.type}.${field.path}.${suffix}`,
+    kind: 'derived-parser-input',
+    layer: 'structure',
+    adapter: 'derivedBindingParser',
+    surface: 'zod-binding',
+    bindingType: binding.type,
+    path: field.path,
+    derivedField: field,
+    base,
+    input,
+    expect: expectationForDerived(field, input),
+    basis: {
+      kind: 'approved-derived-snapshot',
+      ref: 'contract/derived/control-zod-surface-approved.v1.json',
+    },
+    owner: 'derived-zod-surface',
+    status: 'supported',
+  })
+}
+
+export function generateDerivedZodCases(root, definitions = []) {
+  const approved = JSON.parse(
+    readFileSync(path.join(root, 'contract/derived/control-zod-surface-approved.v1.json'), 'utf8')
+  )
+  const cases = []
+  const deferred = []
+  for (const binding of approved.bindings ?? []) {
+    const base = {}
+    for (const field of dedupeFieldPaths(binding.fields)) {
+      if (field.path.includes('.') || field.path.includes('*')) continue
+      const value = semanticValidValue(field)
+      if (value !== undefined) setDeepValue(base, field.path, value)
+    }
+    const seen = new Set()
+    for (const field of dedupeFieldPaths(binding.fields)) {
+      if (seen.has(field.path)) continue
+      seen.add(field.path)
+      if (field.path.includes('.') || field.path.includes('*')) {
+        deferred.push({
+          surface: 'zod-binding',
+          bindingType: binding.type,
+          path: field.path,
+          reason: 'nested/record-keyed parser cases require container-shape fixtures',
+        })
+        continue
+      }
+      addCase(cases, binding, field, base, { kind: 'omit', label: 'omit' })
+      addCase(cases, binding, field, base, { kind: 'null', label: 'null' })
+      addCase(cases, binding, field, base, {
+        kind: 'invalid',
+        label: 'wrong-type',
+        value: wrongTypeValue(field),
+        expectReject: true,
+        reason: 'wrong-type',
+      })
+      if (field.type === 'number' && field.constraints?.integer) {
+        const min = field.constraints.minimum
+        const max = field.constraints.maximum
+        if (typeof min === 'number') {
+          addCase(cases, binding, field, base, { kind: 'valid', label: 'min', value: min })
+          addCase(cases, binding, field, base, {
+            kind: 'invalid',
+            label: 'below-min',
+            value: min - 1,
+            expectReject: true,
+            reason: 'below-min',
+          })
+          addCase(cases, binding, field, base, {
+            kind: 'invalid',
+            label: 'fraction',
+            value: min + 0.5,
+            expectReject: true,
+            reason: 'non-integer',
+          })
+        }
+        if (typeof max === 'number') {
+          addCase(cases, binding, field, base, { kind: 'valid', label: 'max', value: max })
+          addCase(cases, binding, field, base, {
+            kind: 'invalid',
+            label: 'above-max',
+            value: max + 1,
+            expectReject: true,
+            reason: 'above-max',
+          })
+        }
+      }
+      if (field.type === 'string') {
+        const c = field.constraints ?? {}
+        if (typeof c.minLength === 'number' && c.minLength > 0) {
+          addCase(cases, binding, field, base, {
+            kind: 'valid',
+            label: 'min-length',
+            value: boundedLengthValue(field, c.minLength),
+          })
+          addCase(cases, binding, field, base, {
+            kind: 'invalid',
+            label: 'below-min-length',
+            value: boundedLengthValue(field, c.minLength - 1),
+            expectReject: true,
+            reason: 'too-short',
+          })
+        }
+        if (typeof c.maxLength === 'number') {
+          addCase(cases, binding, field, base, {
+            kind: 'valid',
+            label: 'max-length',
+            value: boundedLengthValue(field, c.maxLength),
+          })
+          addCase(cases, binding, field, base, {
+            kind: 'invalid',
+            label: 'above-max-length',
+            value: boundedLengthValue(field, c.maxLength + 1),
+            expectReject: true,
+            reason: 'too-long',
+          })
+        }
+        const bad = regexNegative(field)
+        if (bad)
+          addCase(cases, binding, field, base, {
+            kind: 'invalid',
+            label: 'pattern-negative',
+            value: bad,
+            expectReject: true,
+            reason: 'pattern',
+          })
+      }
+      if (field.type === 'enum' || field.type === 'literal') {
+        addCase(cases, binding, field, base, {
+          kind: 'invalid',
+          label: 'invalid-choice',
+          value: '__invalid__',
+          expectReject: true,
+          reason: 'invalid-choice',
+        })
+      }
+    }
+  }
+  generateDerivedZodOperationCases(
+    approved,
+    cases,
+    deferred,
+    definitions.flatMap((d) => d.rootUnionFixtures ?? [])
+  )
+  return { cases, deferred }
+}
+
+function operationIdPart(key) {
+  return key.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+}
+
+/** Cross-field refinements the approved per-field surface cannot express:
+ * exactly one member of each group must be non-null. The generated base keeps
+ * the first member; cases that set another member drop the rest, and cases
+ * that omit or null the kept member expect the refinement's rejection. */
+export const EXACTLY_ONE_OF = {
+  'PUT /api/v1/backups/volumes/policies body': ['intervalHours', 'dailyAtUtc'],
+}
+
+function exactlyOneGroup(operation, source) {
+  return EXACTLY_ONE_OF[`${operation.key} ${source}`] ?? null
+}
+
+function applyExactlyOneOfBase(operation, source, base) {
+  const group = exactlyOneGroup(operation, source)
+  if (!group) return base
+  const kept = { ...base }
+  for (const member of group.slice(1)) delete kept[member]
+  return kept
+}
+
+function addOperationCase(cases, operation, source, field, base, input) {
+  const group = exactlyOneGroup(operation, source)
+  let expect = expectationForDerived(field, input)
+  if (group?.includes(field.path)) {
+    const setsValue = input.kind !== 'omit' && input.kind !== 'null'
+    if (setsValue) {
+      base = { ...base }
+      for (const member of group) if (member !== field.path) delete base[member]
+    } else if (
+      base[field.path] != null &&
+      !group.some((m) => m !== field.path && base[m] != null)
+    ) {
+      expect = { outcome: 'reject', reason: 'exactly-one-of' }
+    }
+  }
+  cases.push({
+    id: `derived.operation.${operationIdPart(operation.key)}.${source}.${field.path}.${input.label}`,
+    kind: 'derived-parser-input',
+    layer: 'structure',
+    adapter: 'derivedOperationParser',
+    surface: `zod-operation-${source}`,
+    operationKey: operation.key,
+    operationPart: source,
+    path: field.path,
+    derivedField: field,
+    base,
+    input,
+    expect,
+    basis: {
+      kind: 'approved-derived-snapshot',
+      ref: 'contract/derived/control-zod-surface-approved.v1.json',
+    },
+    owner: 'derived-zod-surface',
+    status: 'supported',
+  })
+}
+
+function parseFieldPath(fieldPath) {
+  return fieldPath.split('.').map((part) => ({
+    key: part === '*' ? 'contractKey' : part.replace(/\[\]$/, ''),
+    arrayItem: part.endsWith('[]'),
+  }))
+}
+
+function setDeepValue(target, fieldPath, value) {
+  const segments = parseFieldPath(fieldPath)
+  let node = target
+  for (let i = 0; i < segments.length; i++) {
+    const segment = segments[i]
+    const last = i === segments.length - 1
+    if (last) {
+      if (segment.arrayItem) {
+        if (!(fieldPath.includes('[].') || fieldPath.includes('.*'))) {
+          node[segment.key] = Array.isArray(value) ? value : [value]
+        } else {
+          if (!Array.isArray(node[segment.key])) node[segment.key] = [{}]
+          if (!node[segment.key][0] || typeof node[segment.key][0] !== 'object')
+            node[segment.key][0] = {}
+          node[segment.key][0] = value
+        }
+      } else node[segment.key] = value
+      return
+    }
+    if (segment.arrayItem) {
+      if (!Array.isArray(node[segment.key])) node[segment.key] = [{}]
+      if (!node[segment.key][0] || typeof node[segment.key][0] !== 'object')
+        node[segment.key][0] = {}
+      node = node[segment.key][0]
+    } else {
+      if (!node[segment.key] || typeof node[segment.key] !== 'object') node[segment.key] = {}
+      node = node[segment.key]
+    }
+  }
+}
+
+function dedupeFieldPaths(fields) {
+  const byPath = new Map()
+  for (const field of fields) {
+    const existing = byPath.get(field.path)
+    if (!existing) byPath.set(field.path, field)
+    else {
+      // Array extraction intentionally records container and element wrapper
+      // facts. For generated input obligations use the stricter container
+      // interpretation; element-nullability remains a separate deferred concern.
+      const merged = {
+        ...existing,
+        optional: existing.optional || field.optional,
+        nullable: existing.nullable || field.nullable,
+        defaulted: existing.defaulted || field.defaulted,
+      }
+      const defaultValue = existing.defaultValue ?? field.defaultValue
+      if (defaultValue !== undefined) merged.defaultValue = defaultValue
+      byPath.set(field.path, merged)
+    }
+  }
+  return [...byPath.values()]
+}
+
+function constructDeepBase(fields) {
+  const base = {}
+  const testable = []
+  const deferred = []
+  let constructible = true
+  for (const field of dedupeFieldPaths(fields)) {
+    const recordLike = field.path.includes('*')
+    const unsupportedType = field.type === 'union' || field.type === 'unknown'
+    const value = semanticValidValue(field)
+    if ((recordLike || unsupportedType) && value === undefined) {
+      if (!field.optional) constructible = false
+      deferred.push({
+        path: field.path,
+        reason: recordLike
+          ? 'record-keyed field requires key-shape fixtures'
+          : `${field.type} requires a semantic union fixture`,
+      })
+      continue
+    }
+    if (value === undefined) {
+      if (!field.optional && !field.defaulted) constructible = false
+      deferred.push({ path: field.path, reason: `${field.type} has no generated valid value` })
+      continue
+    }
+    if (field.defaulted && field.defaultValue === undefined) {
+      deferred.push({
+        path: field.path,
+        reason: 'default value is not represented in approved surface',
+      })
+      continue
+    }
+    setDeepValue(base, field.path, value)
+    testable.push(field)
+  }
+  return { base, testable, deferred, constructible }
+}
+
+function operationInputCases(operation, source, fields, cases, deferred, rootFixtures) {
+  const rootUnion = fields.length === 1 && fields[0].path === '<root>' && fields[0].type === 'union'
+  if (rootUnion) {
+    const validRoot = {
+      kind: 'webhook',
+      name: 'contract-webhook',
+      url: 'https://example.invalid/hook',
+      events: ['worker.deploy.failed'],
+    }
+    const fixture = rootFixtures.find((f) => f.operationKey === operation.key && f.part === source)
+    if (!fixture && !/\/notifications\/channels$/.test(operation.key))
+      throw new Error(`root union fixture missing: ${operation.key} ${source}`)
+    if (fixture?.deriveBranchFields) {
+      if (!fields[0].branches?.length)
+        throw new Error(`root union branch schema missing: ${operation.key}`)
+      for (const [index, branch] of fields[0].branches.entries()) {
+        const branchCases = []
+        operationInputCases(operation, source, branch, branchCases, deferred, rootFixtures)
+        for (const row of branchCases) {
+          row.id = row.id.replace(`.${source}.`, `.${source}.union-branch-${index}.`)
+          row.unionBranch = index
+          cases.push(row)
+        }
+      }
+    }
+    const rows = fixture
+      ? fixture.cases.map((row) => [row.label, row.value, row.outcome])
+      : [
+          ['valid-webhook-branch', validRoot, 'accept'],
+          ['invalid-discriminant', { ...validRoot, kind: 'invalid-kind' }, 'reject'],
+          [
+            'missing-discriminant',
+            Object.fromEntries(Object.entries(validRoot).filter(([key]) => key !== 'kind')),
+            'reject',
+          ],
+        ]
+    for (const [label, value, outcome] of rows) {
+      cases.push({
+        id: `derived.operation.${operationIdPart(operation.key)}.${source}.root-union.${label}`,
+        kind: 'derived-parser-input',
+        layer: 'structure',
+        adapter: 'derivedOperationParser',
+        surface: `zod-operation-${source}`,
+        operationKey: operation.key,
+        operationPart: source,
+        path: '',
+        derivedField: fields[0],
+        base: {},
+        input: { kind: 'root-fixture', label, value },
+        expect: { outcome },
+        basis: {
+          kind: 'approved-derived-snapshot',
+          ref: 'contract/derived/control-zod-surface-approved.v1.json',
+        },
+        owner: 'derived-zod-surface',
+        status: 'supported',
+      })
+    }
+    return
+  }
+  const flat = constructDeepBase(fields)
+  flat.base = applyExactlyOneOfBase(operation, source, flat.base)
+  for (const item of flat.deferred)
+    deferred.push({ surface: `zod-operation-${source}`, operation: operation.key, ...item })
+  if (!flat.constructible) {
+    deferred.push({
+      surface: `zod-operation-${source}`,
+      operation: operation.key,
+      path: '<root>',
+      reason: 'required complex field prevents generated valid fixture',
+    })
+    return
+  }
+  const seen = new Set()
+  for (const field of flat.testable) {
+    if (seen.has(field.path)) continue
+    seen.add(field.path)
+    addOperationCase(cases, operation, source, field, flat.base, { kind: 'omit', label: 'omit' })
+    addOperationCase(cases, operation, source, field, flat.base, { kind: 'null', label: 'null' })
+    if (field.type !== 'unknown' && field.path !== 'vars.*')
+      addOperationCase(cases, operation, source, field, flat.base, {
+        kind: 'invalid',
+        label: 'wrong-type',
+        value: wrongTypeValue(field),
+        expectReject: true,
+        reason: 'wrong-type',
+      })
+    if (field.type === 'number' && field.constraints?.integer) {
+      const min = field.constraints.minimum
+      const max = field.constraints.maximum
+      if (typeof min === 'number') {
+        addOperationCase(cases, operation, source, field, flat.base, {
+          kind: 'valid',
+          label: 'min',
+          value: min,
+        })
+        addOperationCase(cases, operation, source, field, flat.base, {
+          kind: 'invalid',
+          label: 'below-min',
+          value: min - 1,
+          expectReject: true,
+          reason: 'below-min',
+        })
+      }
+      if (typeof max === 'number') {
+        addOperationCase(cases, operation, source, field, flat.base, {
+          kind: 'valid',
+          label: 'max',
+          value: max,
+        })
+        addOperationCase(cases, operation, source, field, flat.base, {
+          kind: 'invalid',
+          label: 'above-max',
+          value: max + 1,
+          expectReject: true,
+          reason: 'above-max',
+        })
+      }
+    }
+    if (field.type === 'string') {
+      const c = field.constraints ?? {}
+      if (typeof c.minLength === 'number' && c.minLength > 0) {
+        if (boundedLengthValue(field, c.minLength) !== null)
+          addOperationCase(cases, operation, source, field, flat.base, {
+            kind: 'valid',
+            label: 'min-length',
+            value: boundedLengthValue(field, c.minLength),
+          })
+        addOperationCase(cases, operation, source, field, flat.base, {
+          kind: 'invalid',
+          label: 'below-min-length',
+          value: boundedLengthValue(field, c.minLength - 1),
+          expectReject: true,
+          reason: 'too-short',
+        })
+      }
+      if (typeof c.maxLength === 'number') {
+        if (boundedLengthValue(field, c.maxLength) !== null)
+          addOperationCase(cases, operation, source, field, flat.base, {
+            kind: 'valid',
+            label: 'max-length',
+            value: boundedLengthValue(field, c.maxLength),
+          })
+        addOperationCase(cases, operation, source, field, flat.base, {
+          kind: 'invalid',
+          label: 'above-max-length',
+          value: boundedLengthValue(field, c.maxLength + 1),
+          expectReject: true,
+          reason: 'too-long',
+        })
+      }
+      const bad = regexNegative(field)
+      if (bad)
+        addOperationCase(cases, operation, source, field, flat.base, {
+          kind: 'invalid',
+          label: 'pattern-negative',
+          value: bad,
+          expectReject: true,
+          reason: 'pattern',
+        })
+    }
+    if (field.type === 'enum' || field.type === 'literal') {
+      addOperationCase(cases, operation, source, field, flat.base, {
+        kind: 'invalid',
+        label: 'invalid-choice',
+        value: '__invalid__',
+        expectReject: true,
+        reason: 'invalid-choice',
+      })
+    }
+  }
+}
+
+export function generateDerivedZodOperationCases(approved, cases, deferred, rootFixtures = []) {
+  const seen = new Set()
+  for (const fixture of rootFixtures) {
+    const key = `${fixture.operationKey} ${fixture.part}`
+    if (seen.has(key)) throw new Error(`duplicate root union fixture: ${key}`)
+    seen.add(key)
+    const operation = approved.operations?.find((o) => o.key === fixture.operationKey)
+    if (
+      !operation?.[`${fixture.part}Fields`]?.some((f) => f.path === '<root>' && f.type === 'union')
+    )
+      throw new Error(`dangling root union fixture: ${key}`)
+  }
+  for (const [key, group] of Object.entries(EXACTLY_ONE_OF)) {
+    const part = key.slice(key.lastIndexOf(' ') + 1)
+    const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
+    if (!operation) continue
+    const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
+    if (!group.every((member) => paths.has(member)))
+      throw new Error(`dangling exactly-one-of group: ${key}`)
+  }
+  for (const operation of approved.operations ?? []) {
+    operationInputCases(
+      operation,
+      'body',
+      operation.bodyFields ?? [],
+      cases,
+      deferred,
+      rootFixtures
+    )
+    operationInputCases(
+      operation,
+      'query',
+      operation.queryFields ?? [],
+      cases,
+      deferred,
+      rootFixtures
+    )
+  }
+}

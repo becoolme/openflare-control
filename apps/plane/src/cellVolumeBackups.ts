@@ -1,0 +1,475 @@
+import type { Context, Hono } from 'hono'
+import type { PoolClient } from 'pg'
+import { z } from 'zod'
+import { OfControlError } from 'openflare-control'
+import { insertAuditEvent } from './audit.js'
+import { readJson, readJsonOrEmpty } from './admin/context.js'
+import {
+  S3RequestError,
+  completeMultipartUpload,
+  createMultipartUpload,
+  presignUploadPart,
+} from './s3Client.js'
+import {
+  VOLUME_BACKUP_MAX_PARTS,
+  VOLUME_BACKUP_OP_KIND,
+  VOLUME_BACKUP_PART_URL_TTL_SEC,
+  loadDestination,
+  notifyVolumeBackupFailed,
+  releaseUpload,
+  volumeObjectKey,
+  type VolumeBackupDeps,
+} from './volumeBackups.js'
+
+type Row = Record<string, unknown>
+
+/**
+ * Cell side of a container volume backup (design §4). The cell never holds
+ * S3 credentials: it asks the plane to open a multipart upload, fetches one
+ * short-lived presigned URL per part, and reports the part ETags so the
+ * plane completes the upload. The op ack then has to agree with what the
+ * plane recorded at completion — the DONE claim is verified, not trusted.
+ */
+
+const opIdShape = z.string().regex(/^[0-9a-f-]{36}$/)
+const partNumber = z.coerce.number().int().min(1).max(VOLUME_BACKUP_MAX_PARTS)
+const completeInput = z
+  .object({
+    parts: z
+      .array(
+        z
+          .object({
+            n: z.number().int().min(1).max(VOLUME_BACKUP_MAX_PARTS),
+            etag: z.string().min(1).max(256),
+          })
+          .strict()
+      )
+      .min(1)
+      .max(VOLUME_BACKUP_MAX_PARTS),
+    bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  })
+  .strict()
+const startInput = z
+  .object({
+    bytes: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    parts: z.number().int().min(1).max(VOLUME_BACKUP_MAX_PARTS),
+  })
+  .strict()
+const abortInput = z.object({ error: z.string().max(2000).optional() }).strict()
+
+type CellAuth = (c: Context) => Promise<string>
+type ErrorResponse = (c: Context, error: unknown) => Response
+
+function bad(schema: z.ZodTypeAny, value: unknown) {
+  const parsed = schema.safeParse(value)
+  if (!parsed.success) {
+    throw new OfControlError(400, parsed.error.issues[0]?.message ?? 'Invalid request')
+  }
+  return parsed.data
+}
+
+const s3Failure = (error: unknown) =>
+  new OfControlError(
+    502,
+    error instanceof S3RequestError ? error.message : 'S3 request failed',
+    'OF_VOLUME_BACKUP_S3'
+  )
+
+/** The backup an op belongs to, checked against the calling cell. Missing
+ * and foreign ops are the same 404 so cells cannot probe each other. */
+async function activeBackup(deps: VolumeBackupDeps, cellId: string, opId: string) {
+  const { rows } = await deps.pool.query(
+    `select b.*, o.cell_id as op_cell, o.kind as op_kind, o.status as op_status,
+            o.expires_at as op_expires_at, o.payload as op_payload
+       from plane_volume_backups b
+       join plane_cell_ops o on o.id=b.op_id
+      where b.op_id=$1`,
+    [opId]
+  )
+  const row = rows[0] as Row | undefined
+  if (!row || row.op_cell !== cellId || row.op_kind !== VOLUME_BACKUP_OP_KIND) {
+    throw new OfControlError(404, 'Volume backup not found', 'OF_VOLUME_BACKUP_NOT_FOUND')
+  }
+  const expired = row.op_expires_at && new Date(row.op_expires_at as string).getTime() <= Date.now()
+  if (
+    row.op_status !== 'PENDING' ||
+    expired ||
+    !['PENDING', 'RUNNING', 'UPLOADING'].includes(String(row.status))
+  ) {
+    throw new OfControlError(
+      409,
+      'Volume backup is no longer active',
+      'OF_VOLUME_BACKUP_NOT_ACTIVE'
+    )
+  }
+  return row
+}
+
+async function audit(
+  deps: VolumeBackupDeps,
+  cellId: string,
+  row: Row,
+  action: string,
+  details: Record<string, unknown>,
+  outcome: 'success' | 'failed' = 'success'
+) {
+  await insertAuditEvent(deps.pool, {
+    actorKind: 'cell',
+    actorId: cellId,
+    teamId: String(row.team_id),
+    action,
+    resourceKind: 'volume_backup',
+    resourceId: String(row.id),
+    outcome,
+    details: { volumeId: row.volume_id, opId: row.op_id, ...details },
+  })
+}
+
+export function registerCellVolumeBackupRoutes(
+  app: Hono,
+  deps: VolumeBackupDeps,
+  auth: CellAuth,
+  errorResponse: ErrorResponse
+): void {
+  const base = '/api/internal/clusters/:clusterId/of/volume-backups/:opId'
+
+  // Open the multipart upload. A second start for the same op (the
+  // controller restarted and lost its in-flight upload) replaces the earlier
+  // upload: the new one is recorded first, then the old one is aborted (or
+  // its completed object deleted), so the row never points at a dead upload.
+  app.post(`${base}/start`, async (c) => {
+    try {
+      const cellId = await auth(c)
+      const opId = bad(opIdShape, c.req.param('opId')) as string
+      const body = bad(startInput, await readJson(c, 4096)) as z.output<typeof startInput>
+      const row = await activeBackup(deps, cellId, opId)
+      const partSizeBytes = Number((row.op_payload as Row | null)?.partSizeBytes ?? 0)
+      // The cell splits with the op's partSizeBytes; anything else means it
+      // is not uploading what the plane minted.
+      const expectedParts =
+        partSizeBytes > 0 ? Math.max(1, Math.ceil(body.bytes / partSizeBytes)) : null
+      if (expectedParts !== null && body.parts !== expectedParts) {
+        throw new OfControlError(
+          400,
+          `parts must be ceil(bytes / partSizeBytes) = ${expectedParts}`
+        )
+      }
+      const target = row.destination_id
+        ? await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+        : null
+      if (!target) {
+        throw new OfControlError(
+          409,
+          'The backup destination no longer exists',
+          'OF_VOLUME_BACKUP_NO_DESTINATION'
+        )
+      }
+      const key = volumeObjectKey(target.dest, row)
+      let uploadId: string
+      try {
+        uploadId = await createMultipartUpload(target.dest, key)
+      } catch (error) {
+        throw s3Failure(error)
+      }
+      const res = await deps.pool.query(
+        `update plane_volume_backups
+            set status='UPLOADING', object_key=$2, upload_id=$3, bytes=null, sha256=null,
+                upload_completed_at=null, started_at=coalesce(started_at, now())
+          where id=$1 and upload_id is not distinct from $4
+            and status in ('PENDING','RUNNING','UPLOADING')
+          returning id`,
+        [row.id, key, uploadId, row.upload_id ?? null]
+      )
+      if (!res.rowCount) {
+        // A concurrent start (or the op ending) won: give our upload back.
+        await releaseUpload(
+          deps,
+          { ...row, object_key: key, upload_id: uploadId, upload_completed_at: null },
+          { clear: false }
+        )
+        throw new OfControlError(
+          409,
+          'Volume backup start raced with another start',
+          'OF_VOLUME_BACKUP_CONFLICT'
+        )
+      }
+      if (row.upload_id) {
+        // Best effort: an orphaned multipart upload only costs storage until
+        // the bucket lifecycle rule (or a manual abort) clears it.
+        await releaseUpload(deps, row, { clear: false })
+      }
+      await audit(deps, cellId, row, 'backup.volume.upload_start', {
+        objectKey: key,
+        bytes: body.bytes,
+        sha256: body.sha256,
+        parts: body.parts,
+        ...(row.upload_id ? { replacedObjectKey: row.object_key } : {}),
+      })
+      return c.json({ data: { objectKey: key, partSizeBytes } })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  // One presigned PUT per part, valid for 15 minutes — a leaked URL can
+  // only overwrite that part of this in-flight upload.
+  app.post(`${base}/parts/:n`, async (c) => {
+    try {
+      const cellId = await auth(c)
+      const opId = bad(opIdShape, c.req.param('opId')) as string
+      const n = bad(partNumber, c.req.param('n')) as number
+      const row = await activeBackup(deps, cellId, opId)
+      if (!row.upload_id || !row.object_key || row.upload_completed_at) {
+        throw new OfControlError(
+          409,
+          'No open upload for this backup: call start first',
+          'OF_VOLUME_BACKUP_NOT_STARTED'
+        )
+      }
+      const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+      if (!target) {
+        throw new OfControlError(
+          409,
+          'The backup destination no longer exists',
+          'OF_VOLUME_BACKUP_NO_DESTINATION'
+        )
+      }
+      const now = new Date()
+      const url = presignUploadPart(
+        target.dest,
+        String(row.object_key),
+        String(row.upload_id),
+        n,
+        VOLUME_BACKUP_PART_URL_TTL_SEC,
+        now
+      )
+      return c.json({
+        data: {
+          url,
+          method: 'PUT',
+          expiresAt: new Date(now.getTime() + VOLUME_BACKUP_PART_URL_TTL_SEC * 1000).toISOString(),
+        },
+      })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  app.post(`${base}/complete`, async (c) => {
+    try {
+      const cellId = await auth(c)
+      const opId = bad(opIdShape, c.req.param('opId')) as string
+      const body = bad(completeInput, await readJson(c, 2 * 1024 * 1024)) as z.output<
+        typeof completeInput
+      >
+      for (let i = 1; i < body.parts.length; i++) {
+        if (body.parts[i]!.n <= body.parts[i - 1]!.n) {
+          throw new OfControlError(400, 'parts must be in strictly ascending order')
+        }
+      }
+      const row = await activeBackup(deps, cellId, opId)
+      if (row.upload_completed_at) {
+        if (Number(row.bytes) === body.bytes && row.sha256 === body.sha256) {
+          return c.json({
+            data: { objectKey: row.object_key, bytes: body.bytes, sha256: body.sha256 },
+          })
+        }
+        throw new OfControlError(
+          409,
+          'Upload already completed with different bytes/sha256',
+          'OF_VOLUME_BACKUP_CONFLICT'
+        )
+      }
+      if (!row.upload_id || !row.object_key) {
+        throw new OfControlError(
+          409,
+          'No open upload for this backup',
+          'OF_VOLUME_BACKUP_NOT_STARTED'
+        )
+      }
+      const target = await loadDestination(deps.pool, deps.secrets, String(row.destination_id))
+      if (!target) {
+        throw new OfControlError(
+          409,
+          'The backup destination no longer exists',
+          'OF_VOLUME_BACKUP_NO_DESTINATION'
+        )
+      }
+      try {
+        await completeMultipartUpload(
+          target.dest,
+          String(row.object_key),
+          String(row.upload_id),
+          body.parts
+        )
+      } catch (error) {
+        throw s3Failure(error)
+      }
+      await deps.pool.query(
+        `update plane_volume_backups set bytes=$2, sha256=$3, upload_completed_at=now()
+          where id=$1 and upload_completed_at is null`,
+        [row.id, body.bytes, body.sha256]
+      )
+      await audit(deps, cellId, row, 'backup.volume.upload_complete', {
+        bytes: body.bytes,
+        sha256: body.sha256,
+        parts: body.parts.length,
+      })
+      return c.json({ data: { objectKey: row.object_key, bytes: body.bytes, sha256: body.sha256 } })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+
+  // The cell gives the upload back (any upload failure, or expiry while
+  // uploading). The backup itself is finalized by the op ack that follows,
+  // which carries the real E_VOLUME_BACKUP_* code, or by op expiry.
+  app.post(`${base}/abort`, async (c) => {
+    try {
+      const cellId = await auth(c)
+      const opId = bad(opIdShape, c.req.param('opId')) as string
+      const body = bad(abortInput, await readJsonOrEmpty(c)) as z.output<typeof abortInput>
+      const row = await activeBackup(deps, cellId, opId)
+      if (row.upload_id) {
+        const released = await releaseUpload(deps, row)
+        await deps.pool.query(
+          `update plane_volume_backups
+              set status='RUNNING', object_key=null, bytes=null, sha256=null,
+                  upload_completed_at=null
+            where id=$1 and upload_id is null and status in ('PENDING','RUNNING','UPLOADING')`,
+          [row.id]
+        )
+        await audit(
+          deps,
+          cellId,
+          row,
+          'backup.volume.upload_abort',
+          { objectKey: row.object_key, released, ...(body.error ? { error: body.error } : {}) },
+          'failed'
+        )
+      }
+      return c.json({ data: { aborted: true } })
+    } catch (error) {
+      return errorResponse(c, error)
+    }
+  })
+}
+
+// ------------------------------------------------------------------ op ack
+
+export interface VolumeBackupDoneRef {
+  bytes: number
+  sha256: string
+  stoppedContainer: boolean
+  durationMs: number
+}
+
+/** Shape check of a DONE result; null = malformed. */
+export function volumeBackupDoneRef(result: unknown): VolumeBackupDoneRef | null {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return null
+  const r = result as Record<string, unknown>
+  if (
+    !Number.isSafeInteger(r.bytes) ||
+    (r.bytes as number) < 0 ||
+    typeof r.sha256 !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(r.sha256) ||
+    typeof r.stoppedContainer !== 'boolean' ||
+    !Number.isSafeInteger(r.durationMs) ||
+    (r.durationMs as number) < 0
+  ) {
+    return null
+  }
+  return {
+    bytes: r.bytes as number,
+    sha256: r.sha256,
+    stoppedContainer: r.stoppedContainer,
+    durationMs: r.durationMs as number,
+  }
+}
+
+/** Inside the ack transaction: a DONE claim must match the completed upload. */
+export async function verifyVolumeBackupDone(
+  tx: PoolClient,
+  opId: string,
+  ref: VolumeBackupDoneRef
+): Promise<boolean> {
+  const { rows } = await tx.query(
+    `select bytes, sha256, upload_completed_at, status from plane_volume_backups
+      where op_id=$1 for update`,
+    [opId]
+  )
+  const row = rows[0] as Row | undefined
+  return (
+    !!row &&
+    !!row.upload_completed_at &&
+    ['PENDING', 'RUNNING', 'UPLOADING'].includes(String(row.status)) &&
+    Number(row.bytes) === ref.bytes &&
+    row.sha256 === ref.sha256
+  )
+}
+
+/**
+ * Inside the ack transaction, after the op row moved: finalize the backup.
+ * Returns the row when it ended unsuccessfully, for post-commit S3 cleanup
+ * and notification.
+ */
+export async function applyVolumeBackupAck(
+  tx: PoolClient,
+  opId: string,
+  status: string,
+  ref: VolumeBackupDoneRef | null,
+  error: string | null
+): Promise<Row | null> {
+  if (status === 'DONE' && ref) {
+    await tx.query(
+      `update plane_volume_backups
+          set status='DONE', stopped_container=$2, finished_at=now(), upload_id=null, error=null
+        where op_id=$1 and status in ('PENDING','RUNNING','UPLOADING')`,
+      [opId, ref.stoppedContainer]
+    )
+    return null
+  }
+  const { rows } = await tx.query(
+    `update plane_volume_backups set status=$2, error=$3, finished_at=now()
+      where op_id=$1 and status in ('PENDING','RUNNING','UPLOADING') returning *`,
+    [opId, status === 'EXPIRED' ? 'EXPIRED' : 'FAILED', error || `the cell reported ${status}`]
+  )
+  return (rows[0] as Row | undefined) ?? null
+}
+
+/** After commit: give back the S3 upload and tell the operator. */
+export async function finishFailedVolumeBackup(
+  deps: VolumeBackupDeps,
+  cellId: string,
+  row: Row
+): Promise<void> {
+  await releaseUpload(deps, row)
+  await notifyVolumeBackupFailed(
+    deps.pool,
+    row,
+    String(row.status).toLowerCase(),
+    String(row.error)
+  )
+  await audit(deps, cellId, row, 'backup.volume.fail', { error: row.error }, 'failed')
+}
+
+export async function auditVolumeBackupDone(
+  deps: VolumeBackupDeps,
+  cellId: string,
+  opId: string,
+  ref: VolumeBackupDoneRef
+): Promise<void> {
+  const { rows } = await deps.pool.query('select * from plane_volume_backups where op_id=$1', [
+    opId,
+  ])
+  if (rows[0]) {
+    await audit(deps, cellId, rows[0] as Row, 'backup.volume.done', {
+      bytes: ref.bytes,
+      sha256: ref.sha256,
+      stoppedContainer: ref.stoppedContainer,
+      durationMs: ref.durationMs,
+    })
+  }
+}

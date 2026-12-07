@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { inflateSync } from 'node:zlib'
+import { probePublicationConverged } from './lib/publication-convergence.mjs'
 
 /**
  * Browser Run quick-action data-plane proof. The plane-only tests can mint
@@ -193,9 +194,8 @@ export async function verifyBrowserRun({ api, waitFor, ingress, cell, team, name
 
   async function applied(revision) {
     await waitFor(
-      async () =>
-        (await data('GET', root + '/publications/' + revision)).publication.ackStatus === 'APPLIED',
-      'browser-run runner revision ' + revision,
+      () => probePublicationConverged({ data, root, revision }),
+      'browser-run runner revision ' + revision + ' converged',
       180000
     )
   }

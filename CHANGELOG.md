@@ -2,12 +2,45 @@
 
 ## Unreleased
 
+### Notification channels
+
+- **Telegram, ntfy, Pushover, Lark and Mattermost notification channels** join webhook/Slack/Discord/Gotify/email. Telegram uses the canonical Bot API `sendMessage` URL with `chat_id` in the query string, Pushover carries the application token and user key as query parameters, and ntfy publishes JSON at the server root with optional `?auth=` credentials for protected topics; Telegram and Pushover credential parameters are lifted into the request body at delivery time so they never appear in a request line, while ntfy's `?auth=` stays in the publish query string as the ntfy docs define it. Lark renders plain-text custom-bot messages and Mattermost renders Slack-shaped markdown. Every new kind is sealed at rest, masked in display, validated for shape at create/patch time, and covered by renderer unit tests plus end-to-end delivery tests.
+
+### Backups
+
+- **Container volume backups.** The console Backups page splits into _System_ and _Apps_ tabs. _Apps_ lists every standalone-container volume with its cell capability, policy and last backup; batch policies set an every-N-hours or daily-UTC schedule, an optional container stop for a consistent copy (on by default for Postgres/Redis templates), retention by count and days, and a destination. Cells archive the volume (`tar | zstd | age` to `OPENFLARE_BACKUP_AGE_RECIPIENTS`) and upload straight to S3 through plane-presigned multipart parts — S3 credentials never leave the plane. The history drawer shows the S3 key, sha256, error codes (`E_VOLUME_BACKUP_*` / `OF_VOLUME_BACKUP_*`) and a copyable `scripts/restore-volume.sh` command. New admin API: `GET /api/v1/backups/volumes`, `PUT`/`DELETE /api/v1/backups/volumes/policies`, `POST /api/v1/backups/volumes/{volumeId}/run`, `GET /api/v1/backups/volumes/{volumeId}/history`. Requires a runtime whose cells report `containerVolumeBackup` (`[standalone] volume_backup = true`, set by cell-init).
+- **System backup schedule and retention are console settings.** `GET`/`PUT /api/v1/backups/settings` stores the interval, retention count and new retention days; backup-runner reads them every minute and falls back to `OPENFLARE_BACKUP_SCHEDULE_HOURS` / `OPENFLARE_BACKUP_RETENTION_COUNT` / `OPENFLARE_BACKUP_RETENTION_DAYS` (new, default 0 = off). Retention now also deletes offsite S3 copies, and the newest successful backup is never pruned.
+
+### Containers
+
+- **Database templates expand to MySQL, MariaDB and MongoDB.** The standalone-container template catalog gains MySQL 8.4 LTS / 9, MariaDB 11.8 / 11.4 LTS and MongoDB 8 / 7 alongside PostgreSQL and Redis, with generated credentials, connection strings and CLI hints, engine-correct data volumes and the same repository/major upgrade guard. Template major lines may now be dotted (`8.4`), matching how MySQL and MariaDB publish their release lines; minor tags inside a line stay deployable while cross-line swaps keep failing with `OF_TEMPLATE_MAJOR_UPGRADE`. MySQL and MariaDB containers open root to the cell network (`%`) because the database is a network service; reachability beyond the environment stays governed by the network policy.
+
+## 2026-12-07 — 0.11.1: worker publication and standalone-container firewall hotfix
+
+- **Fix worker publication after upgrades across the `vrt` → `of` rename.** Schema apply now migrates databases whose `plane_workers.runtime` default or rows still carry the pre-rename label, so upgraded and newly inserted workers are projected as `OF` again. Publication also fails closed with `409 OF_PUBLICATION_TARGET_MISSING` when the targeted active worker is absent from the signed `compute.desired` payload, instead of reporting success for a worker the cell cannot serve.
+- **Fix the standalone container agent image.** The runtime contract pin advances to OpenFlare `ad3d19c` (becoolme/openflare#314). `openflare-container-agent` now includes the native nftables userspace, explicitly selects the nftables iptables backend, and carries `cap_net_admin` on both `/usr/sbin/nft` and the xtables helper; `of-container-gateway` carries `cap_net_bind_service`, firewall spawn errors name the missing program, and the read-only bridge IPv6 sysctl is best-effort after the nftables anti-spoofing rules. Standalone container firewall reconciliation no longer retries forever on a missing `/usr/sbin/nft`, and the gateway can bind ports 53/80 with only its declared container capability.
+- **Console container management polish.** Container forms keep link buttons readable, top-align hint rows and render instance-preset resources without overflow; registry credential creation and rotation use the shared form layout, wrap scope correctly and no longer appear stuck while rotating.
+
+## 2026-12-06 — 0.11.0: `of` identity rename, pull-request previews, notifications, and D1 operations
+
+- **This is a breaking upgrade train.** `vrt` identifiers and data identities move to `of` without a compatibility fallback; read the first subsection before upgrading.
+- **Git deployment expands beyond GitHub** with a provider abstraction plus GitLab and Gitea connections, including self-hosted instances, and Workers can now deploy isolated pull-request previews.
+- **Notifications are end-to-end** for deployment, backup, certificate, cell and quota events through generic signed webhooks, email, Slack, Discord and Gotify, with a retrying Postgres outbox, redaction, audit records, test delivery, API and console management.
+- **D1 operations expand** with Time Travel in Console, streaming export/import artifacts, and privacy-preserving per-minute query insights.
+- **The management plane gains an OpenAPI 3.1 contract, a platform audit log, and control-plane support for Workers AI bindings.**
+- **Security and operability hardening** covers meter ownership attribution, sealed pre-upgrade dumps, non-root untrusted builds, restore checksum verification, domain takeover defenses, digest-gated updater offers and a read-only `install.sh doctor` health report.
+- **Browser Run and console correctness improve** with artifact transport for large results, safer quick-action state, queue/op encoding fixes, compact charts and cron/detail-page polish.
+
 ### Breaking: `vrt` naming retired in favor of `of`
 
 - **Every remaining `vrt` / `Vrt` / `VRT` identifier is renamed to `of` / `Of` / `OF`, with no compatibility fallback.** This covers environment variables (`VRT_*` → `OF_*`), HTTP headers (`x-vrt-*` → `x-of-*`), error codes, config files (`vrt-host.toml` → `of-host.toml`, `vrt.toml` → `of.toml`), Postgres tables and roles, the Kubernetes namespace, metric names, the `.vrt` state directory, and image/binary names. Operators must rename their env vars and config files before upgrading.
 - **Data identities change too.** Resource-ID derivations (`of-d1:`, `of-q:`, `of-do:`, `of-wf:`, `of-k2:`, `of-vx:`), the workflow coordination key, the of-sql segment magic (`OFSEG001`) and KV/R2 cursor/upload hash domains now use `of`. Existing cells cannot read data written under the old identities; treat this release as a fresh install or migrate data out and back in.
 - The reserved service-entrypoint prefix is now `Of` / `of`, reserved only as a whole word (`OfWaituntilProbe`, `of_x`, bare `Of` are rejected; `offer`, `Office` stay valid). Any tenant entrypoint matching that rule must be renamed.
 - Published `becoolme/workerd` release tags (`vrt-YYYYMMDD-sha`) are immutable and keep their names; new fork releases are tagged `of-YYYYMMDD-sha` from the fork's `of` branch.
+
+### Git deployment providers
+
+Git deployment is now provider-based rather than GitHub-only. GitLab and Gitea join GitHub, including operator-managed connections to self-hosted instances. Connection secrets remain server-side, webhook ingress is routed explicitly at the all-in-one edge, and the runner reports commit status back through the provider abstraction.
 
 ### Pull request previews (Workers)
 
@@ -30,7 +63,7 @@ management routes live under `…/git-deploy/preview-settings` and
 
 ### Notifications
 
-- **Add notification channels (generic webhook, Slack, Discord and email).** Operators and teams can
+- **Add notification channels (generic webhook, Slack, Discord, Gotify and email).** Operators and teams can
   subscribe to these events:
   - `deploy.succeeded` and `deploy.failed`;
   - `backup.failed`;
@@ -66,9 +99,9 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
   - DNS is resolved and pinned, redirects are refused, and requests use a
     10 s timeout and 64 KiB caps.
 
-  Slack and Discord channels:
-  - Render the same redacted event into Slack Block Kit `plain_text` blocks
-    or a mention-safe Discord embed and post it to the provider's webhook URL.
+  Slack, Discord and Gotify channels:
+  - Render the same redacted event into Slack Block Kit `plain_text` blocks,
+    a mention-safe Discord embed, or a Gotify priority message and post it to the provider's webhook URL.
   - Treat the URL itself as the credential: it is sealed, path-masked in API
     and console responses, and rotated by patching in a replacement URL rather
     than by OpenFlare HMAC secret rotation.
@@ -80,6 +113,18 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
 
   `upgrade.failed` is reserved but not emitted yet, because the updater does
   not report to the plane. See `docs/notifications.md`.
+
+### Data operations, API, and console
+
+- **D1 Time Travel is available in Console.** The D1 detail page gains bookmark reads, a dry-run restore flow and restore history over the existing plane/cell/runtime time-travel machinery.
+- **D1 export/import runs through a streaming artifact chain.** Export and import artifacts carry digest/byte attestations in a content-addressed store (up to the 256 MiB cap), with admin API and Console surfaces; import assets upload first and bind to their dispatch operation.
+- **D1 query metrics gain history.** Cells report per-database reads/writes, rows, error classes and latency histogram deltas; the plane stores them in resource-bucket series, exposes `queryHistory` and 24-hour overview totals, and renders missing data as null rather than fabricating zeroes.
+- **D1 query insights are privacy-preserving and end-to-end.** Per-database opt-in is signed into desired state, cells report bounded literal-free per-minute query-shape buckets, and the plane serves typed query/settings APIs for Console. Empty or incomplete latency cases render honestly instead of masquerading as data.
+- **Workers AI bindings have control-plane support.** Plane validation accepts the AI binding literal, signed desired state carries the minimal `{ "type": "ai" }` wire shape, and use is gated on the runtime `ai` capability bit. Upstream selection and credentials remain cell-level operator configuration, never part of a signed deploy.
+- **The management API has a machine-readable OpenAPI 3.1 contract.** The committed `docs/openapi.json` is generated from the live route table, served at `GET /api/v1/openapi.json`, and protected by CI drift and breaking-change gates.
+- **A platform audit log records administrative mutations.** Actions are classified from route templates with explicit overrides, payloads are secret-redacted, and operators can read the log through a master-only API and a Console page.
+- **Browser Run and console correctness improve.** Large quick-action results use artifact transport, action buttons remain busy through execution, queue send handles binary payloads correctly, encoded op polling is fixed, and cron/detail pages, compact metric charts and collapsible job errors are polished.
+- **The cell runtime contract advances to OpenFlare `e974934`.** The pinned runtime carries the `of` rename, Workers AI binding support, D1 query metrics/insights and export/import execution paths, container-agent packaging fixes and Browser Run artifact transport. The artifact-capable CLI pin used by git deploy images advances to the same upstream commit, keeping the trusted builder CLI on the post-rename `of-local` package required by the release image build.
 
 ### Security
 
@@ -100,6 +145,11 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
   backfilled on schema apply; late batches for workers deleted before the
   upgrade are dropped.
 
+- Untrusted git builds now run inside the already isolated builder container as the numeric non-root identity `1000:1000` by default. Build-spec validation rejects missing, named or malformed users; bind-mounted build inputs are ownership-mapped without following symlinks; and `0:0` remains only an explicit operator opt-out.
+- Backup artifacts now carry sha256 sidecars, including S3 uploads. `restore.sh` verifies the checksum before decrypting or extracting, refuses mismatches even when `--skip-verify` is present, and requires an explicit escape hatch only for pre-change archives without sidecar evidence.
+- Hostname lifecycle and edge rendering are hardened against takeover and stale routing: deleted hostnames leave short-lived release tombstones, route indexes include only verified/route-enabled hostnames on live cells, standalone containers block deletion of their cell, and TLS materializer convergence failures fail the compose healthcheck instead of silently serving stale state forever.
+- Email delivery upgrades Nodemailer from the vulnerable 6.x line to 10.6.0; the production dependency audit is clean at the high-severity gate used by the release workflow.
+
 ### Operations
 
 - **Add `install.sh doctor` (alias `--doctor`).** A read-only post-install
@@ -109,6 +159,9 @@ v1=HMAC-SHA256(secret, "<timestamp>.<body>")`.
   clock skew, disk, memory and container health. It prints PASS/WARN/FAIL lines
   with remediation hints, masks secrets, takes no install lock and exits 1 on
   any FAIL. See `docs/operations.md`.
+
+- **Update discovery is digest-evidence gated.** A release becomes visible to panels only when its exact-tag `image-digests.txt` downloads, parses and covers the complete twelve-image train; candidates are checked newest-first so a broken newer publish cannot hide the newest complete train, and legacy cache entries written before this evidence check are invalidated.
+- Cloudflare installation prerequisites are documented for operators preparing DNS/API access before the one-click install.
 
 ## 2026-12-06 — 0.10.2: Containers reconcile and updater repair hotfix
 

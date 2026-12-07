@@ -849,10 +849,12 @@ preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `r
 
 `--enable-standalone-containers` 在 Containers cell 运行时之上打开 Standalone 常驻容器（自带域名的长期服务）。它**必须**与 `--enable-containers` 同时启用，否则 validation 以 `E_CONTAINERS_INPUT` 拒绝（“requires --enable-containers”）。关闭时（默认）`.env` 不写入下表任何 key，compose 模型与未启用前逐字节一致。启用后 installer、updater、reconcile hook 都会在 containers overlay **之后**再叠加 `docker-compose.all-in-one.standalone-containers.yml`（复用 `containers` profile，不新增 profile）。
 
-| installer 输入 / flag                                                       | 持久化 `.env` key                        | 默认值/取值                                                                                 |
-| --------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                     |
-| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                     | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱） |
+| installer 输入 / flag                                                         | 持久化 `.env` key                        | 默认值/取值                                                                                                                                                |
+| ----------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers`   | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                                                                                    |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱）                                                                |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS` / `--standalone-public-tcp-address` | `OF_STANDALONE_PUBLIC_TCP_ADDRESS`       | 空（默认，公网 TCP 关闭）。设置为租户连接用的 IP 或域名后，独立容器（如 PostgreSQL、Redis）可按端口申请公网 TCP 暴露；不终止 TLS，需在宿主防火墙放行端口池 |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS` / `--standalone-public-tcp-ports`     | `OF_STANDALONE_PUBLIC_TCP_PORTS`         | `20000-20999`（默认；需 ≥ 1024，最多 8192 个端口）                                                                                                         |
 
 overlay 内容与权限边界：
 
@@ -893,7 +895,7 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
 - installer 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证当前不做半实现，具体端到端设计见 `docs/image-pinning.md` 的 “Signature verification status”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
@@ -1523,7 +1525,7 @@ openflare-git-builder   # ephemeral build image
 - runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
-- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `08a93067b4e7074f4db6af528e14a0bf472bccae`（upstream `main` 上 becoolme/openflare#221 的 merge commit；artifact 能力的 #218 合并是其可达祖先）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `e9749349934cdd40e430b1afa5cc2cb6465b322c`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖完整十二镜像 train，包括 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
 启用要求：
@@ -1554,7 +1556,7 @@ install.sh
 install.sh.sha256
 ```
 
-必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名仍按 `docs/image-pinning.md` 的 deferral 设计单独实施，不做半实现。
+必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 

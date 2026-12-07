@@ -73,6 +73,43 @@ function runs(points: ChartPoint[]): ChartPoint[][] {
   if (run.length) out.push(run)
   return out
 }
+/**
+ * Monotone cubic (Fritsch–Carlson) through a run: smooth corners without
+ * overshooting the samples, so a flat 20% never dips below or bumps above
+ * its real value.
+ */
+function smooth(run: ChartPoint[]): string {
+  const P = run.map((p) => [x(p.t), y(p.v as number)] as const)
+  const n = P.length
+  const d: number[] = []
+  for (let i = 0; i < n - 1; i++) d.push((P[i + 1]![1] - P[i]![1]) / (P[i + 1]![0] - P[i]![0] || 1))
+  const m: number[] = [d[0]!]
+  for (let i = 1; i < n - 1; i++) m.push(d[i - 1]! * d[i]! <= 0 ? 0 : (d[i - 1]! + d[i]!) / 2)
+  m.push(d[n - 2]!)
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) {
+      m[i] = 0
+      m[i + 1] = 0
+      continue
+    }
+    const a = m[i]! / d[i]!
+    const b = m[i + 1]! / d[i]!
+    const h = a * a + b * b
+    if (h > 9) {
+      const k = 3 / Math.sqrt(h)
+      m[i] = k * a * d[i]!
+      m[i + 1] = k * b * d[i]!
+    }
+  }
+  let out = `M${num(P[0]![0])} ${num(P[0]![1])}`
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = P[i]!
+    const [x1, y1] = P[i + 1]!
+    const dx = (x1 - x0) / 3
+    out += ` C${num(x0 + dx)} ${num(y0 + m[i]! * dx)} ${num(x1 - dx)} ${num(y1 - m[i + 1]! * dx)} ${num(x1)} ${num(y1)}`
+  }
+  return out
+}
 const shaped = computed(() =>
   props.series.map((s, i) => {
     const r = runs(s.points.filter(visible))
@@ -83,8 +120,14 @@ const shaped = computed(() =>
       points: s.points,
       d: r
         .filter((run) => run.length > 1)
-        .map((run) =>
-          run.map((p, j) => `${j ? 'L' : 'M'}${num(x(p.t))} ${num(y(p.v as number))}`).join(' ')
+        .map(smooth)
+        .join(' '),
+      /** The same runs closed down to the baseline, for a faint area fill. */
+      area: r
+        .filter((run) => run.length > 1)
+        .map(
+          (run) =>
+            `${smooth(run)} L${num(x(run[run.length - 1]!.t))} ${H - PAD.b} L${num(x(run[0]!.t))} ${H - PAD.b} Z`
         )
         .join(' '),
       dots: r.filter((run) => run.length === 1).map((run) => run[0]!),
@@ -155,7 +198,9 @@ const hover = computed(() => {
       @pointerdown="onMove"
       @pointerleave="onLeave"
     >
-      <span class="mc-top mono">{{ fmt(domain.top) }}</span>
+      <!-- A fixed ceiling (100% for ratios) is implied by the unit; only an
+           auto-scaled axis needs its top labelled. -->
+      <span v-if="max === undefined" class="mc-top mono">{{ fmt(domain.top) }}</span>
       <svg
         :viewBox="`0 0 ${W} ${H}`"
         preserveAspectRatio="none"
@@ -167,13 +212,16 @@ const hover = computed(() => {
         <line :x1="0" :x2="W" :y1="H / 2" :y2="H / 2" class="mc-grid" />
         <line :x1="0" :x2="W" :y1="H - PAD.b" :y2="H - PAD.b" class="mc-axis" />
         <template v-for="s in shaped" :key="s.label">
+          <path v-if="s.area && !s.dashed" :d="s.area" class="mc-area" :style="{ fill: s.color }" />
           <path
             v-if="s.d"
             data-series
             :d="s.d"
             fill="none"
-            :stroke="s.color"
-            stroke-width="1.6"
+            :style="{ stroke: s.color }"
+            stroke-width="1.5"
+            stroke-linejoin="round"
+            stroke-linecap="round"
             vector-effect="non-scaling-stroke"
             :stroke-dasharray="s.dashed ? '5 4' : undefined"
           />
@@ -257,6 +305,10 @@ const hover = computed(() => {
   stroke-width: 1;
   stroke-dasharray: 2 4;
   opacity: 0.7;
+}
+.mc-area {
+  fill-opacity: 0.06;
+  stroke: none;
 }
 .mc-cross {
   stroke: var(--t3);

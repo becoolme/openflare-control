@@ -7,7 +7,7 @@ import MetricRangePicker from '~/components/MetricRangePicker.vue'
 import NavIcon from '~/components/ui/NavIcon.vue'
 import HostsPage from '~/pages/hosts.vue'
 import ContainerMetricsPage from '~/pages/containers/s/[name]/metrics.vue'
-import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
+import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 import { METRIC_RANGES } from '~/utils/metricRanges'
 import { NAV_ICONS } from '~/utils/icons'
 
@@ -151,7 +151,7 @@ describe('MetricChart', () => {
     // 10 buckets, only the last 3 sampled: the line spans the full width.
     const points = Array.from({ length: 10 }, (_, i) => ({ t: i * 60_000, v: i < 7 ? null : 0.5 }))
     const w = mount(MetricChart, { props: { title: 'CPU', series: [{ label: 'a', points }] } })
-    const xs = [...path(w).matchAll(/[ML](-?[\d.]+) /g)].map((m) => Number(m[1]))
+    const xs = [...path(w).matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map((m) => Number(m[1]))
     expect(Math.min(...xs)).toBeLessThan(10)
     expect(Math.max(...xs)).toBeGreaterThan(590)
     expect(w.get('[data-since]').text()).toMatch(/^since /)
@@ -329,7 +329,7 @@ describe('container metrics page', () => {
 
 describe('nav', () => {
   it('adds a Hosts entry linking to /hosts', () => {
-    const item = [...NAV_GROUPS.flatMap((g) => g.items), ...NAV_FOOTER].find(
+    const item = [...NAV_GROUPS.flatMap((g) => g.items), ...NAV_FOOTER, ...NAV_SETTINGS].find(
       (i) => i.key === 'Hosts'
     )
     expect(item?.to).toBe('/hosts')

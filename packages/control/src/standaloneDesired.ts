@@ -9,6 +9,7 @@
  * the cell would reject whole. A single bad container is excluded (with a
  * diagnostic), never a poisoned publication.
  */
+import { isIP } from 'node:net'
 import type { OfStandaloneContainerView, OfStandaloneState } from './domainTypes.js'
 import { validOfHostname, validOfIdentifier } from './ofValidation.js'
 
@@ -22,6 +23,10 @@ export const OF_MAX_CONTAINER_ROUTES = 64
 export const OF_MAX_CONTAINER_ARGV = 64
 export const OF_MAX_CONTAINER_ARG_BYTES = 4096
 export const OF_MAX_CONTAINER_ENV_VALUE_BYTES = 32 * 1024
+/** Wire bound on `publicTcp` entries per container (= the port bound). */
+export const OF_MAX_CONTAINER_PUBLIC_TCP = OF_MAX_CONTAINER_PORTS
+/** Allow-list entries per public TCP exposure (cell: 1..=32). */
+export const OF_MAX_PUBLIC_TCP_ALLOW_CIDRS = 32
 
 /** DNS label: container names and port names. */
 export const CONTAINER_NAME_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
@@ -98,6 +103,72 @@ export function validContainerInstanceSize(
   )
 }
 
+function parseIpv4(addr: string): bigint | null {
+  const parts = addr.split('.')
+  if (parts.length !== 4) return null
+  let out = 0n
+  for (const part of parts) {
+    // Decimal only, no leading zeros (matches Rust `Ipv4Addr::from_str`).
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) return null
+    const n = Number(part)
+    if (n > 255) return null
+    out = (out << 8n) | BigInt(n)
+  }
+  return out
+}
+
+function parseIpv6(addr: string): bigint | null {
+  if (addr.includes('%') || isIP(addr) !== 6) return null
+  let text = addr
+  let tail: bigint | null = null
+  const lastColon = text.lastIndexOf(':')
+  if (text.slice(lastColon + 1).includes('.')) {
+    tail = parseIpv4(text.slice(lastColon + 1))
+    if (tail === null) return null
+    text = text.slice(0, lastColon + 1) + '0:0'
+  }
+  const [head, rest] = text.includes('::') ? text.split('::') : [text, undefined]
+  const groups = (g: string | undefined) => (g ? g.split(':') : [])
+  const left = groups(head)
+  const right = rest === undefined ? [] : groups(rest)
+  const fill = rest === undefined ? 0 : 8 - left.length - right.length
+  if (fill < 0) return null
+  const all = [...left, ...Array<string>(fill).fill('0'), ...right]
+  if (all.length !== 8) return null
+  let out = 0n
+  for (const g of all) out = (out << 16n) | BigInt(parseInt(g, 16))
+  if (tail !== null) out = (out & ~0xffffffffn) | tail
+  return out
+}
+
+/** Parse `a.b.c.d/n` or `x::y/n` exactly like the cell's `parse_cidr`: the
+ * address must have no bits set beyond the prefix. */
+export function parseCidr(
+  value: unknown
+): { family: 4 | 6; network: bigint; prefix: number } | null {
+  if (typeof value !== 'string' || value.length > 64) return null
+  const slash = value.indexOf('/')
+  if (slash < 0) return null
+  const addr = value.slice(0, slash)
+  const prefixText = value.slice(slash + 1)
+  if (!/^[0-9]{1,3}$/.test(prefixText)) return null
+  const prefix = Number(prefixText)
+  const v4 = parseIpv4(addr)
+  const family: 4 | 6 = v4 !== null ? 4 : 6
+  const network = v4 ?? parseIpv6(addr)
+  if (network === null) return null
+  const width = family === 4 ? 32 : 128
+  if (prefix > width) return null
+  const hostMask = (1n << BigInt(width - prefix)) - 1n
+  if ((network & hostMask) !== 0n) return null
+  return { family, network, prefix }
+}
+
+/** True for a CIDR that admits every source address (`0.0.0.0/0`, `::/0`). */
+export function cidrIsAnyAddress(value: string): boolean {
+  return parseCidr(value)?.prefix === 0
+}
+
 /** Validate + canonicalize one container. Throws `invalid()` on any fault;
  * `hostnames` is the payload-wide route set (checked, not mutated). */
 export function serializeStandaloneContainer(
@@ -123,11 +194,13 @@ export function serializeStandaloneContainer(
     if (portNames.has(p.name)) throw invalid('duplicate ports.name')
     if (!boundedInt(p.containerPort, 1, 65_535) || containerPorts.has(p.containerPort))
       throw invalid('ports.containerPort')
-    if (p.protocol !== 'http') throw invalid('ports.protocol')
+    if (p.protocol !== 'http' && p.protocol !== 'tcp') throw invalid('ports.protocol')
     portNames.add(p.name)
     containerPorts.add(p.containerPort)
-    return { name: p.name, containerPort: p.containerPort, protocol: 'http' }
+    return { name: p.name, containerPort: p.containerPort, protocol: p.protocol }
   })
+  const httpPorts = new Set(c.ports.filter((p) => p.protocol === 'http').map((p) => p.name))
+  const tcpPorts = new Set(c.ports.filter((p) => p.protocol === 'tcp').map((p) => p.name))
 
   if (!Array.isArray(c.env) || c.env.length > OF_MAX_CONTAINER_ENV) throw invalid('env')
   const envNames = new Set<string>()
@@ -159,7 +232,7 @@ export function serializeStandaloneContainer(
       if (!validOfHostname(r.hostname)) throw invalid('routes.hostname')
       if (hostnames.has(r.hostname) || seenRoutes.has(r.hostname))
         throw invalid('duplicate hostname')
-      if (!portNames.has(r.portName)) throw invalid('routes.portName')
+      if (!httpPorts.has(r.portName)) throw invalid('routes.portName')
       seenRoutes.add(r.hostname)
       return { hostname: r.hostname, portName: r.portName }
     })
@@ -189,6 +262,7 @@ export function serializeStandaloneContainer(
     const h = c.healthCheck
     if (h.kind !== 'http' && h.kind !== 'tcp') throw invalid('healthCheck.kind')
     if (!portNames.has(h.portName)) throw invalid('healthCheck.portName')
+    if (h.kind === 'http' && !httpPorts.has(h.portName)) throw invalid('healthCheck.portName')
     if (h.kind === 'http') {
       if (
         typeof h.path !== 'string' ||
@@ -216,6 +290,29 @@ export function serializeStandaloneContainer(
       startPeriodSecs: h.startPeriodSecs,
     }
   }
+  const publicTcpIn = c.publicTcp ?? []
+  if (!Array.isArray(publicTcpIn) || publicTcpIn.length > OF_MAX_CONTAINER_PUBLIC_TCP)
+    throw invalid('publicTcp')
+  const exposedPorts = new Set<string>()
+  const hostPorts = new Set<number>()
+  const publicTcp = [...publicTcpIn]
+    .sort((a, b) => (a.portName < b.portName ? -1 : a.portName > b.portName ? 1 : 0))
+    .map((e) => {
+      if (!tcpPorts.has(e.portName) || exposedPorts.has(e.portName))
+        throw invalid('publicTcp.portName')
+      if (!boundedInt(e.hostPort, 1024, 65_535) || hostPorts.has(e.hostPort))
+        throw invalid('publicTcp.hostPort')
+      if (
+        !Array.isArray(e.allowCidrs) ||
+        e.allowCidrs.length < 1 ||
+        e.allowCidrs.length > OF_MAX_PUBLIC_TCP_ALLOW_CIDRS ||
+        !e.allowCidrs.every((cidr: unknown) => parseCidr(cidr) !== null)
+      )
+        throw invalid('publicTcp.allowCidrs')
+      exposedPorts.add(e.portName)
+      hostPorts.add(e.hostPort)
+      return { portName: e.portName, hostPort: e.hostPort, allowCidrs: [...e.allowCidrs] }
+    })
   if (c.restartPolicy !== 'always' && c.restartPolicy !== 'onFailure')
     throw invalid('restartPolicy')
   if (c.readonlyRootfs !== undefined && typeof c.readonlyRootfs !== 'boolean')
@@ -233,6 +330,7 @@ export function serializeStandaloneContainer(
     ...(env.length ? { env } : {}),
     ports,
     ...(routes.length ? { routes } : {}),
+    ...(publicTcp.length ? { publicTcp } : {}),
     instance: {
       vcpuMicros: c.instance.vcpuMicros,
       memoryMib: c.instance.memoryMib,
@@ -316,6 +414,12 @@ export function prepareStandaloneState(state: OfStandaloneState | undefined): {
     workerNetworks.set(workerId, networkId)
   }
   return { networksByTenant, containersByTenant, workerNetworks, containerDeletions }
+}
+
+/** True when a container declares a raw `tcp` port (capability
+ * `containerTcpPorts`; an older cell rejects the unknown protocol). */
+export function standaloneStateNeedsTcpPorts(state: OfStandaloneState | undefined): boolean {
+  return !!state && state.containers.some((c) => c.ports.some((p) => p.protocol === 'tcp'))
 }
 
 /** True when the desired content needs the cell's `standaloneContainers`

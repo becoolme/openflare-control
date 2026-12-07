@@ -1,0 +1,11 @@
+--- a/apps/plane/src/admin/context.ts
++++ b/apps/plane/src/admin/context.ts
+@@ -105,7 +105,7 @@
+ export const serviceName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+ // Op expiry as epoch seconds. `to_timestamp()` throws out of range on
+ // absurd integers — bound at the boundary so bad input is a 400, not a 500.
+-export const opExpiresAt = z.number().int().min(0).max(4_102_444_800).optional()
++export const opExpiresAt = z.number().int().min(0).optional()
+ // Shape-only precheck: canonicalization and DNS validation are centralized in
+ // hostnames.ts so every route applies identical rules. The raw input cap is
+ // deliberately larger than 253 because a valid FQDN may carry one extra root

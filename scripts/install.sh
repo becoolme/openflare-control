@@ -46,7 +46,7 @@ if [[ -z $INSTALLER_LIB_DIR || ! -d $INSTALLER_LIB_DIR ]]; then
   exit 69
 fi
 
-for installer_module in core args validation preflight network cloudflare release config renderer compose doctor flow; do
+for installer_module in core args validation preflight network cloudflare release sigstore config renderer compose doctor flow; do
   installer_module_file="$INSTALLER_LIB_DIR/$installer_module.sh"
   if [[ ! -f $installer_module_file ]]; then
     printf 'error[E_INSTALLER_PACKAGE]: missing installer module: %s\n' "$installer_module_file" >&2

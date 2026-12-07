@@ -48,6 +48,22 @@ import {
   maskDiscordWebhookUrl,
   renderDiscordMessage,
 } from './notifications/discord.js'
+import { maskGotifyUrl, renderGotifyMessage } from './notifications/gotify.js'
+import { maskLarkUrl, renderLarkMessage } from './notifications/lark.js'
+import { maskMattermostUrl, renderMattermostMessage } from './notifications/mattermost.js'
+import { assertNtfyUrl, maskNtfyUrl, prepareNtfyDelivery } from './notifications/ntfy.js'
+import {
+  assertPushoverUrl,
+  maskPushoverUrl,
+  preparePushoverDelivery,
+} from './notifications/pushover.js'
+import {
+  assertTelegramUrl,
+  clipEscapedTelegramHtml,
+  escapeTelegramHtml,
+  maskTelegramUrl,
+  prepareTelegramDelivery,
+} from './notifications/telegram.js'
 import { quotaLevel } from './notifications/evaluators.js'
 
 const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
@@ -337,6 +353,225 @@ describe('discord rendering', () => {
     expect(message.embeds[0].title.length).toBeLessThanOrEqual(256)
     expect(message.embeds[0].description.length).toBeLessThanOrEqual(3900)
     expect(message.embeds[0].footer.text.length).toBeLessThanOrEqual(300)
+  })
+})
+
+describe('gotify rendering', () => {
+  it('renders bounded plain messages with severity priority and masks the credential URL', () => {
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy failed',
+      summary: 'Build failed',
+      data: { deploymentId: 'dep_1' },
+    })
+    const message = renderGotifyMessage(payload)
+    expect(message).toMatchObject({ title: 'OpenFlare: Deploy failed', priority: 8 })
+    expect(message.message).toContain('deploymentId')
+    expect(message.message).toContain('team: acme')
+    expect(
+      renderGotifyMessage(buildPayload({ type: 'test', teamId: null, title: 't', summary: 's' }))
+        .priority
+    ).toBe(2)
+    expect(maskGotifyUrl('https://gotify.example/message?token=secret')).toBe(
+      'https://gotify.example/…?…'
+    )
+    const long = renderGotifyMessage(
+      buildPayload({
+        type: 'test',
+        teamId: null,
+        title: 't'.repeat(500),
+        summary: 's'.repeat(9000),
+      })
+    )
+    expect(long.title.length).toBeLessThanOrEqual(200)
+    expect(long.message.length).toBeLessThanOrEqual(7000)
+  })
+})
+
+describe('telegram delivery', () => {
+  const payload = () =>
+    buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy <failed> & gone',
+      summary: 'Build failed',
+      data: { deploymentId: 'dep_1' },
+    })
+  const canonical = 'https://api.telegram.org/bot123456:abcdef_token/sendMessage?chat_id=-100123'
+
+  it('validates the canonical url shape', () => {
+    expect(() => assertTelegramUrl(new URL(canonical))).not.toThrow()
+    expect(() =>
+      assertTelegramUrl(new URL('https://api.telegram.org/bot123456:abcdef_token/sendMessage'))
+    ).toThrow(/chat_id/)
+    expect(() =>
+      assertTelegramUrl(new URL('https://api.telegram.org/getUpdates?chat_id=1'))
+    ).toThrow(/sendMessage/)
+    expect(() => assertTelegramUrl(new URL(canonical.replace('-100123', 'not-a-chat')))).toThrow(
+      /chat_id/
+    )
+  })
+
+  it('lifts chat_id into the body, strips the query and escapes html', () => {
+    const { url, body } = prepareTelegramDelivery(canonical, payload())
+    expect(url).toBe('https://api.telegram.org/bot123456:abcdef_token/sendMessage')
+    const parsed = JSON.parse(body)
+    expect(parsed.chat_id).toBe('-100123')
+    expect(parsed.parse_mode).toBe('HTML')
+    expect(parsed.text).toContain('Deploy &lt;failed&gt; &amp; gone')
+    expect(parsed.text).not.toContain('<failed>')
+    expect(parsed.text.length).toBeLessThanOrEqual(4096)
+    expect(escapeTelegramHtml('&<>')).toBe('&amp;&lt;&gt;')
+  })
+
+  it('clips long messages without cutting through tags or entities', () => {
+    const long = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy failed',
+      summary: '<&>'.repeat(3000),
+      data: { log: 'x&'.repeat(3000) },
+    })
+    const parsed = JSON.parse(prepareTelegramDelivery(canonical, long).body)
+    expect(parsed.text.length).toBeLessThanOrEqual(4096)
+    expect(parsed.text).toMatch(/<\/pre>\n\n<code>[^<]*<\/code>$/)
+    expect(parsed.text.split('<pre>').length).toBe(2)
+    // every '&' starts a complete entity: nothing was cut mid-escape
+    expect(parsed.text).not.toMatch(/&(?!amp;|lt;|gt;)/)
+    expect(clipEscapedTelegramHtml('a&bc', 6)).toBe('a…')
+    expect(clipEscapedTelegramHtml('a&bc', 7)).toBe('a&amp;…')
+    expect(clipEscapedTelegramHtml('a&bc', 8)).toBe('a&amp;bc')
+  })
+
+  it('masks the token in display', () => {
+    expect(maskTelegramUrl(canonical)).toBe('https://api.telegram.org/bot…/sendMessage?…')
+    expect(maskTelegramUrl('not a url')).toBe('***')
+  })
+})
+
+describe('pushover delivery', () => {
+  const payload = () =>
+    buildPayload({
+      type: 'backup.failed',
+      teamId: null,
+      title: 'Backup failed',
+      summary: 's3 down',
+    })
+  const canonical =
+    'https://api.pushover.net/1/messages.json?token=apptoken123456789012345678&user=userkey12345678901234567890'
+
+  it('validates token and user query parameters', () => {
+    expect(() => assertPushoverUrl(new URL(canonical))).not.toThrow()
+    expect(() =>
+      assertPushoverUrl(new URL('https://api.pushover.net/1/messages.json?token=only'))
+    ).toThrow(/token and user/)
+  })
+
+  it('lifts credentials into the body and strips the query', () => {
+    const { url, body } = preparePushoverDelivery(canonical, payload())
+    expect(url).toBe('https://api.pushover.net/1/messages.json')
+    const parsed = JSON.parse(body)
+    expect(parsed.token).toBe('apptoken123456789012345678')
+    expect(parsed.user).toBe('userkey12345678901234567890')
+    expect(parsed.title).toBe('OpenFlare: Backup failed')
+    expect(parsed.priority).toBe(1) // error severity
+    expect(parsed.message.length).toBeLessThanOrEqual(1024)
+    expect(
+      JSON.parse(
+        preparePushoverDelivery(
+          canonical,
+          buildPayload({ type: 'test', teamId: null, title: 't', summary: 's' })
+        ).body
+      ).priority
+    ).toBe(-1) // test/info severity
+  })
+
+  it('masks the credential query', () => {
+    expect(maskPushoverUrl(canonical)).toBe('https://api.pushover.net/1/messages.json?…')
+  })
+})
+
+describe('ntfy delivery', () => {
+  const payload = () =>
+    buildPayload({
+      type: 'cell.offline',
+      teamId: null,
+      title: 'Cell offline',
+      summary: 'cell-1 silent',
+    })
+
+  it('validates a single-segment topic path', () => {
+    expect(() => assertNtfyUrl(new URL('https://ntfy.sh/mytopic'))).not.toThrow()
+    expect(() => assertNtfyUrl(new URL('https://ntfy.sh/mytopic?auth=abc'))).not.toThrow()
+    expect(() => assertNtfyUrl(new URL('https://ntfy.sh/'))).toThrow(/topic/)
+    expect(() => assertNtfyUrl(new URL('https://ntfy.sh/a/b'))).toThrow(/topic/)
+    // malformed percent-encoding is a 400-class shape error, not a URIError
+    expect(() => assertNtfyUrl(new URL('https://ntfy.sh/%E0%A4'))).toThrow(/topic/)
+  })
+
+  it('publishes json at the server root with the topic inside the body', () => {
+    const { url, body } = prepareNtfyDelivery('https://ntfy.sh/mytopic', payload())
+    expect(url).toBe('https://ntfy.sh/')
+    const parsed = JSON.parse(body)
+    expect(parsed.topic).toBe('mytopic')
+    expect(parsed.title).toBe('OpenFlare: Cell offline')
+    expect(parsed.priority).toBe(5) // error severity
+    expect(parsed.tags).toEqual(['rotating_light'])
+    expect(parsed.message).toContain('installation-wide')
+  })
+
+  it('carries the auth query along for protected topics', () => {
+    const { url, body } = prepareNtfyDelivery('https://ntfy.example/mytopic?auth=abc123', payload())
+    expect(url).toBe('https://ntfy.example/?auth=abc123')
+    expect(JSON.parse(body).topic).toBe('mytopic')
+  })
+
+  it('masks the topic in display', () => {
+    expect(maskNtfyUrl('https://ntfy.sh/supersecrettopic')).toBe('https://ntfy.sh/…')
+  })
+})
+
+describe('lark rendering', () => {
+  it('renders text messages and masks the webhook path', () => {
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy failed',
+      summary: 'Build failed',
+      data: { deploymentId: 'dep_1' },
+    })
+    const message = renderLarkMessage(payload)
+    expect(message.msg_type).toBe('text')
+    expect(message.content.text).toContain('OpenFlare: Deploy failed')
+    expect(message.content.text).toContain('team: acme')
+    expect(message.content.text.length).toBeLessThanOrEqual(7000)
+    expect(maskLarkUrl('https://open.larksuite.com/open-apis/bot/v2/hook/secret-token')).toBe(
+      'https://open.larksuite.com/…'
+    )
+  })
+})
+
+describe('mattermost rendering', () => {
+  it('renders slack-shaped markdown and masks the webhook path', () => {
+    const payload = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy failed',
+      summary: 'Build failed',
+      data: { deploymentId: 'dep_1' },
+    })
+    const message = renderMattermostMessage(payload)
+    expect(message.username).toBe('OpenFlare')
+    expect(message.text).toContain('**OpenFlare: Deploy failed**')
+    expect(message.text).toContain(':rotating_light:')
+    expect(message.text).toContain('deploymentId')
+    expect(
+      renderMattermostMessage(
+        buildPayload({ type: 'test', teamId: null, title: 't', summary: 's' })
+      ).text
+    ).toContain(':information_source:')
+    expect(maskMattermostUrl('https://mm.example/hooks/secret-token')).toBe('https://mm.example/…')
   })
 })
 

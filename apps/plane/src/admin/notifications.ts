@@ -22,8 +22,14 @@ import {
 } from '../notifications/events.js'
 import { assertRecipients } from '../notifications/email.js'
 import { sendTestNotification } from '../notifications/outbox.js'
+import { maskGotifyUrl } from '../notifications/gotify.js'
 import { maskDiscordWebhookUrl } from '../notifications/discord.js'
 import { maskSlackWebhookUrl } from '../notifications/slack.js'
+import { maskLarkUrl } from '../notifications/lark.js'
+import { maskMattermostUrl } from '../notifications/mattermost.js'
+import { maskNtfyUrl, assertNtfyUrl } from '../notifications/ntfy.js'
+import { maskPushoverUrl, assertPushoverUrl } from '../notifications/pushover.js'
+import { assertTelegramUrl, maskTelegramUrl } from '../notifications/telegram.js'
 import {
   assertWebhookUrl,
   generateWebhookSecret,
@@ -61,6 +67,48 @@ export const createNotificationChannelInput = z.discriminatedUnion('kind', [
     enabled: z.boolean().optional(),
   }),
   z.strictObject({
+    kind: z.literal('gotify'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('telegram'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('ntfy'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('pushover'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('lark'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('mattermost'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
     kind: z.literal('email'),
     name: channelName,
     recipients: z.array(z.string().max(254)).min(1).max(10),
@@ -68,6 +116,52 @@ export const createNotificationChannelInput = z.discriminatedUnion('kind', [
     enabled: z.boolean().optional(),
   }),
 ])
+
+/** Channel kinds whose target is a single sealed URL (everything but email). */
+export const URL_CHANNEL_KINDS = [
+  'webhook',
+  'slack',
+  'discord',
+  'gotify',
+  'telegram',
+  'ntfy',
+  'pushover',
+  'lark',
+  'mattermost',
+] as const
+export type UrlChannelKind = (typeof URL_CHANNEL_KINDS)[number]
+const urlKinds = new Set<string>(URL_CHANNEL_KINDS)
+export const isUrlChannelKind = (kind: string): kind is UrlChannelKind => urlKinds.has(kind)
+
+/** Kind-specific URL shape rules, applied after the generic SSRF/scheme checks. */
+function assertChannelUrlShape(kind: UrlChannelKind, url: URL): void {
+  if (kind === 'telegram') assertTelegramUrl(url)
+  else if (kind === 'pushover') assertPushoverUrl(url)
+  else if (kind === 'ntfy') assertNtfyUrl(url)
+}
+
+function maskChannelUrl(kind: UrlChannelKind, raw: string): string {
+  switch (kind) {
+    case 'slack':
+      return maskSlackWebhookUrl(raw)
+    case 'discord':
+      return maskDiscordWebhookUrl(raw)
+    case 'gotify':
+      return maskGotifyUrl(raw)
+    case 'telegram':
+      return maskTelegramUrl(raw)
+    case 'ntfy':
+      return maskNtfyUrl(raw)
+    case 'pushover':
+      return maskPushoverUrl(raw)
+    case 'lark':
+      return maskLarkUrl(raw)
+    case 'mattermost':
+      return maskMattermostUrl(raw)
+    default:
+      return maskWebhookUrl(raw)
+  }
+}
 
 export const patchNotificationChannelInput = z.strictObject({
   name: channelName.optional(),
@@ -125,16 +219,13 @@ function mapChannel(deps: AdminDeps, r: Row) {
             error: r.last_error == null ? null : String(r.last_error),
           },
   }
-  if (r.kind === 'webhook' || r.kind === 'slack' || r.kind === 'discord') {
+  if (isUrlChannelKind(String(r.kind))) {
     let url = '***'
     try {
-      const decrypted = deps.secrets.decrypt(String(r.url_sealed))
-      url =
-        r.kind === 'slack'
-          ? maskSlackWebhookUrl(decrypted)
-          : r.kind === 'discord'
-            ? maskDiscordWebhookUrl(decrypted)
-            : maskWebhookUrl(decrypted)
+      url = maskChannelUrl(
+        String(r.kind) as UrlChannelKind,
+        deps.secrets.decrypt(String(r.url_sealed))
+      )
     } catch {
       // An undecryptable row (rotated PLANE_SECRETS_KEY) still lists.
     }
@@ -257,8 +348,9 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       }
       const id = randomBytes(13).toString('hex').slice(0, 26)
       let secret: string | undefined
-      if (body.kind === 'webhook' || body.kind === 'slack' || body.kind === 'discord') {
+      if (body.kind !== 'email') {
         const url = await assertWebhookUrl(body.url, network())
+        assertChannelUrlShape(body.kind, url)
         secret = body.kind === 'webhook' ? generateWebhookSecret() : undefined
         await rows(
           deps,
@@ -305,22 +397,19 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       const current = await loadChannel(deps, team, c.req.param('channelId'))
       const body = parse(patchNotificationChannelInput, await readJson(c, 64 * 1024))
       const id = String(current.channel_id)
-      if (
-        body.url !== undefined &&
-        current.kind !== 'webhook' &&
-        current.kind !== 'slack' &&
-        current.kind !== 'discord'
-      ) {
-        throw new OfControlError(400, 'url applies to webhook, Slack and Discord channels only')
+      if (body.url !== undefined && !isUrlChannelKind(String(current.kind))) {
+        throw new OfControlError(400, 'url does not apply to email channels')
       }
       if (body.recipients !== undefined && current.kind !== 'email') {
         throw new OfControlError(400, 'recipients apply to email channels only')
       }
       const events = body.events === undefined ? undefined : assertEvents(team, body.events)
-      const urlSealed =
-        body.url === undefined
-          ? null
-          : deps.secrets.encrypt((await assertWebhookUrl(body.url, network())).toString())
+      let urlSealed: string | null = null
+      if (body.url !== undefined) {
+        const parsed = await assertWebhookUrl(body.url, network())
+        assertChannelUrlShape(String(current.kind) as UrlChannelKind, parsed)
+        urlSealed = deps.secrets.encrypt(parsed.toString())
+      }
       const recipients = body.recipients === undefined ? null : assertRecipients(body.recipients)
       await rows(
         deps,

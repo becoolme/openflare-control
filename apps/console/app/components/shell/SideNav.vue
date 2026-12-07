@@ -1,17 +1,43 @@
 <script setup lang="ts">
-import { computed, resolveComponent } from 'vue'
-import { NAV_FOOTER, NAV_GROUPS, type NavItem, type NavKey } from '../../utils/nav'
+import { computed, onBeforeUnmount, ref, resolveComponent, watch } from 'vue'
+import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS, type NavItem, type NavKey } from '../../utils/nav'
 import UiNavIcon from '../ui/NavIcon.vue'
 
 const NuxtLink = resolveComponent('NuxtLink')
 
-defineProps<{ active?: NavKey }>()
+const props = defineProps<{ active?: NavKey }>()
 const { has } = useCellCapabilities()
 const enabled = (item: NavItem) =>
   !item.requires ||
   (typeof item.requires === 'string' ? has(item.requires) : item.requires.some((cap) => has(cap)))
 const groups = computed(() => NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter(enabled) })))
-const footer: readonly NavItem[] = NAV_FOOTER
+const footer = NAV_FOOTER.filter((item) => item.key !== 'Settings')
+const settingsItem = NAV_FOOTER.find((item) => item.key === 'Settings')!
+// Settings and its admin pages share one footer row; the pages open in a
+// popover above it so they stay visible at the bottom of the sidebar.
+const settingsPages: readonly NavItem[] = [{ ...settingsItem, label: 'General' }, ...NAV_SETTINGS]
+const inSettings = computed(
+  () => props.active === 'Settings' || NAV_SETTINGS.some((item) => item.key === props.active)
+)
+const menuOpen = ref(false)
+const wrap = ref<HTMLElement | null>(null)
+const onPointer = (e: PointerEvent) => {
+  if (wrap.value && !wrap.value.contains(e.target as Node)) menuOpen.value = false
+}
+const onKey = (e: KeyboardEvent) => {
+  if (e.key === 'Escape') menuOpen.value = false
+}
+const unlisten = () => {
+  document.removeEventListener('pointerdown', onPointer)
+  document.removeEventListener('keydown', onKey)
+}
+watch(menuOpen, (open) => {
+  if (open) {
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+  } else unlisten()
+})
+onBeforeUnmount(unlisten)
 const { latest: updateLatest } = useUpdateAvailable()
 useUpdatePolling()
 </script>
@@ -45,19 +71,77 @@ useUpdatePolling()
       :class="{ on: item.key === active }"
       :aria-current="item.key === active ? 'page' : undefined"
       :data-k="item.key"
-      ><UiNavIcon :name="item.key" /><span>{{ item.label }}</span
-      ><span
-        v-if="item.key === 'Settings' && updateLatest"
-        class="upd-dot"
-        role="img"
-        :aria-label="`Update available: ${updateLatest}`"
-        :title="`Update available: ${updateLatest}`"
-        ><UiIcon name="arrup" :size="11" /></span
-    ></component>
+      ><UiNavIcon :name="item.key" /><span>{{ item.label }}</span></component
+    >
+    <div ref="wrap" class="nv-set">
+      <div v-if="menuOpen" class="menu nv-pop" role="menu" aria-label="Settings">
+        <NuxtLink
+          v-for="item in settingsPages"
+          :key="item.key"
+          :to="item.to"
+          role="menuitem"
+          :class="{ hl: item.key === active }"
+          :aria-current="item.key === active ? 'page' : undefined"
+          :data-k="item.key === 'Settings' ? 'General' : item.key"
+          @click="menuOpen = false"
+          >{{ item.label }}</NuxtLink
+        >
+      </div>
+      <button
+        type="button"
+        class="nv"
+        :class="{ on: inSettings }"
+        aria-haspopup="menu"
+        :aria-expanded="menuOpen"
+        :data-k="settingsItem.key"
+        @click="menuOpen = !menuOpen"
+      >
+        <UiNavIcon :name="settingsItem.key" /><span>{{ settingsItem.label }}</span
+        ><span
+          v-if="updateLatest"
+          class="upd-dot"
+          role="img"
+          :aria-label="`Update available: ${updateLatest}`"
+          :title="`Update available: ${updateLatest}`"
+          ><UiIcon name="arrup" :size="11" /></span
+        ><UiIcon name="chev" :size="12" class="nv-chev" :class="{ open: menuOpen }" />
+      </button>
+    </div>
   </nav>
 </template>
 
 <style scoped>
+.nv-set {
+  position: relative;
+}
+button.nv {
+  width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.nv-chev {
+  margin-left: auto;
+  opacity: 0.6;
+  transform: rotate(180deg);
+  transition: transform 0.15s;
+}
+.nv-chev.open {
+  transform: none;
+}
+.upd-dot + .nv-chev {
+  margin-left: 6px;
+}
+/* Opens upward from the footer row, matching its width. */
+.nv-pop {
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  min-width: 0;
+}
 .upd-dot {
   display: grid;
   place-items: center;

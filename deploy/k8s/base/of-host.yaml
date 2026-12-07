@@ -114,6 +114,15 @@ spec:
               # once here at the securefs 0700 convention so neither side races.
               mkdir -p /data/assets
               chmod 0700 /data/assets
+              # Vectorize index store root ([vectorize].dir /
+              # [storage_purge.vectorize].dir). VectorizeStore/PurgeExecutor
+              # would create_dir_all it themselves, but at umask modes —
+              # assert the 0700 data-root convention the Docker wiring uses
+              # (same uid, so no chown is needed). Idempotent: existing data
+              # is never touched beyond the mode assertion.
+              mkdir -p /vectorize-data/store
+              chmod 0700 /vectorize-data/store
+              chmod g-s /vectorize-data/store
               # Every securefs directory the pod's binaries expect under the
               # emptyDir (root is 0777+setgid, so securefs would refuse to
               # CREATE children there: "ancestor directory is world-writable").
@@ -158,6 +167,8 @@ spec:
               mountPath: /data
             - name: cell-state
               mountPath: /cell-data
+            - name: vectorize-state
+              mountPath: /vectorize-data
             - name: run-of
               mountPath: /run/of
             - name: secrets-raw
@@ -346,6 +357,12 @@ spec:
             - name: state
               mountPath: /data
               readOnly: true
+            # Vectorize sqlite-vec index files are provider-owned mutable
+            # state — read-write here, deliberately OFF the read-only
+            # assets/host-state mount. Shared with the cell-controller
+            # (scoped STORAGE_PURGE deletion) through one PVC.
+            - name: vectorize-state
+              mountPath: /vectorize-data
             - name: provider-config
               mountPath: /etc/of
               readOnly: true
@@ -458,6 +475,12 @@ spec:
           volumeMounts:
             - name: cell-state
               mountPath: /cell-data
+            # Vectorize purge shares the provider's index-store PVC (never
+            # the host state volume): [storage_purge.vectorize] deletes only
+            # the server-minted index files under it, so it must be the SAME
+            # volume the provider writes — read-write, deletes mutate.
+            - name: vectorize-state
+              mountPath: /vectorize-data
             - name: controller-config
               mountPath: /etc/of
               readOnly: true
@@ -481,6 +504,16 @@ spec:
         - name: cell-state
           persistentVolumeClaim:
             claimName: of-cell-controller-state
+        # Vectorize index store (sqlite-vec, one DB file per
+        # server-minted index). PVC, never emptyDir: the index files
+        # are the ONLY copy of tenant vector data — nothing upstream
+        # can rebuild them, so pod recreation must not lose them.
+        # RWO is sufficient: the pod is single-replica + Recreate, so
+        # exactly one pod ever mounts it at a time. Shared rw between
+        # of-provider (writes) and cell-controller (scoped purges).
+        - name: vectorize-state
+          persistentVolumeClaim:
+            claimName: of-vectorize-state
         # Pod-local shared channel: pod-delivery/ (envelope+assignment),
         # render-inputs/, listeners/ (per-tenant provider sockets),
         # secrets/ (init-normalized 0600 copies). emptyDir is CORRECT:
@@ -563,3 +596,24 @@ spec:
   resources:
     requests:
       storage: 256Mi
+---
+# Vectorize index store — the sqlite-vec files under
+# /vectorize-data/store are the sole copy of tenant vector data
+# (server-minted index ids, no upstream rebuild path), so durability
+# here IS the feature: provider restarts and pod reschedules must
+# keep every index bit-for-bit. Sized for the cell's expected vector
+# footprint — a 1536-dim f32 vector is ~6 KiB before metadata/WAL
+# overhead, so 1Gi is on the order of 100k+ max-dim vectors; patch
+# `spec.resources` in the overlay for real capacity planning.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: of-vectorize-state
+  namespace: openflare-system
+spec:
+  accessModes: ['ReadWriteOnce']
+  # storageClassName intentionally unset in base — overlays set the
+  # cluster's class alongside the other claims.
+  resources:
+    requests:
+      storage: 1Gi

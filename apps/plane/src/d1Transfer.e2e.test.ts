@@ -29,6 +29,17 @@ const TOKEN = 'd1-transfer-token-0123456789'
 const CELL_TOKEN = 'd1-transfer-cell-token-0123456789'
 const sha256 = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex')
 
+function concatTestBytes(parts: Uint8Array[]): Uint8Array {
+  const total = parts.reduce((n, part) => n + part.byteLength, 0)
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const part of parts) {
+    out.set(part, offset)
+    offset += part.byteLength
+  }
+  return out
+}
+
 class MemoryBundles implements BundleStore {
   readonly objects = new Map<string, Uint8Array>()
   async put(key: string, body: Uint8Array) {
@@ -62,6 +73,7 @@ maybe('d1 transfer management+internal API', () => {
   const cell = `dt${suffix}`
   const team = `team-${suffix}`
   const databaseId = `db${suffix}aaaaaaaaaaaaaaaa`.slice(0, 26).padEnd(26, 'a')
+  const csvDatabaseId = `dc${suffix}cccccccccccccccc`.slice(0, 26).padEnd(26, 'c')
   const base = `/api/v1/cells/${cell}`
   const json = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }
   const cellAuth = { authorization: `Bearer ${CELL_TOKEN}` }
@@ -96,6 +108,11 @@ maybe('d1 transfer management+internal API', () => {
       `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
        values ($1,$2,$3,$4) on conflict do nothing`,
       [databaseId, team, cell, 'xferdb']
+    )
+    await pool.query(
+      `insert into plane_d1_databases (database_id, team_id, cluster_id, name)
+       values ($1,$2,$3,$4) on conflict do nothing`,
+      [csvDatabaseId, team, cell, 'csvdb']
     )
   })
   afterAll(async () => {
@@ -137,6 +154,13 @@ maybe('d1 transfer management+internal API', () => {
     await setCaps({ d1: true, d1CellOps: true })
     const denied = await call('POST', `${base}/d1/databases/${databaseId}/export`, {})
     expect(denied.status).toBe(409)
+    const deniedCsv = await callBytes(
+      'POST',
+      `${base}/d1/databases/${csvDatabaseId}/import-assets/csv?table=people`,
+      new TextEncoder().encode('id\n1\n'),
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/csv' }
+    )
+    expect(deniedCsv.status).toBe(409)
     await setCaps({ d1: true, d1CellOps: true, d1Transfer: true })
     const ok = await call('POST', `${base}/d1/databases/${databaseId}/export`, { mode: 'full' })
     expect(ok.status).toBe(202)
@@ -336,6 +360,105 @@ maybe('d1 transfer management+internal API', () => {
       { headers: cellAuth }
     )
     expect(wrongCell.status).toBe(404)
+  })
+
+  it('CSV conversion reuses the import artifact chain with honest input attestations', async () => {
+    const csv = 'id,name,note\n1,"a,b","héllo\nthere"\n2,\\N,""\n'
+    const csvBytes = new TextEncoder().encode(csv)
+    const upload = await callBytes(
+      'POST',
+      `${base}/d1/databases/${csvDatabaseId}/import-assets/csv?table=people&nullValue=%5CN`,
+      csvBytes,
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/csv; charset=utf-8' }
+    )
+    expect(upload.status).toBe(201)
+    const converted = await upload.json()
+    expect(converted.data.rows).toBe(2)
+    expect(converted.data.columns).toEqual(['id', 'name', 'note'])
+    expect(converted.data.table).toBe('people')
+    expect(converted.data.inputBytes).toBe(csvBytes.byteLength)
+    expect(converted.data.inputSha256).toBe(sha256(csvBytes))
+    expect(converted.data.bytes).toBeGreaterThan(0)
+    expect(converted.data.sha256).toMatch(/^[0-9a-f]{64}$/)
+
+    const stream = artifactStore.createReadStream(cell, converted.data.assetId)
+    expect(stream).not.toBeNull()
+    const parts: Uint8Array[] = []
+    for await (const chunk of stream as AsyncIterable<Uint8Array>) parts.push(chunk)
+    const sqlBytes = concatTestBytes(parts)
+    expect(sha256(sqlBytes)).toBe(converted.data.sha256)
+    const sql = Buffer.from(sqlBytes).toString('utf8')
+    expect(sql).toContain('INSERT INTO "people" ("id","name","note") VALUES')
+    expect(sql).toContain("'héllo\nthere'")
+    expect(sql).toContain("VALUES('2',NULL,'')")
+
+    // The converted asset dispatches through the unchanged SQL IMPORT endpoint;
+    // its op payload is still only the plane-attested artifact reference.
+    const dispatch = await call('POST', `${base}/d1/databases/${csvDatabaseId}/import`, {
+      assetId: converted.data.assetId,
+    })
+    expect(dispatch.status).toBe(202)
+    const { rows } = await pool.query('select payload, kind from plane_cell_ops where id=$1', [
+      dispatch.body.data.opId,
+    ])
+    expect(rows[0]!.kind).toBe('IMPORT')
+    expect(rows[0]!.payload).toEqual({
+      assetId: converted.data.assetId,
+      sha256: converted.data.sha256,
+      bytes: converted.data.bytes,
+    })
+  })
+
+  it('CSV conversion failures are typed and mint no artifact metadata', async () => {
+    const csvBase = `${base}/d1/databases/${csvDatabaseId}/import-assets/csv`
+    const countArtifacts = async () =>
+      Number(
+        (
+          await pool.query(
+            `select count(*)::int as n from plane_d1_transfer_artifacts
+              where cell_id=$1 and database_id=$2 and direction='import'`,
+            [cell, csvDatabaseId]
+          )
+        ).rows[0]!.n
+      )
+    const before = await countArtifacts()
+
+    const invalidUtf8 = await callBytes(
+      'POST',
+      `${csvBase}?table=people`,
+      new Uint8Array([0x61, 0x0a, 0xff]),
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/csv' }
+    )
+    expect(invalidUtf8.status).toBe(400)
+    expect((await invalidUtf8.json()).error.code).toBe('OF_D1_CSV_INVALID_UTF8')
+
+    const arity = await callBytes(
+      'POST',
+      `${csvBase}?table=people`,
+      new TextEncoder().encode('a,b\n1\n'),
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/csv' }
+    )
+    expect(arity.status).toBe(400)
+    expect((await arity.json()).error.code).toBe('OF_D1_CSV_ROW_ARITY')
+
+    const charset = await callBytes(
+      'POST',
+      `${csvBase}?table=people`,
+      new TextEncoder().encode('a\n1\n'),
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/csv; charset=latin1' }
+    )
+    expect(charset.status).toBe(400)
+    expect((await charset.json()).error.code).toBe('OF_D1_CSV_INVALID_UTF8')
+
+    const noRows = await callBytes(
+      'POST',
+      `${csvBase}?table=people`,
+      new TextEncoder().encode('a,b\n'),
+      { authorization: `Bearer ${TOKEN}`, 'content-type': 'text/csv' }
+    )
+    expect(noRows.status).toBe(400)
+    expect((await noRows.json()).error.code).toBe('OF_D1_CSV_NO_ROWS')
+    expect(await countArtifacts()).toBe(before)
   })
 
   it('unauthenticated surfaces stay closed', async () => {

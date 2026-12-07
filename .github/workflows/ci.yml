@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
@@ -13,6 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+      - id: contract-quality
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v5
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v6
@@ -25,6 +28,37 @@ jobs:
       # docs/openapi.json must match the registered /api/v1 routes (typecheck
       # above has built openflare-control, which the generator imports).
       - run: pnpm check:openapi
+      # Materialize the external Runtime only after Control lint/format/type checks.
+      - uses: actions/checkout@v6
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract-quality.outputs.sha }}
+      # Contract matrix generation/discovery, structural replay, and sensitivity controls.
+      - name: Contract matrix and resource catalog
+        id: contract-matrix
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+        run: pnpm check:contract-matrix
+      - name: Preserve matrix pilot evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-matrix-pilot
+          path: |
+            contract/reports/
+            contract/generated/
+          if-no-files-found: warn
+      # Fail closed on unconditional test skips; explicit environment gates are reported.
+      - run: node scripts/check-test-skips.mjs
+        continue-on-error: true
+      # Executable minimum counters for contract-critical fast lanes.
+      - run: node scripts/check-test-counters.mjs
+        continue-on-error: true
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+      # Installer/compose/updater config inventory cross-consumer validation.
+      - run: pnpm check:config-inventory
       # Management API compatibility against the PR base's committed spec.
       # Intentional breaks are shipped with the `api-breaking` label.
       - name: OpenAPI breaking-change check
@@ -53,6 +87,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
@@ -60,6 +95,7 @@ jobs:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
+          fetch-depth: 0
       - uses: pnpm/action-setup@v5
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v6
@@ -67,6 +103,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The runtime owns the wire contract: fail if the vendored fixtures drifted.
       - run: OPENFLARE_DIR=openflare pnpm run check:openflare-contract
+      # D/pilot: replay producer fixtures and TS-generated compute.desired through both implementations.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: openflare }
+      - continue-on-error: true
+        env:
+          OPENFLARE_PINNED_SOURCE_DIR: openflare
+          OPENFLARE_RUNTIME_DIR: openflare
+        run: pnpm check:contract-wire-replay
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-wire-pilot
+          path: contract/reports/
+          if-no-files-found: warn
       - run: pnpm --filter openflare-control test:coverage
       # Integration: consume the packed artifact from an empty project.
       - run: pnpm run check:package-consumption
@@ -94,10 +145,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
       - run: pnpm --filter openflare-plane build
-      - name: Unit + Postgres conformance coverage
+      - name: Unit + Postgres conformance coverage (includes contract-matrix HTTP cases)
         env:
           DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
         run: pnpm --filter openflare-plane test:coverage
+      - name: Contract matrix missing-write sensitivity control
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
+        run: pnpm test:contract-matrix:missing-write
 
   image:
     needs: quality
@@ -137,6 +193,7 @@ jobs:
       # the browser e2e serves the built SPA — it must exist before tests run
       - run: pnpm --filter openflare-console build
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium
+      - run: pnpm check:console-contract
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
 
@@ -255,32 +312,36 @@ jobs:
       - name: Full-stack upload → deploy → invoke → update
         run: node scripts/e2e-fullstack.mjs
 
-  # All-in-one compose e2e: the whole stack (control plane + cell) really
-  # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
-  # and an ingress invoke through the real workerd image.
-  e2e-all-in-one:
+  # Full real binding/metric/R2 matrices, all-in-one regression and D1 failover
+  # run in release-matrix.yml through the blocking release-security gate.
+  # Keep the fast resource catalog/structural matrix in quality for every PR.
+
+  # Multi-node lane: the all-in-one plus a second independent cell stack
+  # (docker-compose.all-in-one.multi-node.yml) so the positive multi-cell
+  # data path — independent pull, per-cell ack, router resolution, direct
+  # ingress serving — is exercised on one docker host.
+  e2e-multi-node:
     needs: quality
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      PLANE_ADMIN_TOKEN: aio-e2e-admin-token-0123456789abcdef
-      PLANE_SIGNING_SECRET: aio-e2e-signing-secret-0123456789
-      PLANE_SECRETS_KEY: aio-e2e-secrets-key-0123456789abcdef
-      CONSOLE_AUTH_PASSWORD: aio-e2e-console-password
-      POSTGRES_PASSWORD: aio-e2e-postgres-password
-      REDIS_PASSWORD: aio-e2e-redis-password
-      OF_CACHE_PURGE_TOKEN: aio-e2e-purge-token-0123456789abcdef
-      PLANE_BACKUP_TOKEN: aio-e2e-backup-token-0123456789abcdef00
-      OF_R2_ACCESS_KEY: aio-e2e-r2-access-key
-      OF_R2_SECRET_KEY: aio-e2e-r2-secret-key-01234567
-      OF_R2_BINDING_ACCESS_KEY: aio-e2e-r2-binding-access
-      OF_R2_BINDING_SECRET_KEY: aio-e2e-r2-binding-secret-01
+      PLANE_ADMIN_TOKEN: mn-e2e-admin-token-0123456789abcdef
+      PLANE_SIGNING_SECRET: mn-e2e-signing-secret-0123456789
+      PLANE_SECRETS_KEY: mn-e2e-secrets-key-0123456789abcdef
+      CONSOLE_AUTH_PASSWORD: mn-e2e-console-password
+      POSTGRES_PASSWORD: mn-e2e-postgres-password
+      REDIS_PASSWORD: mn-e2e-redis-password
+      OF_CACHE_PURGE_TOKEN: mn-e2e-purge-token-0123456789abcdef
+      PLANE_BACKUP_TOKEN: mn-e2e-backup-token-0123456789abcdef00
+      OF_R2_ACCESS_KEY: mn-e2e-r2-access-key
+      OF_R2_SECRET_KEY: mn-e2e-r2-secret-key-01234567
+      OF_R2_BINDING_ACCESS_KEY: mn-e2e-r2-binding-access
+      OF_R2_BINDING_SECRET_KEY: mn-e2e-r2-binding-secret-01
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
-      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-config
-      OF_CELL_ID: aio-e2e
-      # CI exercises the source-build path: the dev override layers build
-      # sections back onto the prebuilt base. Users ride the base alone.
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
+      OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/mn-config
+      OF_CELL_ID: mn-e2e
+      # Source build with the layer cache, plus the second cell stack.
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:docker-compose.all-in-one.multi-node.yml:docker-compose.all-in-one.multi-node.dev.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
       - uses: actions/checkout@v6
@@ -298,33 +359,16 @@ jobs:
       - run: pnpm --filter openflare-control build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
-      # The source build is A4; ship-config keeps [cacheUpper] commented for
-      # the prebuilt image, so opt in only for this run and point it at the
-      # password-protected Redis. The e2e then restarts the host and proves
-      # the entry survives in the upper tier.
-      - name: Enable the shared cache upper tier (source build)
-        run: |
-          sed -i 's/^# \[cacheUpper\]$/[cacheUpper]/; s/^# urlEnv = /urlEnv = /; s/^# timeoutMs = /timeoutMs = /' deploy/docker/all-in-one/config/of-host.toml
-          echo "OF_CACHE_UPPER_URL=redis://:${REDIS_PASSWORD}@redis:6379/0" >> "$GITHUB_ENV"
-        # The plane's database credential is a file-backed compose secret —
-        # assemble it from the same POSTGRES_PASSWORD the postgres service uses.
       - name: Write the database_url secret file
         run: |
           mkdir -p "$OPENFLARE_CONFIG_ROOT/secrets"
           printf 'postgresql://of:%s@postgres:5432/of_plane' "$POSTGRES_PASSWORD" > "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
           chmod 0600 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
-          # Same ownership contract the installer enforces: the plane container
-          # reads the bind-mounted file as uid 1000.
           sudo chown 1000:1000 "$OPENFLARE_CONFIG_ROOT/secrets/database_url"
-      # buildx docker-container builder + the Actions runtime env, so the
-      # compose builds read/write the type=gha layer cache wired up in
-      # .github/docker-compose.build-cache.yml.
       - uses: docker/setup-buildx-action@v4
       - uses: crazy-max/ghaction-github-runtime@v4
       - run: docker compose up -d --build
-      - run: node scripts/e2e-all-in-one.mjs
-      - name: D1 failover drill (Docker)
-        run: node scripts/e2e-d1-failover-docker.mjs
+      - run: node scripts/e2e-multi-node.mjs
       - if: always()
         run: docker compose logs --no-color
       - if: always()
@@ -651,3 +695,4 @@ jobs:
         run: |
           node scripts/of-k8s-check.mjs --template deploy/k8s/overlays/example
           node --test scripts/test/*.test.mjs
+          pnpm check:config-inventory

@@ -6,7 +6,7 @@ import UiBadge from '~/components/ui/Badge.vue'
 import UiButton from '~/components/ui/Button.vue'
 import { auditActorLabel, auditOutcomeTone, auditQuery, auditResourceLabel } from '~/utils/audit'
 import type { AuditEvent } from '~/utils/audit'
-import { NAV_FOOTER } from '~/utils/nav'
+import { NAV_SETTINGS } from '~/utils/nav'
 import { ALL_NAV_ICONS } from '~/utils/localIcons'
 
 const event = (id: string, overrides: Partial<AuditEvent> = {}): AuditEvent => ({
@@ -55,7 +55,7 @@ describe('audit utils', () => {
   })
 
   it('has a footer nav entry with an icon', () => {
-    expect(NAV_FOOTER.find((item) => item.key === 'Audit')).toMatchObject({ to: '/audit' })
+    expect(NAV_SETTINGS.find((item) => item.key === 'Audit')).toMatchObject({ to: '/audit' })
     expect(ALL_NAV_ICONS.Audit).toBeTruthy()
   })
 })

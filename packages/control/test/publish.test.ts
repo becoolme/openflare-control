@@ -72,8 +72,29 @@ describe('signAndRecordCellPublication', () => {
     })
     expect(result.publication.revision).toBe(4)
     expect(result.excluded).toEqual([])
+    expect(result.payloadWorkerIds).toEqual(['w1'])
     const envelope = result.publication
     expect(envelope.payloadDigest).toHaveLength(64)
+  })
+
+  it('reports payload worker ids after exclusions settle', async () => {
+    // A worker whose persisted state is poisoned lands in `excluded` and NOT
+    // in payloadWorkerIds: publish callers distinguish "excluded with a
+    // reason" from "never entered the projection input" through the pair.
+    const poisoned = view({
+      workerId: 'w2',
+      name: 'poisoned',
+      hostnames: ['hello.example.com'],
+    })
+    const result = await signAndRecordCellPublication(fakeTx([view(), poisoned]), {
+      revision: 6,
+      cause: 'DEPLOY',
+      publishedById: null,
+      now,
+      signing: signing(),
+    })
+    expect(result.excluded.map((entry) => entry.workerId)).toEqual(['w2'])
+    expect(result.payloadWorkerIds).toEqual(['w1'])
   })
 
   it('produces an envelope verifiable by the printed public key', async () => {

@@ -8,8 +8,15 @@ import {
   projectsApiPath,
   standaloneApiPath,
   standalonePath,
+  templateDraftFor,
+  templateErrors,
+  templatePayload,
+  templatesApiPath,
+  type ContainerTemplateInfo,
   type ProjectInfo,
   type StandaloneContainer,
+  type TemplateConnection,
+  type TemplateDraft,
 } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Containers',
@@ -80,7 +87,98 @@ function addVolume() {
   draft.volumes.push({ name: `data${draft.volumes.length || ''}`, mountPath: '/data', sizeGb: 1, readOnly: false })
 }
 
+/* ---------- templates ---------- */
+const mode = ref<'template' | 'custom'>('template')
+const { data: templateData, pending: templatesPending } = useLazyAsyncData(
+  () => `container-templates:${activeCell.value}:${team.value}`,
+  async () => {
+    if (!activeCell.value || !team.value) return null
+    try {
+      return await consoleApi<{ templates: ContainerTemplateInfo[]; publicTcp: boolean }>(
+        templatesApiPath(activeCell.value, team.value)
+      )
+    } catch {
+      return null
+    }
+  },
+  { watch: [activeCell, team] }
+)
+const templates = computed(() => templateData.value?.templates ?? [])
+// Older planes serve no catalog: fall back to the custom-image form.
+watch(
+  [templateData, templatesPending],
+  ([d, p]) => {
+    if (!p && d === null && mode.value === 'template') mode.value = 'custom'
+  },
+  { immediate: true }
+)
+const tdraft = reactive<TemplateDraft>({
+  name: '',
+  project: '',
+  environment: '',
+  templateId: '',
+  major: '',
+  database: '',
+  volumeGb: 1,
+  persistence: true,
+})
+const selectedTemplate = computed(() => templates.value.find((t) => t.id === tdraft.templateId) ?? null)
+const selectedVersion = computed(() => selectedTemplate.value?.versions.find((v) => v.major === tdraft.major) ?? null)
+function pickTemplate(t: ContainerTemplateInfo) {
+  if (!t.available) return
+  const keepName = tdraft.name && tdraft.name !== tdraft.templateId ? tdraft.name : ''
+  Object.assign(tdraft, templateDraftFor(t, { name: keepName, project: tdraft.project, environment: tdraft.environment }))
+}
+watch(
+  templates,
+  (list) => {
+    if (!tdraft.templateId) {
+      const first = list.find((t) => t.available)
+      if (first) pickTemplate(first)
+    }
+  },
+  { immediate: true }
+)
+const templateErrs = computed(() => (selectedTemplate.value ? templateErrors(tdraft) : ['Choose a template.']))
+// Project selection is shared by both modes.
+watch(
+  () => [draft.project, draft.environment] as const,
+  ([p, e]) => {
+    tdraft.project = p
+    tdraft.environment = e
+  },
+  { immediate: true }
+)
+
+interface TemplateCreated {
+  container: StandaloneContainer & { name: string; teamId: string }
+  generatedSecrets?: { name: string; value: string }[]
+  connection?: TemplateConnection | null
+}
+const created = ref<TemplateCreated | null>(null)
+const { copy } = useCopy()
+
+async function submitTemplate() {
+  submitted.value = true
+  serverError.value = null
+  if (templateErrs.value.length || !activeCell.value || !team.value) return
+  const cell = activeCell.value
+  const teamId = team.value
+  const res = await action.run(
+    () => consoleApi<TemplateCreated>(standaloneApiPath(cell, teamId), { method: 'POST', body: templatePayload(tdraft) }),
+    { success: `container ${tdraft.name} created` }
+  )
+  if (res === undefined) {
+    serverError.value = action.error.value ?? 'Create failed'
+    unsupported.value = action.errorDetail.value?.code === UNSUPPORTED_CODE
+    return
+  }
+  // The password is shown once: stay on this page until the user leaves.
+  created.value = { ...res, container: { ...res.container, name: res.container?.name ?? tdraft.name, teamId: res.container?.teamId ?? teamId } }
+}
+
 async function submit() {
+  if (mode.value === 'template') return submitTemplate()
   submitted.value = true
   serverError.value = null
   if (errors.value.length || !activeCell.value || !team.value) return
@@ -112,15 +210,42 @@ async function submit() {
       Cell <span class="mono">{{ activeCell || '—' }}</span> does not report support for standalone containers. Creating one will be refused until the cell is upgraded.
     </UiBanner>
 
-    <form style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
+    <section v-if="created" class="card csf-sec" data-template-created>
+      <div class="ch-h"><span class="t">{{ created.container.name }} created</span><UiBadge tone="ok" dot>deploying</UiBadge></div>
+      <UiBanner tone="warn" icon="lock" role="status">This password is shown <b>only once</b>. Copy it now — afterwards it can only be replaced, not read.</UiBanner>
+      <div class="nc-kv">
+        <div v-for="sec in created.generatedSecrets ?? []" :key="sec.name" data-generated-secret>
+          <span class="muted mono">{{ sec.name }}</span>
+          <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ sec.value }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(sec.value)">Copy</UiButton></span>
+        </div>
+        <template v-if="created.connection">
+          <div data-connection="internal">
+            <span class="muted">Internal URL</span>
+            <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ created.connection.internal }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(created.connection.internal)">Copy</UiButton></span>
+          </div>
+          <div data-connection="cli">
+            <span class="muted">CLI</span>
+            <span style="display: flex; gap: 8px; align-items: center"><span class="mono" style="word-break: break-all">{{ created.connection.cli }}</span><UiButton variant="secondary" size="sm" type="button" @click="copy(created.connection.cli)">Copy</UiButton></span>
+          </div>
+        </template>
+      </div>
+      <p class="csf-hint">Reachable from Workers and containers in the same environment. To connect from outside, expose the port publicly on the container's Overview tab.</p>
+      <div style="display: flex; justify-content: flex-end"><UiButton variant="primary" type="button" @click="router.push(standalonePath(created.container))">I've saved it — open container</UiButton></div>
+    </section>
+
+    <form v-else style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
+      <UiSegmented v-if="templateData" role="group" aria-label="Create from">
+        <UiSegment :pressed="mode === 'template'" @click="mode = 'template'">From template</UiSegment>
+        <UiSegment :pressed="mode === 'custom'" @click="mode = 'custom'">Custom image</UiSegment>
+      </UiSegmented>
       <section class="card csf-sec">
         <div class="ch-h"><span class="t">Basics</span></div>
-        <div class="csf-row">
-          <label class="csf-f">Name
+        <div class="csf-row csf-row-top">
+          <label v-if="mode === 'custom'" class="csf-f"><span class="csf-l">Name</span>
             <input v-model="draft.name" class="inp mono" placeholder="api" aria-label="Name" autofocus spellcheck="false" />
             <span class="csf-hint">Lowercase DNS label; also the container's hostname inside its environment.</span>
           </label>
-          <label class="csf-f">Team
+          <label class="csf-f"><span class="csf-l">Team</span>
             <UiSelect v-model="team" aria-label="Team">
               <option v-if="!teams.length && team" :value="team">{{ team }}</option>
               <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{ t.name || t.teamId }}</option>
@@ -151,6 +276,53 @@ async function submit() {
         <p v-if="projectMode === 'auto'" class="csf-hint">A project and a <span class="mono">production</span> environment named after the container are created for it.</p>
       </section>
 
+      <template v-if="mode === 'template'">
+        <section class="card csf-sec">
+          <div class="ch-h"><span class="t">Template</span><span class="muted" style="font-size: 12px">official images · pinned to a major version, resolved to a digest at deploy</span></div>
+          <div class="nc-tpl-grid">
+            <button
+              v-for="t in templates"
+              :key="t.id"
+              type="button"
+              class="card nc-tpl"
+              :class="{ on: tdraft.templateId === t.id }"
+              :disabled="!t.available"
+              :aria-pressed="tdraft.templateId === t.id"
+              :data-template="t.id"
+              @click="pickTemplate(t)"
+            >
+              <span style="font-weight: 600">{{ t.name }}</span>
+              <span class="muted" style="font-size: 12.5px">{{ t.description }}</span>
+              <span class="dim mono" style="font-size: 11.5px">{{ t.license }} · port {{ t.port.containerPort }}</span>
+              <span v-if="!t.available" class="dim" style="font-size: 12px">This cell does not support TCP ports yet.</span>
+            </button>
+          </div>
+        </section>
+        <section v-if="selectedTemplate" class="card csf-sec">
+          <div class="ch-h"><span class="t">{{ selectedTemplate.name }} settings</span></div>
+          <div class="csf-row csf-row-top">
+            <label class="csf-f"><span class="csf-l">Name</span>
+              <input v-model="tdraft.name" class="inp mono" :placeholder="selectedTemplate.id" aria-label="Template container name" spellcheck="false" />
+              <span class="csf-hint">Other services connect to <span class="mono">{{ tdraft.name || selectedTemplate.id }}.internal:{{ selectedTemplate.port.containerPort }}</span>.</span>
+            </label>
+            <label class="csf-f" style="max-width: 160px"><span class="csf-l">Version</span>
+              <UiSelect v-model="tdraft.major" aria-label="Version">
+                <option v-for="v in selectedTemplate.versions" :key="v.major" :value="v.major">{{ v.major }}{{ v.default ? ' (default)' : '' }}</option>
+              </UiSelect>
+            </label>
+          </div>
+          <p v-if="selectedVersion?.note" class="csf-hint" data-version-note>{{ selectedVersion.note }}</p>
+          <p class="csf-hint">Image <span class="mono">{{ selectedVersion?.image }}</span> — the latest {{ tdraft.major }}.x at deploy time. Minor updates stay within {{ tdraft.major }}; a new major needs a new container and a dump/restore.</p>
+          <div class="csf-row">
+            <label v-if="selectedTemplate.id !== 'redis'" class="csf-f">Database<input v-model="tdraft.database" class="inp mono" aria-label="Database" spellcheck="false" /></label>
+            <label v-if="selectedTemplate.id === 'redis'" class="csf-check" style="padding-bottom: 8px"><input v-model="tdraft.persistence" type="checkbox" aria-label="Persistence" /> persist to disk (AOF)</label>
+            <label v-if="selectedTemplate.id !== 'redis' || tdraft.persistence" class="csf-f" style="max-width: 140px">Volume (GB)<input v-model.number="tdraft.volumeGb" class="inp mono" type="number" min="1" max="100" aria-label="Volume size" /></label>
+          </div>
+          <p class="csf-hint">A strong password is generated and shown once after creation. Internal only by default.</p>
+        </section>
+      </template>
+
+      <template v-else>
       <ContainerSpecForm v-model="draft" :volume-count="draft.volumes.length" :team-id="team" />
 
       <section class="card csf-sec">
@@ -203,8 +375,10 @@ async function submit() {
         <div><UiButton variant="secondary" size="sm" type="button" @click="addVolume"><UiIcon name="plus" :size="12" />Add volume</UiButton></div>
       </section>
 
-      <ul v-if="submitted && errors.length" role="alert" class="nc-errs">
-        <li v-for="e in errors" :key="e">{{ e }}</li>
+      </template>
+
+      <ul v-if="submitted && (mode === 'template' ? templateErrs : errors).length" role="alert" class="nc-errs">
+        <li v-for="e in mode === 'template' ? templateErrs : errors" :key="e">{{ e }}</li>
       </ul>
       <p v-if="serverError" role="alert" style="color: var(--err); font-size: 13px; margin: 0">{{ serverError }}</p>
       <div style="display: flex; gap: 8px; justify-content: flex-end">
@@ -215,3 +389,41 @@ async function submit() {
   </div>
 </template>
 
+
+<style>
+.nc-kv {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+}
+.nc-kv > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.nc-tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.nc-tpl {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.nc-tpl.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.nc-tpl:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+</style>

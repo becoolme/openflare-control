@@ -9,8 +9,14 @@ import {
   type Severity,
 } from './events.js'
 import { sendEmail, type EmailSender, type SmtpConfig } from './email.js'
+import { renderGotifyMessage } from './gotify.js'
 import { discordWebhookDeliveryUrl, renderDiscordMessage } from './discord.js'
 import { renderSlackMessage } from './slack.js'
+import { renderLarkMessage } from './lark.js'
+import { renderMattermostMessage } from './mattermost.js'
+import { prepareNtfyDelivery } from './ntfy.js'
+import { preparePushoverDelivery } from './pushover.js'
+import { prepareTelegramDelivery } from './telegram.js'
 import {
   sendWebhook,
   type DeliveryResult,
@@ -180,7 +186,17 @@ interface ClaimedRow {
 
 interface ChannelRow {
   channel_id: string
-  kind: 'webhook' | 'slack' | 'discord' | 'email'
+  kind:
+    | 'webhook'
+    | 'slack'
+    | 'discord'
+    | 'gotify'
+    | 'telegram'
+    | 'ntfy'
+    | 'pushover'
+    | 'lark'
+    | 'mattermost'
+    | 'email'
   enabled: boolean
   url_sealed: string | null
   secret_sealed: string | null
@@ -205,7 +221,7 @@ export async function deliver(
   const config = deps.notifications ?? {}
   if (!channel.enabled) return { ok: false, permanent: true, error: 'channel is disabled' }
   try {
-    if (channel.kind === 'webhook' || channel.kind === 'slack' || channel.kind === 'discord') {
+    if (channel.kind !== 'email') {
       const url = deps.secrets.decrypt(channel.url_sealed ?? '')
       const secret =
         channel.kind === 'webhook' ? deps.secrets.decrypt(channel.secret_sealed ?? '') : undefined
@@ -216,18 +232,48 @@ export async function deliver(
         secret,
         config.smtp?.pass,
       ]) as NotificationPayload
+      // Per-kind final request: most channels post their rendered JSON to the
+      // sealed URL as-is; Discord rewrites the response mode, and Telegram /
+      // Pushover / ntfy lift credentials or the topic out of the canonical URL
+      // into the body so they never appear in a request line.
+      let request: { url: string; body: string }
+      switch (channel.kind) {
+        case 'slack':
+          request = { url, body: JSON.stringify(renderSlackMessage(payload)) }
+          break
+        case 'discord':
+          request = {
+            url: discordWebhookDeliveryUrl(url),
+            body: JSON.stringify(renderDiscordMessage(payload)),
+          }
+          break
+        case 'gotify':
+          request = { url, body: JSON.stringify(renderGotifyMessage(payload)) }
+          break
+        case 'lark':
+          request = { url, body: JSON.stringify(renderLarkMessage(payload)) }
+          break
+        case 'mattermost':
+          request = { url, body: JSON.stringify(renderMattermostMessage(payload)) }
+          break
+        case 'telegram':
+          request = prepareTelegramDelivery(url, payload)
+          break
+        case 'pushover':
+          request = preparePushoverDelivery(url, payload)
+          break
+        case 'ntfy':
+          request = prepareNtfyDelivery(url, payload)
+          break
+        default:
+          request = { url, body: JSON.stringify(payload) }
+      }
       const send = config.webhookSender ?? sendWebhook
       return await send(
         {
-          url: channel.kind === 'discord' ? discordWebhookDeliveryUrl(url) : url,
+          url: request.url,
           secret,
-          body: JSON.stringify(
-            channel.kind === 'slack'
-              ? renderSlackMessage(payload)
-              : channel.kind === 'discord'
-                ? renderDiscordMessage(payload)
-                : payload
-          ),
+          body: request.body,
           eventType: row.event_type,
           deliveryId: `dlv_${row.id}`,
         },

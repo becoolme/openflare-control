@@ -1,0 +1,296 @@
+[
+  {
+    "id": "resource.ai.references",
+    "layer": "resource-catalog",
+    "resource": "ai",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.analytics-engine.references",
+    "layer": "resource-catalog",
+    "resource": "analytics-engine",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.api-keys.references",
+    "layer": "resource-catalog",
+    "resource": "api-keys",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.assets.references",
+    "layer": "resource-catalog",
+    "resource": "assets",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.audit-events.references",
+    "layer": "resource-catalog",
+    "resource": "audit-events",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.backups.references",
+    "layer": "resource-catalog",
+    "resource": "backups",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.browser.references",
+    "layer": "resource-catalog",
+    "resource": "browser",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.cache.references",
+    "layer": "resource-catalog",
+    "resource": "cache",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.cells.references",
+    "layer": "resource-catalog",
+    "resource": "cells",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.cli-auth.references",
+    "layer": "resource-catalog",
+    "resource": "cli-auth",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.containers.references",
+    "layer": "resource-catalog",
+    "resource": "containers",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.cron.references",
+    "layer": "resource-catalog",
+    "resource": "cron",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.d1.references",
+    "layer": "resource-catalog",
+    "resource": "d1",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.durable-objects.references",
+    "layer": "resource-catalog",
+    "resource": "durable-objects",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.edge-tokens.references",
+    "layer": "resource-catalog",
+    "resource": "edge-tokens",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.enrollment.references",
+    "layer": "resource-catalog",
+    "resource": "enrollment",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.flagship.references",
+    "layer": "resource-catalog",
+    "resource": "flagship",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.git-deploy.references",
+    "layer": "resource-catalog",
+    "resource": "git-deploy",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.hyperdrive.references",
+    "layer": "resource-catalog",
+    "resource": "hyperdrive",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.identity.references",
+    "layer": "resource-catalog",
+    "resource": "identity",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.images.references",
+    "layer": "resource-catalog",
+    "resource": "images",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.k2.references",
+    "layer": "resource-catalog",
+    "resource": "k2",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.kv.references",
+    "layer": "resource-catalog",
+    "resource": "kv",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.maintenance.references",
+    "layer": "resource-catalog",
+    "resource": "maintenance",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.members.references",
+    "layer": "resource-catalog",
+    "resource": "members",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.metrics.references",
+    "layer": "resource-catalog",
+    "resource": "metrics",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.notifications.references",
+    "layer": "resource-catalog",
+    "resource": "notifications",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.openapi.references",
+    "layer": "resource-catalog",
+    "resource": "openapi",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.pg.references",
+    "layer": "resource-catalog",
+    "resource": "pg",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.projects.references",
+    "layer": "resource-catalog",
+    "resource": "projects",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.queues.references",
+    "layer": "resource-catalog",
+    "resource": "queues",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.r2.references",
+    "layer": "resource-catalog",
+    "resource": "r2",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.ratelimit.references",
+    "layer": "resource-catalog",
+    "resource": "ratelimit",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.registry-credentials.references",
+    "layer": "resource-catalog",
+    "resource": "registry-credentials",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.secrets-store.references",
+    "layer": "resource-catalog",
+    "resource": "secrets-store",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.secrets.references",
+    "layer": "resource-catalog",
+    "resource": "secrets",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.send-email.references",
+    "layer": "resource-catalog",
+    "resource": "send-email",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.service-bindings.references",
+    "layer": "resource-catalog",
+    "resource": "service-bindings",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.tail-workers.references",
+    "layer": "resource-catalog",
+    "resource": "tail-workers",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.teams.references",
+    "layer": "resource-catalog",
+    "resource": "teams",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.unsafe-eval.references",
+    "layer": "resource-catalog",
+    "resource": "unsafe-eval",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.usage.references",
+    "layer": "resource-catalog",
+    "resource": "usage",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.vars.references",
+    "layer": "resource-catalog",
+    "resource": "vars",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.vectorize.references",
+    "layer": "resource-catalog",
+    "resource": "vectorize",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.version-metadata.references",
+    "layer": "resource-catalog",
+    "resource": "version-metadata",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.websockets.references",
+    "layer": "resource-catalog",
+    "resource": "websockets",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.worker-loader.references",
+    "layer": "resource-catalog",
+    "resource": "worker-loader",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.workers.references",
+    "layer": "resource-catalog",
+    "resource": "workers",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.workflows.references",
+    "layer": "resource-catalog",
+    "resource": "workflows",
+    "expect": "all-discovered-references-resolve"
+  }
+]

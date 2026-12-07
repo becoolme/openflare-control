@@ -12,7 +12,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -310,6 +310,24 @@ maybe('console backend e2e (real plane + real console server)', () => {
         list.body.data as never as { workers: { name: string; activeVersionId: string | null }[] }
       ).workers.some((w) => w.name === 'e2e-worker' && w.activeVersionId !== null)
     ).toBe(true)
+    await mkdir(join(process.cwd(), '../../contract/fixtures/console'), { recursive: true })
+    await writeFile(
+      join(process.cwd(), '../../contract/fixtures/console/worker-list.recorded.v1.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          operation: 'GET /api/v1/cells/{cellId}/workers',
+          source: 'real Plane through real Console authenticated proxy',
+          recordedAt: new Date().toISOString(),
+          redaction:
+            'test fixture identifiers are synthetic e2e values; secrets are absent by contract',
+          response: { status: list.status, body: list.body },
+        },
+        null,
+        2
+      )}
+`
+    )
 
     // detail aggregate — same path as the detail shell
     const detail = await api('GET', `/api/v1/cells/${cell}/teams/${team}/workers/e2e-worker`)
@@ -762,6 +780,93 @@ maybe('console backend e2e (real plane + real console server)', () => {
       const r = await api('POST', path, body)
       expect(r.status, `${label} create: ${JSON.stringify(r.body)}`).toBe(201)
     }
+    await mkdir(join(process.cwd(), '../../contract/fixtures/console'), { recursive: true })
+    for (const [path, label] of resources.map(([path, label]) => [path, label] as const)) {
+      const list = await api('GET', `${path}?teamId=${team}`)
+      expect(list.status, `${label} recorded list`).toBe(200)
+      await writeFile(
+        join(process.cwd(), `../../contract/fixtures/console/${label}-list.recorded.v1.json`),
+        `${JSON.stringify(
+          {
+            schemaVersion: 1,
+            operation: `GET ${path}?teamId=...`,
+            source: 'real Plane through real Console authenticated proxy',
+            recordedAt: new Date().toISOString(),
+            redaction:
+              'test fixture identifiers are synthetic e2e values; secrets are absent by contract',
+            response: { status: list.status, body: list.body },
+          },
+          null,
+          2
+        )}
+`
+      )
+    }
+  })
+
+  it('validates and records the real queue list response consumed by the Console', async () => {
+    const response = await api('GET', `/api/v1/cells/${cell}/queues?teamId=${team}`)
+    expect(response.status).toBe(200)
+    const queues = (response.body.data as never as { queues: Record<string, unknown>[] }).queues
+    const queue = queues.find((item) => item.name === 'e2e-queue')
+    expect(queue).toBeTruthy()
+    const expectedShape: Record<string, readonly string[]> = {
+      queue_id: ['string'],
+      team_id: ['string'],
+      cluster_id: ['string'],
+      name: ['string'],
+      delivery_delay_seconds: ['number', 'null'],
+      http_pull: ['boolean'],
+      http_max_retries: ['number'],
+      http_dead_letter_queue: ['string', 'null'],
+      http_dead_letter_queue_id: ['string', 'null'],
+      created_at: ['string'],
+    }
+    const validateShape = (value: Record<string, unknown>) => {
+      const problems: string[] = []
+      for (const [key, types] of Object.entries(expectedShape)) {
+        const actual = value[key] === null ? 'null' : typeof value[key]
+        if (!types.includes(actual))
+          problems.push(`${key}: expected ${types.join('|')}, got ${actual}`)
+      }
+      return problems
+    }
+    expect(validateShape(queue!)).toEqual([])
+    const mutated = { ...queue!, http_pull: undefined }
+    expect(validateShape(mutated).some((problem) => problem.startsWith('http_pull:'))).toBe(true)
+    const report = {
+      schemaVersion: 1,
+      mechanism: 'H-console-recorded-response-pilot',
+      generatedAt: new Date().toISOString(),
+      operation: 'GET /api/v1/cells/{cellId}/queues?teamId=...',
+      source: 'real Plane through the real Console authenticated proxy',
+      redacted: true,
+      shape: expectedShape,
+      observedKeys: Object.keys(queue!).sort(),
+    }
+    await mkdir(join(process.cwd(), '../../contract/reports'), { recursive: true })
+    await writeFile(
+      join(process.cwd(), '../../contract/reports/console-recorded-responses.json'),
+      `${JSON.stringify(report, null, 2)}\n`
+    )
+    await mkdir(join(process.cwd(), '../../contract/fixtures/console'), { recursive: true })
+    await writeFile(
+      join(process.cwd(), '../../contract/fixtures/console/queue-list.recorded.v1.json'),
+      `${JSON.stringify(
+        {
+          schemaVersion: 1,
+          operation: 'GET /api/v1/cells/{cellId}/queues?teamId=...',
+          source: 'real Plane through real Console authenticated proxy',
+          recordedAt: new Date().toISOString(),
+          redaction:
+            'test fixture identifiers are synthetic e2e values; secrets are absent by contract',
+          response: { status: response.status, body: response.body },
+        },
+        null,
+        2
+      )}
+`
+    )
   })
 
   /* Hostname visibility slice: every request below is the exact operation a

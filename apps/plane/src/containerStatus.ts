@@ -36,6 +36,14 @@ const instanceSchema = z.object({
   lastExit: z.number().int().min(-2147483648).max(2147483647).optional(),
 })
 
+const publicTcpSchema = z.object({
+  portName: text(64),
+  hostPort: z.number().int().min(1).max(65_535),
+  /** Ingress listener state (`listening`, `bind_failed`, …). */
+  state: text(32),
+  error: text(512).optional(),
+})
+
 const containerSchema = z.object({
   tenantId: id,
   containerId: id,
@@ -44,6 +52,7 @@ const containerSchema = z.object({
   readyReplicas: count,
   error: text(2048).optional(),
   instances: z.array(instanceSchema).max(MAX_INSTANCES).default([]),
+  publicTcp: z.array(publicTcpSchema).max(16).default([]),
 })
 
 export const containerStatusPushSchema = z.object({
@@ -116,12 +125,12 @@ export async function storeContainerStatus(
     for (const c of accepted) {
       await client.query(
         `insert into plane_container_runtime
-           (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, error, observed_at)
-         values ($1,$2,$3,$4,$5,$6,$7)
+           (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, error, public_tcp, observed_at)
+         values ($1,$2,$3,$4,$5,$6,$7,$8)
          on conflict (container_id) do update set cluster_id=excluded.cluster_id,
            deployment_id=excluded.deployment_id, desired_replicas=excluded.desired_replicas,
            ready_replicas=excluded.ready_replicas, error=excluded.error,
-           observed_at=excluded.observed_at`,
+           public_tcp=excluded.public_tcp, observed_at=excluded.observed_at`,
         [
           c.containerId,
           cellId,
@@ -129,6 +138,7 @@ export async function storeContainerStatus(
           c.desiredReplicas,
           c.readyReplicas,
           c.error ?? null,
+          JSON.stringify(c.publicTcp),
           observedAt,
         ]
       )
@@ -174,6 +184,8 @@ export interface ContainerRuntimeView {
   readyReplicas: number
   error: string | null
   observedAt: string | null
+  /** Per-exposure ingress state as the cell last reported it. */
+  publicTcp: Array<{ portName: string; hostPort: number; state: string; error: string | null }>
   instances: Array<{
     id: string
     deploymentId: string
@@ -210,6 +222,14 @@ export async function containerRuntimeOf(
       readyReplicas: Number(r.ready_replicas),
       error: r.error == null ? null : String(r.error),
       observedAt: iso(r.observed_at),
+      publicTcp: Array.isArray(r.public_tcp)
+        ? (r.public_tcp as Row[]).map((p) => ({
+            portName: String(p.portName),
+            hostPort: Number(p.hostPort),
+            state: String(p.state),
+            error: p.error == null ? null : String(p.error),
+          }))
+        : [],
       instances: [],
     })
   }

@@ -9,7 +9,7 @@ import {
   type OfControlStore,
 } from 'openflare-control'
 import { createPlaneStore } from './store.js'
-import { publishCell, publishCellInTransaction } from './publish.js'
+import { mutateCellAndPublish, publishCell, publishCellInTransaction } from './publish.js'
 import { resolvePlaneSigningKey } from './signing.js'
 
 const url = process.env.DATABASE_URL
@@ -297,6 +297,145 @@ maybe('publishCell', () => {
       latest?.envelope as { payload: { tenants: { workers: { workerId: string }[] }[] } }
     ).payload
     expect(payload.tenants[0]?.workers.map((worker) => worker.workerId)).toEqual([c.workerId])
+  })
+
+  it('fails loudly when an active target worker never enters the payload', async () => {
+    // Upgrade regression: the row carries the pre-rename runtime label (an
+    // upgraded database kept the old column default, so even post-upgrade
+    // inserts were stamped with it). The cellView projection filters on the
+    // new label, so the worker is absent from the payload AND absent from
+    // excluded — the old validation only consulted excluded and reported a
+    // successful deploy for a worker the cell would never serve.
+    const signing = resolvePlaneSigningKey('publish-test-secret-0123456789abcdef')
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `pubmiss-${suffix}`
+    const team = `pubm-${suffix}`
+    const workerId = `${team}:w`
+    const versionId = `v-missing-${suffix}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, 'w']
+    )
+    await store.createVersionWithBindings({
+      workerId,
+      versionId,
+      bundleSha256: 'b'.repeat(64),
+      bundleKey: `workers/v1/bundles/${'b'.repeat(64)}`,
+      bundleBytes: 8,
+      mainModule: 'index.js',
+      modules: [],
+      compatibilityDate: '2024-01-01',
+      compatibilityFlags: [],
+      crons: [],
+      quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
+      varValues: {},
+      bindingsFingerprint: `fp-missing-${suffix}`,
+      runtimeConfigDigest: `rc-missing-${suffix}`,
+      bindings: [],
+      createdById: 'test',
+    })
+    await store.runCellTransaction(cell, (tx) => tx.activateVersion(workerId, versionId))
+    await pool.query(`update plane_workers set runtime='VRT' where id=$1`, [workerId])
+
+    const error = await publishCell(store, {
+      cellId: cell,
+      signing,
+      workerId,
+      versionId,
+      requestTeamId: team,
+    }).catch((e: unknown) => e)
+    expect(error).toMatchObject({ status: 409, errorCode: 'OF_PUBLICATION_TARGET_MISSING' })
+    // The failed publication rolls back: no revision is recorded for a
+    // payload that omits the very worker it claims to deploy.
+    expect(await store.latestPublication(cell)).toBeNull()
+  })
+
+  it('does not fail a deletion publish whose target worker is gone', async () => {
+    // DELETE publishes with the worker as target, but the worker SHOULD be
+    // absent from the payload: the post-mutation row is gone, so presence is
+    // not enforced.
+    const signing = resolvePlaneSigningKey('publish-test-secret-0123456789abcdef')
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `pubdel-${suffix}`
+    const team = `pubd-${suffix}`
+    const workerId = `${team}:w`
+    const versionId = `v-del-${suffix}`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, 'w']
+    )
+    await store.createVersionWithBindings({
+      workerId,
+      versionId,
+      bundleSha256: 'c'.repeat(64),
+      bundleKey: `workers/v1/bundles/${'c'.repeat(64)}`,
+      bundleBytes: 8,
+      mainModule: 'index.js',
+      modules: [],
+      compatibilityDate: '2024-01-01',
+      compatibilityFlags: [],
+      crons: [],
+      quotas: { cpuMs: 50, memoryMb: 128, subrequests: 50, outboundConnections: 16 },
+      varValues: {},
+      bindingsFingerprint: `fp-del-${suffix}`,
+      runtimeConfigDigest: `rc-del-${suffix}`,
+      bindings: [],
+      createdById: 'test',
+    })
+    await store.runCellTransaction(cell, (tx) => tx.activateVersion(workerId, versionId))
+
+    const mutation = await mutateCellAndPublish(
+      { pool, signing },
+      {
+        cellId: cell,
+        cause: 'DELETE',
+        target: { workerId, requestTeamId: team },
+        allocateRevisionFirst: true,
+      },
+      async (_client, tx, publicationRevision) => {
+        if (publicationRevision === null) throw new Error('revision required')
+        await tx.deleteWorker(workerId, [], { revision: publicationRevision, actorId: 'test' })
+      }
+    )
+    expect(mutation.revision).toBe(1)
+    const latest = await store.latestPublication(cell)
+    const payload = (
+      latest?.envelope as { payload: { tenants: { workers: { workerId: string }[] }[] } }
+    ).payload
+    expect(
+      payload.tenants.flatMap((tenant) => tenant.workers.map((worker) => worker.workerId))
+    ).not.toContain(workerId)
+  })
+
+  it('does not fail a target publish while the worker is not serving', async () => {
+    // Absence is legitimate whenever the post-mutation row is not in serving
+    // state: no active version (created but never deployed, or deliberately
+    // deactivated like the R2 public-access toggle) or a non-ACTIVE status.
+    const signing = resolvePlaneSigningKey('publish-test-secret-0123456789abcdef')
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `pubidle-${suffix}`
+    const team = `pubi-${suffix}`
+    const workerId = `${team}:w`
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, 'w']
+    )
+    const revision = await publishCell(store, {
+      cellId: cell,
+      signing,
+      workerId,
+      requestTeamId: team,
+    })
+    expect(revision).toBe(1)
+
+    await pool.query(`update plane_workers set status='SUSPENDED' where id=$1`, [workerId])
+    const suspended = await publishCell(store, {
+      cellId: cell,
+      signing,
+      workerId,
+      requestTeamId: team,
+    })
+    expect(suspended).toBe(2)
   })
 
   it('fails target publication after budget eviction and rejects an over-cap requester', async () => {

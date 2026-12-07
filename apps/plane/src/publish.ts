@@ -72,6 +72,25 @@ export async function publishCellInTransaction(
         'OF_PUBLICATION_TARGET_EXCLUDED'
       )
     }
+    // compute.desired is a complete replacement set: a serving worker missing
+    // from the payload is torn down by the cell. A target worker absent from
+    // BOTH the payload and the exclusion list never even entered the
+    // projection input (for example a pre-rename runtime label left behind by
+    // an upgrade, which the cell view filters out) — the publication must
+    // fail loudly instead of reporting a deploy that can never serve.
+    // Absence is legitimate only when the post-mutation row no longer serves:
+    // deleted with the mutation, suspended, or carrying no active version.
+    if (!result.payloadWorkerIds.includes(targetWorkerId)) {
+      const state = await tx.readWorkerState(targetWorkerId)
+      if (state !== null && state.status === 'ACTIVE' && state.activeOfVersionId !== null) {
+        throw new OfControlError(
+          409,
+          `publication does not include target worker ${targetWorkerId}: ` +
+            'worker is active but missing from the cell projection',
+          'OF_PUBLICATION_TARGET_MISSING'
+        )
+      }
+    }
   }
   return revision
 }

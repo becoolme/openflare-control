@@ -511,12 +511,10 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         delayed: stats?.delayed ?? null,
         oldestMessageAgeMs: oldest === null ? null : Math.max(0, Date.now() - oldest),
         deadLetterDepth: stats?.dead ?? null,
-        // The delivered counter lives in the cell-controller's local
-        // registry; it is not part of the pod scrape yet.
-        delivered: null,
+        delivered: stats?.delivered ?? null,
         sampledAt: stats ? snapshot?.sampledAt : null,
         note: stats
-          ? 'backlog/visible/in-flight/delayed/DLQ from the queue data plane; delivered is not reported yet'
+          ? 'queue depth and cumulative successful ACKs from the queue data plane'
           : 'the runtime has not reported queue stats yet',
       },
     })
@@ -574,12 +572,12 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
             set && Number.isFinite(new Date(set.sampledAtMs).getTime())
               ? new Date(set.sampledAtMs).toISOString()
               : null,
-          runningInstances: null,
-          waitingInstances: null,
-          completedInstances: null,
-          erroredInstances: null,
+          runningInstances: set?.workflowStates?.running ?? null,
+          waitingInstances: set?.workflowStates?.waiting ?? null,
+          completedInstances: set?.workflowStates?.completed ?? null,
+          erroredInstances: set?.workflowStates?.errored ?? null,
           note: set
-            ? 'instance count/storage from the engine class dir; per-state counters (running/waiting/completed) need engine status indexing'
+            ? 'instance storage and committed engine workflow states from the class directory'
             : 'the runtime has not reported workflow instances yet',
         },
       })
@@ -661,13 +659,16 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           classWorkerId: String(b.resourceId ?? '').replace(/:[^:]*$/, ''),
         })),
         instances: sets.length > 0 ? instances : null,
-        activeInstances: null,
+        activeInstances:
+          sets.length === declared.length && sets.every((s) => s.activeInstances !== undefined)
+            ? sets.reduce((n, s) => n + s.activeInstances!, 0)
+            : null,
         storageBytes: sets.length > 0 ? storageBytes : null,
         truncated: sets.some((s) => s.truncated),
         sampledAt: snapshot?.sampledAt ?? null,
         note:
           sets.length > 0
-            ? 'instances/storage from the declared class dirs; activeInstances needs engine liveness indexing'
+            ? 'instances/storage from declared class dirs; active instances have open stores in the serving engine'
             : 'the runtime has not reported DO instances yet',
       },
     })

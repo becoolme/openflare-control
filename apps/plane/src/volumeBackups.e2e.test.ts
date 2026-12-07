@@ -1,0 +1,848 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Container volume backup e2e: settings, policies, run-now refusals, the
+ * cell upload channel against a fake S3, ack verification, scheduler,
+ * retention, expiry, audit and API-key scopes.
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer, type Server } from 'node:http'
+import { readFile } from 'node:fs/promises'
+import type { AddressInfo } from 'node:net'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+import {
+  expireStuckVolumeBackups,
+  pruneVolumeBackups,
+  runVolumeBackupTick,
+  scheduleDueVolumeBackups,
+} from './volumeBackups.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'vbackup-admin-token-0123456789abcdef0'
+const RUNNER = 'vbackup-runner-token-0123456789abcdef'
+const CELL = 'vb-cell'
+const OTHER_CELL = 'vb-other'
+const CELL_TOKEN = 'vb-cell-token-' + 'a'.repeat(40)
+const OTHER_TOKEN = 'vb-other-token-' + 'b'.repeat(40)
+const RECIPIENT = 'age1' + 'q'.repeat(58)
+const SECRETS = createSecretsCipher('test-secrets-cipher-key-0003')
+const SHA = 'c'.repeat(64)
+const START = { bytes: 10, sha256: SHA, parts: 1 }
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+interface S3Call {
+  method: string
+  path: string
+  query: string
+  body: string
+}
+
+const WIRE_PART_BYTES = 5 * 1024 * 1024
+// Wire fixtures vendored from OpenFlare (scripts/check-openflare-contract.mjs).
+const wireFixture = async (name: string): Promise<any> =>
+  JSON.parse(
+    await readFile(
+      new URL(`../../../packages/control/test/fixtures/${name}`, import.meta.url),
+      'utf8'
+    )
+  )
+
+maybe('container volume backups e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  let bare: ReturnType<typeof createApp>
+  let s3: Server
+  let s3Url: string
+  const s3Calls: S3Call[] = []
+  let s3Fail = false
+  const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
+  const cellHeaders = { authorization: `Bearer ${CELL_TOKEN}`, 'content-type': 'application/json' }
+  const deps = () => ({ pool, secrets: SECRETS, backupAgeRecipients: [RECIPIENT] })
+
+  async function call(
+    method: string,
+    path: string,
+    body?: unknown,
+    headers: Record<string, string> = json,
+    target = app
+  ): Promise<any> {
+    const res = await target.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json().catch(() => null) }
+  }
+
+  const cellPath = (opId: string, rest: string, cell = CELL) =>
+    `/api/internal/clusters/${cell}/of/volume-backups/${opId}/${rest}`
+
+  async function seedVolume(opts: {
+    containerId: string
+    volumeId: string
+    name?: string
+    template?: string | null
+    cell?: string
+  }) {
+    const cell = opts.cell ?? CELL
+    const name = opts.name ?? 'data'
+    const dep = 'dep_' + opts.containerId
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, active_deployment_id, template_id)
+       values ($1,'vbteam',$2,'vb-env',$1,$3,$4)`,
+      [opts.containerId, cell, dep, opts.template ?? null]
+    )
+    await pool.query(
+      `insert into plane_container_deployments (deployment_id, container_id, spec, cause)
+       values ($1,$2,$3,'create')`,
+      [dep, opts.containerId, { volumes: [{ name, mountPath: '/var/lib/data', readOnly: false }] }]
+    )
+    await pool.query(
+      `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
+       values ($1,$2,'vbteam',$3,$4,1)`,
+      [opts.volumeId, opts.containerId, cell, name]
+    )
+  }
+
+  async function pendingOp(volumeId: string) {
+    const { rows } = await pool.query(
+      `select o.id, o.seq, o.payload from plane_cell_ops o
+        where o.resource_key=$1 and o.kind='CONTAINER_VOLUME_BACKUP' and o.status='PENDING'
+        order by seq desc limit 1`,
+      [volumeId]
+    )
+    return rows[0] as { id: string; seq: string; payload: any }
+  }
+
+  const ack = (seq: string | number, status: string, result?: unknown, error?: string) =>
+    call(
+      'POST',
+      `/api/internal/clusters/${CELL}/of/cell-ops/ack`,
+      { acks: [{ seq: Number(seq), status, result, error }] },
+      cellHeaders
+    )
+
+  beforeAll(async () => {
+    s3 = createServer((req, res) => {
+      const u = new URL(req.url ?? '/', 'http://x')
+      const call: S3Call = { method: req.method ?? '', path: u.pathname, query: u.search, body: '' }
+      s3Calls.push(call)
+      req.setEncoding('utf8')
+      req.on('data', (chunk: string) => (call.body += chunk))
+      req.on('end', () => {
+        if (s3Fail) {
+          res.writeHead(500)
+          res.end('<Error><Code>InternalError</Code><Message>boom</Message></Error>')
+          return
+        }
+        if (req.method === 'POST' && u.searchParams.has('uploads')) {
+          res.writeHead(200, { 'content-type': 'application/xml' })
+          res.end(
+            `<InitiateMultipartUploadResult><UploadId>up-${randomBytes(4).toString('hex')}</UploadId></InitiateMultipartUploadResult>`
+          )
+          return
+        }
+        res.writeHead(req.method === 'DELETE' ? 204 : 200)
+        res.end('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>')
+      })
+    })
+    await new Promise<void>((resolve) => s3.listen(0, '127.0.0.1', resolve))
+    s3Url = `http://127.0.0.1:${(s3.address() as AddressInfo).port}`
+
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    const base = {
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: ADMIN,
+      secrets: SECRETS,
+      signing: resolvePlaneSigningKey('vb-test-signing-key-0123456789abcdef'),
+      backupToken: RUNNER,
+    }
+    app = createApp({ ...base, backupAgeRecipients: [RECIPIENT] })
+    bare = createApp(base)
+  })
+
+  beforeEach(async () => {
+    s3Calls.length = 0
+    s3Fail = false
+    await pool.query(
+      `truncate plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
+                plane_container_volumes, plane_container_deployments, plane_containers,
+                plane_backup_destinations, plane_cell_tokens, plane_cells cascade`
+    )
+    await pool.query(`delete from plane_cell_ops where kind='CONTAINER_VOLUME_BACKUP'`)
+    await pool.query(
+      `insert into plane_teams (team_id, name) values ('vbteam','vb') on conflict do nothing`
+    )
+    await pool.query(
+      `insert into plane_projects (project_id, team_id, name) values ('vb-proj','vbteam','vb') on conflict do nothing`
+    )
+    await pool.query(
+      `insert into plane_project_environments (environment_id, project_id, name)
+       values ('vb-env','vb-proj','production') on conflict do nothing`
+    )
+    for (const [cell, token, capable] of [
+      [CELL, CELL_TOKEN, true],
+      [OTHER_CELL, OTHER_TOKEN, false],
+    ] as const) {
+      await pool.query(
+        `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)`,
+        [cell, { containerVolumeBackup: capable }]
+      )
+      await pool.query(`insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)`, [
+        cell,
+        createHash('sha256').update(token).digest('hex'),
+      ])
+    }
+    await pool.query(
+      `insert into plane_backup_destinations (id, name, endpoint, bucket, access_key, secret_key, region, prefix)
+       values ('dest1','primary',$1,'bk','AKID',$2,'auto','ofb')`,
+      [s3Url, SECRETS.encrypt('secret')]
+    )
+    await seedVolume({ containerId: 'ctr_pg', volumeId: 'vol_pg', template: 'postgres' })
+    await seedVolume({ containerId: 'ctr_app', volumeId: 'vol_app' })
+  })
+
+  afterAll(async () => {
+    // Files share one database: leave no destinations/settings behind for
+    // suites (backup.e2e) that assume an empty destination list.
+    await pool?.query(
+      `truncate plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
+                plane_backup_destinations cascade`
+    )
+    await pool?.query(`delete from plane_cell_ops where kind='CONTAINER_VOLUME_BACKUP'`)
+    await pool?.end()
+    await new Promise((resolve) => s3?.close(resolve))
+  })
+
+  it('stores system backup settings and serves them to the runner', async () => {
+    const empty = await call('GET', '/api/v1/backups/settings')
+    expect(empty.status).toBe(200)
+    expect(empty.body.data.settings).toMatchObject({
+      scheduleHours: null,
+      retentionCount: null,
+      retentionDays: null,
+    })
+    expect((await call('PUT', '/api/v1/backups/settings', { retentionCount: 0 })).status).toBe(400)
+    const put = await call('PUT', '/api/v1/backups/settings', {
+      scheduleHours: 0,
+      retentionCount: 5,
+      retentionDays: 30,
+    })
+    expect(put.status).toBe(200)
+    expect(put.body.data.settings).toMatchObject({
+      scheduleHours: 0,
+      retentionCount: 5,
+      retentionDays: 30,
+    })
+    const runner = await call('GET', '/api/internal/backup/settings', undefined, {
+      authorization: `Bearer ${RUNNER}`,
+    })
+    expect(runner.body.data.settings).toEqual({
+      scheduleHours: 0,
+      retentionCount: 5,
+      retentionDays: 30,
+    })
+    expect(
+      (
+        await call('GET', '/api/internal/backup/settings', undefined, {
+          authorization: 'Bearer nope',
+        })
+      ).status
+    ).toBe(401)
+    const { rows } = await pool.query(
+      `select action from plane_audit_events where action='backup.settings.set' order by id desc limit 1`
+    )
+    expect(rows[0]?.action).toBe('backup.settings.set')
+  })
+
+  it('lists volumes with readiness, policies and deleted state', async () => {
+    const res = await call('GET', '/api/v1/backups/volumes')
+    expect(res.status).toBe(200)
+    expect(res.body.data.readiness).toEqual({
+      encryption: true,
+      destinations: [{ id: 'dest1', name: 'primary' }],
+    })
+    const pg = res.body.data.volumes.find((v: any) => v.volumeId === 'vol_pg')
+    expect(pg).toMatchObject({
+      containerName: 'ctr_pg',
+      mountPath: '/var/lib/data',
+      capability: true,
+      defaultStopContainer: true,
+      policy: null,
+      lastBackup: null,
+      deleted: false,
+    })
+    const unencrypted = await call('GET', '/api/v1/backups/volumes', undefined, json, bare)
+    expect(unencrypted.body.data.readiness.encryption).toBe(false)
+
+    // A purged volume with a remaining archive stays listed as deleted;
+    // archives whose volume row is gone are listed from denormalised names.
+    await pool.query(
+      `update plane_container_volumes set deleted_at=now(), purged_at=now() where volume_id='vol_app'`
+    )
+    await pool.query(
+      `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, volume_name, container_name, kind, status, sha256, bytes, finished_at)
+       values ('vbk_a','vol_app','vbteam',$1,'ctr_app','data','ctr_app','manual','DONE',$2,1,now()),
+              ('vbk_b','vol_gone','vbteam',$1,'ctr_gone','data','ctr_gone','manual','DONE',$2,1,now())`,
+      [CELL, SHA]
+    )
+    const after = await call('GET', '/api/v1/backups/volumes')
+    const app1 = after.body.data.volumes.find((v: any) => v.volumeId === 'vol_app')
+    expect(app1).toMatchObject({ deleted: true, purged: true })
+    expect(app1.lastSuccessAt).toBeTruthy()
+    const gone = after.body.data.volumes.find((v: any) => v.volumeId === 'vol_gone')
+    expect(gone).toMatchObject({ deleted: true, containerName: 'ctr_gone', name: 'data' })
+  })
+
+  it('sets and deletes batch policies', async () => {
+    const both = await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: true,
+      intervalHours: 6,
+      dailyAtUtc: 3,
+      retentionCount: 7,
+      retentionDays: 0,
+    })
+    expect(both.status).toBe(400)
+    const missing = await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg', 'vol_nope'],
+      enabled: true,
+      dailyAtUtc: 3,
+      retentionCount: 7,
+      retentionDays: 0,
+    })
+    expect(missing.status).toBe(404)
+    const badDest = await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: true,
+      dailyAtUtc: 3,
+      retentionCount: 7,
+      retentionDays: 0,
+      destinationId: 'nope',
+    })
+    expect(badDest.status).toBe(400)
+    const ok = await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg', 'vol_app'],
+      enabled: true,
+      dailyAtUtc: 3,
+      retentionCount: 3,
+      retentionDays: 14,
+      destinationId: 'dest1',
+    })
+    expect(ok.status).toBe(200)
+    expect(ok.body.data.policies.vol_pg).toMatchObject({
+      stopContainer: true,
+      dailyAtUtc: 3,
+      intervalHours: null,
+      retentionCount: 3,
+      retentionDays: 14,
+      destinationId: 'dest1',
+      updatedBy: 'admin:master',
+    })
+    expect(ok.body.data.policies.vol_app.stopContainer).toBe(false)
+    const next = new Date(ok.body.data.policies.vol_pg.nextRunAt)
+    expect(next.getUTCHours()).toBe(3)
+    expect(next.getTime()).toBeGreaterThan(Date.now())
+
+    const disabled = await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_app'],
+      enabled: false,
+      intervalHours: 12,
+      stopContainer: true,
+      retentionCount: 2,
+      retentionDays: 0,
+    })
+    expect(disabled.body.data.policies.vol_app).toMatchObject({
+      enabled: false,
+      nextRunAt: null,
+      stopContainer: true,
+    })
+
+    const del = await call('DELETE', '/api/v1/backups/volumes/policies', { volumeIds: ['vol_app'] })
+    expect(del.body.data.deleted).toBe(1)
+    const list = await call('GET', '/api/v1/backups/volumes')
+    expect(list.body.data.volumes.find((v: any) => v.volumeId === 'vol_app').policy).toBeNull()
+    expect(list.body.data.volumes.find((v: any) => v.volumeId === 'vol_pg').policy.enabled).toBe(
+      true
+    )
+    const { rows } = await pool.query(
+      `select action from plane_audit_events where action like 'backup.volume_policy.%'`
+    )
+    expect(rows.map((r) => r.action)).toEqual(
+      expect.arrayContaining(['backup.volume_policy.set', 'backup.volume_policy.delete'])
+    )
+  })
+
+  it('refuses run-now with typed 409s', async () => {
+    const noEnc = await call('POST', '/api/v1/backups/volumes/vol_pg/run', undefined, json, bare)
+    expect(noEnc.status).toBe(409)
+    expect(noEnc.body.error.code).toBe('OF_VOLUME_BACKUP_NO_ENCRYPTION')
+
+    await seedVolume({ containerId: 'ctr_other', volumeId: 'vol_other', cell: OTHER_CELL })
+    const noCap = await call('POST', '/api/v1/backups/volumes/vol_other/run')
+    expect(noCap.status).toBe(409)
+    expect(noCap.body.error.code).toBe('OF_VOLUME_BACKUP_UNSUPPORTED')
+
+    expect((await call('POST', '/api/v1/backups/volumes/vol_missing/run')).status).toBe(404)
+    expect((await call('POST', '/api/v1/backups/volumes/BAD/run')).status).toBe(400)
+
+    const first = await call('POST', '/api/v1/backups/volumes/vol_pg/run')
+    expect(first.status).toBe(202)
+    expect(first.body.data.backup).toMatchObject({ status: 'PENDING', kind: 'manual' })
+    const busy = await call('POST', '/api/v1/backups/volumes/vol_pg/run')
+    expect(busy.status).toBe(409)
+    expect(busy.body.error.code).toBe('OF_VOLUME_BACKUP_BUSY')
+
+    await pool.query(`update plane_backup_destinations set enabled=false`)
+    const noDest = await call('POST', '/api/v1/backups/volumes/vol_app/run')
+    expect(noDest.status).toBe(409)
+    expect(noDest.body.error.code).toBe('OF_VOLUME_BACKUP_NO_DESTINATION')
+
+    const { rows } = await pool.query(
+      `select outcome from plane_audit_events where action='backup.volume.run' order by id`
+    )
+    expect(rows.map((r) => r.outcome)).toEqual(expect.arrayContaining(['success', 'failed']))
+  })
+
+  it('runs the cell upload channel end to end and verifies the DONE ack', async () => {
+    const run = await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: false })
+    expect(run.status).toBe(202)
+    const op = await pendingOp('vol_pg')
+    expect(op.payload).toEqual({
+      backupId: run.body.data.backup.id,
+      tenant: 'vbteam',
+      containerId: 'ctr_pg',
+      volumeId: 'vol_pg',
+      mountPath: '/var/lib/data',
+      stopContainer: false,
+      recipients: [RECIPIENT],
+      compression: 'zstd',
+      partSizeBytes: 64 * 1024 * 1024,
+    })
+    expect(JSON.stringify(op.payload)).not.toMatch(/http|secret|AKID/)
+
+    const pulled = await call(
+      'GET',
+      `/api/internal/clusters/${CELL}/of/cell-ops`,
+      undefined,
+      cellHeaders
+    )
+    const delivered = pulled.body.data.ops.find((o: any) => o.id === op.id)
+    expect(delivered.kind).toBe('CONTAINER_VOLUME_BACKUP')
+    expect(delivered.expiresAt).toBeGreaterThan(Date.now() / 1000 + 5 * 3600)
+    const { rows: running } = await pool.query(
+      `select status from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(running[0].status).toBe('RUNNING')
+
+    // Another cell cannot touch this op; the wrong token cannot either.
+    const foreign = await call('POST', cellPath(op.id, 'start', OTHER_CELL), START, {
+      authorization: `Bearer ${OTHER_TOKEN}`,
+    })
+    expect(foreign.status).toBe(404)
+    expect(
+      (
+        await call('POST', cellPath(op.id, 'start'), START, {
+          authorization: `Bearer ${OTHER_TOKEN}`,
+        })
+      ).status
+    ).toBe(401)
+    expect((await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)).status).toBe(409)
+
+    const start = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(start.status).toBe(200)
+    expect(start.body.data.objectKey).toMatch(
+      new RegExp(`^ofb/volumes/vbteam/vol_pg/.+-${run.body.data.backup.id}\\.tar\\.zst\\.age$`)
+    )
+    // The start body must match the op's part size: 10 bytes is one part.
+    const wrongParts = await call(
+      'POST',
+      cellPath(op.id, 'start'),
+      { ...START, parts: 2 },
+      cellHeaders
+    )
+    expect(wrongParts.status).toBe(400)
+    expect(
+      (await call('POST', cellPath(op.id, 'start'), { ...START, extra: 1 }, cellHeaders)).status
+    ).toBe(400)
+    // A controller restart loses the in-flight upload and starts over: the
+    // second start replaces the first upload and aborts it on S3.
+    const firstUpload = (
+      await pool.query(`select upload_id from plane_volume_backups where op_id=$1`, [op.id])
+    ).rows[0].upload_id
+    s3Calls.length = 0
+    const again = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(again.status).toBe(200)
+    expect(s3Calls.filter((c) => c.method === 'POST' && c.query.includes('uploads'))).toHaveLength(
+      1
+    )
+    expect(s3Calls).toContainEqual(
+      expect.objectContaining({ method: 'DELETE', query: `?uploadId=${firstUpload}` })
+    )
+    const { rows: replaced } = await pool.query(
+      `select upload_id, object_key from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(replaced[0].upload_id).not.toBe(firstUpload)
+    expect(replaced[0].object_key).toBe(again.body.data.objectKey)
+
+    expect((await call('POST', cellPath(op.id, 'parts/0'), {}, cellHeaders)).status).toBe(400)
+    const part = await call('POST', cellPath(op.id, 'parts/1'), {}, cellHeaders)
+    expect(part.status).toBe(200)
+    expect(part.body.data.method).toBe('PUT')
+    const partUrl = new URL(part.body.data.url)
+    expect(partUrl.searchParams.get('partNumber')).toBe('1')
+    expect(partUrl.searchParams.get('X-Amz-Expires')).toBe('900')
+
+    const unordered = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      {
+        parts: [
+          { n: 2, etag: '"b"' },
+          { n: 1, etag: '"a"' },
+        ],
+        bytes: 10,
+        sha256: SHA,
+      },
+      cellHeaders
+    )
+    expect(unordered.status).toBe(400)
+    const complete = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: [{ n: 1, etag: '"a"' }], bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(complete.status).toBe(200)
+    const repeat = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: [{ n: 1, etag: '"a"' }], bytes: 10, sha256: SHA },
+      cellHeaders
+    )
+    expect(repeat.status).toBe(200)
+    const conflict = await call(
+      'POST',
+      cellPath(op.id, 'complete'),
+      { parts: [{ n: 1, etag: '"a"' }], bytes: 11, sha256: SHA },
+      cellHeaders
+    )
+    expect(conflict.status).toBe(409)
+
+    // A DONE that disagrees with the completed upload is malformed.
+    const lie = await ack(op.seq, 'DONE', {
+      bytes: 999,
+      sha256: SHA,
+      stoppedContainer: false,
+      durationMs: 5,
+    })
+    expect(lie.body.data).toEqual({ acked: 0, malformed: 1 })
+    const shapeless = await ack(op.seq, 'DONE', { bytes: 10 })
+    expect(shapeless.body.data).toEqual({ acked: 0, malformed: 1 })
+    const good = await ack(op.seq, 'DONE', {
+      bytes: 10,
+      sha256: SHA,
+      stoppedContainer: false,
+      durationMs: 1234,
+    })
+    expect(good.body.data).toEqual({ acked: 1, malformed: 0 })
+
+    const history = await call('GET', '/api/v1/backups/volumes/vol_pg/history')
+    expect(history.status).toBe(200)
+    const [done] = history.body.data.backups
+    expect(done).toMatchObject({
+      status: 'DONE',
+      bytes: 10,
+      sha256: SHA,
+      stoppedContainer: false,
+      objectKey: again.body.data.objectKey,
+    })
+    expect(done.downloadUrl).toContain('X-Amz-Signature=')
+    expect((await call('GET', '/api/v1/backups/volumes/vol_nothing/history')).status).toBe(404)
+    // Once finished the op channel is closed.
+    expect((await call('POST', cellPath(op.id, 'start'), START, cellHeaders)).status).toBe(409)
+
+    const { rows: audit } = await pool.query(
+      `select action, actor_kind from plane_audit_events where resource_id=$1 order by id`,
+      [run.body.data.backup.id]
+    )
+    expect(audit.map((r) => r.action)).toEqual([
+      'backup.volume.upload_start',
+      'backup.volume.upload_start', // the replacing re-start
+      'backup.volume.upload_complete',
+      'backup.volume.done',
+    ])
+    expect(audit.every((r) => r.actor_kind === 'cell')).toBe(true)
+    const { rows: reads } = await pool.query(
+      `select 1 from plane_audit_events where action='backup.volume.history'`
+    )
+    expect(reads.length).toBeGreaterThan(0)
+  })
+
+  it('accepts the OpenFlare runtime wire fixtures through the real handlers', async () => {
+    const startBody = await wireFixture('volume-backup-start-body.json')
+    const completeBody = await wireFixture('volume-backup-complete-body.json')
+    const doneAck = await wireFixture('volume-backup-ack-done.json')
+    const failedAck = await wireFixture('volume-backup-ack-failed.json')
+
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run', { stopContainer: true })
+    const op = await pendingOp('vol_pg')
+    // The runtime fixtures were produced with the minimum 5 MiB part size
+    // (15 MiB -> 3 parts); pin the op to it so `parts` is checked for real.
+    await pool.query(
+      `update plane_cell_ops set payload = jsonb_set(payload, '{partSizeBytes}', $2::jsonb) where id=$1`,
+      [op.id, String(WIRE_PART_BYTES)]
+    )
+    const start = await call('POST', cellPath(op.id, 'start'), startBody, cellHeaders)
+    expect(start.status).toBe(200)
+    expect(start.body.data.partSizeBytes).toBe(WIRE_PART_BYTES)
+    for (let n = 1; n <= startBody.parts; n++) {
+      expect((await call('POST', cellPath(op.id, `parts/${n}`), {}, cellHeaders)).status).toBe(200)
+    }
+
+    s3Calls.length = 0
+    const complete = await call('POST', cellPath(op.id, 'complete'), completeBody, cellHeaders)
+    expect(complete.status).toBe(200)
+    // ETags reach S3 exactly as the runtime echoed them, quotes included.
+    const [completeCall] = s3Calls.filter(
+      (c) => c.method === 'POST' && c.query.includes('uploadId')
+    )
+    for (const p of completeBody.parts) {
+      expect(completeCall!.body).toContain(
+        `<Part><PartNumber>${p.n}</PartNumber><ETag>${p.etag}</ETag></Part>`
+      )
+    }
+
+    const done = await ack(op.seq, doneAck.status, doneAck.result)
+    expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
+    const history = await call('GET', '/api/v1/backups/volumes/vol_pg/history')
+    expect(history.body.data.backups[0]).toMatchObject({
+      status: 'DONE',
+      bytes: doneAck.result.bytes,
+      sha256: doneAck.result.sha256,
+      stoppedContainer: true,
+    })
+
+    await call('POST', '/api/v1/backups/volumes/vol_app/run')
+    const op2 = await pendingOp('vol_app')
+    await call('POST', cellPath(op2.id, 'start'), START, cellHeaders)
+    expect((await call('POST', cellPath(op2.id, 'abort'), {}, cellHeaders)).status).toBe(200)
+    const failed = await ack(op2.seq, failedAck.status, undefined, failedAck.error)
+    expect(failed.body.data).toEqual({ acked: 1, malformed: 0 })
+    const h2 = await call('GET', '/api/v1/backups/volumes/vol_app/history')
+    expect(h2.body.data.backups[0]).toMatchObject({
+      status: 'FAILED',
+      errorCode: 'E_VOLUME_BACKUP_UPLOAD',
+      error: failedAck.error,
+    })
+  })
+
+  it('records FAILED acks with their code and releases the upload', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_app/run')
+    const op = await pendingOp('vol_app')
+    await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    const res = await ack(
+      op.seq,
+      'FAILED',
+      { code: 'E_VOLUME_BACKUP_NO_SPACE', message: 'disk full' },
+      'E_VOLUME_BACKUP_NO_SPACE: disk full'
+    )
+    expect(res.body.data.acked).toBe(1)
+    const history = await call('GET', '/api/v1/backups/volumes/vol_app/history')
+    expect(history.body.data.backups[0]).toMatchObject({
+      status: 'FAILED',
+      errorCode: 'E_VOLUME_BACKUP_NO_SPACE',
+      error: 'E_VOLUME_BACKUP_NO_SPACE: disk full',
+      downloadUrl: null,
+    })
+    expect(s3Calls.some((c) => c.method === 'DELETE' && c.query.startsWith('?uploadId='))).toBe(
+      true
+    )
+    const { rows } = await pool.query(`select upload_id from plane_volume_backups where op_id=$1`, [
+      op.id,
+    ])
+    expect(rows[0].upload_id).toBeNull()
+
+    // result-only FAILED ack (no error string) still keeps the code.
+    await call('POST', '/api/v1/backups/volumes/vol_app/run')
+    const op2 = await pendingOp('vol_app')
+    await ack(op2.seq, 'FAILED', { code: 'E_VOLUME_BACKUP_STOP', message: 'stop timed out' })
+    const h2 = await call('GET', '/api/v1/backups/volumes/vol_app/history')
+    expect(h2.body.data.backups[0].errorCode).toBe('E_VOLUME_BACKUP_STOP')
+  })
+
+  it('lets the cell abort, and surfaces S3 errors as 502', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_app/run')
+    const op = await pendingOp('vol_app')
+    s3Fail = true
+    const broken = await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    expect(broken.status).toBe(502)
+    expect(broken.body.error.code).toBe('OF_VOLUME_BACKUP_S3')
+    s3Fail = false
+    await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    // The runtime aborts with an empty body, then acks FAILED with the code.
+    const abort = await call('POST', cellPath(op.id, 'abort'), {}, cellHeaders)
+    expect(abort.status).toBe(200)
+    expect(s3Calls.some((c) => c.method === 'DELETE' && c.query.startsWith('?uploadId='))).toBe(
+      true
+    )
+    const { rows } = await pool.query(
+      `select status, error, upload_id, object_key from plane_volume_backups where op_id=$1`,
+      [op.id]
+    )
+    expect(rows[0]).toMatchObject({
+      status: 'RUNNING',
+      error: null,
+      upload_id: null,
+      object_key: null,
+    })
+    const res = await ack(op.seq, 'FAILED', undefined, 'E_VOLUME_BACKUP_UPLOAD: part 2: HTTP 403')
+    expect(res.body.data.acked).toBe(1)
+    const history = await call('GET', '/api/v1/backups/volumes/vol_app/history')
+    expect(history.body.data.backups[0]).toMatchObject({
+      status: 'FAILED',
+      errorCode: 'E_VOLUME_BACKUP_UPLOAD',
+      error: 'E_VOLUME_BACKUP_UPLOAD: part 2: HTTP 403',
+    })
+  })
+
+  it('schedules due policies and records refusals', async () => {
+    await seedVolume({ containerId: 'ctr_other', volumeId: 'vol_other', cell: OTHER_CELL })
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg', 'vol_other'],
+      enabled: true,
+      intervalHours: 6,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    await pool.query(
+      `update plane_volume_backup_policies set next_run_at=now() - interval '1 minute'`
+    )
+    const r = await scheduleDueVolumeBackups(deps())
+    expect(r).toEqual({ scheduled: 1, refused: 1 })
+    const { rows } = await pool.query(
+      `select volume_id, status, kind, error from plane_volume_backups order by volume_id`
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({ volume_id: 'vol_other', status: 'FAILED', kind: 'scheduled' }),
+      expect.objectContaining({ volume_id: 'vol_pg', status: 'PENDING', kind: 'scheduled' }),
+    ])
+    expect(rows[0].error).toMatch(/^OF_VOLUME_BACKUP_UNSUPPORTED:/)
+    const op = await pendingOp('vol_pg')
+    expect(op.payload.stopContainer).toBe(true)
+    const { rows: policies } = await pool.query(
+      `select next_run_at from plane_volume_backup_policies`
+    )
+    for (const p of policies) expect(new Date(p.next_run_at).getTime()).toBeGreaterThan(Date.now())
+
+    // A still-running backup is skipped silently, not failed.
+    await pool.query(
+      `update plane_volume_backup_policies set next_run_at=now() - interval '1 minute'`
+    )
+    const busy = await scheduleDueVolumeBackups(deps())
+    expect(busy.scheduled).toBe(0)
+    const { rows: count } = await pool.query(
+      `select count(*)::int as n from plane_volume_backups where volume_id='vol_pg'`
+    )
+    expect(count[0].n).toBe(1)
+  })
+
+  it('prunes by count and age but never the newest successful backup', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 1,
+      retentionCount: 2,
+      retentionDays: 10,
+    })
+    const insert = (id: string, ageDays: number, status = 'DONE') =>
+      pool.query(
+        `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+           destination_id, object_key, sha256, bytes, created_at)
+         values ($1,'vol_pg','vbteam',$2,'ctr_pg','manual',$3,'dest1',$4,$5,1, now() - make_interval(days => $6))`,
+        [id, CELL, status, `ofb/volumes/${id}`, SHA, ageDays]
+      )
+    await insert('vbk_1', 1)
+    await insert('vbk_2', 2)
+    await insert('vbk_3', 3) // beyond count 2
+    await insert('vbk_f', 0, 'FAILED') // not a successful backup: ignored
+    const pruned = await pruneVolumeBackups(deps())
+    expect(pruned).toBe(1)
+    expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
+      '/bk/ofb/volumes/vbk_3',
+    ])
+
+    // Every backup older than retentionDays — the newest still survives.
+    await pool.query(`update plane_volume_backups set created_at=created_at - interval '30 days'`)
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+    const { rows } = await pool.query(
+      `select id from plane_volume_backups where deleted_at is null and status='DONE' order by id`
+    )
+    expect(rows.map((r) => r.id)).toEqual(['vbk_1'])
+
+    // An S3 failure keeps the row for the next sweep.
+    await insert('vbk_0', 0)
+    s3Fail = true
+    expect(await pruneVolumeBackups(deps())).toBe(0)
+    s3Fail = false
+    expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('expires stuck backups and aborts their uploads', async () => {
+    await call('POST', '/api/v1/backups/volumes/vol_pg/run')
+    const op = await pendingOp('vol_pg')
+    await call('POST', cellPath(op.id, 'start'), START, cellHeaders)
+    await pool.query(
+      `update plane_cell_ops set expires_at=now() - interval '1 second' where id=$1`,
+      [op.id]
+    )
+    const tick = await runVolumeBackupTick(deps())
+    expect(tick.expired).toBe(1)
+    expect(tick.released).toBe(1)
+    const { rows } = await pool.query(
+      `select b.status, b.upload_id, o.status as op_status from plane_volume_backups b
+         join plane_cell_ops o on o.id=b.op_id where b.op_id=$1`,
+      [op.id]
+    )
+    expect(rows[0]).toMatchObject({ status: 'EXPIRED', upload_id: null, op_status: 'EXPIRED' })
+    expect(await expireStuckVolumeBackups(deps())).toBe(0)
+  })
+
+  it('enforces backups:read / backups:write API-key scopes', async () => {
+    const created = await call('POST', '/api/v1/api-keys', {
+      label: 'vb-read',
+      scopes: ['backups:read'],
+    })
+    const key = created.body.data.key.token
+    const keyHeaders = { authorization: `Bearer ${key}`, 'content-type': 'application/json' }
+    expect((await call('GET', '/api/v1/backups/volumes', undefined, keyHeaders)).status).toBe(200)
+    expect((await call('GET', '/api/v1/backups/settings', undefined, keyHeaders)).status).toBe(200)
+    expect(
+      (await call('POST', '/api/v1/backups/volumes/vol_pg/run', undefined, keyHeaders)).status
+    ).toBe(403)
+    expect(
+      (await call('PUT', '/api/v1/backups/settings', { retentionCount: 3 }, keyHeaders)).status
+    ).toBe(403)
+  })
+})

@@ -626,8 +626,11 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page2.getByRole('button', { name: 'Add destination' }).click()
     // the built SPA and the current source differ in the form markup (ids vs
     // wrapping labels, "Add" vs "Add destination"); label + submit-type
-    // selectors hold for both.
-    const form = page2.locator('main form')
+    // selectors hold for both. The page also carries the backup settings
+    // form (its own submit button), so scope to the form owning Endpoint.
+    const form = page2.locator('main form', {
+      has: page2.getByLabel('Endpoint', { exact: true }),
+    })
     await form.getByLabel('Endpoint', { exact: true }).fill('https://acct.r2.cloudflarestorage.com')
     await form.getByLabel('Name', { exact: true }).fill(`offsite-${suffix}`)
     await form.getByLabel('Bucket', { exact: true }).fill('bk-backups')
@@ -673,8 +676,10 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     const dot = page.locator('.upd-dot')
     await dot.waitFor()
     expect(await dot.getAttribute('aria-label')).toBe('Update available: v1.1.0')
-    // the dot sits inside the Settings nav link and navigates there
-    await page.locator('nav.side a[data-k="Settings"]').click()
+    expect(await page.locator('nav.side button[data-k="Settings"] .upd-dot').count()).toBe(1)
+    // the dot sits on the Settings nav row, whose popover leads to the page
+    await page.locator('nav.side button[data-k="Settings"]').click()
+    await page.locator('nav.side .nv-pop a[data-k="General"]').click()
     await expect.poll(() => new URL(page.url()).pathname).toBe('/settings')
     await page.context().close()
   }, 30_000)

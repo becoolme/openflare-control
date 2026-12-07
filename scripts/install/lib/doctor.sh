@@ -692,8 +692,11 @@ doctor_check_backup_destinations() {
   fi
 
   if [[ -z $DOCTOR_AGE_RECIPIENTS ]]; then
-    doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: backups are written unencrypted' \
-      'set an age public key (age1...) in the env file and recreate backup-runner; see docs/backup.zh-CN.md'
+    doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS is empty: backups are written unencrypted and container volume backups are disabled' \
+      'set an age public key (age1...) in the env file and recreate plane and backup-runner; see docs/backup.zh-CN.md'
+  elif [[ ! $DOCTOR_AGE_RECIPIENTS =~ (^|,)age1[02-9ac-hj-np-z]{58}(,|$) ]]; then
+    doctor_report WARN backup-dest 'OPENFLARE_BACKUP_AGE_RECIPIENTS has no age1... recipient: container volume backups are disabled (SSH recipients cover system backups only)' \
+      'add an age X25519 public key (age1...) next to the SSH key and recreate plane; see docs/backup.zh-CN.md'
   fi
 
   if ((DOCTOR_PLANE_OK == 0)); then

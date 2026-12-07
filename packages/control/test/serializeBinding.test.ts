@@ -135,10 +135,10 @@ describe('serializeBinding', () => {
     )
   })
 
-  it('SERVICE props is canonical JSON text bounded to 16 KiB and omitted when absent', () => {
+  it('SERVICE stored JSON text becomes a bounded object on the Runtime wire and is omitted when absent', () => {
     expect(
       binding({ type: 'SERVICE', resourceId: 'w2', entrypoint: 'E', props: '{"a":1,"b":"x"}' })
-    ).toMatchObject({ entrypoint: 'E', props: '{"a":1,"b":"x"}' })
+    ).toMatchObject({ entrypoint: 'E', props: { a: 1, b: 'x' } })
     expect(binding({ type: 'SERVICE', resourceId: 'w2', props: null })).toEqual({
       type: 'service',
       name: 'B',
