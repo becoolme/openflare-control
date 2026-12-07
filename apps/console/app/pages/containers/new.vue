@@ -115,12 +115,12 @@ async function submit() {
     <form style="display: flex; flex-direction: column; gap: 14px" novalidate @submit.prevent="submit">
       <section class="card csf-sec">
         <div class="ch-h"><span class="t">Basics</span></div>
-        <div class="csf-row">
-          <label class="csf-f">Name
+        <div class="csf-row csf-row-top">
+          <label class="csf-f"><span class="csf-l">Name</span>
             <input v-model="draft.name" class="inp mono" placeholder="api" aria-label="Name" autofocus spellcheck="false" />
             <span class="csf-hint">Lowercase DNS label; also the container's hostname inside its environment.</span>
           </label>
-          <label class="csf-f">Team
+          <label class="csf-f"><span class="csf-l">Team</span>
             <UiSelect v-model="team" aria-label="Team">
               <option v-if="!teams.length && team" :value="team">{{ team }}</option>
               <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{ t.name || t.teamId }}</option>

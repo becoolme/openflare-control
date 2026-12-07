@@ -114,15 +114,13 @@ async function remove(c: RegistryCredential) {
   if (done !== undefined) await refresh()
 }
 
-function usedLabel(c: RegistryCredential): string {
-  const used = c.usedBy ?? []
-  if (!used.length) return 'unused'
-  return used.map((u) => `${u.kind === 'worker' ? 'worker ' : ''}${u.name}`).join(', ')
+function usedLabels(c: RegistryCredential): string[] {
+  return (c.usedBy ?? []).map((u) => `${u.kind === 'worker' ? 'worker ' : ''}${u.name}`)
 }
 </script>
 
 <template>
-  <div class="wrap" style="display: flex; flex-direction: column; gap: 18px; max-width: 980px">
+  <div class="wrap" style="display: flex; flex-direction: column; gap: 18px; max-width: 1120px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
         <div class="gl" style="margin-bottom: 6px">Containers</div>
@@ -147,38 +145,42 @@ function usedLabel(c: RegistryCredential): string {
       </div>
     </div>
 
-    <form
-      v-if="showCreate"
-      class="card csf-sec"
-      style="padding: 14px 16px; display: flex; flex-direction: column; gap: 10px"
-      novalidate
-      @submit.prevent="create"
-    >
+    <form v-if="showCreate" class="card csf-sec" novalidate @submit.prevent="create">
       <div class="ch-h"><span class="t">New credential</span></div>
-      <div class="csf-row">
+      <div class="csf-row csf-row-top">
         <label class="csf-f"
           >Name<input
             v-model="form.name"
             class="inp mono"
             placeholder="ghcr-acme"
             aria-label="Credential name"
-        /></label>
+            spellcheck="false"
+          /><span class="csf-hint"
+            >Lowercase letters, digits, <span class="mono">. _ -</span></span
+          ></label
+        >
         <label class="csf-f"
           >Registry<input
             v-model="form.registry"
             class="inp mono"
             placeholder="ghcr.io"
             aria-label="Registry"
-        /></label>
+            spellcheck="false"
+          /><span class="csf-hint">Host only, no scheme.</span></label
+        >
         <label class="csf-f"
           >Repository prefix<input
             v-model="form.repositoryPrefix"
             class="inp mono"
             placeholder="acme/"
             aria-label="Repository prefix"
-        /></label>
+            spellcheck="false"
+          /><span class="csf-hint"
+            >Ends with <span class="mono">/</span>; images must sit under it.</span
+          ></label
+        >
       </div>
-      <div class="csf-row">
+      <div class="csf-row csf-row-top">
         <label class="csf-f"
           >Username<input
             v-model="form.username"
@@ -193,24 +195,24 @@ function usedLabel(c: RegistryCredential): string {
             class="inp mono"
             autocomplete="new-password"
             aria-label="Password"
-        /></label>
+          /><span class="csf-hint"
+            >Write-only. Rotate it later without touching containers.</span
+          ></label
+        >
       </div>
-      <ul
-        v-if="submitted && createErrors.length"
-        style="margin: 0; padding-left: 18px; color: var(--err); font-size: 12.5px"
-      >
+      <ul v-if="submitted && createErrors.length" role="alert" class="nc-errs">
         <li v-for="e in createErrors" :key="e">{{ e }}</li>
       </ul>
-      <div style="display: flex; gap: 8px">
+      <div style="display: flex; gap: 8px; justify-content: flex-end">
+        <UiButton variant="secondary" type="button" @click="showCreate = false">Cancel</UiButton>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value"
           >Save credential</UiButton
         >
-        <UiButton variant="secondary" type="button" @click="showCreate = false">Cancel</UiButton>
       </div>
     </form>
 
-    <section class="card" style="padding: 0">
-      <table class="tbl">
+    <section class="card rc-card" style="padding: 0">
+      <table class="tbl rc-tbl">
         <thead
           ><tr
             ><th>Name</th><th>Scope</th><th>Username</th><th>Revision</th><th>Used by</th
@@ -226,40 +228,37 @@ function usedLabel(c: RegistryCredential): string {
               >No registry credentials. Public images need none.</td
             ></tr
           >
-          <tr v-for="c in credentials" :key="c.credentialRef" :data-credential="c.name">
+        </tbody>
+        <tbody v-for="c in credentials" :key="c.credentialRef" class="tbl-grp">
+          <tr :data-credential="c.name">
             <td>
-              <div class="nm">{{ c.name }}</div>
+              <div class="nm rc-nowrap">{{ c.name }}</div>
               <div class="sm mono">{{ c.credentialRef }}</div>
             </td>
-            <td class="mono">{{ c.registry }}/{{ c.repositoryPrefix }}</td>
-            <td class="mono">{{ c.username }}</td>
-            <td>{{ c.revision }}</td>
-            <td class="muted">{{ usedLabel(c) }}</td>
-            <td style="text-align: right; white-space: nowrap">
-              <template v-if="rotating === c.credentialRef">
-                <input
-                  v-model="rotatePassword"
-                  type="password"
-                  class="inp mono"
-                  style="width: 180px"
-                  placeholder="new password"
-                  autocomplete="new-password"
-                  aria-label="New password"
-                />
+            <td class="mono"
+              ><span class="rc-nowrap">{{ c.registry }}/</span><wbr /><span class="rc-nowrap">{{
+                c.repositoryPrefix
+              }}</span></td
+            >
+            <td class="mono rc-nowrap">{{ c.username }}</td>
+            <td class="mono">{{ c.revision }}</td>
+            <td class="muted">
+              <template v-if="usedLabels(c).length"
+                ><template v-for="(u, i) in usedLabels(c)" :key="u"
+                  ><span class="rc-nowrap">{{ u }}</span
+                  ><template v-if="i < usedLabels(c).length - 1">, </template></template
+                ></template
+              >
+              <span v-else class="dim">unused</span>
+            </td>
+            <td class="rc-actions">
+              <div class="tbl-acts">
                 <UiButton
-                  variant="primary"
+                  variant="secondary"
                   size="sm"
                   type="button"
-                  :disabled="!rotatePassword || action.pending.value"
-                  @click="rotate(c)"
-                  >Rotate</UiButton
-                >
-                <UiButton variant="secondary" size="sm" type="button" @click="rotating = null"
-                  >Cancel</UiButton
-                >
-              </template>
-              <template v-else>
-                <UiButton variant="secondary" size="sm" type="button" @click="startRotate(c)"
+                  :aria-expanded="rotating === c.credentialRef"
+                  @click="rotating === c.credentialRef ? (rotating = null) : startRotate(c)"
                   >Rotate</UiButton
                 >
                 <UiButton
@@ -271,7 +270,34 @@ function usedLabel(c: RegistryCredential): string {
                   @click="remove(c)"
                   >Delete</UiButton
                 >
-              </template>
+              </div>
+            </td>
+          </tr>
+          <tr v-if="rotating === c.credentialRef" class="tbl-sub">
+            <td colspan="6">
+              <form class="rc-rotate" @submit.prevent="rotate(c)">
+                <span class="muted"
+                  >New password for <b>{{ c.name }}</b></span
+                >
+                <input
+                  v-model="rotatePassword"
+                  type="password"
+                  class="inp mono rc-rotate-inp"
+                  placeholder="new password or token"
+                  autocomplete="new-password"
+                  aria-label="New password"
+                />
+                <UiButton variant="secondary" size="sm" type="button" @click="rotating = null"
+                  >Cancel</UiButton
+                >
+                <UiButton
+                  variant="primary"
+                  size="sm"
+                  type="submit"
+                  :disabled="!rotatePassword || action.pending.value"
+                  >Rotate</UiButton
+                >
+              </form>
             </td>
           </tr>
         </tbody>
@@ -279,3 +305,30 @@ function usedLabel(c: RegistryCredential): string {
     </section>
   </div>
 </template>
+
+<style>
+.rc-card {
+  overflow-x: auto;
+}
+.rc-tbl td {
+  vertical-align: middle;
+}
+.rc-nowrap {
+  white-space: nowrap;
+}
+.rc-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+.rc-rotate {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.rc-rotate-inp {
+  flex: 1;
+  max-width: 320px;
+  height: 30px;
+}
+</style>

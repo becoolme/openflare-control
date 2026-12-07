@@ -9,11 +9,15 @@ import {
   type Severity,
 } from './events.js'
 import { sendEmail, type EmailSender, type SmtpConfig } from './email.js'
+import { renderGotifyMessage } from './gotify.js'
+import { discordWebhookDeliveryUrl, renderDiscordMessage } from './discord.js'
+import { renderSlackMessage } from './slack.js'
 import {
   sendWebhook,
   type DeliveryResult,
   type WebhookNetworkPolicy,
   type WebhookRequest,
+  webhookUrlSecrets,
 } from './webhook.js'
 
 /** Runtime configuration shared by the API and the delivery loop. */
@@ -177,7 +181,7 @@ interface ClaimedRow {
 
 interface ChannelRow {
   channel_id: string
-  kind: 'webhook' | 'email'
+  kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
   enabled: boolean
   url_sealed: string | null
   secret_sealed: string | null
@@ -202,18 +206,36 @@ export async function deliver(
   const config = deps.notifications ?? {}
   if (!channel.enabled) return { ok: false, permanent: true, error: 'channel is disabled' }
   try {
-    if (channel.kind === 'webhook') {
+    if (
+      channel.kind === 'webhook' ||
+      channel.kind === 'slack' ||
+      channel.kind === 'discord' ||
+      channel.kind === 'gotify'
+    ) {
       const url = deps.secrets.decrypt(channel.url_sealed ?? '')
-      const secret = deps.secrets.decrypt(channel.secret_sealed ?? '')
+      const secret =
+        channel.kind === 'webhook' ? deps.secrets.decrypt(channel.secret_sealed ?? '') : undefined
       // Delivery-time pass with secrets only the plane knows (the channel's
       // own signing secret, SMTP password) on top of the enqueue-time pass.
-      const payload = redactJson(row.payload, [secret, config.smtp?.pass])
+      const payload = redactJson(row.payload, [
+        ...webhookUrlSecrets(url),
+        secret,
+        config.smtp?.pass,
+      ]) as NotificationPayload
       const send = config.webhookSender ?? sendWebhook
       return await send(
         {
-          url,
+          url: channel.kind === 'discord' ? discordWebhookDeliveryUrl(url) : url,
           secret,
-          body: JSON.stringify(payload),
+          body: JSON.stringify(
+            channel.kind === 'slack'
+              ? renderSlackMessage(payload)
+              : channel.kind === 'discord'
+                ? renderDiscordMessage(payload)
+                : channel.kind === 'gotify'
+                  ? renderGotifyMessage(payload)
+                  : payload
+          ),
           eventType: row.event_type,
           deliveryId: `dlv_${row.id}`,
         },

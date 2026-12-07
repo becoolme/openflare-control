@@ -237,6 +237,13 @@ maybe('notifications e2e', () => {
       })
       expect(res.status, target).toBe(400)
     }
+    const slack = await call(strictApp, 'POST', teamChannels(TEAM_A), {
+      kind: 'slack',
+      name: 'x',
+      url: 'https://127.0.0.1/services/T/B/secret',
+      events: [],
+    })
+    expect(slack.status).toBe(400)
     const email = await call(strictApp, 'POST', teamChannels(TEAM_A), {
       kind: 'email',
       name: 'oncall',
@@ -288,6 +295,132 @@ maybe('notifications e2e', () => {
       if ((await api('POST', `${globalChannels}/${id}/test`)).status === 429) limited++
     }
     expect(limited).toBeGreaterThan(0)
+  })
+
+  it('manages Slack channels and posts Slack-shaped unsigned messages', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'slack',
+      name: 'slack-ops',
+      url: `${base}/services/T000/B000/slack-secret`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.kind).toBe('slack')
+    expect('secret' in created.body.data).toBe(false)
+    expect(created.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(created.body)).not.toContain('slack-secret')
+    const id = created.body.data.id
+    const stored = await pool.query(
+      'select url_sealed, secret_sealed from plane_notification_channels where channel_id=$1',
+      [id]
+    )
+    expect(stored.rows[0].url_sealed).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].secret_sealed).toBeNull()
+
+    const patched = await api('PATCH', `${globalChannels}/${id}`, {
+      url: `${base}/services/T111/B111/new-slack-secret`,
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(patched.body)).not.toContain('new-slack-secret')
+    expect((await api('POST', `${globalChannels}/${id}/rotate-secret`)).status).toBe(400)
+
+    const test = await api('POST', `${globalChannels}/${id}/test`)
+    expect(test.body.data).toMatchObject({ ok: true, statusCode: 204 })
+    const got = received[0]!
+    expect(got.path).toBe('/services/T111/B111/new-slack-secret')
+    expect(got.headers[SIGNATURE_HEADER]).toBeUndefined()
+    expect(got.headers[TIMESTAMP_HEADER]).toBeUndefined()
+    const slack = JSON.parse(got.body)
+    expect(slack.text).toContain('OpenFlare test')
+    expect(slack.blocks[0]).toMatchObject({
+      type: 'header',
+      text: { type: 'plain_text', text: 'OpenFlare: Test notification' },
+    })
+    expect(slack.blocks.at(-1)).toMatchObject({ type: 'context' })
+    expect(JSON.stringify(slack)).toContain('installation-wide')
+
+    const listed = await api('GET', globalChannels)
+    expect(JSON.stringify(listed.body)).not.toContain('new-slack-secret')
+    expect(JSON.stringify(listed.body)).not.toContain('slack-secret')
+  })
+
+  it('manages Discord channels and posts mention-safe unsigned embeds', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'discord',
+      name: 'discord-ops',
+      url: `${base}/api/webhooks/123/discord-secret`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.kind).toBe('discord')
+    expect('secret' in created.body.data).toBe(false)
+    expect(created.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(created.body)).not.toContain('discord-secret')
+    const id = created.body.data.id
+    const stored = await pool.query(
+      'select url_sealed, secret_sealed from plane_notification_channels where channel_id=$1',
+      [id]
+    )
+    expect(stored.rows[0].url_sealed).toMatch(/^enc:v1:/)
+    expect(stored.rows[0].secret_sealed).toBeNull()
+
+    const patched = await api('PATCH', `${globalChannels}/${id}`, {
+      url: `${base}/api/webhooks/456/new-discord-secret`,
+    })
+    expect(patched.status).toBe(200)
+    expect(patched.body.data.url).toBe(`${base}/…`)
+    expect(JSON.stringify(patched.body)).not.toContain('new-discord-secret')
+    expect((await api('POST', `${globalChannels}/${id}/rotate-secret`)).status).toBe(400)
+
+    const test = await api('POST', `${globalChannels}/${id}/test`)
+    expect(test.body.data).toMatchObject({ ok: true, statusCode: 204 })
+    const got = received[0]!
+    expect(got.path).toBe('/api/webhooks/456/new-discord-secret?wait=true')
+    expect(got.headers[SIGNATURE_HEADER]).toBeUndefined()
+    expect(got.headers[TIMESTAMP_HEADER]).toBeUndefined()
+    const discord = JSON.parse(got.body)
+    expect(discord.username).toBe('OpenFlare')
+    expect(discord.allowed_mentions).toEqual({ parse: [] })
+    expect(discord.content).toContain('OpenFlare test')
+    expect(discord.embeds[0]).toMatchObject({
+      title: 'OpenFlare: Test notification',
+      color: 0x2563eb,
+    })
+    expect(JSON.stringify(discord)).toContain('installation-wide')
+
+    const listed = await api('GET', globalChannels)
+    expect(JSON.stringify(listed.body)).not.toContain('new-discord-secret')
+    expect(JSON.stringify(listed.body)).not.toContain('discord-secret')
+  })
+
+  it('manages Gotify channels and posts Gotify-shaped unsigned messages', async () => {
+    const created = await api('POST', globalChannels, {
+      kind: 'gotify',
+      name: 'gotify-ops',
+      url: `${base}/message?token=gotify-secret-token`,
+      events: ['backup.failed'],
+    })
+    expect(created.status).toBe(201)
+    expect(created.body.data.kind).toBe('gotify')
+    expect('secret' in created.body.data).toBe(false)
+    expect(created.body.data.url).toBe(`${base}/…?…`)
+    expect(JSON.stringify(created.body)).not.toContain('gotify-secret-token')
+    const id = created.body.data.id
+    expect((await api('POST', `${globalChannels}/${id}/rotate-secret`)).status).toBe(400)
+    expect((await api('POST', `${globalChannels}/${id}/test`)).body.data).toMatchObject({
+      ok: true,
+      statusCode: 204,
+    })
+    const got = received[0]!
+    expect(got.path).toBe('/message?token=gotify-secret-token')
+    expect(got.headers[SIGNATURE_HEADER]).toBeUndefined()
+    const body = JSON.parse(got.body)
+    expect(body).toMatchObject({ title: 'OpenFlare: Test notification', priority: 2 })
+    expect(body.message).toContain('installation-wide')
+    expect(JSON.stringify((await api('GET', globalChannels)).body)).not.toContain(
+      'gotify-secret-token'
+    )
   })
 
   it('fans out by team and subscription, dedupes, retries and terminates', async () => {

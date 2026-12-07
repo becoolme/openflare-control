@@ -102,7 +102,6 @@ const differences = computed(() => {
 </template>
 <style scoped>
 .version-diff {
-  padding: 14px 16px;
   overflow-x: auto;
 }
 .vd-body {

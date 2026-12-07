@@ -731,6 +731,9 @@ async function submitRestore() {
   color: var(--err);
 }
 .tt-link {
-  color: var(--link);
+  color: var(--t1);
+  text-decoration: underline;
+  text-decoration-color: var(--b2);
+  text-underline-offset: 3px;
 }
 </style>

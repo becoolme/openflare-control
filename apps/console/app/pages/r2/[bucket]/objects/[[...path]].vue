@@ -796,9 +796,9 @@ const publicObjectLinks = computed(() => {
           ></h1
         >
         <p class="muted r2o-crumbs">
-          <NuxtLink :to="folderTo('')" style="color: var(--link)">root</NuxtLink>
+          <NuxtLink class="lnk" :to="folderTo('')">root</NuxtLink>
           <template v-for="c in crumbsPath" :key="c.to"
-            >/ <NuxtLink :to="c.to" style="color: var(--link)">{{ c.label }}</NuxtLink></template
+            >/ <NuxtLink class="lnk" :to="c.to">{{ c.label }}</NuxtLink></template
           >
         </p>
       </div>
@@ -927,7 +927,7 @@ const publicObjectLinks = computed(() => {
                   >{{ relativeAge(o.uploaded) }}</time
                 ><span v-else>—</span></td
               >
-              <td style="text-align: right; white-space: nowrap">
+              <td><div class="tbl-acts">
                 <UiButton
                   variant="secondary"
                   size="sm"
@@ -941,7 +941,7 @@ const publicObjectLinks = computed(() => {
                   :label="`More actions for ${o.key}`"
                   @click="openRowMenu($event, o)"
                 />
-              </td>
+              </div></td>
             </tr>
           </tbody>
         </table>
@@ -1416,7 +1416,10 @@ const publicObjectLinks = computed(() => {
 .public-link-row a {
   flex: 1;
   min-width: 0;
-  color: var(--link);
+  color: var(--t1);
+  text-decoration: underline;
+  text-decoration-color: var(--b2);
+  text-underline-offset: 3px;
   font-size: 12px;
   overflow-wrap: anywhere;
 }

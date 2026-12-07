@@ -209,6 +209,17 @@ alter table plane_workers add column if not exists environment_name text;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
+-- The vrt→of rename changed the runtime label inside `create table if not
+-- exists`, which never re-applies on an upgraded database: those keep the
+-- pre-rename column default, so every worker inserted after the upgrade was
+-- stamped 'VRT' — joining the pre-upgrade rows that already carried it. The
+-- cell projection selects runtime='OF', making all of them invisible to
+-- compute.desired. The label is purely descriptive (this plane operates
+-- exactly one worker runtime and no write path ever sets the column
+-- explicitly), so re-pinning the default and relabeling the legacy rows is
+-- lossless and converges on first boot after the upgrade.
+alter table plane_workers alter column runtime set default 'OF';
+update plane_workers set runtime='OF' where runtime='VRT';
 
 create table if not exists plane_worker_tokens (
   id uuid primary key default gen_random_uuid(),
@@ -1805,12 +1816,13 @@ begin
 end $$;
 
 -- Notifications (B1). A channel is a delivery target owned by one team or,
--- with team_id null, by the operator (global). Webhook URL and signing secret
--- are sealed with the plane secrets cipher (`enc:v1:`) like worker secrets.
+-- with team_id null, by the operator (global). Webhook, Slack, Discord and Gotify URLs,
+-- plus generic webhook signing secrets, are sealed with the plane secrets cipher
+-- (`enc:v1:`) like worker secrets.
 create table if not exists plane_notification_channels (
   channel_id text primary key,
   team_id text references plane_teams(team_id) on delete cascade,
-  kind text not null check (kind in ('webhook','email')),
+  kind text not null check (kind in ('webhook','slack','discord','gotify','email')),
   name text not null,
   enabled boolean not null default true,
   url_sealed text,
@@ -1819,8 +1831,45 @@ create table if not exists plane_notification_channels (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check ((kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
+      or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
       or (kind = 'email' and cardinality(recipients) > 0))
 );
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+      where conname = 'plane_notification_channels_kind_v4'
+        and conrelid = 'plane_notification_channels'::regclass
+  ) then
+    alter table plane_notification_channels
+      drop constraint if exists plane_notification_channels_kind_check;
+    alter table plane_notification_channels
+      drop constraint if exists plane_notification_channels_kind_v2;
+    alter table plane_notification_channels
+      drop constraint if exists plane_notification_channels_kind_v3;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_kind_v4
+      check (kind in ('webhook','slack','discord','gotify','email'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+      where conname = 'plane_notification_channels_shape_v4'
+        and conrelid = 'plane_notification_channels'::regclass
+  ) then
+    alter table plane_notification_channels
+      drop constraint if exists plane_notification_channels_check;
+    alter table plane_notification_channels
+      drop constraint if exists plane_notification_channels_shape_v2;
+    alter table plane_notification_channels
+      drop constraint if exists plane_notification_channels_shape_v3;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_shape_v4 check (
+        (kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
+        or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
+        or (kind = 'email' and cardinality(recipients) > 0)
+      );
+  end if;
+end $$;
 create index if not exists plane_notification_channels_team
   on plane_notification_channels(team_id);
 create table if not exists plane_notification_subscriptions (

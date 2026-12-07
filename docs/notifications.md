@@ -4,7 +4,12 @@ The plane can tell operators and teams when something needs attention:
 deploys, backups, certificates, cells and quotas. Events go to **channels**:
 
 - **webhook**: an HTTPS `POST` of a JSON body, signed with HMAC-SHA256;
-- **email**: a plain-text and HTML message sent through an SMTP relay that you
+- **slack**: an HTTPS `POST` to a Slack incoming-webhook URL, rendered in
+  Slack Block Kit;
+- **discord**: an HTTPS `POST` to a Discord webhook URL, rendered as a
+  mention-safe embed;
+- **gotify**: an HTTPS `POST` to a Gotify message URL, rendered with Gotify severity priorities;
+- **email**: a plain-text message sent through an SMTP relay that you
   configure.
 
 Channels belong either to a **team** or to the **installation**:
@@ -54,7 +59,9 @@ The key names the condition, for example:
 
 ## Payload
 
-The same JSON object is the webhook body and the content of the email.
+This JSON object is the generic webhook body and the content of the email.
+Slack, Discord and Gotify channels render the same redacted fields into their own
+message formats instead.
 
 ```json
 {
@@ -83,7 +90,7 @@ Before an event is stored in the outbox, it passes through secret redaction
 
 ## Webhook delivery
 
-Each request is a `POST` with `content-type: application/json` and these
+Generic webhook requests are `POST`s with `content-type: application/json` and these
 headers:
 
 | Header                  | Value                                                    |
@@ -126,8 +133,8 @@ To verify a signature:
 
 ### Outbound network policy
 
-A webhook URL is chosen by a tenant or an operator. The plane therefore treats
-every webhook request as untrusted egress, through the plane's single SSRF
+A webhook, Slack, Discord or Gotify URL is chosen by a tenant or an operator. The plane
+therefore treats every webhook request as untrusted egress, through the plane's single SSRF
 guard `apps/plane/src/outboundUrl.ts`. MCP client metadata fetches use the
 same `public` policy; self-hosted GitLab/Gitea base URLs use its
 `private-network` policy, which additionally admits RFC 1918, CGNAT and ULA
@@ -151,6 +158,100 @@ addresses but keeps loopback, link-local and cloud metadata blocked:
 - **Redirects are not followed.** A 3xx response is a permanent failure.
 - **Limits:** a 10 s timeout, a request body of at most 64 KiB, and at most
   64 KiB of the response read.
+
+## Slack delivery
+
+Slack channels use a Slack incoming-webhook URL. That URL is the credential:
+store it as a channel secret, do not put it in logs or tickets. The plane
+seals it with `PLANE_SECRETS_KEY` and masks list/read responses more strictly
+than generic webhook URLs because Slack places the secret in the URL path
+(for example `https://hooks.slack.com/…`).
+
+Slack deliveries are not OpenFlare-HMAC-signed; Slack incoming webhooks do not
+use that authentication model. The requests still carry
+`x-openflare-event` and `x-openflare-delivery`, use the same egress policy,
+retry lifecycle and delivery log as generic webhooks, and never follow
+redirects. `rotate-secret` applies only to generic webhook channels. To rotate
+a Slack webhook, create the replacement URL in Slack and `PATCH` the channel
+with it.
+
+The message body is Slack Block Kit JSON. User-controlled event text is put in
+`plain_text` blocks so it cannot become Slack markup such as `<!channel>` or a
+manually labeled link; the fallback `text` is Slack-escaped. Details are included as bounded,
+already-redacted JSON:
+
+```json
+{
+  "text": "OpenFlare deploy.failed: Deploy failed: api — Build step exited with code 1",
+  "blocks": [
+    { "type": "header", "text": { "type": "plain_text", "text": "OpenFlare: Deploy failed: api" } },
+    {
+      "type": "section",
+      "text": { "type": "plain_text", "text": "Build step exited with code 1" }
+    },
+    {
+      "type": "section",
+      "text": { "type": "plain_text", "text": "Details:\n{\n  \"deploymentId\": \"…\"\n}" }
+    },
+    {
+      "type": "context",
+      "elements": [
+        { "type": "plain_text", "text": "deploy.failed · severity: error · team: acme · …" }
+      ]
+    }
+  ]
+}
+```
+
+## Discord delivery
+
+Discord channels use a Discord webhook URL. Like a Slack incoming-webhook URL,
+that URL is the credential: the plane seals it with `PLANE_SECRETS_KEY`, masks
+the entire path in list/read responses, never returns it in audit details, and
+rotates it by `PATCH`ing a replacement URL rather than by OpenFlare HMAC secret
+rotation.
+
+Discord deliveries are not OpenFlare-HMAC-signed. The plane adds Discord's
+`wait=true` query parameter when delivering, so a 2xx is confirmation that the
+message was accepted after being saved rather than only accepted for later
+processing; any `thread_id` or other existing query parameters are preserved.
+They keep `x-openflare-event` and `x-openflare-delivery`, use the same egress policy,
+retry lifecycle and delivery log as generic webhooks, and never follow
+redirects.
+
+The body is Discord webhook JSON: a bounded fallback `content`, one color-coded
+embed, and `allowed_mentions: { "parse": [] }`. The empty parse list is the
+security boundary — tenant-controlled event text cannot turn a delivery into an
+`@everyone`, user or role mention. Markdown control characters are escaped so
+notification text cannot become a disguised link or formatted block. Details are
+included as bounded, already-redacted JSON in the embed description:
+
+```json
+{
+  "content": "OpenFlare deploy.failed: Deploy failed: api — Build step exited with code 1",
+  "username": "OpenFlare",
+  "allowed_mentions": { "parse": [] },
+  "embeds": [
+    {
+      "title": "OpenFlare: Deploy failed: api",
+      "description": "Build step exited with code 1\n\nDetails:\n{\n  \"deploymentId\": \"…\"\n}",
+      "color": 14427686,
+      "timestamp": "2026-12-06T04:30:58.905Z",
+      "footer": { "text": "deploy.failed · severity: error · team: acme · …" }
+    }
+  ]
+}
+```
+
+## Gotify delivery
+
+Gotify channels use a Gotify message URL, normally `/message?token=…`. The token
+makes the URL a credential, so it is sealed, whole-path/query masked and rotated by
+`PATCH`ing a replacement URL. Gotify deliveries are not OpenFlare-HMAC-signed; they
+use the same egress, retry and delivery-log lifecycle. The body is Gotify JSON:
+bounded plain `title`/`message` plus severity priority (`info` 2, `warning` 5,
+`error` 8). Details are included as bounded, already-redacted JSON in the plain
+message.
 
 ## Email
 
@@ -216,22 +317,25 @@ removed after 45 days.
 The same routes exist for the global scope (`/api/v1/notifications/channels`)
 and for team scope (`/api/v1/teams/{teamId}/notifications/channels`).
 
-| Method | Path                                | Purpose                                                   |
-| ------ | ----------------------------------- | --------------------------------------------------------- |
-| GET    | `/api/v1/notifications/event-types` | event catalog plus `smtpConfigured`                       |
-| GET    | `<scope>`                           | list channels (masked URL, events, last delivery)         |
-| POST   | `<scope>`                           | create a channel; webhook response includes `secret` once |
-| GET    | `<scope>/{channelId}`               | read one channel                                          |
-| PATCH  | `<scope>/{channelId}`               | `{name?, enabled?, url?, recipients?, events?}`           |
-| DELETE | `<scope>/{channelId}`               | delete the channel and its deliveries                     |
-| POST   | `<scope>/{channelId}/rotate-secret` | new webhook signing secret, returned once                 |
-| POST   | `<scope>/{channelId}/test`          | synchronous `test` delivery (5 per minute per channel)    |
-| GET    | `<scope>/{channelId}/deliveries`    | last 50 deliveries for this channel                       |
+| Method | Path                                | Purpose                                                           |
+| ------ | ----------------------------------- | ----------------------------------------------------------------- |
+| GET    | `/api/v1/notifications/event-types` | event catalog plus `smtpConfigured`                               |
+| GET    | `<scope>`                           | list channels (masked URL, events, last delivery)                 |
+| POST   | `<scope>`                           | create a channel; generic webhook responses include `secret` once |
+| GET    | `<scope>/{channelId}`               | read one channel                                                  |
+| PATCH  | `<scope>/{channelId}`               | `{name?, enabled?, url?, recipients?, events?}`                   |
+| DELETE | `<scope>/{channelId}`               | delete the channel and its deliveries                             |
+| POST   | `<scope>/{channelId}/rotate-secret` | new generic-webhook signing secret, returned once                 |
+| POST   | `<scope>/{channelId}/test`          | synchronous `test` delivery (5 per minute per channel)            |
+| GET    | `<scope>/{channelId}/deliveries`    | last 50 deliveries for this channel                               |
 
 These are the create bodies:
 
 ```json
 { "kind": "webhook", "name": "ops", "url": "https://hooks.example.com/x", "events": ["deploy.failed"] }
+{ "kind": "slack", "name": "slack-ops", "url": "https://hooks.slack.com/services/T…/B…/…", "events": ["deploy.failed"] }
+{ "kind": "discord", "name": "discord-ops", "url": "https://discord.com/api/webhooks/…/…", "events": ["deploy.failed"] }
+{ "kind": "gotify", "name": "gotify-ops", "url": "https://gotify.example/message?token=…", "events": ["deploy.failed"] }
 { "kind": "email", "name": "oncall", "recipients": ["oncall@example.com"], "events": ["backup.failed"] }
 ```
 

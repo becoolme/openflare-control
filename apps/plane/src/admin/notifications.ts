@@ -22,6 +22,9 @@ import {
 } from '../notifications/events.js'
 import { assertRecipients } from '../notifications/email.js'
 import { sendTestNotification } from '../notifications/outbox.js'
+import { maskGotifyUrl } from '../notifications/gotify.js'
+import { maskDiscordWebhookUrl } from '../notifications/discord.js'
+import { maskSlackWebhookUrl } from '../notifications/slack.js'
 import {
   assertWebhookUrl,
   generateWebhookSecret,
@@ -39,6 +42,27 @@ const eventList = z.array(z.string().max(64)).max(NOTIFICATION_EVENT_TYPES.lengt
 export const createNotificationChannelInput = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('webhook'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('slack'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('discord'),
+    name: channelName,
+    url: z.string().max(2048),
+    events: eventList,
+    enabled: z.boolean().optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('gotify'),
     name: channelName,
     url: z.string().max(2048),
     events: eventList,
@@ -109,10 +133,18 @@ function mapChannel(deps: AdminDeps, r: Row) {
             error: r.last_error == null ? null : String(r.last_error),
           },
   }
-  if (r.kind === 'webhook') {
+  if (r.kind === 'webhook' || r.kind === 'slack' || r.kind === 'discord' || r.kind === 'gotify') {
     let url = '***'
     try {
-      url = maskWebhookUrl(deps.secrets.decrypt(String(r.url_sealed)))
+      const decrypted = deps.secrets.decrypt(String(r.url_sealed))
+      url =
+        r.kind === 'slack'
+          ? maskSlackWebhookUrl(decrypted)
+          : r.kind === 'discord'
+            ? maskDiscordWebhookUrl(decrypted)
+            : r.kind === 'gotify'
+              ? maskGotifyUrl(decrypted)
+              : maskWebhookUrl(decrypted)
     } catch {
       // An undecryptable row (rotated PLANE_SECRETS_KEY) still lists.
     }
@@ -235,21 +267,27 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       }
       const id = randomBytes(13).toString('hex').slice(0, 26)
       let secret: string | undefined
-      if (body.kind === 'webhook') {
+      if (
+        body.kind === 'webhook' ||
+        body.kind === 'slack' ||
+        body.kind === 'discord' ||
+        body.kind === 'gotify'
+      ) {
         const url = await assertWebhookUrl(body.url, network())
-        secret = generateWebhookSecret()
+        secret = body.kind === 'webhook' ? generateWebhookSecret() : undefined
         await rows(
           deps,
           `insert into plane_notification_channels
              (channel_id, team_id, kind, name, enabled, url_sealed, secret_sealed)
-           values ($1, $2, 'webhook', $3, $4, $5, $6)`,
+           values ($1, $2, $3, $4, $5, $6, $7)`,
           [
             id,
             team,
+            body.kind,
             body.name,
             body.enabled ?? true,
             deps.secrets.encrypt(url.toString()),
-            deps.secrets.encrypt(secret),
+            secret ? deps.secrets.encrypt(secret) : null,
           ]
         )
       } else {
@@ -282,8 +320,17 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       const current = await loadChannel(deps, team, c.req.param('channelId'))
       const body = parse(patchNotificationChannelInput, await readJson(c, 64 * 1024))
       const id = String(current.channel_id)
-      if (body.url !== undefined && current.kind !== 'webhook') {
-        throw new OfControlError(400, 'url applies to webhook channels only')
+      if (
+        body.url !== undefined &&
+        current.kind !== 'webhook' &&
+        current.kind !== 'slack' &&
+        current.kind !== 'discord' &&
+        current.kind !== 'gotify'
+      ) {
+        throw new OfControlError(
+          400,
+          'url applies to webhook, Slack, Discord and Gotify channels only'
+        )
       }
       if (body.recipients !== undefined && current.kind !== 'email') {
         throw new OfControlError(400, 'recipients apply to email channels only')
@@ -331,7 +378,7 @@ export function registerNotifications(app: Hono, deps: AdminDeps) {
       const team = await resolveTeam(c)
       const current = await loadChannel(deps, team, c.req.param('channelId'))
       if (current.kind !== 'webhook') {
-        throw new OfControlError(400, 'only webhook channels have a signing secret')
+        throw new OfControlError(400, 'only generic webhook channels have a signing secret')
       }
       const secret = generateWebhookSecret()
       await rows(

@@ -230,8 +230,8 @@ async function save() {
 /* This card pads its tables instead of running them edge to edge, so the
    last row keeps its rule (td and the row-header th alike): every table
    ends with one complete line. */
-.team-usage .tbl tbody tr:last-child td,
-.team-usage .tbl tbody tr:last-child th {
+.team-usage .tbl > tbody > tr:last-child > td,
+.team-usage .tbl > tbody > tr:last-child > th {
   border-bottom: 1px solid var(--b1);
 }
 </style>

@@ -20,7 +20,12 @@ import {
   patchEnvironmentInput,
   patchProjectInput,
 } from '../admin/projects.js'
-import { createD1DatabaseInput, d1QueryInput } from '../admin/services/d1.js'
+import {
+  createD1DatabaseInput,
+  d1InsightsQuery,
+  d1InsightsSettingsInput,
+  d1QueryInput,
+} from '../admin/services/d1.js'
 import { createHyperdriveInput } from '../admin/services/hyperdrive.js'
 import { createKvNamespaceInput } from '../admin/services/kv.js'
 import {
@@ -211,6 +216,40 @@ export const D1Database = named(
   })
 )
 
+export const D1Insight = named(
+  'D1Insight',
+  z.looseObject({
+    queryHash: z.string(),
+    source: z.enum(['worker', 'console', 'migration', 'internal', 'unknown']),
+    shape: z
+      .string()
+      .describe(
+        'Literal-free normalized statement: literals and bound parameters are replaced by `?` before leaving the data plane. Schema identifiers (table/column names) remain visible.'
+      ),
+    count: z.number().int(),
+    errors: z.number().int(),
+    rowsRead: z.number().int(),
+    rowsWritten: z.number().int(),
+    avgRowsRead: z.number(),
+    avgRowsWritten: z.number(),
+    totalDurationMs: z.number(),
+    avgDurationMs: z
+      .number()
+      .nullable()
+      .describe('Mean over completed statements only; null when every observation errored.'),
+    p99Ms: z
+      .number()
+      .nullable()
+      .describe(
+        'Histogram approximation capped by the observed maximum; null when no completed statement resolves inside the fixed bucket layout.'
+      ),
+    p99Approximate: z.literal(true),
+    maxDurationMs: z.number(),
+    lastSeenMs: z.number().int(),
+  }),
+  'One normalized query shape aggregated over the requested window.'
+)
+
 export const Queue = named(
   'Queue',
   z.looseObject({
@@ -335,7 +374,7 @@ export const NotificationChannel = named(
   z.looseObject({
     id: z.string(),
     teamId: z.string().nullable(),
-    kind: z.enum(['webhook', 'email']),
+    kind: z.enum(['webhook', 'slack', 'discord', 'gotify', 'email']),
     name: z.string(),
     enabled: z.boolean(),
     events: z.array(z.string()),
@@ -344,7 +383,10 @@ export const NotificationChannel = named(
     lastDelivery: z
       .looseObject({ status: z.string(), at: z.string(), error: z.string().nullable() })
       .nullable(),
-    url: z.string().optional().describe('Webhook channels only; masked.'),
+    url: z
+      .string()
+      .optional()
+      .describe('Webhook, Slack, Discord and Gotify channels only; masked.'),
     recipients: z.array(z.string()).optional().describe('Email channels only.'),
   }),
   'A notification channel. `teamId` is null for installation-wide channels.'
@@ -722,6 +764,36 @@ export const contracts: Record<string, OperationContract> = {
     status: 202,
     response: asyncOp,
   },
+  'GET /api/v1/cells/:cellId/d1/databases/:databaseId/insights': {
+    summary: 'List D1 query insights',
+    description:
+      'Operator-opted-in, literal-free query shape aggregation. Rows appear only after capture is enabled and the signed desired revision reaches the cell; traffic before enabling is never backfilled. `droppedStatements` counts high-cardinality overflow once per minute bucket and is never source-attributed.',
+    query: d1InsightsQuery,
+    response: z.looseObject({
+      enabled: z.boolean(),
+      window: z.enum(['1h', '24h', '7d']),
+      sort: z.enum(['duration', 'rows_read', 'count', 'rows_written']),
+      approximate: z.boolean(),
+      partial: z
+        .boolean()
+        .describe('True while any minute bucket in the window can still change (the live minute).'),
+      droppedStatements: z.number().int(),
+      lastIngestedAt: z.string().nullable(),
+      queries: z.array(D1Insight),
+    }),
+  },
+  'PUT /api/v1/cells/:cellId/d1/databases/:databaseId/insights/settings': {
+    summary: 'Enable or disable D1 query insights',
+    description:
+      'Flips the per-database opt-in and publishes a signed desired-state revision in the same transaction. Capture starts only after the cell applies the revision and is never retroactive; disabling stops renewal and runtime capture expires within minutes. Stored rows age out after 8 days.',
+    body: d1InsightsSettingsInput,
+    response: z.looseObject({
+      enabled: z.boolean(),
+      revision,
+      propagation: z.enum(['signed-desired', 'unpublished-signing-unavailable']),
+      note: z.string(),
+    }),
+  },
   'GET /api/v1/cells/:cellId/queues': {
     summary: 'List queues',
     query: teamQuery,
@@ -837,7 +909,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${GN}`]: {
     summary: 'Create a global notification channel',
-    description: 'Webhook channels return their signing `secret` once, by this call only.',
+    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
@@ -880,7 +952,7 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`POST ${TN}`]: {
     summary: 'Create a team notification channel',
-    description: 'Webhook channels return their signing `secret` once, by this call only.',
+    description: 'Generic webhook channels return their signing `secret` once, by this call only.',
     body: createNotificationChannelInput,
     status: 201,
     response: NotificationChannel.extend({ secret: z.string().optional() }),
