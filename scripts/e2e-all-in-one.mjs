@@ -18,6 +18,7 @@ import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { verifyD1Insights } from './verify-d1-insights.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
+import { verifyR2 } from './verify-r2.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 // Compose invocations honor COMPOSE_FILE (colon-separated, the docker
@@ -625,6 +626,15 @@ await verifyCronWebSocket({
 })
 await verifyD1Insights({ api, waitFor, ingress, cell: CELL, team, name: 'in-' + suffix })
 await verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name: 'ms-' + suffix })
+await verifyR2({
+  api,
+  waitFor,
+  ingressBase: INGRESS,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: 'r2-' + suffix,
+})
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
 
 console.log(
