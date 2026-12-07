@@ -401,3 +401,25 @@ review 中确认的现状大多**不需要改**，明确列出的少数触点：
   做的安全收紧，但不阻塞第一期。
 - console 的 edge token 管理 UI（目前仅 API）。
 - 节点容量元数据登记（开放问题 6 的预埋字段）。
+
+### 12.5 测试覆盖分层（2026-12-06 补）
+
+多服务器正确性按「无需双机即可验证」分层覆盖，剩余部分才是 drill-only：
+
+| 层 | 覆盖 | 位置 |
+| -- | ---- | ---- |
+| 渲染/静态 | 模板渲染零未解析占位符（scale-to-zero 漂移类）、node compose 结构（状态包含、单端口发布、密钥不入 argv、compose 必需变量 ⊆ 安装器持久化变量） | `scripts/test/install-node-render.test.mjs`、`scripts/test/node-compose.test.mjs` |
+| 失败分类学端到端 | 无 endpoint cell → 503 unwired；endpoint 死上游 → 502；DRAINING → 409 拒绝新建 | `scripts/verify-multi-cell-routing.mjs`（all-in-one lane） |
+| enrollment 链 | enroll-node.sh 真跑 → admin API 交叉验证 → 铸出 token 探 cell pull API（正/负/跨 cell scoping）→ 输出喂渲染器 | `scripts/verify-enroll-node.mjs`（all-in-one lane） |
+| 正路径端到端 | 非本地 cell 的 worker：per-cell publication APPLIED ack → cell-router 200 → 本地 cell 直连 404 排除 | `scripts/e2e-multi-node.mjs`（e2e-multi-node lane，`docker-compose.all-in-one.multi-node.yml` 叠加第二套独立 cell 栈） |
+
+**单宿主机多节点 lane 的诚实边界**：跨机网络、pull 路径 TLS（与 all-in-one
+同一个 plane-loopback 权衡——of-host 对非 loopback 明文 fail-closed 且无逃生门，
+TLS shim 不可行除非削弱运行时）、OS 级 preflight，仍是真双机 drill-only。
+节点数据面别名冲突（`of-sql.openflare.svc`/`silo.openflare.svc` 硬编码于共享模板）
+以 per-netns extra_hosts 遮蔽解决，与 containers overlay 同一手法。
+
+drill-only 清单（colo001 重装 Ubuntu 24.04 后 + 第二台 VM）：
+install-node.sh 全链路（含 docker 安装探测）、真实 HTTPS enrollment、
+防火墙/NAT/overlay 网络现实、证书校验行为（tls-edge lane 的 pebble 可覆盖大半）。
+
