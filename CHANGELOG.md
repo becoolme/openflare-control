@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Container volume backups.** The console Backups page splits into _System_ and _Apps_ tabs. _Apps_ lists every standalone-container volume with its cell capability, policy and last backup; batch policies set an every-N-hours or daily-UTC schedule, an optional container stop for a consistent copy (on by default for Postgres/Redis templates), retention by count and days, and a destination. Cells archive the volume (`tar | zstd | age` to `OPENFLARE_BACKUP_AGE_RECIPIENTS`) and upload straight to S3 through plane-presigned multipart parts — S3 credentials never leave the plane. The history drawer shows the S3 key, sha256, error codes (`E_VOLUME_BACKUP_*` / `OF_VOLUME_BACKUP_*`) and a copyable `scripts/restore-volume.sh` command. New admin API: `GET /api/v1/backups/volumes`, `PUT`/`DELETE /api/v1/backups/volumes/policies`, `POST /api/v1/backups/volumes/{volumeId}/run`, `GET /api/v1/backups/volumes/{volumeId}/history`. Requires a runtime whose cells report `containerVolumeBackup` (`[standalone] volume_backup = true`, set by cell-init).
+- **System backup schedule and retention are console settings.** `GET`/`PUT /api/v1/backups/settings` stores the interval, retention count and new retention days; backup-runner reads them every minute and falls back to `OPENFLARE_BACKUP_SCHEDULE_HOURS` / `OPENFLARE_BACKUP_RETENTION_COUNT` / `OPENFLARE_BACKUP_RETENTION_DAYS` (new, default 0 = off). Retention now also deletes offsite S3 copies, and the newest successful backup is never pruned.
+
 ## 2026-12-07 — 0.11.1: worker publication and standalone-container firewall hotfix
 
 - **Fix worker publication after upgrades across the `vrt` → `of` rename.** Schema apply now migrates databases whose `plane_workers.runtime` default or rows still carry the pre-rename label, so upgraded and newly inserted workers are projected as `OF` again. Publication also fails closed with `409 OF_PUBLICATION_TARGET_MISSING` when the targeted active worker is absent from the signed `compute.desired` payload, instead of reporting success for a worker the cell cannot serve.

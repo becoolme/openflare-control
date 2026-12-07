@@ -46,39 +46,31 @@ async function fetchScrubbed(url, init) {
   }
 }
 
+const objectPath = (s3, key) =>
+  `/${encodeURIComponent(s3.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`
+
 /**
- * @param {object} s3 — { endpoint, bucket, accessKey, secretKey, region, prefix }
- * @param {string} filePath local artifact path
- * @param {string} name object name within the prefix
+ * One SigV4-signed path-style request. `payloadHash` is the hex sha256 of
+ * the body (the empty-string hash for body-less requests).
  */
-export async function uploadToS3(s3, filePath, name) {
-  const payloadHash = await hashFile(filePath)
-  const size = (await stat(filePath)).size
-  const key = `${s3.prefix}/${name}`
-  const url = `${s3.endpoint}/${encodeURIComponent(s3.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`
+async function signedRequest(s3, method, key, { payloadHash, headers = {}, body } = {}) {
   const endpoint = new URL(s3.endpoint)
   if (endpoint.username || endpoint.password) {
     throw new Error('S3 endpoint must not embed credentials — use accessKey/secretKey')
   }
   const host = endpoint.host
+  const path = objectPath(s3, key)
+  const hash = payloadHash ?? sha256Hex('')
 
-  const now = new Date()
-  const amzDate = now
+  const amzDate = new Date()
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}/, '')
   const dateStamp = amzDate.slice(0, 8)
 
-  const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`
+  const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${hash}\nx-amz-date:${amzDate}\n`
   const signedHeaders = 'host;x-amz-content-sha256;x-amz-date'
-  const canonicalRequest = [
-    'PUT',
-    `/${encodeURIComponent(s3.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`,
-    '',
-    canonicalHeaders,
-    signedHeaders,
-    payloadHash,
-  ].join('\n')
+  const canonicalRequest = [method, path, '', canonicalHeaders, signedHeaders, hash].join('\n')
 
   const scope = `${dateStamp}/${s3.region}/s3/aws4_request`
   const stringToSign = ['AWS4-HMAC-SHA256', amzDate, scope, sha256Hex(canonicalRequest)].join('\n')
@@ -94,21 +86,58 @@ export async function uploadToS3(s3, filePath, name) {
     `AWS4-HMAC-SHA256 Credential=${s3.accessKey}/${scope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`
 
-  const res = await fetchScrubbed(url, {
-    method: 'PUT',
+  return fetchScrubbed(`${s3.endpoint.replace(/\/+$/, '')}${path}`, {
+    method,
     headers: {
+      ...headers,
       authorization,
       'x-amz-date': amzDate,
-      'x-amz-content-sha256': payloadHash,
+      'x-amz-content-sha256': hash,
+    },
+    body,
+    ...(body ? { duplex: 'half' } : {}),
+  })
+}
+
+/** Object key of an artifact under the destination prefix (the exact shape
+ * uploads have always used, so retention finds older copies too). */
+export const s3ObjectKey = (s3, name) => `${s3.prefix}/${name}`
+
+/**
+ * @param {object} s3 — { endpoint, bucket, accessKey, secretKey, region, prefix }
+ * @param {string} filePath local artifact path
+ * @param {string} name object name within the prefix
+ */
+export async function uploadToS3(s3, filePath, name) {
+  const payloadHash = await hashFile(filePath)
+  const size = (await stat(filePath)).size
+  const key = s3ObjectKey(s3, name)
+  const res = await signedRequest(s3, 'PUT', key, {
+    payloadHash,
+    headers: {
       'content-length': String(size),
       'content-type': filePath.endsWith('.age') ? 'application/octet-stream' : 'application/gzip',
     },
     body: createReadStream(filePath),
-    duplex: 'half',
   })
   if (!res.ok) {
     const text = await res.text().catch(() => '')
     throw new Error(`S3 upload failed: HTTP ${res.status} ${text.slice(0, 300)}`)
   }
   return { key, bytes: size }
+}
+
+/**
+ * Delete an offsite copy (retention). A missing object is success — S3
+ * answers 204 either way, and a 404 from a stricter implementation means
+ * the goal is already met.
+ */
+export async function deleteFromS3(s3, name) {
+  const key = s3ObjectKey(s3, name)
+  const res = await signedRequest(s3, 'DELETE', key)
+  if (!res.ok && res.status !== 404) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`S3 delete failed: HTTP ${res.status} ${text.slice(0, 300)}`)
+  }
+  return { key }
 }

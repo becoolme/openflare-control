@@ -275,6 +275,11 @@ const ACTION_OVERRIDES: Record<string, string> = {
     'worker.activate',
   'POST /api/v1/cells/:cellId/workers': 'worker.create',
   'GET /api/v1/backups/:id/download': 'backup.download',
+  'PUT /api/v1/backups/settings': 'backup.settings.set',
+  'PUT /api/v1/backups/volumes/policies': 'backup.volume_policy.set',
+  'DELETE /api/v1/backups/volumes/policies': 'backup.volume_policy.delete',
+  'POST /api/v1/backups/volumes/:volumeId/run': 'backup.volume.run',
+  'GET /api/v1/backups/volumes/:volumeId/history': 'backup.volume.history',
   'GET /api/v1/identity': 'member.login',
   'POST /api/v1/maintenance/prune': 'retention.prune',
   'POST /api/internal/git-deploy/jobs/:jobId/deploy': 'git_deploy.deploy',
@@ -301,7 +306,11 @@ const SKIPPED_MUTATIONS = new Set([
 ])
 
 /** Reads that are themselves security-relevant. */
-const AUDITED_READS = new Set(['GET /api/v1/backups/:id/download'])
+// Volume backup history hands out presigned download URLs.
+const AUDITED_READS = new Set([
+  'GET /api/v1/backups/:id/download',
+  'GET /api/v1/backups/volumes/:volumeId/history',
+])
 
 /** Runner callbacks worth an event; the rest (heartbeat, logs, artifacts)
  * are high-volume plumbing. */

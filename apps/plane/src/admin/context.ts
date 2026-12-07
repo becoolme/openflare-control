@@ -43,6 +43,9 @@ export interface AdminDeps {
   assetStore?: import('../assetStore.js').AssetStore
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
+  /** age X25519 recipients container volume archives are sealed to
+      (OPENFLARE_BACKUP_AGE_RECIPIENTS). Empty: volume backups are refused. */
+  backupAgeRecipients?: readonly string[]
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */

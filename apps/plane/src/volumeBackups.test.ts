@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest'
+import {
+  defaultStopContainer,
+  mapVolumeBackup,
+  nextRunAt,
+  parseAgeRecipients,
+  partSizeFor,
+  volumeObjectKey,
+} from './volumeBackups.js'
+import { volumeBackupDoneRef } from './cellVolumeBackups.js'
+
+const R1 = 'age1' + 'q'.repeat(58)
+const R2 = 'age1' + 'z'.repeat(58)
+const MIB = 1024 * 1024
+
+describe('parseAgeRecipients', () => {
+  it('accepts, splits and dedupes recipients', () => {
+    expect(parseAgeRecipients(undefined)).toEqual([])
+    expect(parseAgeRecipients('  ')).toEqual([])
+    expect(parseAgeRecipients(`${R1}, ${R2}\n${R1}`)).toEqual([R1, R2])
+    expect(parseAgeRecipients(`# comment\n ${R1} \n`)).toEqual([R1])
+  })
+  it('skips SSH and plugin recipients instead of failing the plane', () => {
+    const skipped: string[] = []
+    const ssh =
+      'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ops-laptop'
+    expect(
+      parseAgeRecipients(`${ssh},${R1},age1yubikey1${'q'.repeat(58)}`, (r) => skipped.push(r))
+    ).toEqual([R1])
+    expect(skipped).toHaveLength(2)
+  })
+  it('rejects identities without echoing them', () => {
+    const secret = 'AGE-SECRET-KEY-1' + 'Q'.repeat(58)
+    expect(() => parseAgeRecipients(secret)).toThrow(/identity/)
+    try {
+      parseAgeRecipients(secret)
+    } catch (error) {
+      expect(String(error)).not.toContain(secret)
+    }
+  })
+  it('rejects anything that is not an X25519 recipient', () => {
+    expect(() => parseAgeRecipients('ssh-dss AAAA')).toThrow(/not an age/)
+    expect(() => parseAgeRecipients('age1short')).toThrow(/not an age/)
+    expect(parseAgeRecipients('age1' + 'b'.repeat(58))).toEqual([]) // 'b' is not bech32: not native X25519
+  })
+})
+
+describe('nextRunAt', () => {
+  const from = new Date('2026-12-07T10:30:00Z')
+  it('adds the interval', () => {
+    expect(nextRunAt({ interval_hours: 6, daily_at_utc: null }, from).toISOString()).toBe(
+      '2026-12-07T16:30:00.000Z'
+    )
+  })
+  it('picks the next daily slot', () => {
+    expect(nextRunAt({ interval_hours: null, daily_at_utc: 12 }, from).toISOString()).toBe(
+      '2026-12-07T12:00:00.000Z'
+    )
+    expect(nextRunAt({ interval_hours: null, daily_at_utc: 3 }, from).toISOString()).toBe(
+      '2026-12-08T03:00:00.000Z'
+    )
+    expect(
+      nextRunAt(
+        { interval_hours: null, daily_at_utc: 10 },
+        new Date('2026-12-07T10:00:00Z')
+      ).toISOString()
+    ).toBe('2026-12-08T10:00:00.000Z')
+  })
+})
+
+describe('partSizeFor', () => {
+  it('stays within S3 multipart bounds', () => {
+    expect(partSizeFor(1)).toBe(64 * MIB)
+    expect(partSizeFor(1000)).toBeGreaterThanOrEqual(64 * MIB)
+    expect(partSizeFor(1000) * 9000).toBeGreaterThanOrEqual(1000 * 1024 * MIB)
+    expect(partSizeFor(10_000_000)).toBe(5 * 1024 * MIB)
+  })
+})
+
+describe('mappers', () => {
+  it('extracts error codes from cell and plane failures', () => {
+    const base = {
+      id: 'vbk_1',
+      volume_id: 'vol_1',
+      team_id: 't',
+      cluster_id: 'c',
+      container_id: 'ctr',
+      kind: 'manual',
+      status: 'FAILED',
+      created_at: new Date(0),
+    }
+    expect(mapVolumeBackup({ ...base, error: 'E_VOLUME_BACKUP_IO: read' }).errorCode).toBe(
+      'E_VOLUME_BACKUP_IO'
+    )
+    expect(mapVolumeBackup({ ...base, error: 'OF_VOLUME_BACKUP_BUSY: x' }).errorCode).toBe(
+      'OF_VOLUME_BACKUP_BUSY'
+    )
+    expect(mapVolumeBackup({ ...base, error: 'plain' }).errorCode).toBeNull()
+    expect(mapVolumeBackup({ ...base, error: null }).errorCode).toBeNull()
+  })
+  it('defaults stop-container on for database templates only', () => {
+    expect(defaultStopContainer('postgres')).toBe(true)
+    expect(defaultStopContainer('redis')).toBe(true)
+    expect(defaultStopContainer('nginx')).toBe(false)
+    expect(defaultStopContainer(null)).toBe(false)
+  })
+  it('builds object keys under the destination prefix', () => {
+    const key = volumeObjectKey(
+      {
+        endpoint: 'http://s3',
+        bucket: 'b',
+        accessKey: 'a',
+        secretKey: 's',
+        region: 'auto',
+        prefix: 'p',
+      } as never,
+      { team_id: 't', volume_id: 'vol_1', id: 'vbk_9' },
+      new Date('2026-12-07T10:00:00.000Z')
+    )
+    expect(key).toBe('p/volumes/t/vol_1/2026-12-07T10-00-00-000Z-vbk_9.tar.zst.age')
+  })
+})
+
+describe('volumeBackupDoneRef', () => {
+  const ok = { bytes: 10, sha256: 'a'.repeat(64), stoppedContainer: true, durationMs: 5 }
+  it('accepts a complete result', () => {
+    expect(volumeBackupDoneRef(ok)).toEqual(ok)
+  })
+  it.each([
+    null,
+    [],
+    'x',
+    { ...ok, bytes: -1 },
+    { ...ok, bytes: 1.5 },
+    { ...ok, sha256: 'A'.repeat(64) },
+    { ...ok, stoppedContainer: 'yes' },
+    { ...ok, durationMs: undefined },
+  ])('rejects %j', (value) => {
+    expect(volumeBackupDoneRef(value)).toBeNull()
+  })
+})

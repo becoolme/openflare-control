@@ -1,4 +1,4 @@
-import { loadConfig } from './lib/config.mjs'
+import { effectiveSettings, loadConfig, scheduleDue } from './lib/config.mjs'
 import {
   ARTIFACT_JOB_ID,
   checksumSidecarName,
@@ -7,7 +7,7 @@ import {
   sweepRetention,
   sweepStale,
 } from './lib/backup.mjs'
-import { scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
+import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from './lib/s3.mjs'
 import { mkdir } from 'node:fs/promises'
 import { startJobHeartbeat } from './lib/heartbeat.mjs'
 
@@ -149,12 +149,16 @@ async function executeOne(job) {
     executing = false
   }
   // Retention follows every attempt: artifact files pruned here, rows dropped
-  // plane-side through the internal API (job ids ride in the filenames).
+  // plane-side through the internal API (job ids ride in the filenames), and
+  // the offsite copies deleted from every current destination.
   try {
+    const settings = await loadSettings()
     const pruned = await sweepRetention({
       backupDir: config.backupDir,
-      retentionCount: config.retentionCount,
+      retentionCount: settings.retentionCount,
+      retentionDays: settings.retentionDays,
     })
+    if (pruned.length > 0) await pruneOffsite(pruned)
     for (const name of pruned) {
       const m = ARTIFACT_JOB_ID.exec(name)
       if (m) {
@@ -163,6 +167,61 @@ async function executeOne(job) {
     }
   } catch (error) {
     console.error(`[backup-runner] retention sweep failed: ${error.message}`)
+  }
+}
+
+/** Plane settings over env defaults; env alone when the plane is unreachable. */
+async function loadSettings() {
+  try {
+    const data = await api('GET', '/api/internal/backup/settings')
+    return effectiveSettings(config, data?.settings)
+  } catch (error) {
+    if (error.status !== 404) {
+      console.error(`[backup-runner] settings fetch failed, using env: ${error.message}`)
+    }
+    return effectiveSettings(config, null)
+  }
+}
+
+/**
+ * Delete pruned artifacts (and their checksum sidecars) from every current
+ * destination. Best effort: a failed delete is logged and the object stays —
+ * deleting too little is recoverable by hand, deleting too much is not.
+ */
+async function pruneOffsite(names) {
+  let destinations = []
+  try {
+    destinations = (await api('GET', '/api/internal/backup/destinations'))?.destinations ?? []
+  } catch (error) {
+    console.error(
+      `[backup-runner] retention: destination fetch failed: ${scrubUrlCredentials(error.message)}`
+    )
+    return
+  }
+  for (const dest of destinations) {
+    const s3Target = {
+      endpoint: dest.endpoint,
+      bucket: dest.bucket,
+      accessKey: dest.accessKey,
+      secretKey: dest.secretKey,
+      region: dest.region,
+      prefix: dest.prefix,
+    }
+    for (const name of names) {
+      for (const object of [name, checksumSidecarName(name)]) {
+        try {
+          await deleteFromS3(s3Target, object)
+        } catch (error) {
+          console.error(
+            `[backup-runner] retention: delete of ${object} from '${dest.name}' failed: ` +
+              scrubUrlCredentials(error instanceof Error ? error.message : String(error)).slice(
+                0,
+                300
+              )
+          )
+        }
+      }
+    }
   }
 }
 
@@ -200,18 +259,23 @@ async function scheduleTick() {
 setInterval(() => void pollOnce(), config.pollIntervalMs)
 void pollOnce()
 
-if (config.scheduleHours > 0) {
-  const scheduleTimer = setInterval(() => void scheduleTick(), config.scheduleHours * 3_600_000)
-  scheduleTimer.unref()
-  // First scheduled backup runs one minute after boot, not a full cadence
-  // later: a fresh install deserves an early restore point.
-  const first = setTimeout(() => void scheduleTick(), 60_000)
-  first.unref()
-  console.log(`[backup-runner] scheduled cadence every ${config.scheduleHours}h`)
-}
+// Scheduled cadence, re-evaluated every minute against the effective
+// settings so a console change applies without a restart. Restarting the
+// service restarts the cadence — a slightly early extra backup is harmless,
+// retention bounds storage.
+const bootAt = Date.now()
+let lastEnqueueAt = null
+const scheduleTimer = setInterval(async () => {
+  const { scheduleHours } = await loadSettings()
+  if (!scheduleDue({ now: Date.now(), bootAt, lastEnqueueAt, scheduleHours })) return
+  lastEnqueueAt = Date.now()
+  await scheduleTick()
+}, 60_000)
+scheduleTimer.unref()
 
 console.log(
   `openflare-backup-runner up; plane=${config.planeUrl} dir=${config.backupDir} ` +
-    `retention=${config.retentionCount} destinations=dynamic(plane) ` +
+    `env defaults: schedule=${config.scheduleHours}h retention=${config.retentionCount}/${config.retentionDays}d ` +
+    `(plane settings override) destinations=dynamic(plane) ` +
     `encryption=${config.ageRecipients.length > 0 ? 'age' : 'none'}`
 )

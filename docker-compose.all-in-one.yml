@@ -98,6 +98,11 @@ services:
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
       PLANE_BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
       PLANE_BACKUP_DIR: /backups-ro
+      # Public age recipients for container volume backups (the same value
+      # backup-runner seals system backups with). Cells encrypt volume
+      # archives to these before upload; empty means volume backups are
+      # refused (409 OF_VOLUME_BACKUP_NO_ENCRYPTION). Identities are rejected.
+      OPENFLARE_BACKUP_AGE_RECIPIENTS: ${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
       # Optional GitHub webhook ingress preparation. Empty means disabled;
       # the installer writes these exact container paths only when the
       # operator explicitly opts into gitdeploy. Compose has no per-service
@@ -759,6 +764,9 @@ services:
       OPENFLARE_STATE_DIR: /state
       BACKUP_SCHEDULE_HOURS: ${OPENFLARE_BACKUP_SCHEDULE_HOURS:-24}
       BACKUP_RETENTION_COUNT: ${OPENFLARE_BACKUP_RETENTION_COUNT:-14}
+      # Retention by age (days, 0 = off). These three are DEFAULTS: settings
+      # saved in the console (备份 → 系统备份) override them.
+      BACKUP_RETENTION_DAYS: ${OPENFLARE_BACKUP_RETENTION_DAYS:-0}
       # Public age recipients (age1… or ssh-ed25519 …, comma-separated). Set,
       # every artifact is sealed as .tar.gz.age; the matching identity stays
       # OFF this host and is only needed by scripts/restore.sh. Empty means

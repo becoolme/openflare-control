@@ -1108,6 +1108,774 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/backups/settings": {
+      "get": {
+        "operationId": "get_backups_settings",
+        "summary": "Get system backup settings",
+        "tags": [
+          "backups"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "settings": {
+                          "$ref": "#/components/schemas/BackupSettings"
+                        }
+                      },
+                      "required": [
+                        "settings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_backups_settings",
+        "summary": "Update system backup settings",
+        "description": "Authoritative for backup-runner; omitted / `null` fields fall back to its env. Backups matching either retention rule are deleted (local and S3), but the newest successful one is always kept.",
+        "tags": [
+          "backups"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scheduleHours": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 720
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "retentionCount": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "retentionDays": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 3650
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "settings": {
+                          "$ref": "#/components/schemas/BackupSettings"
+                        }
+                      },
+                      "required": [
+                        "settings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/backups/volumes": {
+      "get": {
+        "operationId": "get_backups_volumes",
+        "summary": "List container volumes with backup policy and latest backup",
+        "description": "Includes deleted volumes that still have archives. `readiness` reports whether age recipients and an enabled S3 destination are configured.",
+        "tags": [
+          "backups"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "volumes": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/BackupableVolume"
+                          }
+                        },
+                        "readiness": {
+                          "type": "object",
+                          "properties": {
+                            "encryption": {
+                              "type": "boolean"
+                            },
+                            "destinations": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name"
+                                ]
+                              }
+                            }
+                          },
+                          "required": [
+                            "encryption",
+                            "destinations"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "volumes",
+                        "readiness"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/backups/volumes/{volumeId}/history": {
+      "get": {
+        "operationId": "get_backups_volumes_by_volumeId_history",
+        "summary": "List the backups of a container volume",
+        "description": "Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read).",
+        "tags": [
+          "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "backups": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "volumeId": {
+                                "type": "string"
+                              },
+                              "teamId": {
+                                "type": "string"
+                              },
+                              "cellId": {
+                                "type": "string"
+                              },
+                              "containerId": {
+                                "type": "string"
+                              },
+                              "volumeName": {
+                                "type": "string"
+                              },
+                              "containerName": {
+                                "type": "string"
+                              },
+                              "opId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "manual",
+                                  "scheduled"
+                                ]
+                              },
+                              "status": {
+                                "type": "string",
+                                "enum": [
+                                  "PENDING",
+                                  "RUNNING",
+                                  "UPLOADING",
+                                  "DONE",
+                                  "FAILED",
+                                  "EXPIRED"
+                                ]
+                              },
+                              "destinationId": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "objectKey": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "bytes": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": -9007199254740991,
+                                    "maximum": 9007199254740991
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "sha256": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "stoppedContainer": {
+                                "type": [
+                                  "boolean",
+                                  "null"
+                                ]
+                              },
+                              "error": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "errorCode": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              },
+                              "startedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "finishedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "deletedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "downloadUrl": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "volumeId",
+                              "teamId",
+                              "cellId",
+                              "containerId",
+                              "volumeName",
+                              "containerName",
+                              "opId",
+                              "kind",
+                              "status",
+                              "destinationId",
+                              "objectKey",
+                              "bytes",
+                              "sha256",
+                              "stoppedContainer",
+                              "error",
+                              "errorCode",
+                              "createdAt",
+                              "startedAt",
+                              "finishedAt",
+                              "deletedAt",
+                              "downloadUrl"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "backups"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:read"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/backups/volumes/{volumeId}/run": {
+      "post": {
+        "operationId": "post_backups_volumes_by_volumeId_run",
+        "summary": "Back up a container volume now",
+        "description": "409 `OF_VOLUME_BACKUP_BUSY` / `_UNSUPPORTED` (cell lacks containerVolumeBackup) / `_NO_ENCRYPTION` / `_NO_DESTINATION` / `_NOT_MOUNTED`.",
+        "tags": [
+          "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "stopContainer": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "backup": {
+                          "$ref": "#/components/schemas/VolumeBackup"
+                        }
+                      },
+                      "required": [
+                        "backup"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/backups/volumes/policies": {
+      "delete": {
+        "operationId": "delete_backups_volumes_policies",
+        "summary": "Remove the backup policy of one or more container volumes",
+        "description": "Existing archives are kept and no longer pruned automatically.",
+        "tags": [
+          "backups"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "volumeIds": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^vol_[0-9a-z]{1,64}$"
+                    }
+                  }
+                },
+                "required": [
+                  "volumeIds"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_backups_volumes_policies",
+        "summary": "Set the backup policy of one or more container volumes",
+        "description": "Exactly one of `intervalHours` / `dailyAtUtc`. `stopContainer` defaults on for PostgreSQL/Redis templates.",
+        "tags": [
+          "backups"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "volumeIds": {
+                    "minItems": 1,
+                    "maxItems": 200,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^vol_[0-9a-z]{1,64}$"
+                    }
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "intervalHours": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 720
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "dailyAtUtc": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 23
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "stopContainer": {
+                    "type": "boolean"
+                  },
+                  "retentionCount": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "retentionDays": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 3650
+                  },
+                  "destinationId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "volumeIds",
+                  "enabled",
+                  "retentionCount",
+                  "retentionDays"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "policies": {
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "$ref": "#/components/schemas/VolumeBackupPolicy"
+                          }
+                        }
+                      },
+                      "required": [
+                        "policies"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells": {
       "get": {
         "operationId": "get_cells",
@@ -1579,7 +2347,9 @@
               "browser-run:write",
               "teams:write",
               "cells:read",
-              "cells:write"
+              "cells:write",
+              "backups:read",
+              "backups:write"
             ]
           }
         ],
@@ -1600,7 +2370,9 @@
           "browser-run:write",
           "teams:write",
           "cells:read",
-          "cells:write"
+          "cells:write",
+          "backups:read",
+          "backups:write"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
@@ -22051,6 +22823,159 @@
         ],
         "description": "One append-only audit log entry."
       },
+      "BackupableVolume": {
+        "type": "object",
+        "properties": {
+          "volumeId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "sizeGb": {
+            "type": "number"
+          },
+          "mountPath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "templateId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "purged": {
+            "type": "boolean"
+          },
+          "capability": {
+            "type": "boolean"
+          },
+          "defaultStopContainer": {
+            "type": "boolean"
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeBackupPolicy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastBackup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeBackup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastSuccessAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "volumeId",
+          "teamId",
+          "cellId",
+          "containerId",
+          "containerName",
+          "name",
+          "sizeGb",
+          "mountPath",
+          "templateId",
+          "deleted",
+          "purged",
+          "capability",
+          "defaultStopContainer",
+          "policy",
+          "lastBackup",
+          "lastSuccessAt",
+          "active"
+        ],
+        "description": "A container volume with its backup policy and latest backup."
+      },
+      "BackupSettings": {
+        "type": "object",
+        "properties": {
+          "scheduleHours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retentionCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retentionDays": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "scheduleHours",
+          "retentionCount",
+          "retentionDays",
+          "updatedAt"
+        ],
+        "description": "System (control-plane) backup settings. `null` falls back to the backup-runner env defaults; `scheduleHours: 0` and `retentionDays: 0` turn the schedule / age rule off."
+      },
       "Container": {
         "type": "object",
         "properties": {
@@ -23854,6 +24779,228 @@
           "createdAt",
           "allowMemberContainerDeploy"
         ]
+      },
+      "VolumeBackup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "volumeId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "volumeName": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "opId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "scheduled"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "UPLOADING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "destinationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "objectKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sha256": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stoppedContainer": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "volumeId",
+          "teamId",
+          "cellId",
+          "containerId",
+          "volumeName",
+          "containerName",
+          "opId",
+          "kind",
+          "status",
+          "destinationId",
+          "objectKey",
+          "bytes",
+          "sha256",
+          "stoppedContainer",
+          "error",
+          "errorCode",
+          "createdAt",
+          "startedAt",
+          "finishedAt",
+          "deletedAt"
+        ],
+        "description": "One container volume backup attempt. The archive is tar + zstd, age-encrypted."
+      },
+      "VolumeBackupPolicy": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "intervalHours": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dailyAtUtc": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stopContainer": {
+            "type": "boolean"
+          },
+          "retentionCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "retentionDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "destinationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nextRunAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "intervalHours",
+          "dailyAtUtc",
+          "stopContainer",
+          "retentionCount",
+          "retentionDays",
+          "destinationId",
+          "nextRunAt",
+          "updatedAt",
+          "updatedBy"
+        ],
+        "description": "Scheduled backup policy of one container volume."
       },
       "Worker": {
         "type": "object",
