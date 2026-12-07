@@ -1,0 +1,123 @@
+name: Upgrade e2e
+
+# Replays a populated previous release through the in-panel updater to a
+# candidate release. Runs after a successful release publication (so the
+# candidate images exist) and nightly on the default branch against the newest
+# published release for the two previous releases. It never publishes anything.
+on:
+  workflow_run:
+    workflows: ['Release images']
+    types: [completed]
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Candidate release tag (empty = newest published stable tag)
+        required: false
+        default: ''
+      baselines:
+        description: Comma-separated baseline tags (empty = the two previous stable tags)
+        required: false
+        default: ''
+      keep:
+        description: Keep the deployment on the runner for inspection
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upgrade-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+      candidate: ${{ steps.versions.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Resolve candidate and previous releases
+        id: versions
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_CANDIDATE: ${{ inputs.candidate }}
+          INPUT_BASELINES: ${{ inputs.baselines }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          WORKFLOW_REF: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          git fetch --tags --force --quiet
+          node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
+          import { execFileSync } from 'node:child_process'
+          import { writeFileSync } from 'node:fs'
+          const stable = execFileSync('git', ['tag', '--list', 'v*'], { encoding: 'utf8' })
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((tag) => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag))
+            .sort((left, right) => {
+              const [a, b] = [left.slice(1).split('.').map(Number), right.slice(1).split('.').map(Number)]
+              return b[0] - a[0] || b[1] - a[1] || b[2] - a[2]
+            })
+          const env = process.env
+          let candidate = env.INPUT_CANDIDATE || ''
+          if (!candidate && env.EVENT_NAME === 'workflow_run') candidate = env.WORKFLOW_REF || ''
+          if (!candidate && env.REF_TYPE === 'tag') candidate = env.REF_NAME
+          if (!candidate) candidate = stable[0] ?? ''
+          if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(candidate)) {
+            throw new Error(`upgrade e2e requires a stable candidate tag, got ${candidate || '(none)'}`)
+          }
+          const requested = env.INPUT_BASELINES
+            ? env.INPUT_BASELINES.split(',').map((tag) => tag.trim()).filter(Boolean)
+            : stable.filter((tag) => tag !== candidate).slice(0, 2)
+          const baselines = requested.filter((tag) => tag !== candidate)
+          if (baselines.length === 0) throw new Error('upgrade e2e needs at least one previous release')
+          const include = baselines.map((baseline) => ({ baseline, candidate }))
+          writeFileSync('/tmp/upgrade-e2e-matrix.json', `${JSON.stringify({ include })}\n`)
+          console.log(`candidate=${candidate}`)
+          console.log(`matrix=${JSON.stringify({ include })}`)
+          JS
+
+  upgrade:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Known-bad detector self-check
+        # Proves the survival comparator fails closed on a dropped row, a
+        # changed secret, a lost object or a reset audit log before the real
+        # upgrade runs.
+        run: node --test scripts/test/upgrade-survival.test.mjs
+      - name: Upgrade populated ${{ matrix.baseline }} to ${{ matrix.candidate }}
+        env:
+          UPGRADE_E2E_KEEP: ${{ inputs.keep && '1' || '0' }}
+        run: |
+          mkdir -p upgrade-e2e-logs
+          args=(--baseline "${{ matrix.baseline }}" --candidate "${{ matrix.candidate }}")
+          if [ "${UPGRADE_E2E_KEEP:-0}" = "1" ]; then args+=(--keep); fi
+          node scripts/e2e-upgrade.mjs "${args[@]}" 2>&1 \
+            | tee "upgrade-e2e-logs/${{ matrix.baseline }}-to-${{ matrix.candidate }}.log"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: upgrade-e2e-${{ matrix.baseline }}-to-${{ matrix.candidate }}
+          path: upgrade-e2e-logs/
+          if-no-files-found: warn
+      - if: always()
+        run: docker compose ls -a || true
