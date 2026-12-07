@@ -106,11 +106,16 @@ assert.ok(
 )
 for (const c of inspected) {
   const service = serviceOf(c)
-  if (service === 'of-container-agent') continue
   const socket = (c.Mounts ?? []).some((m) => m.Source === '/var/run/docker.sock')
   const netAdmin = (c.HostConfig.CapAdd ?? []).some(
     (cap) => cap === 'NET_ADMIN' || cap === 'CAP_NET_ADMIN'
   )
+  if (service === 'of-container-agent' || service === 'of-container-runner') {
+    assert.equal(socket, true, `${service} must mount the Docker socket for its runtime role`)
+    assert.equal(netAdmin, true, `${service} must hold NET_ADMIN for sandbox networking`)
+    assert.equal(c.HostConfig.NetworkMode, 'host', `${service} runs in the host netns`)
+    continue
+  }
   if (service === 'git-runner' || service === 'updater') {
     assert.equal(
       socket,
@@ -128,17 +133,53 @@ for (const service of ['of-host', 'cell-controller', 'of-provider']) {
   assert.equal(c?.HostConfig.NetworkMode, 'host', `${service} runs in the host netns`)
 }
 console.log(
-  'ok isolation: NET_ADMIN is limited to of-container-agent; docker.sock is limited to approved control services'
+  'ok isolation: NET_ADMIN is limited to the container runtime roles; docker.sock is limited to approved control services'
 )
 
 // ---- capability --------------------------------------------------------------
 await waitFor(async () => (await fetch(`${PLANE}/healthz`)).ok, 'plane healthz', 120_000)
 await waitFor(
-  async () => (await data('GET', `/api/v1/cells/${CELL}`)).capabilities?.containers === true,
-  `cell ${CELL} containers capability`,
+  async () => {
+    const capabilities = (await data('GET', `/api/v1/cells/${CELL}`)).capabilities
+    return capabilities?.containers === true && capabilities?.standaloneContainers === true
+  },
+  `cell ${CELL} containers and standalone capabilities`,
   180_000
 )
-console.log(`ok capability: cell ${CELL} reports containers`)
+console.log(`ok capability: cell ${CELL} reports containers and standaloneContainers`)
+
+// The runner enforces tenant-network isolation in the host netns even when no
+// standalone workload exists yet. Its nftables/iptables tools used to be
+// missing from the runtime image, which only appeared as a warning in logs
+// while containers ran unisolated. Assert both the enforcement artifact and
+// the absence of that silent failure mode.
+await waitFor(
+  () => {
+    try {
+      compose(
+        'exec',
+        '-T',
+        'of-container-runner',
+        '/usr/sbin/nft',
+        'list',
+        'table',
+        'bridge',
+        'openflare_antispoof'
+      )
+      return true
+    } catch {
+      return false
+    }
+  },
+  'standalone anti-spoof nftables table',
+  120_000
+)
+const runnerLogs = compose('logs', '--no-color', 'of-container-runner')
+assert.ok(
+  !runnerLogs.includes('firewall sync failed'),
+  `of-container-runner firewall sync failed:\n${runnerLogs}`
+)
+console.log('ok firewall: standalone runner applied the anti-spoof table without sync failures')
 
 // ---- Container template -------------------------------------------------------
 let r = await api('POST', '/api/v1/teams', { teamId: team, name: 'Containers E2E' })
