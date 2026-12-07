@@ -4976,6 +4976,22 @@ test_release_image_digest_enforcement() {
   expect_failure_with 'malformed release image digest evidence line' \
     compose_validate_release_image_digest_asset_or_die "$asset_dir/mutable.txt" || return 1
 
+  # A missing release asset is the same operator-facing failure as any other
+  # unverifiable evidence: no pull may proceed on a silent empty/default file.
+  compose_fetch_release_image_digests_missing_asset_fixture() {
+    curl() {
+      printf '%s\n' 'curl: (22) The requested URL returned error: 404' >&2
+      return 22
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'unable to download the release image digest evidence' \
+    compose_fetch_release_image_digests_missing_asset_fixture || return 1
+  if ! grep -Fq 'refusing to pull unverifiable release images' "$TEST_TMP/expect.err"; then
+    test_fail 'missing release asset failure does not explain the fail-closed operator decision'
+    return 1
+  fi
+
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.
   if ! (
