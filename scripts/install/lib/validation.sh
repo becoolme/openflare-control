@@ -653,6 +653,17 @@ validate_standalone_public_tcp_or_die() {
     die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-ports covers more than 8192 ports'
 }
 
+validate_tls_bind_input_or_die() {
+  local bind=${OF_TLS_BIND:-}
+  [[ -n $bind ]] || return 0
+  if ! ipv4_syntax_valid "$bind"; then
+    die_input 'E_TLS_BIND' 'OF_TLS_BIND must be a specific IPv4 address assigned to this host (IPv6 is outside the one-click edge contract)'
+  fi
+  if [[ $bind == 0.0.0.0 && ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+    die_input 'E_TLS_BIND' 'OF_TLS_BIND=0.0.0.0 conflicts with Standalone containers: the wildcard docker-proxy listener covers every present and future bridge gateway, so of-container-gateway cannot bind :80. Set OF_TLS_BIND to the host primary IPv4, or leave it unset and let the installer detect that address'
+  fi
+}
+
 validate_containers_inputs_or_die() {
   validate_bool_or_die OPENFLARE_ENABLE_CONTAINERS "$OPENFLARE_ENABLE_CONTAINERS"
   validate_bool_or_die OPENFLARE_ENABLE_STANDALONE_CONTAINERS "${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}"
@@ -804,6 +815,7 @@ validate_sigstore_inputs_or_die() {
 validate_input_configuration() {
   validate_modes_or_die
   validate_containers_inputs_or_die
+  validate_tls_bind_input_or_die
   validate_registry_inputs_or_die
   validate_updater_url_or_die
   validate_loopback_port_inputs_or_die
