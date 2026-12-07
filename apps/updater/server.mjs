@@ -24,6 +24,7 @@ import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/
 import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
 import { upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
 import { performUpdate } from './lib/update.mjs'
+import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
 
 const secret = (name) => {
@@ -56,6 +57,17 @@ if (!isAbsolute(envFile)) throw new Error('OPENFLARE_ENV_FILE must be an absolut
 if (configRoot !== null && !isAbsolute(configRoot)) {
   throw new Error('OPENFLARE_CONFIG_ROOT must be an absolute path')
 }
+// Sigstore verification policy is validated once at boot so a malformed
+// operator override fails fast and loudly instead of surfacing halfway
+// through a mutating update job. allowUnsignedReleaseAssets is the explicit
+// security-regression hatch documented in docs/image-pinning.md.
+const sigstore = sigstoreConfigFromEnv()
+if (sigstore.allowUnsignedReleaseAssets) {
+  console.warn(
+    '[openflare-updater] WARNING: OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 - release evidence signature verification is disabled; release evidence is unauthenticated'
+  )
+}
+
 const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
@@ -289,6 +301,7 @@ async function checkPayload() {
     registry,
     currentVersion: versionInfo.valid ? versionInfo.version : null,
     channel: channelState.channel,
+    allowUnsignedReleaseAssets: sigstore.allowUnsignedReleaseAssets,
   })
   const releaseNotes = await releaseNotesForUpdate({
     currentVersion: versionInfo.valid ? versionInfo.version : null,
@@ -589,6 +602,7 @@ const server = createServer(async (req, res) => {
             registry,
             currentVersion: versionInfo.version,
             channel: channelState.channel,
+            allowUnsignedReleaseAssets: sigstore.allowUnsignedReleaseAssets,
           })
           await writeLastCheck({
             ...queried,
@@ -622,6 +636,7 @@ const server = createServer(async (req, res) => {
             composeFile,
             envFile,
             updateChannel: channelState.channel,
+            sigstore,
             ...(configRoot === null ? {} : { configRoot }),
           })
         })

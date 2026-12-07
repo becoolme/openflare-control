@@ -115,7 +115,7 @@ anyone outside the org to pull them.
 ## Production cutover
 
 See [`production-cutover.md`](./production-cutover.md) for the scale-to-zero,
-WebSocket hibernation, image-pin and external-alerting checklist.
+image-pin and external-alerting checklist.
 
 ## Rollout and rollback
 
