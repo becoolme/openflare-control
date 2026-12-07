@@ -45,6 +45,12 @@ export interface CellPublicationResult {
    * never evicts the requester (it 413s instead); system paths evict the
    * most recently changed first. */
   readonly evictedTenants: readonly string[]
+  /** Worker ids the signed payload actually carries. compute.desired is a
+   * complete replacement set, so a serving worker missing here is torn down
+   * by the cell: a target worker absent from BOTH this list and `excluded`
+   * never entered the projection input at all, and the publish caller must
+   * fail loudly instead of reporting a deploy that can never serve. */
+  readonly payloadWorkerIds: readonly string[]
 }
 
 /**
@@ -271,7 +277,10 @@ export async function signAndRecordCellPublication(
           '[Workers] cell envelope budget evicted tenants — they are no longer served'
         )
       }
-      return { publication, excluded, evictedTenants }
+      const payloadWorkerIds = built.payload.tenants.flatMap((tenant) =>
+        tenant.workers.map((worker) => worker.workerId)
+      )
+      return { publication, excluded, evictedTenants, payloadWorkerIds }
     } catch (error) {
       if (!envelopeSizeError(error)) throw error
       // Whole-envelope overflow. Evict the most-recently-changed tenant
