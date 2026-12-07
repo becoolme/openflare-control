@@ -83,3 +83,18 @@ test('shipped cells wire vectorize storage end to end', () => {
     )
   }
 })
+
+const sqlConfigs = ['deploy/k8s/base/config/of-sql.toml', 'deploy/k8s/overlays/example/config/of-sql.toml']
+
+// timeTravelRetentionMs lives on of-sql's PersistenceConfig. ServiceConfig is
+// deny_unknown_fields, so a top-level key makes of-sql refuse to load and
+// takes D1 down for the whole cell.
+test('shipped of-sql configs enable time-travel retention under [persistence]', () => {
+  for (const file of sqlConfigs) {
+    const cfg = parse(readFileSync(file, 'utf8'))
+    assert.equal(cfg.timeTravelRetentionMs, undefined, `${file}: top-level timeTravelRetentionMs`)
+    const ms = cfg.persistence?.timeTravelRetentionMs
+    assert.ok(Number.isInteger(ms) && ms > 0, `${file}: persistence.timeTravelRetentionMs`)
+    assert.ok(ms <= 366 * 24 * 60 * 60 * 1000, `${file}: persistence.timeTravelRetentionMs <= 366d`)
+  }
+})
