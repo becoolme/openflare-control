@@ -133,6 +133,52 @@ Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow sco
 - For comparable measures, `status` is `below`, `near` (at least 80%), `at_limit`, or `over`. Missing measurements or limits have a null status. Historical request and CPU totals have no threshold status because old quota settings are not versioned. Thresholds are advisory and compute no charges.
 - The metrics sweep preserves each team's CPU delta, cell and sample timestamp when it expires a raw pod report. These accounting rows survive raw retention and are removed on team deletion. Reports already purged before upgrade cannot be reconstructed. Replayed windows contribute once.
 
+### Traffic analytics
+
+Per-hostname traffic analytics are collected by the cell runtime and stored by
+the plane. The cell counts completed responses in memory and pushes minute
+snapshots to `POST /api/internal/clusters/{cell}/of/traffic` with its cell
+token. That endpoint is the runtime channel, not an operator API.
+
+| Method | Path                                        | Purpose                                             |
+| ------ | ------------------------------------------- | --------------------------------------------------- |
+| GET    | `/api/v1/teams/{teamId}/analytics`          | time series plus top paths/countries/status/methods |
+| GET    | `/api/v1/teams/{teamId}/analytics/settings` | per-project Top Paths opt-in                        |
+| PUT    | `/api/v1/teams/{teamId}/analytics/settings` | set one project's Top Paths opt-in                  |
+
+`GET …/analytics` accepts `hostname`, `from`, `to` (epoch milliseconds),
+`granularity` (`minute`, `hour` or `day`) and `top` (1–50, default 10). The
+range defaults to the last 24 hours. Minute and hour granularity read the
+48-hour minute retention and are limited to a 48-hour range. Day granularity
+reads daily rollups and can cover 400 days; today is answered from the
+current minute buckets. Ranges are aligned outward to whole buckets.
+
+`data.totals` contains `requests`, `bytesIn`, `bytesOut`, `visitors`,
+`requestsByStatus` and `requestsByMethod`. `points`, `hosts`, `topPaths` and
+`topCountries` carry the same dimensions per bucket, host and top-N row. The
+request is refused when the hostname is not currently attached to the team.
+
+- `approximate` is true when the runtime hit a cardinality or memory cap and
+  folded low-volume keys into `other`. It is never hidden as exact data.
+- Paths are normalized by the runtime: numeric, UUID, hash-like and long
+  opaque segments become `:id`, queries are dropped, and at most 2000 distinct
+  paths per host-minute are kept.
+- Visitors are salted hashes. The salt rotates every UTC day and is never
+  persisted, so a visitor is distinct per day and cannot be correlated across
+  days. Raw client addresses are never sent to the plane.
+- Country data comes from the runtime's vendored GeoIP database. Lookup
+  failures are reported as `unknown`.
+
+Top Paths is opt-in per project. When a project has no setting row, the path
+dimension is not stored. Turning it off deletes that project's stored path
+rows instead of only hiding them; the PUT response reports the deleted count.
+
+Retention is controlled by `PLANE_TRAFFIC_MINUTE_HOURS` (default 48) and
+`PLANE_TRAFFIC_DAY_DAYS` (default 400), or `0` to keep the data. The retention
+sweep first overwrites yesterday's rollup from complete minute buckets, then
+prunes old minutes and daily rows. Re-sending the same snapshot is idempotent:
+minute rows are replaced and daily rollups are recomputed, never added.
+
 ### Resource metric history
 
 Add `?history=1h`, `24h`, or `7d` to a resource's GET stats endpoint. The window ends at request time. Within each UTC interval the API returns the latest observation, with a 5-minute, 1-hour, or 6-hour interval respectively. For a Durable Object class with multiple declaring Workers, supply `workerId`.

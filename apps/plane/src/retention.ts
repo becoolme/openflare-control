@@ -17,6 +17,7 @@ import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
+import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -27,9 +28,15 @@ export interface RetentionConfig {
   sweepMs: number
   /** Audit-log window in days; 0 keeps events forever. Undefined = 365. */
   auditRetentionDays?: number
+  /** Per-hostname traffic minute buckets, hours; 0 keeps forever. */
+  trafficMinuteHours?: number
+  /** Per-hostname traffic daily rollups, days; 0 keeps forever. */
+  trafficDayDays?: number
 }
 
 export const DEFAULT_AUDIT_RETENTION_DAYS = 365
+export const DEFAULT_TRAFFIC_MINUTE_HOURS = 48
+export const DEFAULT_TRAFFIC_DAY_DAYS = 400
 
 const int = (value: string | undefined, fallback: number): number => {
   if (value === undefined || value === '') return fallback
@@ -52,10 +59,16 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
   const keepPerCell = int(env.PLANE_PUBLICATION_KEEP, 20)
   const sweepMs = int(env.PLANE_RETENTION_SWEEP_MS, 6 * 60 * 60 * 1000)
   const auditRetentionDays = int(env.PLANE_AUDIT_RETENTION_DAYS, DEFAULT_AUDIT_RETENTION_DAYS)
+  const trafficMinuteHours = int(env.PLANE_TRAFFIC_MINUTE_HOURS, DEFAULT_TRAFFIC_MINUTE_HOURS)
+  const trafficDayDays = int(env.PLANE_TRAFFIC_DAY_DAYS, DEFAULT_TRAFFIC_DAY_DAYS)
   if (logRetentionDays > 365) throw new Error('PLANE_LOG_RETENTION_DAYS must be <= 365')
   if (opsRetentionDays > 3650) throw new Error('PLANE_OPS_RETENTION_DAYS must be <= 3650')
   if (assetRetentionDays > 3650) throw new Error('PLANE_ASSET_RETENTION_DAYS must be <= 3650')
   if (auditRetentionDays > 3650) throw new Error('PLANE_AUDIT_RETENTION_DAYS must be <= 3650')
+  if (trafficMinuteHours > 24 * 30) {
+    throw new Error('PLANE_TRAFFIC_MINUTE_HOURS must be <= 720')
+  }
+  if (trafficDayDays > 3650) throw new Error('PLANE_TRAFFIC_DAY_DAYS must be <= 3650')
   if (keepPerCell > 10_000) throw new Error('PLANE_PUBLICATION_KEEP must be <= 10000')
   if (sweepMs !== 0 && sweepMs < 60_000) {
     throw new Error('PLANE_RETENTION_SWEEP_MS must be 0 or >= 60000')
@@ -68,6 +81,8 @@ export function retentionFromEnv(env: NodeJS.ProcessEnv = process.env): Retentio
     keepPerCell,
     sweepMs,
     auditRetentionDays,
+    trafficMinuteHours,
+    trafficDayDays,
   }
 }
 
@@ -88,6 +103,8 @@ export interface RetentionReport {
   publicationsDeleted: number
   publicationsTruncated: boolean
   auditEventsDeleted: number
+  trafficMinuteDeleted: number
+  trafficDayDeleted: number
 }
 
 async function deleteBatched(
@@ -266,6 +283,14 @@ export async function pruneRetention(
   const d1TransferArtifactsDeleted = d1TransferArtifacts
     ? await pruneD1TransferArtifacts(pool, d1TransferArtifacts)
     : 0
+  // Roll up the finished UTC day before retention can prune its minutes, then
+  // drop traffic data outside the configured windows.
+  await rollupTrafficDay(pool)
+  const traffic = await pruneTraffic(
+    pool,
+    cfg.trafficMinuteHours ?? DEFAULT_TRAFFIC_MINUTE_HOURS,
+    cfg.trafficDayDays ?? DEFAULT_TRAFFIC_DAY_DAYS
+  )
   return {
     logsDeleted,
     gitStageLogsDeleted,
@@ -283,5 +308,7 @@ export async function pruneRetention(
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
     auditEventsDeleted,
+    trafficMinuteDeleted: traffic.minuteDeleted,
+    trafficDayDeleted: traffic.dayDeleted,
   }
 }

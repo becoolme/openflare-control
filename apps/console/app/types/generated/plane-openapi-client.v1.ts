@@ -27,6 +27,8 @@ import type {
   Queue,
   R2Bucket,
   Team,
+  TrafficAnalytics,
+  TrafficAnalyticsSettings,
   VolumeBackup,
   VolumeBackupPolicy,
   Worker,
@@ -5298,6 +5300,86 @@ export class PlaneOpenApiClient {
     }>('DELETE', `/api/v1/teams/${encodeURIComponent(args.path['teamId'])}`, {}, undefined)
   }
 
+  async getTeamsByTeamidAnalytics(args: {
+    path: {
+      teamId: string
+    }
+    query?: {
+      hostname?: string
+      from?: number
+      to?: number
+      granularity?: 'minute' | 'hour' | 'day'
+      top?: number
+    }
+  }): Promise<{
+    data: TrafficAnalytics
+  }> {
+    return this.request<{
+      data: TrafficAnalytics
+    }>(
+      'GET',
+      `/api/v1/teams/${encodeURIComponent(args.path['teamId'])}/analytics`,
+      {
+        hostname: args.query?.['hostname'],
+        from: args.query?.['from'],
+        to: args.query?.['to'],
+        granularity: args.query?.['granularity'],
+        top: args.query?.['top'],
+      },
+      undefined
+    )
+  }
+
+  async getTeamsByTeamidAnalyticsSettings(args: {
+    path: {
+      teamId: string
+    }
+  }): Promise<{
+    data: {
+      teamId: string
+      projects: Array<TrafficAnalyticsSettings>
+    }
+  }> {
+    return this.request<{
+      data: {
+        teamId: string
+        projects: Array<TrafficAnalyticsSettings>
+      }
+    }>(
+      'GET',
+      `/api/v1/teams/${encodeURIComponent(args.path['teamId'])}/analytics/settings`,
+      {},
+      undefined
+    )
+  }
+
+  async putTeamsByTeamidAnalyticsSettings(args: {
+    path: {
+      teamId: string
+    }
+    body: {
+      projectId: string
+      topPathsEnabled: boolean
+    }
+  }): Promise<{
+    data: {
+      setting: TrafficAnalyticsSettings
+      deletedPaths: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        setting: TrafficAnalyticsSettings
+        deletedPaths: number
+      }
+    }>(
+      'PUT',
+      `/api/v1/teams/${encodeURIComponent(args.path['teamId'])}/analytics/settings`,
+      {},
+      args.body
+    )
+  }
+
   async putTeamsByTeamidMembersByLogin(args: {
     path: {
       teamId: string
@@ -5952,4 +6034,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 306 as const
+export const generatedOpenApiOperationCount = 309 as const

@@ -403,6 +403,7 @@ console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`
 console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
     `publications=${retention.keepPerCell}/cell audit=${retention.auditRetentionDays}d ` +
+    `traffic=${retention.trafficMinuteHours}h/${retention.trafficDayDays}d ` +
     `sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })

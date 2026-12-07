@@ -58,6 +58,16 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
     return
   // The report query checks the current team grant in its own snapshot.
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
+  // Traffic analytics: any grant reads; only deployers may change the Top
+  // Paths opt-in.
+  const analyticsPath = url.pathname.match(
+    /^\/api\/v1\/teams\/([a-z0-9-]+)\/analytics(?:\/settings)?$/
+  )
+  if (analyticsPath) {
+    const role = await teamRole(deps, member.login, analyticsPath[1]!)
+    if (role && (read || role === 'deployer')) return
+    throw new OfControlError(403, 'Membership does not grant this operation')
+  }
   // Alert list: the route filters to the member's own teams.
   if (read && url.pathname === '/api/v1/metrics/alerts') return
   // Team-scoped project surface: any grant reads, deployers write.

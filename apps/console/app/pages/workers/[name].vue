@@ -26,6 +26,7 @@ const tabs = computed(() => [
   { label: 'Bindings', name: 'workers-name-bindings', path: '/bindings' },
   { label: 'Files', name: 'workers-name-files', path: '/files' },
   { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
+  { label: 'Analytics', name: 'workers-name-analytics', path: '/analytics' },
   { label: 'Settings', name: 'workers-name-settings', path: '/settings' },
 ].map((tab) => ({ ...tab, to: detail.value ? workerPath(detail.value.worker, tab.path) : '/workers' })))
 // Tabs that reload their own data after a deploy. Remounting them on every new
