@@ -128,28 +128,95 @@ The digest evidence URL remains the canonical GitHub release asset. This is
 intentional: a registry mirror must not become the authority for what the
 release means.
 
-## Signature verification status
+## Signature verification
 
 `install.sh.sha256` remains a transport/TOFU integrity check only. It detects
 corruption and accidental asset mismatch; it does not authenticate the release.
-
-Cosign/Sigstore verification is deliberately **not half-enabled** in this
-slice. Adding a cosign download or verification branch inside an installer
-that the attacker can already replace would create circular trust and mostly
-cosmetic assurance. The coherent end-state design is:
+Release authentication is sigstore keyless signing, implemented end to end:
 
 1. `release-images.yml` keyless-signs `install.sh` and `image-digests.txt`
-   with GitHub Actions OIDC and uploads `.sigstore.json` bundles.
+   with GitHub Actions OIDC (`cosign sign-blob`) and publishes the
+   `.sigstore.json` bundles as release assets in the same upload transaction
+   as the evidence itself. The digest record additionally carries a signed
+   `# commit: <sha>` binding line recording the release commit. Every pushed
+   train image is also signed by digest (`cosign sign`) as defense in depth
+   for consumers that verify images directly; the installer/updater chain
+   below does not depend on image signatures.
 2. Operators verify `install.sh` before execution with an independently
-   installed cosign, requiring certificate issuer
-   `https://token.actions.githubusercontent.com` and exact identity
-   `https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag>`.
-3. After that external bootstrap, installer/updater code can verify the
-   `image-digests.txt` bundle with a pinned cosign binary whose sha256 is
-   embedded in the already-trusted installer/updater image.
-4. Failure to verify is fatal; unsigned legacy releases remain distinguishable
-   rather than silently accepted.
+   installed cosign — the external trust bootstrap — requiring certificate
+   issuer `https://token.actions.githubusercontent.com` and the exact identity
+   `https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag>`:
 
-Implementing that design requires careful binary bootstrap, cache, air-gap and
-release compatibility behavior. Until it is implemented end to end, the
-project does not claim signature verification in installer or release assets.
+   ```sh
+   cosign verify-blob --bundle install.sh.sigstore.json \
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+     --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag> \
+     install.sh
+   ```
+
+   Exactness is the replay/downgrade defense: a bundle legitimately signed
+   for a different tag — even by the genuine release workflow — never
+   satisfies the tag being installed.
+
+3. After that bootstrap the installer is trusted, and everything it downloads
+   is verified before use. The installer acquires a cosign binary whose
+   sha256 must match the pin embedded in the installer source
+   (`scripts/release/cosign-pin.env`); the binary never executes before the
+   pin comparison passes. With it the installer verifies the
+   `image-digests.txt` bundle against the exact per-tag identity above, then
+   verifies the signed commit binding against the commit the release tag
+   actually resolves to — so a moved/clobbered tag cannot pair genuine signed
+   evidence with different checkout content. Only then does the phase-1
+   digest comparison run.
+4. The updater performs the same verification pre-mutation on every upgrade:
+   pinned cosign (preferring the sha256-verified copy embedded in the
+   digest-verified updater image itself), exact-identity bundle verification,
+   commit binding against the local checkout's tag resolution. Update
+   discovery treats a release without a well-formed bundle as incomplete —
+   unsigned releases go invisible rather than being silently accepted
+   (evidence gate `image-digests-train-v2-sigstore`).
+5. Failure is fatal everywhere. The typed error taxonomy distinguishes a
+   missing bundle asset, a malformed bundle, a wrong signer identity, content
+   tampering, verifier unavailability/pin mismatch and commit-binding
+   mismatches, because each has a different operator response.
+
+Trust-chain shape: the operator-verified `install.sh` authenticates the
+installer; the embedded pin authenticates the cosign binary; cosign
+authenticates the sigstore bundle; the bundle authenticates the digest
+record; the digest record authenticates the pulled images. The updater image
+is itself digest-verified release-train content, so its embedded pin is
+trusted by transitivity from the initial installation. No step vouches for
+itself, and no network transport is ever the authenticator.
+
+### Escape hatch and air-gap operation
+
+`OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1` disables signature verification
+in installer and updater (the digest comparison still runs). This is a
+deliberate security regression for emergencies only: both sides log loud
+warnings, the installer renders it into the deployment env so updates inherit
+exactly the operator's policy, and the setting is validated as a strict
+boolean. It must never appear in a stock installation.
+
+Air-gap and mirror operators can stage verification offline:
+
+- `OPENFLARE_COSIGN_BIN` — pre-staged verifier binary (sha256-pin-verified
+  before execution regardless of provenance), or `OPENFLARE_COSIGN_URL` /
+  `OPENFLARE_COSIGN_SHA256` for a mirror download with an adjusted pin.
+- `OPENFLARE_SIGSTORE_TRUSTED_ROOT` — a sigstore trusted-root JSON file for
+  fully offline bundle verification without TUF network access. On the host
+  it must live under the config root so the updater container sees it at the
+  same absolute path.
+
+### Test and fixture posture
+
+`scripts/test/sigstore-verification.test.mjs` verifies a real keyless fixture
+bundle (produced by the `sign-test-fixture.yml` workflow) with the real cosign
+binary, offline through a committed trusted root — positive exact-identity
+verification plus negative wrong-identity and tampered-content rejection. The
+fixture identity is deliberately the fixture workflow, never the release
+workflow, so fixture signatures cannot forge release evidence. The same test
+enforces pin alignment across `cosign-pin.env`, the installer, the updater
+runtime and the updater image build. The updater end-to-end drill fakes only
+the cosign execution seam (a shape-validating fixture binary served through
+the genuine pinned-download path) because a drill cannot mint real keyless
+signatures without OIDC.

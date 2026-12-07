@@ -1,0 +1,530 @@
+<script setup lang="ts">
+import {
+  backupFailure,
+  backupStatusTone,
+  policyFormFrom,
+  policyPayload,
+  policySummary,
+  restoreCommand,
+  unavailableReason,
+  type BackupableVolume,
+  type PolicyForm,
+  type VolumeBackup,
+  type VolumeBackupReadiness,
+} from '~/utils/volumeBackups'
+
+/**
+ * Backups → Apps: container volume backups. Cells archive the volume
+ * (tar → zstd → age) and upload straight to the S3 destination; this page
+ * manages per-volume policies, manual runs and the backup history.
+ */
+const action = useAction()
+const { copy } = useCopy()
+const { data, pending, error, refresh } = useLazyAsyncData('volume-backups', () =>
+  consoleApi<{ volumes: BackupableVolume[]; readiness: VolumeBackupReadiness }>(
+    '/api/v1/backups/volumes'
+  )
+)
+const volumes = computed(() => data.value?.volumes ?? [])
+const readiness = computed(() => data.value?.readiness ?? null)
+const ready = computed(
+  () => !!readiness.value && readiness.value.encryption && readiness.value.destinations.length > 0
+)
+
+// Running backups update in place without a manual refresh.
+let pollTimer: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  pollTimer = setInterval(() => {
+    if (volumes.value.some((v) => v.active)) void refresh()
+  }, 5000)
+})
+onUnmounted(() => {
+  if (pollTimer) clearInterval(pollTimer)
+})
+
+const selectable = (v: BackupableVolume) => !v.deleted
+const selected = ref<string[]>([])
+const selectableIds = computed(() => volumes.value.filter(selectable).map((v) => v.volumeId))
+const allSelected = computed(
+  () =>
+    selectableIds.value.length > 0 && selectableIds.value.every((id) => selected.value.includes(id))
+)
+function toggle(id: string, on: boolean) {
+  selected.value = on
+    ? [...new Set([...selected.value, id])]
+    : selected.value.filter((x) => x !== id)
+}
+function toggleAll(on: boolean) {
+  selected.value = on ? [...selectableIds.value] : []
+}
+watch(volumes, (list) => {
+  const live = new Set(list.filter(selectable).map((v) => v.volumeId))
+  selected.value = selected.value.filter((id) => live.has(id))
+})
+
+const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
+const fmtBytes = (n: number | null | undefined) => {
+  if (n == null) return '—'
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KiB`
+  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(1)} MiB`
+  return `${(n / 1024 ** 3).toFixed(2)} GiB`
+}
+
+// ---- batch policy dialog ----
+const policyOpen = ref(false)
+const form = reactive<PolicyForm>(policyFormFrom([]))
+const policyErrors = ref<string[]>([])
+const selectedVolumes = computed(() =>
+  volumes.value.filter((v) => selected.value.includes(v.volumeId))
+)
+function openPolicy() {
+  Object.assign(form, policyFormFrom(selectedVolumes.value))
+  policyErrors.value = []
+  policyOpen.value = true
+}
+async function savePolicy() {
+  const res = policyPayload(form, [...selected.value])
+  policyErrors.value = res.errors
+  if (!res.body) return
+  const body = res.body
+  const done = await action.run(
+    () =>
+      consoleApi('/api/v1/backups/volumes/policies', { method: 'PUT', body: JSON.stringify(body) }),
+    {
+      success: `backup policy saved for ${selected.value.length} volume${selected.value.length === 1 ? '' : 's'}`,
+    }
+  )
+  if (done === undefined) {
+    policyErrors.value = [action.error.value ?? 'Save failed']
+    return
+  }
+  policyOpen.value = false
+  await refresh()
+}
+async function removePolicy() {
+  const ids = [...selected.value]
+  const done = await action.run(
+    () =>
+      consoleApi('/api/v1/backups/volumes/policies', {
+        method: 'DELETE',
+        body: JSON.stringify({ volumeIds: ids }),
+      }),
+    { success: 'backup policy removed — existing backups are kept' }
+  )
+  if (done === undefined) {
+    policyErrors.value = [action.error.value ?? 'Remove failed']
+    return
+  }
+  policyOpen.value = false
+  await refresh()
+}
+
+// ---- run now ----
+const runError = ref<string | null>(null)
+async function runNow(v: BackupableVolume) {
+  runError.value = null
+  const done = await action.run(
+    () =>
+      consoleApi(`/api/v1/backups/volumes/${encodeURIComponent(v.volumeId)}/run`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }),
+    { success: `backup of ${v.containerName}/${v.name} started` }
+  )
+  if (done === undefined) runError.value = action.error.value
+  await refresh()
+}
+
+// ---- history ----
+const historyFor = ref<BackupableVolume | null>(null)
+const history = ref<VolumeBackup[] | null>(null)
+const historyError = ref<string | null>(null)
+async function openHistory(v: BackupableVolume) {
+  historyFor.value = v
+  history.value = null
+  historyError.value = null
+  try {
+    const res = await consoleApi<{ backups: VolumeBackup[] }>(
+      `/api/v1/backups/volumes/${encodeURIComponent(v.volumeId)}/history`
+    )
+    if (historyFor.value === v) history.value = res.backups
+  } catch (e) {
+    if (historyFor.value === v) historyError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+</script>
+
+<template>
+  <UiBanner
+    v-if="readiness && !readiness.encryption"
+    tone="err"
+    icon="lock"
+    data-not-ready="encryption"
+  >
+    Volume backups are off: no age recipients are configured. Set
+    <span class="mono">OPENFLARE_BACKUP_AGE_RECIPIENTS</span> to your public key (<span class="mono"
+      >age1…</span
+    >) and restart the plane — cells encrypt every archive to it, and the private key stays offline.
+  </UiBanner>
+  <UiBanner
+    v-if="readiness && readiness.destinations.length === 0"
+    tone="warn"
+    icon="warn"
+    data-not-ready="destination"
+  >
+    Volume backups need an S3 destination — cells upload archives straight to it. Add one under
+    <NuxtLink :to="{ query: { tab: 'system' } }">System → Offsite destinations</NuxtLink>.
+  </UiBanner>
+  <UiBanner v-if="runError" tone="err" icon="warn">{{ runError }}</UiBanner>
+
+  <section class="card" style="padding: 0">
+    <div class="vb-head">
+      <div>
+        <span class="sec-t" style="font-size: 14px">Container volumes</span>
+        <span class="muted" style="font-size: 12px; margin-left: 8px"
+          >archived on the cell (tar → zstd → age) and uploaded to S3</span
+        >
+      </div>
+      <UiButton
+        variant="primary"
+        size="sm"
+        :disabled="selected.length === 0 || !ready"
+        :title="ready ? undefined : 'Configure encryption and an S3 destination first'"
+        @click="openPolicy"
+        >Set backup policy{{ selected.length ? ` (${selected.length})` : '' }}</UiButton
+      >
+    </div>
+    <table class="tbl vb-tbl">
+      <thead>
+        <tr>
+          <th style="width: 32px">
+            <input
+              type="checkbox"
+              aria-label="Select all volumes"
+              :checked="allSelected"
+              :disabled="selectableIds.length === 0"
+              @change="toggleAll(($event.target as HTMLInputElement).checked)"
+            />
+          </th>
+          <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th><th>Size</th><th>Cell</th
+          ><th>Capability</th><th>Policy</th><th>Last backup</th><th style="text-align: right"></th>
+        </tr>
+      </thead>
+      <tbody>
+        <UiSkeletonRows v-if="pending && !data" :cols="11" />
+        <tr v-else-if="error">
+          <td colspan="11" style="padding: 18px; color: var(--err)">{{ error.message }}</td>
+        </tr>
+        <tr v-else-if="volumes.length === 0">
+          <td colspan="11" class="muted" style="padding: 18px">
+            No container volumes. Volumes are declared when a container is created.
+          </td>
+        </tr>
+        <tr v-for="v in volumes" v-else :key="v.volumeId" :data-volume="v.volumeId">
+          <td>
+            <input
+              type="checkbox"
+              :aria-label="`Select ${v.containerName}/${v.name}`"
+              :checked="selected.includes(v.volumeId)"
+              :disabled="!selectable(v)"
+              @change="toggle(v.volumeId, ($event.target as HTMLInputElement).checked)"
+            />
+          </td>
+          <td class="sm mono">{{ v.teamId }}</td>
+          <td class="nm">{{ v.containerName }}</td>
+          <td class="mono">
+            {{ v.name }}
+            <span v-if="v.deleted" class="st err vb-deleted" style="font-size: 11.5px"
+              ><i></i>Volume deleted</span
+            >
+          </td>
+          <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
+          <td class="num">{{ v.sizeGb ? `${v.sizeGb} GB` : '—' }}</td>
+          <td class="sm mono">{{ v.cellId }}</td>
+          <td class="sm">
+            <span v-if="v.capability" style="color: var(--ok)">supported</span>
+            <span
+              v-else
+              class="muted"
+              title="The cell has not enabled volume backups (cell-init sets [standalone] volume_backup = true)"
+              >unsupported</span
+            >
+          </td>
+          <td class="sm" data-policy>{{ policySummary(v.policy) }}</td>
+          <td class="sm" data-last>
+            <template v-if="v.lastBackup">
+              <span
+                class="st"
+                :class="backupStatusTone(v.lastBackup.status)"
+                style="font-size: 12px"
+                ><i></i>{{ v.lastBackup.status.toLowerCase() }}</span
+              >
+              <div class="muted">{{
+                fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
+              }}</div>
+              <div
+                v-if="backupFailure(v.lastBackup)"
+                class="vb-err"
+                :title="v.lastBackup.error ?? ''"
+              >
+                <span v-if="v.lastBackup.errorCode" class="mono">{{ v.lastBackup.errorCode }}</span>
+                {{ backupFailure(v.lastBackup)!.message }}
+              </div>
+            </template>
+            <span v-else class="muted">never</span>
+          </td>
+          <td style="text-align: right; white-space: nowrap">
+            <UiButton
+              size="sm"
+              :disabled="!!unavailableReason(v, readiness) || v.active || action.pending.value"
+              :title="
+                unavailableReason(v, readiness) ??
+                (v.active ? 'A backup is running' : 'Back up now')
+              "
+              @click="runNow(v)"
+              >{{ v.active ? 'Running…' : 'Run now' }}</UiButton
+            >
+            <UiButton size="sm" variant="secondary" @click="openHistory(v)">History</UiButton>
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <UiDialog
+    :open="policyOpen"
+    label="Set backup policy"
+    width="min(560px, 100%)"
+    @close="policyOpen = false"
+  >
+    <template #title
+      >Backup policy · {{ selected.length }} volume{{ selected.length === 1 ? '' : 's' }}</template
+    >
+    <form class="dlg-body" data-policy-form @submit.prevent="savePolicy">
+      <label class="chk-inline">
+        <input v-model="form.enabled" type="checkbox" aria-label="Scheduled backups enabled" />
+        <span>Scheduled backups enabled</span>
+      </label>
+      <div class="dlg-row">
+        <label class="dlg-field"
+          >Schedule
+          <UiSelect v-model="form.cadence" aria-label="Schedule kind">
+            <option value="interval">Every N hours</option>
+            <option value="daily">Daily at (UTC)</option>
+          </UiSelect>
+        </label>
+        <label v-if="form.cadence === 'interval'" class="dlg-field"
+          >Hours
+          <input
+            v-model.number="form.intervalHours"
+            class="inp mono"
+            type="number"
+            min="1"
+            max="720"
+            aria-label="Interval hours"
+          />
+        </label>
+        <label v-else class="dlg-field"
+          >Hour (UTC)
+          <input
+            v-model.number="form.dailyAtUtc"
+            class="inp mono"
+            type="number"
+            min="0"
+            max="23"
+            aria-label="Daily hour UTC"
+          />
+        </label>
+      </div>
+      <label class="chk-inline">
+        <input
+          v-model="form.stopContainer"
+          type="checkbox"
+          aria-label="Stop the container during backup"
+        />
+        <span>Stop the container during the backup</span>
+      </label>
+      <p class="dlg-hint" style="margin: 0">
+        A running database writes while its files are copied, so the archive may not be consistent.
+        Stopping gives a clean copy at the cost of a short outage — on by default for Postgres and
+        Redis. Leave it off for files that are only appended or rarely change.
+      </p>
+      <div class="dlg-row">
+        <label class="dlg-field"
+          >Keep at most (backups)
+          <input
+            v-model.number="form.retentionCount"
+            class="inp mono"
+            type="number"
+            min="1"
+            max="1000"
+            aria-label="Keep count"
+          />
+        </label>
+        <label class="dlg-field"
+          >Keep for (days, 0 = no limit)
+          <input
+            v-model.number="form.retentionDays"
+            class="inp mono"
+            type="number"
+            min="0"
+            max="3650"
+            aria-label="Keep days"
+          />
+        </label>
+      </div>
+      <p class="dlg-hint" style="margin: 0">
+        Either rule deletes old archives; the newest successful backup is always kept. Manual
+        backups of a volume without a policy are never pruned automatically.
+      </p>
+      <label class="dlg-field"
+        >Destination
+        <UiSelect v-model="form.destinationId" aria-label="Destination">
+          <option value="">First enabled destination</option>
+          <option v-for="d in readiness?.destinations ?? []" :key="d.id" :value="d.id">{{
+            d.name
+          }}</option>
+        </UiSelect>
+      </label>
+      <ul v-if="policyErrors.length" role="alert" class="vb-errors">
+        <li v-for="e in policyErrors" :key="e">{{ e }}</li>
+      </ul>
+      <div class="dlg-acts">
+        <UiButton
+          v-if="selectedVolumes.some((v) => v.policy)"
+          type="button"
+          class="danger"
+          style="margin-right: auto"
+          :disabled="action.pending.value"
+          @click="removePolicy"
+          >Remove policy</UiButton
+        >
+        <UiButton variant="secondary" type="button" @click="policyOpen = false">Cancel</UiButton>
+        <UiButton variant="primary" type="submit" :disabled="action.pending.value">Save</UiButton>
+      </div>
+    </form>
+  </UiDialog>
+
+  <UiDialog
+    :open="historyFor"
+    label="Backup history"
+    width="min(820px, 100%)"
+    @close="historyFor = null"
+  >
+    <template #title>History · {{ historyFor?.containerName }}/{{ historyFor?.name }}</template>
+    <div class="dlg-body vb-history" data-history>
+      <p v-if="historyError" role="alert" style="color: var(--err); margin: 0">{{
+        historyError
+      }}</p>
+      <p v-else-if="!history" class="muted" style="margin: 0">Loading…</p>
+      <p v-else-if="history.length === 0" class="muted" style="margin: 0">No backups yet.</p>
+      <div v-for="b in history ?? []" :key="b.id" class="vb-entry" :data-backup="b.id">
+        <div class="vb-entry-h">
+          <span class="st" :class="backupStatusTone(b.status)" style="font-size: 12.5px"
+            ><i></i>{{ b.status.toLowerCase() }}</span
+          >
+          <span class="sm">{{ fmtDate(b.createdAt) }}</span>
+          <span class="sm muted">{{ b.kind }}</span>
+          <span class="sm mono">{{ fmtBytes(b.bytes) }}</span>
+          <span v-if="b.stoppedContainer" class="sm muted">container stopped</span>
+          <span v-if="b.deletedAt" class="sm muted">pruned {{ fmtDate(b.deletedAt) }}</span>
+        </div>
+        <div v-if="backupFailure(b)" class="vb-err">
+          <span v-if="b.errorCode" class="mono">{{ b.errorCode }}</span>
+          {{ backupFailure(b)!.message }}
+        </div>
+        <dl v-if="b.objectKey || b.sha256" class="vb-kv">
+          <template v-if="b.objectKey"
+            ><dt>S3 key</dt><dd class="mono">{{ b.objectKey }}</dd></template
+          >
+          <template v-if="b.sha256"
+            ><dt>sha256</dt><dd class="mono">{{ b.sha256 }}</dd></template
+          >
+        </dl>
+        <div v-if="restoreCommand(b)" class="vb-restore">
+          <pre class="mono">{{ restoreCommand(b) }}</pre>
+          <UiButton size="sm" variant="secondary" type="button" @click="copy(restoreCommand(b)!)"
+            ><UiIcon name="copy" :size="12" />Copy restore command</UiButton
+          >
+        </div>
+      </div>
+      <p
+        v-if="history && history.some((b) => restoreCommand(b))"
+        class="dlg-hint"
+        style="margin: 0"
+      >
+        Run the command on the cell host that owns the volume, with the container stopped. The
+        download link expires after an hour; reopen this history for a fresh one.
+      </p>
+    </div>
+  </UiDialog>
+</template>
+
+<style scoped>
+.vb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--b1);
+}
+.vb-tbl {
+  overflow-x: auto;
+}
+.vb-deleted {
+  margin-left: 6px;
+}
+.vb-err {
+  color: var(--err);
+  font-size: 12px;
+  max-width: 280px;
+  word-break: break-word;
+}
+.vb-errors {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--err);
+  font-size: 12.5px;
+}
+.vb-history {
+  max-height: 70vh;
+  overflow-y: auto;
+}
+.vb-entry {
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+}
+.vb-entry-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.vb-kv {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+  margin: 0;
+  font-size: 12px;
+}
+.vb-kv dt {
+  color: var(--t3);
+}
+.vb-kv dd {
+  margin: 0;
+  word-break: break-all;
+}
+.vb-restore pre {
+  margin: 0 0 6px;
+  padding: 8px 10px;
+  background: var(--s2);
+  border-radius: 6px;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+</style>

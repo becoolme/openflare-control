@@ -1715,6 +1715,38 @@ create table if not exists plane_container_instances (
   primary key (container_id, instance_id)
 );
 create index if not exists plane_container_instances_cell on plane_container_instances(cluster_id);
+-- Runner-reported public TCP exposure states (`listening` / `bind_failed` …),
+-- replaced on every status push like the rest of the runtime row.
+alter table plane_container_runtime add column if not exists public_tcp jsonb;
+-- Containers created from a template (containers-templates-design §2).
+alter table plane_containers add column if not exists template_id text;
+alter table plane_containers add column if not exists template_major text;
+
+-- Public TCP exposures of standalone container `tcp` ports
+-- (containers-public-tcp-design §4.3). Kept apart from the deployment spec
+-- so a redeploy or rollback never moves a host port. A released row keeps
+-- its port out of the pool until `reusable_after` (cooldown) so a stale
+-- client never reaches another tenant's service on a recycled port.
+create table if not exists plane_container_public_ports (
+  id bigserial primary key,
+  cluster_id text not null,
+  team_id text not null,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  port_name text not null,
+  host_port integer not null check (host_port between 1024 and 65535),
+  allow_cidrs jsonb not null,
+  created_by text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  released_at timestamptz,
+  reusable_after timestamptz
+);
+create unique index if not exists plane_container_public_ports_active
+  on plane_container_public_ports(cluster_id, host_port) where released_at is null;
+create unique index if not exists plane_container_public_ports_one_per_port
+  on plane_container_public_ports(container_id, port_name) where released_at is null;
+create index if not exists plane_container_public_ports_cooldown
+  on plane_container_public_ports(cluster_id, reusable_after) where released_at is not null;
 
 -- Metrics moved to the SQLite metrics store: plane_cell_metrics no longer
 -- receives reports. Archive the tenant CPU still held only in its raw rows
@@ -1822,7 +1854,7 @@ end $$;
 create table if not exists plane_notification_channels (
   channel_id text primary key,
   team_id text references plane_teams(team_id) on delete cascade,
-  kind text not null check (kind in ('webhook','slack','discord','gotify','email')),
+  kind text not null check (kind in ('webhook','slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost','email')),
   name text not null,
   enabled boolean not null default true,
   url_sealed text,
@@ -1831,14 +1863,14 @@ create table if not exists plane_notification_channels (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check ((kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
-      or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
+      or (kind in ('slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost') and url_sealed is not null and secret_sealed is null)
       or (kind = 'email' and cardinality(recipients) > 0))
 );
 do $$
 begin
   if not exists (
     select 1 from pg_constraint
-      where conname = 'plane_notification_channels_kind_v4'
+      where conname = 'plane_notification_channels_kind_v5'
         and conrelid = 'plane_notification_channels'::regclass
   ) then
     alter table plane_notification_channels
@@ -1848,12 +1880,14 @@ begin
     alter table plane_notification_channels
       drop constraint if exists plane_notification_channels_kind_v3;
     alter table plane_notification_channels
-      add constraint plane_notification_channels_kind_v4
-      check (kind in ('webhook','slack','discord','gotify','email'));
+      drop constraint if exists plane_notification_channels_kind_v4;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_kind_v5
+      check (kind in ('webhook','slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost','email'));
   end if;
   if not exists (
     select 1 from pg_constraint
-      where conname = 'plane_notification_channels_shape_v4'
+      where conname = 'plane_notification_channels_shape_v5'
         and conrelid = 'plane_notification_channels'::regclass
   ) then
     alter table plane_notification_channels
@@ -1863,9 +1897,11 @@ begin
     alter table plane_notification_channels
       drop constraint if exists plane_notification_channels_shape_v3;
     alter table plane_notification_channels
-      add constraint plane_notification_channels_shape_v4 check (
+      drop constraint if exists plane_notification_channels_shape_v4;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_shape_v5 check (
         (kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
-        or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
+        or (kind in ('slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost') and url_sealed is not null and secret_sealed is null)
         or (kind = 'email' and cardinality(recipients) > 0)
       );
   end if;
@@ -1929,3 +1965,74 @@ create index if not exists plane_d1_transfer_artifacts_op
   on plane_d1_transfer_artifacts (op_id);
 create index if not exists plane_d1_transfer_artifacts_cell
   on plane_d1_transfer_artifacts (cell_id, created_at);
+
+-- System backup settings (single row, id = 1). A null column falls back to
+-- the backup-runner's env default (BACKUP_SCHEDULE_HOURS /
+-- BACKUP_RETENTION_COUNT / BACKUP_RETENTION_DAYS), so an untouched install
+-- behaves exactly as before this table existed.
+create table if not exists plane_backup_settings (
+  id smallint primary key default 1 check (id = 1),
+  schedule_hours integer check (schedule_hours between 0 and 720),
+  retention_count integer check (retention_count between 1 and 1000),
+  retention_days integer check (retention_days between 0 and 3650),
+  updated_at timestamptz not null default now()
+);
+
+-- Container volume backup policy, one per volume. Exactly one cadence:
+-- every `interval_hours`, or daily at `daily_at_utc` (hour, UTC). A null
+-- destination means "the first enabled backup destination". The scheduler
+-- skips deleted/purged volumes, but the policy row stays so its retention
+-- keeps pruning the volume's remaining archives.
+create table if not exists plane_volume_backup_policies (
+  volume_id text primary key references plane_container_volumes(volume_id) on delete cascade,
+  enabled boolean not null default true,
+  interval_hours integer check (interval_hours between 1 and 720),
+  daily_at_utc smallint check (daily_at_utc between 0 and 23),
+  stop_container boolean not null default false,
+  retention_count integer not null default 7 check (retention_count between 1 and 1000),
+  retention_days integer not null default 0 check (retention_days between 0 and 3650),
+  destination_id text references plane_backup_destinations(id) on delete set null,
+  next_run_at timestamptz,
+  updated_at timestamptz not null default now(),
+  updated_by text,
+  check ((interval_hours is null) <> (daily_at_utc is null))
+);
+create index if not exists plane_volume_backup_policies_due
+  on plane_volume_backup_policies (next_run_at) where enabled;
+
+-- One container volume backup attempt. Deliberately no foreign key to the
+-- volume, container or destination: the encrypted object in S3 is the last
+-- copy of a purged volume's data and must stay listed (and prunable) until
+-- its own retention expires. Names are denormalised for that display.
+create table if not exists plane_volume_backups (
+  id text primary key,
+  volume_id text not null,
+  team_id text not null,
+  cluster_id text not null,
+  container_id text not null,
+  volume_name text not null default '',
+  container_name text not null default '',
+  op_id text,
+  kind text not null check (kind in ('manual','scheduled')),
+  status text not null default 'PENDING'
+    check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
+  destination_id text,
+  object_key text,
+  upload_id text,
+  upload_completed_at timestamptz,
+  bytes bigint check (bytes >= 0),
+  sha256 text check (sha256 ~ '^[0-9a-f]{64}$'),
+  stopped_container boolean,
+  error text,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz,
+  deleted_at timestamptz
+);
+create index if not exists plane_volume_backups_volume
+  on plane_volume_backups (volume_id, created_at desc);
+create unique index if not exists plane_volume_backups_op
+  on plane_volume_backups (op_id) where op_id is not null;
+create unique index if not exists plane_volume_backups_one_active
+  on plane_volume_backups (volume_id)
+  where status in ('PENDING','RUNNING','UPLOADING');

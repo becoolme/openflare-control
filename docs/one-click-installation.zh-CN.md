@@ -849,10 +849,12 @@ preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `r
 
 `--enable-standalone-containers` 在 Containers cell 运行时之上打开 Standalone 常驻容器（自带域名的长期服务）。它**必须**与 `--enable-containers` 同时启用，否则 validation 以 `E_CONTAINERS_INPUT` 拒绝（“requires --enable-containers”）。关闭时（默认）`.env` 不写入下表任何 key，compose 模型与未启用前逐字节一致。启用后 installer、updater、reconcile hook 都会在 containers overlay **之后**再叠加 `docker-compose.all-in-one.standalone-containers.yml`（复用 `containers` profile，不新增 profile）。
 
-| installer 输入 / flag                                                       | 持久化 `.env` key                        | 默认值/取值                                                                                 |
-| --------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers` | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                     |
-| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                     | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱） |
+| installer 输入 / flag                                                         | 持久化 `.env` key                        | 默认值/取值                                                                                                                                                |
+| ----------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers`   | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                                                                                    |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱）                                                                |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS` / `--standalone-public-tcp-address` | `OF_STANDALONE_PUBLIC_TCP_ADDRESS`       | 空（默认，公网 TCP 关闭）。设置为租户连接用的 IP 或域名后，独立容器（如 PostgreSQL、Redis）可按端口申请公网 TCP 暴露；不终止 TLS，需在宿主防火墙放行端口池 |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS` / `--standalone-public-tcp-ports`     | `OF_STANDALONE_PUBLIC_TCP_PORTS`         | `20000-20999`（默认；需 ≥ 1024，最多 8192 个端口）                                                                                                         |
 
 overlay 内容与权限边界：
 
@@ -893,7 +895,7 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
 - installer 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证当前不做半实现，具体端到端设计见 `docs/image-pinning.md` 的 “Signature verification status”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
@@ -1554,7 +1556,7 @@ install.sh
 install.sh.sha256
 ```
 
-必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名仍按 `docs/image-pinning.md` 的 deferral 设计单独实施，不做半实现。
+必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 

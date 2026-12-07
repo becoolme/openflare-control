@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
+  cidrError,
+  deploymentImage,
+  normalizeStandaloneContainer,
+  normalizeStandaloneRow,
   createErrors,
   createPayload,
+  opensToInternet,
+  publicEndpoint,
+  splitCidrs,
+  templateErrors,
+  templatePayload,
   emptyCreateDraft,
   isInternal,
   mountPathError,
@@ -185,5 +194,180 @@ describe('standalone container helpers', () => {
       keys: ['A', 'B'],
       fileKeys: ['B'],
     })
+  })
+})
+
+describe('tcp ports, templates and public TCP helpers', () => {
+  it('keeps the port protocol and validates tcp ports', () => {
+    const d = emptyCreateDraft()
+    d.name = 'db'
+    d.image = 'postgres:18'
+    d.domainMode = 'none'
+    d.ports = [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }]
+    expect(createErrors(d)).toEqual([])
+    expect(specPayload(d).ports).toEqual([{ name: 'pg', containerPort: 5432, protocol: 'tcp' }])
+    d.healthCheck = { ...d.healthCheck, enabled: true, kind: 'http', portName: 'pg' }
+    expect(createErrors(d)).toContain('An HTTP health check cannot target a TCP port.')
+    d.healthCheck.enabled = false
+    d.domainMode = 'custom'
+    d.domains = [{ hostname: 'db.example.com', portName: 'pg' }]
+    expect(createErrors(d)).toContain('Domain db.example.com must route to an HTTP port.')
+    d.domainMode = 'none'
+    d.ports = [1, 2, 3, 4, 5].map((i) => ({
+      name: `p${i}`,
+      containerPort: 5000 + i,
+      protocol: 'tcp' as const,
+    }))
+    expect(createErrors(d)).toContain('At most 4 TCP ports.')
+  })
+
+  it('builds template bodies and validates them', () => {
+    const pg = {
+      name: 'db',
+      project: '',
+      environment: '',
+      templateId: 'postgres',
+      major: '18',
+      database: 'app',
+      volumeGb: 10,
+      persistence: true,
+    }
+    expect(templateErrors(pg)).toEqual([])
+    expect(templatePayload(pg)).toEqual({
+      name: 'db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'app', volumeGb: 10 },
+    })
+    expect(templateErrors({ ...pg, database: 'Bad-Name' })[0]).toMatch(/Database name/)
+    expect(templateErrors({ ...pg, volumeGb: 101 })).toContain(
+      'Volume size must be between 1 and 100 GB.'
+    )
+    const redis = {
+      ...pg,
+      templateId: 'redis',
+      major: '8',
+      database: '',
+      persistence: false,
+      volumeGb: 0,
+    }
+    expect(templateErrors(redis)).toEqual([])
+    expect(templatePayload(redis).templateInput).toEqual({ persistence: false })
+
+    // MySQL/MariaDB/MongoDB validate a database name like PostgreSQL and
+    // send it in the payload; dotted majors pass through verbatim.
+    const mysql = { ...pg, templateId: 'mysql', major: '8.4' }
+    expect(templateErrors(mysql)).toEqual([])
+    expect(templatePayload(mysql).templateInput).toEqual({ database: 'app', volumeGb: 10 })
+    expect(templateErrors({ ...mysql, database: 'Bad-Name' })[0]).toMatch(/Database name/)
+    expect(templateErrors({ ...pg, templateId: 'mongodb', major: '8' })).toEqual([])
+  })
+
+  it('parses allow-lists', () => {
+    expect(splitCidrs(' 10.0.0.0/8, 10.0.0.0/8\n::1 ')).toEqual(['10.0.0.0/8', '::1'])
+    expect(cidrError('203.0.113.7')).toBeNull()
+    expect(cidrError('2001:db8::/32')).toBeNull()
+    expect(cidrError('300.1.1.1/32')).toMatch(/not an IP/)
+    expect(cidrError('10.0.0.0/33')).toMatch(/prefix length/)
+    expect(opensToInternet(['10.0.0.0/8'])).toBe(false)
+    expect(opensToInternet(['0.0.0.0/0'])).toBe(true)
+    expect(opensToInternet(['::/0'])).toBe(true)
+    expect(publicEndpoint({ address: '2001:db8::1', hostPort: 20000 })).toBe('[2001:db8::1]:20000')
+    expect(publicEndpoint({ address: null, hostPort: 20000 })).toBeNull()
+  })
+})
+
+describe('plane detail normalization', () => {
+  const planeDetail = {
+    name: 'pg',
+    teamId: 'acme',
+    status: 'ACTIVE',
+    activeDeploymentId: 'dep_2',
+    template: { id: 'postgres', major: '18' },
+    spec: {
+      image: 'postgres:18',
+      imageDigest: 'postgres@sha256:abc',
+      ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
+      instance: 'standard-1',
+      instanceSize: { vcpuMicros: 250_000, memoryMib: 1024, diskMb: 4000 },
+      replicas: 1,
+      restartPolicy: 'on-failure',
+      readonlyRootfs: false,
+      volumes: [{ name: 'data', mountPath: '/var/lib/postgresql', sizeGb: 10 }],
+    },
+    hostnames: [
+      {
+        hostname: 'db.example.com',
+        portName: 'pg',
+        status: 'PENDING',
+        verification: { name: '_openflare.db.example.com', value: 'tok' },
+      },
+    ],
+    runtime: {
+      deploymentId: 'dep_2',
+      desiredReplicas: 1,
+      readyReplicas: 1,
+      error: null,
+      observedAt: '2026-12-07T00:00:00Z',
+      instances: [{ id: 'pg-0', state: 'running', restarts: 0 }],
+    },
+  }
+
+  it('flattens the nested plane spec', () => {
+    const c = normalizeStandaloneContainer(planeDetail)
+    expect(c.image).toBe('postgres:18')
+    expect(c.imageDigest).toBe('postgres@sha256:abc')
+    expect(c.ports).toHaveLength(1)
+    expect(c.instance).toEqual({ vcpuMicros: 250_000, memoryMib: 1024, diskMb: 4000 })
+    expect(c.restartPolicy).toBe('on-failure')
+    expect(c.readonlyRootfs).toBe(false)
+    expect(c.readyReplicas).toBe(1)
+    expect(c.volumes).toHaveLength(1)
+  })
+
+  it('keeps hostname strings and the domain objects apart', () => {
+    const c = normalizeStandaloneContainer(planeDetail)
+    expect(c.hostnames).toEqual(['db.example.com'])
+    expect(c.domains?.[0]).toMatchObject({ status: 'PENDING', verification: { value: 'tok' } })
+  })
+
+  it('passes an already-flat container through and fills defaults', () => {
+    const c = normalizeStandaloneContainer({
+      name: 'x',
+      teamId: 't',
+      image: 'a:1',
+      hostnames: ['a.example.com'],
+    })
+    expect(c.image).toBe('a:1')
+    expect(c.ports).toEqual([])
+    expect(c.replicas).toBe(1)
+    expect(c.restartPolicy).toBe('always')
+    expect(c.publicPorts).toEqual([])
+    expect(c.hostnames).toEqual(['a.example.com'])
+    expect(c.runtime).toBeNull()
+  })
+
+  it('turns standalone list-row hostnames into strings only', () => {
+    expect(
+      normalizeStandaloneRow({
+        kind: 'standalone',
+        hostnames: [{ hostname: 'a.example.com', portName: 'http' }],
+      }).hostnames
+    ).toEqual(['a.example.com'])
+    const worker = { kind: 'worker', hostnames: [{ x: 1 }] }
+    expect(normalizeStandaloneRow(worker)).toBe(worker)
+  })
+
+  it('prefers the deployment digest for its image', () => {
+    expect(
+      deploymentImage({
+        deploymentId: 'd',
+        createdAt: '',
+        spec: { image: 'a:1', imageDigest: 'a@sha256:1' },
+      })
+    ).toBe('a@sha256:1')
+    expect(deploymentImage({ deploymentId: 'd', createdAt: '', spec: { image: 'a:1' } })).toBe(
+      'a:1'
+    )
+    expect(deploymentImage({ deploymentId: 'd', createdAt: '' })).toBeNull()
   })
 })

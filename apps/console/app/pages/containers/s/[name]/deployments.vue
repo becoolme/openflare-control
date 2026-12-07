@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { containerStatusTone, type StandaloneDeployment } from '~/utils/standaloneContainers'
+import { deploymentImage, type StandaloneDeployment } from '~/utils/standaloneContainers'
 definePageMeta({
   nav: 'Containers',
   crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
@@ -44,6 +44,22 @@ async function rollback() {
   }
 }
 const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
+const CAUSES: Record<string, string> = {
+  CREATE: 'created',
+  CONTAINER_DEPLOY: 'created',
+  CONFIG: 'config change',
+  UPDATE: 'settings change',
+  DEPLOY: 'deploy',
+  RESTART: 'restart',
+  ROLLBACK: 'rollback',
+}
+const causeLabel = (d: StandaloneDeployment) => (d.cause ? (CAUSES[d.cause] ?? d.cause.toLowerCase().replace(/_/g, ' ')) : d.status ?? '—')
+const digest = (d: StandaloneDeployment) => {
+  const ref = deploymentImage(d)
+  if (!ref) return { name: '—', sha: '' }
+  const at = ref.lastIndexOf('@')
+  return at < 0 ? { name: ref, sha: '' } : { name: ref.slice(0, at), sha: ref.slice(at + 1).replace(/^sha256:/, '').slice(0, 12) }
+}
 </script>
 
 <template>
@@ -51,14 +67,15 @@ const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleStr
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Deployments</span><span class="muted" style="font-size: 12px; margin-left: 8px">each spec change creates one; roll back to redeploy an earlier spec</span></div>
     <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
     <table class="tbl">
-      <thead><tr><th>Deployment</th><th>Status</th><th>Image</th><th>Created</th><th /></tr></thead>
+      <thead><tr><th>Deployment</th><th>Cause</th><th>Image</th><th>Created</th><th /></tr></thead>
       <tbody>
-        <tr v-if="!loading && !deployments.length && !loadError"><td colspan="5" class="muted" style="padding: 14px 16px">No deployments yet.</td></tr>
+        <tr v-if="loading && !deployments.length"><td colspan="5" style="padding: 14px 16px"><UiSkeleton :lines="3" label="Loading deployments…" /></td></tr>
+        <tr v-else-if="!deployments.length && !loadError"><td colspan="5" class="muted" style="padding: 14px 16px">No deployments yet.</td></tr>
         <tr v-for="d in deployments" :key="d.deploymentId" :data-deployment="d.deploymentId">
           <td class="mono sm">{{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">active</UiBadge></td>
-          <td><UiBadge :tone="containerStatusTone(d.status)" dot>{{ d.status }}</UiBadge><div v-if="d.reason" class="muted sm">{{ d.reason }}</div></td>
-          <td class="mono sm" style="word-break: break-all">{{ d.image ?? '—' }}</td>
-          <td class="sm">{{ fmt(d.createdAt) }}</td>
+          <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div></td>
+          <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
+          <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>
           <td style="text-align: right"><UiButton v-if="d.deploymentId !== activeId" variant="secondary" size="sm" @click="target = d">Roll back</UiButton></td>
         </tr>
       </tbody>

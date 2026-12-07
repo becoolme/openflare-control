@@ -127,15 +127,14 @@ API and marks each surface `LIVE`, `MISSING` or `ERROR`.
   report (R2 on demand via a read-only `R2_STATS` cell op).
 - Live workflow/DO instance listings (engine class-dir sqlite stems).
 
+Queue ACK counts, persisted Workflow state counts and storage-active DO counts now
+come from Runtime reports. Older Runtime versions still return unknown values;
+see [statistic semantics and rollout](runtime-live-statistics.md).
+
 ## Remaining intentional gaps (visible in `/kit/api`)
 
 - Per-worker CPU/cold starts: the runtime reports CPU per tenant process and
   launches per pod, so a worker view is `null` rather than fake precision.
-- Queue `delivered`: the counter lives in the cell-controller registry and is
-  not part of the pod scrape yet.
-- Workflow per-state counters (running/waiting/completed) and DO
-  `activeInstances`: the engine has no status/liveness index; instance files
-  are listed instead.
 - User identity/profile (`/me`) — the shell team/user chrome is still static.
 
 Adding an endpoint should be paired with replacing the corresponding static

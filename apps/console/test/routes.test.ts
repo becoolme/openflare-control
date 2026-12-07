@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { NAV_FOOTER, NAV_GROUPS } from '~/utils/nav'
+import { NAV_FOOTER, NAV_GROUPS, NAV_SETTINGS } from '~/utils/nav'
 
 // vitest runs from the package root (pnpm -r and the package script both cd there)
 const pages = join(process.cwd(), 'app/pages/')
@@ -37,7 +37,7 @@ const PAGE_FOR: Record<string, string> = {
 
 describe('navigation targets', () => {
   it('only links to pages that exist', () => {
-    const targets = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER]
+    const targets = [...NAV_GROUPS.flatMap((group) => group.items), ...NAV_FOOTER, ...NAV_SETTINGS]
       .map((item) => item.to)
       .filter((to): to is string => typeof to === 'string')
     expect(targets.length).toBeGreaterThan(0)

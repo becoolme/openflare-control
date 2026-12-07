@@ -1,0 +1,58 @@
+# Disposable basic-call fixtures; opt in alongside the source-build dev overlay.
+services:
+  plane:
+    environment:
+      # Trigger an alert from actual host samples in the disposable fixture.
+      PLANE_METRICS_MAINTAIN_MS: '1000'
+      PLANE_ALERT_DISK_RATIO: '0.001'
+      PLANE_ALERT_DISK_FOR_MS: '60000'
+  cell-controller:
+    entrypoint: ['/bin/sh', '/contract/controller-fixture.sh']
+    volumes:
+      - ./scripts/contract-controller-fixture.sh:/contract/controller-fixture.sh:ro
+  of-provider:
+    entrypoint: ['/bin/sh', '/contract/provider-fixture.sh']
+    depends_on:
+      contract-upstream: { condition: service_healthy }
+    volumes:
+      - ./scripts/contract-provider-fixture.sh:/contract/provider-fixture.sh:ro
+    tmpfs:
+      - /var/lib/openflare-contract-vectorize:uid=10001,gid=10001,mode=0700,size=64m
+  contract-upstream:
+    image: openflare-plane:local
+    entrypoint: ['node', '/app/contract-upstream-fixture.mjs']
+    user: '0:0'
+    init: true
+    volumes:
+      - ./scripts/contract-upstream-fixture.mjs:/app/contract-upstream-fixture.mjs:ro
+      - cell-run:/run/of:ro
+    ports: ['127.0.0.1:18889:8899']
+    networks:
+      default:
+        aliases: ['contract-upstream.openflare.svc']
+    depends_on:
+      contract-pg: { condition: service_healthy }
+      cell-init: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8899/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 2s
+      retries: 20
+  contract-pg:
+    image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+    environment:
+      POSTGRES_USER: matrix
+      POSTGRES_PASSWORD: matrix-fixture-only
+      POSTGRES_DB: matrix
+    tmpfs: ['/var/lib/postgresql/data:size=128m']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U matrix -d matrix']
+      interval: 2s
+      timeout: 2s
+      retries: 30

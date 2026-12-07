@@ -338,9 +338,16 @@ export interface OfStandaloneContainerView {
   readonly ports: readonly {
     readonly name: string
     readonly containerPort: number
-    readonly protocol: 'http'
+    readonly protocol: 'http' | 'tcp'
   }[]
   readonly routes: readonly { readonly hostname: string; readonly portName: string }[]
+  /** Public TCP exposures (capability `standaloneContainersPublicTcp`).
+   * Already filtered to the cell's current port pool by the store. */
+  readonly publicTcp?: readonly {
+    readonly portName: string
+    readonly hostPort: number
+    readonly allowCidrs: readonly string[]
+  }[]
   readonly instance: {
     readonly vcpuMicros: number
     readonly memoryMib: number

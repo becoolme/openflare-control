@@ -41,7 +41,32 @@ function evidenceTagFromUrl(url) {
   return match ? decodeURIComponent(match[1]) : null
 }
 
-function mockRegistry(tagsByRepo, { evidence = {} } = {}) {
+function bundleTagFromUrl(url) {
+  const match =
+    /^https:\/\/github\.com\/becoolme\/openflare-control\/releases\/download\/([^/]+)\/image-digests\.txt\.sigstore\.json$/.exec(
+      url
+    )
+  return match ? decodeURIComponent(match[1]) : null
+}
+
+// Discovery validates bundle presence and shape only (the cryptographic
+// verification happens pre-mutation in performUpdate), so a shape-valid
+// fixture bundle is honest for these tests.
+const FIXTURE_BUNDLE_JSON = JSON.stringify({
+  mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+  verificationMaterial: {},
+  dsseEnvelope: {},
+})
+
+function bundleResponse(tag, bundles = {}) {
+  const spec = bundles[tag] ?? bundles.default ?? {}
+  if (spec.throw instanceof Error) throw spec.throw
+  const status = spec.status ?? 200
+  if (status !== 200) return { ok: false, status, text: async () => '' }
+  return { ok: true, status, text: async () => spec.text ?? FIXTURE_BUNDLE_JSON }
+}
+
+function mockRegistry(tagsByRepo, { evidence = {}, bundles = {} } = {}) {
   return async (url, options = {}) => {
     if (url.startsWith('https://ghcr.io/token?')) {
       return {
@@ -49,6 +74,10 @@ function mockRegistry(tagsByRepo, { evidence = {} } = {}) {
         status: 200,
         json: async () => ({ token: 'anonymous-token' }),
       }
+    }
+    const bundleTag = bundleTagFromUrl(url)
+    if (bundleTag) {
+      return bundleResponse(bundleTag, bundles)
     }
     const evidenceTag = evidenceTagFromUrl(url)
     if (evidenceTag) {
@@ -436,6 +465,8 @@ test('a release train check discovers the newest version beyond the first page',
     if (url.startsWith('https://ghcr.io/token?')) {
       return { ok: true, status: 200, json: async () => ({ token: 'anonymous-token' }) }
     }
+    const bundleTag = bundleTagFromUrl(url)
+    if (bundleTag) return bundleResponse(bundleTag)
     const evidenceTag = evidenceTagFromUrl(url)
     if (evidenceTag) return releaseEvidenceResponse(evidenceTag)
     const parsed = new URL(url)
@@ -502,4 +533,63 @@ test('the rc channel applies the same digest evidence gate to rc trains', async 
   assert.equal(result.latestVersion, 'v0.8.1-rc.1')
   assert.equal(result.updateAvailable, false)
   assert.equal(result.incompleteVersion, 'v0.8.1-rc.2')
+})
+
+test('a tag without a sigstore bundle asset is not offered as complete', async () => {
+  const fetchImpl = mockRegistry(reposFor({ default: ['v0.7.4', 'v0.7.5'] }), {
+    bundles: { 'v0.7.5': { status: 404 } },
+  })
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.7.4',
+    fetchImpl,
+  })
+  // v0.7.5 is unsigned and therefore invisible; the older signed train is
+  // the newest complete release instead.
+  assert.equal(result.latestVersion, 'v0.7.4')
+  assert.equal(result.updateAvailable, false)
+})
+
+test('a malformed sigstore bundle asset is not offered as complete', async () => {
+  const fetchImpl = mockRegistry(reposFor({ default: ['v0.7.4', 'v0.7.5'] }), {
+    bundles: { 'v0.7.5': { text: '{"mediaType":"application/json"}' } },
+  })
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.7.4',
+    fetchImpl,
+  })
+  assert.equal(result.latestVersion, 'v0.7.4')
+})
+
+test('every signed candidate invisible means no offer at all', async () => {
+  const fetchImpl = mockRegistry(reposFor({ default: ['v0.7.4', 'v0.7.5'] }), {
+    bundles: { default: { status: 404 } },
+  })
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.7.3',
+    fetchImpl,
+  })
+  assert.equal(result.latestVersion, null)
+  assert.equal(result.updateAvailable, false)
+})
+
+test('the unsigned-evidence hatch restores legacy digest-only discovery', async () => {
+  const fetchImpl = mockRegistry(reposFor({ default: ['v0.7.4', 'v0.7.5'] }), {
+    bundles: { default: { status: 404 } },
+  })
+  const result = await queryReleaseUpdate({
+    registry: 'ghcr.io/becoolme',
+    currentVersion: 'v0.7.4',
+    fetchImpl,
+    allowUnsignedReleaseAssets: true,
+  })
+  assert.equal(result.latestVersion, 'v0.7.5')
+  assert.equal(result.updateAvailable, true)
+})
+
+test('the evidence gate invalidates pre-signature cached checks', () => {
+  assert.equal(RELEASE_EVIDENCE_GATE, 'image-digests-train-v2-sigstore')
+  assert.notEqual(RELEASE_EVIDENCE_GATE, 'image-digests-train-v1')
 })

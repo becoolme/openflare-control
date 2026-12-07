@@ -2,6 +2,7 @@ import type { Pool } from 'pg'
 import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.js'
 import { expireGitDeploymentLeases } from './gitDeployments.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
+import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
 
 /**
  * B5 job sweeper: every plane-tracked job reaches a visible terminal state
@@ -99,6 +100,10 @@ export function startJobSweeper(opts: {
   pool: Pool
   intervalMs: number
   log: (msg: string) => void
+  /** Container volume backups: expiry, scheduling and retention ride the
+   * same tick (independently guarded — a failure there never blocks the
+   * job sweep). */
+  volumeBackups?: VolumeBackupDeps
 }): JobSweeper {
   let running = false
   let stopped = false
@@ -127,6 +132,19 @@ export function startJobSweeper(opts: {
       }
     } catch (err) {
       opts.log(`job sweep failed: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    try {
+      if (opts.volumeBackups) {
+        const v = await runVolumeBackupTick(opts.volumeBackups)
+        if (v.expired + v.released + v.scheduled + v.refused + v.pruned > 0) {
+          opts.log(
+            `volume backups: expired=${v.expired} released=${v.released} ` +
+              `scheduled=${v.scheduled} refused=${v.refused} pruned=${v.pruned}`
+          )
+        }
+      }
+    } catch (err) {
+      opts.log(`volume backup tick failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       running = false
     }

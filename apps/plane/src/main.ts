@@ -1,4 +1,5 @@
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
+import { parseAgeRecipients } from './volumeBackups.js'
 import { serve } from '@hono/node-server'
 import { Pool } from 'pg'
 import { createPlaneStore } from './store.js'
@@ -268,6 +269,21 @@ if (backupToken) {
   }
 }
 const backupDir = process.env.PLANE_BACKUP_DIR
+// Container volume archives are sealed on the cell to these age recipients;
+// an identity (private key) here is refused at startup.
+const backupAgeRecipients = parseAgeRecipients(
+  process.env.OPENFLARE_BACKUP_AGE_RECIPIENTS,
+  (recipient) =>
+    console.warn(
+      `[plane] OPENFLARE_BACKUP_AGE_RECIPIENTS: ${recipient}… is not an X25519 age1 recipient; ` +
+        'container volume backups skip it (system backups still use it)'
+    )
+)
+if (backupAgeRecipients.length === 0) {
+  console.warn(
+    '[plane] container volume backups disabled: OPENFLARE_BACKUP_AGE_RECIPIENTS has no age1… recipient'
+  )
+}
 const gitRunnerLeaseMs = Number(process.env.PLANE_GIT_RUNNER_LEASE_MS ?? 15 * 60_000)
 if (
   !Number.isSafeInteger(gitRunnerLeaseMs) ||
@@ -371,6 +387,7 @@ const app = createApp({
   githubWebhookSecret: envSecret('GITHUB_WEBHOOK_SECRET'),
   backupToken: backupToken || undefined,
   backupDir,
+  backupAgeRecipients,
   trustProxy: process.env.PLANE_TRUST_PROXY === '1' || process.env.PLANE_MCP_TRUST_PROXY === '1',
   tlsVerification: {
     probe: probeHostnameTls,
@@ -549,6 +566,7 @@ const jobSweeper = startJobSweeper({
   pool,
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   log: (msg) => console.log(`[openflare-plane] ${msg}`),
+  volumeBackups: { pool, secrets, backupAgeRecipients },
 })
 // Notification outbox delivery plus the periodic state checks (certificate
 // expiry, monthly quota thresholds). 0 disables either loop.

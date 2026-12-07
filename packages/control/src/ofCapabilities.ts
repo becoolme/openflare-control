@@ -116,21 +116,71 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * delivered to the cell's runner. Reported only when cell-controller has a
    * `[standalone]` section; publishing any of them without it is refused. */
   'standaloneContainers',
+  /** Standalone container ports may declare `protocol: "tcp"` (raw TCP,
+   * never routed or HTTP-probed). An older cell rejects the protocol. */
+  'containerTcpPorts',
+  /** `CONTAINER_VOLUME_BACKUP` cell ops: the runner archives a standalone
+   * container volume, seals it with age and the controller uploads it
+   * straight to the plane-presigned S3 multipart upload. Reported only when
+   * both cell-controller and of-container-runner support it; the plane
+   * refuses to mint a volume backup op onto a cell without it. */
+  'containerVolumeBackup',
 ] as const
+
+/** Body of the non-boolean `standaloneContainersPublicTcp` capability: the
+ * cell serves `publicTcp` exposures on `address` from the inclusive host port
+ * pool `portRange`. Absent ⇒ public TCP unsupported (default off). */
+export interface OfPublicTcpCapability {
+  readonly address: string
+  readonly portRange: readonly [number, number]
+}
+
+const publicTcpCapabilitySchema = z
+  .object({
+    address: z
+      .string()
+      .min(1)
+      .max(253)
+      .regex(/^[A-Za-z0-9.:-]+$/),
+    portRange: z.tuple([
+      z.number().int().min(1024).max(65_535),
+      z.number().int().min(1024).max(65_535),
+    ]),
+  })
+  .strict()
+  .refine((v) => v.portRange[0] <= v.portRange[1], { message: 'portRange start > end' })
 
 export type OfCellCapabilityKey = (typeof OF_CELL_CAPABILITY_KEYS)[number]
 
 /** `cron` / `assets` predate the optional bits and stay mandatory on the wire. */
 export type OfCellCapabilities = Record<'cron' | 'assets', boolean> &
-  Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>>
+  Partial<Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, boolean>> & {
+    readonly standaloneContainersPublicTcp?: OfPublicTcpCapability
+  }
+
+/** The public TCP pool a cell reports, or null (unsupported / malformed). */
+export function publicTcpCapabilityOf(raw: unknown): OfPublicTcpCapability | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const parsed = publicTcpCapabilitySchema.safeParse(
+    (raw as Record<string, unknown>).standaloneContainersPublicTcp
+  )
+  return parsed.success
+    ? {
+        address: parsed.data.address,
+        portRange: [parsed.data.portRange[0], parsed.data.portRange[1]],
+      }
+    : null
+}
 
 /** Read a stored (untrusted JSON) capability object: every known key is
  * normalised to a strict boolean; unknown keys are dropped. */
 export function normalizeOfCellCapabilities(raw: unknown): OfCellCapabilities | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
-  const out: Record<string, boolean> = {}
+  const out: Record<string, unknown> = {}
   for (const key of OF_CELL_CAPABILITY_KEYS) out[key] = obj[key] === true
+  const publicTcp = publicTcpCapabilityOf(obj)
+  if (publicTcp) out.standaloneContainersPublicTcp = publicTcp
   return out as OfCellCapabilities
 }
 
@@ -147,6 +197,7 @@ export const ofCellCapabilitiesSchema = z
     ) as Record<'cron' | 'assets', z.ZodBoolean> &
       Record<Exclude<OfCellCapabilityKey, 'cron' | 'assets'>, z.ZodOptional<z.ZodBoolean>>
   )
+  .extend({ standaloneContainersPublicTcp: publicTcpCapabilitySchema.optional() })
   .strict()
 
 export interface OfCapabilityNeeds {

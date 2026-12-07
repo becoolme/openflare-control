@@ -31,6 +31,7 @@ export const OPENFLARE_PULL_SERVICES = Object.freeze([
   // (OPENFLARE_ENABLE_STANDALONE_CONTAINERS).
   'of-container-runner',
   'of-container-gateway',
+  'of-tcp-ingress',
 ])
 
 // Opt-in overlays layered over the base compose file. The env file is the

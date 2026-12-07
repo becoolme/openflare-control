@@ -4,7 +4,7 @@
  * lifecycle, artifact download path safety, retention prune semantics.
  */
 import { randomBytes } from 'node:crypto'
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -158,6 +158,28 @@ maybe('backup module e2e', () => {
     expect(res.headers.get('content-type')).toBe('application/octet-stream')
     expect(res.headers.get('content-disposition')).toContain(file)
     await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+  })
+
+  it('refuses a symlinked artifact that escapes the shared backup directory', async () => {
+    const outside = join(backupDir, '..', `backup-outside-${Date.now()}.txt`)
+    await writeFile(outside, 'of-backup-canary-must-not-download')
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    const jobId = created.body.data.id as string
+    await call('POST', '/api/internal/backup/jobs/claim', undefined, runner)
+    const file = `openflare-backup-2026-01-04T00-00-00Z-symlink-${jobId}.tar.gz`
+    await symlink(outside, join(backupDir, file))
+    const done = await call(
+      'POST',
+      `/api/internal/backup/jobs/${jobId}/complete`,
+      { outcome: 'done', artifact: { file, bytes: 38, sha256: 'c'.repeat(64) } },
+      runner
+    )
+    expect(done.status).toBe(200)
+    const res = await app.request(`/api/v1/backups/${jobId}/download`, { headers: auth })
+    expect(res.status).toBe(409)
+    expect(await res.text()).not.toContain('of-backup-canary-must-not-download')
+    await call('DELETE', `/api/internal/backup/jobs/${jobId}`, undefined, runner)
+    await rm(outside, { force: true })
   })
 
   it('rejects malformed completion reports honestly', async () => {

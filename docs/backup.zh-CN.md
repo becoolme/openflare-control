@@ -2,7 +2,7 @@
 
 OpenFlare 的备份覆盖**控制面全部状态**：postgres 数据库（worker/cell/令牌/发布/资源配置的全部记录）、content-addressed 的 worker bundle/asset 存储、以及安装器状态（`.env`、签名密钥、各类令牌——安装的密码学身份）。恢复这些等于完整重建管理面。
 
-**不在备份范围内**：cell 本地状态（KV/D1/R2/queue/DO 数据）。这是设计决策而非遗漏——控制面备份必须小、快、一致，而 cell 数据量无界且多机后分散。恢复后 worker 的配置会重新发布，但其 cell 侧数据从空开始。需要 cell 数据备份的场景应使用应用层自身的持久化方案。
+**不在备份范围内**：cell 本地状态（KV/D1/R2/queue/DO 数据）。这是设计决策而非遗漏——控制面备份必须小、快、一致，而 cell 数据量无界且多机后分散。恢复后 worker 的配置会重新发布，但其 cell 侧数据从空开始。需要 cell 数据备份的场景应使用应用层自身的持久化方案。独立容器的**卷**另有按卷的备份（console Backups →「Apps」，见下文[应用数据（容器卷）](#应用数据容器卷)），不属于系统备份。
 
 ## 架构
 
@@ -22,11 +22,23 @@ console 升级前快照   ─┘                            ├─ pg_dump -Fc�
 
 ## 触发方式
 
-| 方式       | 路径                                                                  |
-| ---------- | --------------------------------------------------------------------- |
-| 定时自动   | `OPENFLARE_BACKUP_SCHEDULE_HOURS`（默认 24），首次备份在启动 1 分钟后 |
-| 手动       | console Backups 页「Back up now」或 `POST /api/v1/backups`            |
-| 升级前快照 | console 驱动的升级自动先备份，失败则阻止升级（fail-closed）           |
+| 方式       | 路径                                                                                                            |
+| ---------- | --------------------------------------------------------------------------------------------------------------- |
+| 定时自动   | 每 N 小时（console 设置优先，否则 `OPENFLARE_BACKUP_SCHEDULE_HOURS`，默认 24；0 关闭），首次备份在启动 1 分钟后 |
+| 手动       | console Backups 页「Back up now」或 `POST /api/v1/backups`                                                      |
+| 升级前快照 | console 驱动的升级自动先备份，失败则阻止升级（fail-closed）                                                     |
+
+## 计划与保留（console 设置）
+
+console Backups →「System」的 _Schedule and retention_ 卡片保存到 plane（`GET/PUT /api/v1/backups/settings`），backup-runner 每分钟读取一次，**plane 设置优先，环境变量是默认值**；某项留空即沿用环境变量，plane 不可达时整体回退到环境变量：
+
+| 设置                       | 环境变量默认                             | 说明                   |
+| -------------------------- | ---------------------------------------- | ---------------------- |
+| 间隔（小时，0 = 关闭定时） | `OPENFLARE_BACKUP_SCHEDULE_HOURS`（24）  | 修改无需重启 runner    |
+| 保留份数                   | `OPENFLARE_BACKUP_RETENTION_COUNT`（14） | 超出份数的旧备份被删除 |
+| 保留天数（0 = 不按天数）   | `OPENFLARE_BACKUP_RETENTION_DAYS`（0）   | 早于该天数的备份被删除 |
+
+两条规则任一命中即删除，删除同时作用于本地文件与各异地目的地上的副本（含 `.sha256` 旁文件）；**最新一份成功备份永远不删**。
 
 ## 异地副本（可选，数据库动态配置）
 
@@ -99,9 +111,55 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 同时注意：配置根目录必须是专用目录。安装器和 updater reconcile 只对自己新建目录执行 chmod；对已存在目录只验证“真实目录、非 symlink、属主正确、权限精确匹配”，绝不把 `/var/lib`、`/etc` 这类共享系统目录 chmod 成 installer 权限。
 
+## 应用数据（容器卷）
+
+独立容器（standalone containers）的数据卷按卷备份，与系统备份分开管理：console Backups →「Apps」。
+
+**流程**：plane 按策略或手动「Run now」铸造 `CONTAINER_VOLUME_BACKUP` cell op → cell 上的 runner 通过 Docker archive API 读取卷的挂载路径（可选先停止容器）→ `tar | zstd | age` 加密到 `OPENFLARE_BACKUP_AGE_RECIPIENTS` 的 `age1…` 公钥 → 分片**直传**到 S3 目的地。S3 凭据只在 plane：cell 每个分片向 plane 申请短时（15 分钟）预签名 URL，op 载荷里不含任何凭据或 URL。完成时 plane 校验 cell 上报的 bytes/sha256 与 complete 记录一致，否则判为失败。
+
+**前提**（缺任一项页面会给出横幅并禁用操作）：
+
+- 至少一个启用的 S3 目的地（System 标签页 → Offsite destinations）；
+- plane 配置了 `OPENFLARE_BACKUP_AGE_RECIPIENTS`（与系统备份同一变量；卷备份只使用原生 `age1…` 收件人，ssh-ed25519/ssh-rsa 收件人只用于系统备份，会被跳过并记录日志）；
+- cell 声明 `containerVolumeBackup` 能力（cell-init 写入 `[standalone] volume_backup = true`）。
+
+**策略**（勾选多个卷后「Set backup policy」批量设置）：
+
+- 每 N 小时，或每天 UTC 某个整点；
+- **停止容器**：数据库在复制期间仍在写，归档可能不一致；停止容器能得到一致副本，代价是短暂停机。postgres/redis 模板默认开启，其它默认关闭；
+- 保留份数 + 保留天数（0 = 不按天数），任一命中即删除 S3 对象，**最新一份成功备份永远不删**；没有策略的卷上的手动备份不会被自动清理；
+- 目的地：指定一个，或使用第一个启用的目的地。
+
+**对象布局**：`<prefix>/volumes/<teamId>/<volumeId>/<时间>-<backupId>.tar.zst.age`。卷被删除后其备份仍保留并标注「Volume deleted」，直到保留策略清理。
+
+**失败**：历史抽屉显示错误码与信息——cell 侧为 `E_VOLUME_BACKUP_*`（如 `E_VOLUME_BACKUP_NO_SPACE`），plane 侧拒绝为 `OF_VOLUME_BACKUP_*`（`BUSY`、`UNSUPPORTED`、`NO_ENCRYPTION`、`NO_DESTINATION`、`NOT_MOUNTED`）。卡住的任务 6 小时后过期并中止未完成的 multipart 上传。失败和过期会触发 `backup.failed` 通知。
+
+**API**（master token 或带 `backups:read` / `backups:write` 的 API key）：
+
+| 方法与路径                                      | 作用                             |
+| ----------------------------------------------- | -------------------------------- |
+| `GET /api/v1/backups/volumes`                   | 卷列表、策略、最近备份与就绪状态 |
+| `PUT /api/v1/backups/volumes/policies`          | 批量设置策略                     |
+| `DELETE /api/v1/backups/volumes/policies`       | 批量删除策略（已有备份保留）     |
+| `POST /api/v1/backups/volumes/:volumeId/run`    | 立即备份                         |
+| `GET /api/v1/backups/volumes/:volumeId/history` | 历史（含 1 小时有效的下载链接）  |
+
+### 恢复一个卷
+
+历史抽屉为每个成功备份给出可复制的命令（带下载链接与 sha256）。在**拥有该卷的 cell 主机**上，先在 console 停止容器，然后：
+
+```bash
+sudo ./scripts/restore-volume.sh '<下载链接或本地 .tar.zst.age 文件>' \
+  --sha256 <备份的 sha256> \
+  --identity /path/to/openflare-backup.agekey \
+  --volume-id vol_…        # 按 openflare.volume 标签找到 Docker 卷；或用 --docker-volume NAME
+```
+
+脚本先校验 sha256（不匹配即拒绝，任何字节都不会被解密），再 `age -d | zstd -d | tar -x` 到一个挂载目标卷的一次性 alpine 容器。卷正在被运行中的容器使用时拒绝；卷非空时拒绝，除非加 `--replace`（先清空再恢复）。主机没有 `age`/`zstd` 时在 alpine 容器里安装（需要访问 alpine 镜像源）。`--verify-only` 只做校验。恢复完成后在 console 启动容器。
+
 ## 关键边界
 
-- **保留裁剪同时删除文件和行**——备份历史 exactly 等于现存恢复点集合
+- **保留裁剪同时删除文件、异地副本和行**——备份历史 exactly 等于现存恢复点集合
 - admin 删除备份行不删文件（plane 只读挂载是设计），孤儿文件由保留策略最终清理
 - 失败行不自动裁剪（元数据体积小且是重要审计信息）
 - 归档内部含全部密钥（`state/.env`）——未开启 age 加密时**备份文件本身即是最高机密**，保护等级应等同于生产数据库；开启后机密性转移到离线 identity，丢失 identity 即丢失全部加密备份
