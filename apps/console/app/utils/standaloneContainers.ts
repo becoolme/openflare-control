@@ -662,7 +662,7 @@ export function projectsApiPath(teamId: string, project?: string): string {
 /* ---------- templates (containers-templates-design) ---------- */
 
 export interface ContainerTemplateInfo {
-  id: 'postgres' | 'redis' | string
+  id: 'postgres' | 'redis' | 'mysql' | 'mariadb' | 'mongodb' | string
   name: string
   description: string
   license: string
@@ -716,7 +716,7 @@ export function templateErrors(d: TemplateDraft): string[] {
   if (d.environment && !DNS_LABEL.test(d.environment))
     errors.push('Environment name must be a lowercase DNS label.')
   if (!d.major) errors.push('Choose a version.')
-  if (d.templateId === 'postgres' && !PG_DATABASE.test(d.database))
+  if (d.templateId !== 'redis' && !PG_DATABASE.test(d.database))
     errors.push('Database name must start with a letter or "_"; lowercase letters, digits, "_".')
   const needsVolume = d.templateId !== 'redis' || d.persistence
   if (needsVolume && (!Number.isInteger(d.volumeGb) || d.volumeGb < 1 || d.volumeGb > 100))

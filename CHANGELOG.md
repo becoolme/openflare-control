@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Database templates expand to MySQL, MariaDB and MongoDB.** The standalone-container template catalog gains MySQL 8.4 LTS / 9, MariaDB 11.8 / 11.4 LTS and MongoDB 8 / 7 alongside PostgreSQL and Redis, with generated credentials, connection strings and CLI hints, engine-correct data volumes and the same repository/major upgrade guard. Template major lines may now be dotted (`8.4`), matching how MySQL and MariaDB publish their release lines; minor tags inside a line stay deployable while cross-line swaps keep failing with `OF_TEMPLATE_MAJOR_UPGRADE`. MySQL and MariaDB containers open root to the cell network (`%`) because the database is a network service; reachability beyond the environment stays governed by the network policy.
+
 ## 2026-12-07 — 0.11.1: worker publication and standalone-container firewall hotfix
 
 - **Fix worker publication after upgrades across the `vrt` → `of` rename.** Schema apply now migrates databases whose `plane_workers.runtime` default or rows still carry the pre-rename label, so upgraded and newly inserted workers are projected as `OF` again. Publication also fails closed with `409 OF_PUBLICATION_TARGET_MISSING` when the targeted active worker is absent from the signed `compute.desired` payload, instead of reporting success for a worker the cell cannot serve.

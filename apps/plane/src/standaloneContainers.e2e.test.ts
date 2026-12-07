@@ -843,7 +843,7 @@ maybe('standalone containers e2e', () => {
     expect(active.rowCount).toBe(0)
   })
 
-  it('creates PostgreSQL and Redis containers from templates', async () => {
+  it('creates database containers from templates', async () => {
     const tplBase = `/api/v1/cells/${cell}/teams/${team}/container-templates`
     const catalog = await call('GET', tplBase)
     expect(catalog.status).toBe(200)
@@ -856,6 +856,17 @@ maybe('standalone containers e2e', () => {
     expect(catalog.body.data.templates.find((t: any) => t.id === 'redis').versions[0].image).toBe(
       'redis:8'
     )
+    expect(
+      catalog.body.data.templates
+        .find((t: any) => t.id === 'mysql')
+        .versions.map((v: any) => v.major)
+    ).toEqual(['8.4', '9'])
+    expect(catalog.body.data.templates.find((t: any) => t.id === 'mariadb').versions[0].image).toBe(
+      'mariadb:11.8'
+    )
+    expect(
+      catalog.body.data.templates.find((t: any) => t.id === 'mongodb').port.containerPort
+    ).toBe(27017)
     // A bare cell (no tcp ports) shows the catalog as unavailable and refuses creation.
     const bareCatalog = await call(
       'GET',
@@ -943,11 +954,66 @@ maybe('standalone containers e2e', () => {
     ])
     expect(redis.body.data.generatedSecrets[0].name).toBe('REDIS_PASSWORD')
 
+    const mysql = await call('POST', base, {
+      name: 'tpl-mysql',
+      template: { id: 'mysql', major: '8.4' },
+      templateInput: { database: 'shop' },
+    })
+    expect(mysql.status).toBe(201)
+    expect(mysql.body.data.generatedSecrets[0].name).toBe('MYSQL_ROOT_PASSWORD')
+    expect(mysql.body.data.container.spec.image).toBe('mysql:8.4')
+    expect(mysql.body.data.container.spec.volumes).toMatchObject([
+      { name: 'data', mountPath: '/var/lib/mysql', sizeGb: 10 },
+    ])
+    const mysqlPw = mysql.body.data.generatedSecrets[0].value
+    expect(mysql.body.data.connection.internal).toBe(
+      `mysql://root:${mysqlPw}@tpl-mysql.internal:3306/shop`
+    )
+    expect(mysql.body.data.container.template.connection.cli).toBe(
+      "mysql -h tpl-mysql.internal -P 3306 -u root -p'***' shop"
+    )
+    expect(JSON.stringify(mysql.body.data.container)).not.toContain(mysqlPw)
+    // Dotted majors pin the line; minor tags inside it pass the guard.
+    expect((await call('PATCH', `${base}/tpl-mysql`, { image: 'mysql:8.4.5' })).status).toBe(200)
+    expect((await call('PATCH', `${base}/tpl-mysql`, { image: 'mysql:9.0' })).status).toBe(409)
+
+    const mariadb = await call('POST', base, {
+      name: 'tpl-mariadb',
+      template: { id: 'mariadb', major: '11.4' },
+    })
+    expect(mariadb.status).toBe(201)
+    expect(mariadb.body.data.container.spec.env).toEqual(
+      expect.arrayContaining([
+        { name: 'MARIADB_DATABASE', value: 'app' },
+        { name: 'MARIADB_ROOT_HOST', value: '%' },
+      ])
+    )
+
+    const mongo = await call('POST', base, {
+      name: 'tpl-mongo',
+      template: { id: 'mongodb', major: '8' },
+    })
+    expect(mongo.status).toBe(201)
+    expect(mongo.body.data.generatedSecrets[0].name).toBe('MONGO_INITDB_ROOT_PASSWORD')
+    const mongoPw = mongo.body.data.generatedSecrets[0].value
+    expect(mongo.body.data.connection.internal).toBe(
+      `mongodb://root:${mongoPw}@tpl-mongo.internal:27017/app?authSource=admin&directConnection=true`
+    )
+    expect(mongo.body.data.container.spec.volumes).toMatchObject([
+      { name: 'data', mountPath: '/data/db', sizeGb: 10 },
+    ])
+
     // Invalid template requests fail validation before any write.
     for (const bad of [
       { name: 'x1', template: { id: 'postgres', major: '17' } },
       { name: 'x2', template: { id: 'redis', major: '8', tag: '7.4' } },
       { name: 'x3', template: { id: 'mysql', major: '8' } },
+      { name: 'x3b', template: { id: 'sqlite', major: '3' } },
+      {
+        name: 'x3c',
+        template: { id: 'mongodb', major: '8' },
+        templateInput: { persistence: false },
+      },
       { name: 'x4', template: { id: 'postgres', major: '18' }, image: 'postgres:18' },
     ])
       expect((await call('POST', base, bad)).status, JSON.stringify(bad)).toBe(400)
@@ -957,7 +1023,7 @@ maybe('standalone containers e2e', () => {
     })
     expect(refused.status).toBeGreaterThanOrEqual(400)
 
-    for (const n of ['tpl-db', 'tpl-cache'])
+    for (const n of ['tpl-db', 'tpl-cache', 'tpl-mysql', 'tpl-mariadb', 'tpl-mongo'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
   })
 
