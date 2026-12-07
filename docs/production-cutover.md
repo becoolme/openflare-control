@@ -1,4 +1,4 @@
-# Production cutover: scale-to-zero, WebSocket hibernation and alerts
+# Production cutover: scale-to-zero and alerts
 
 This is the repository-side checklist for rolling out the cell features that
 are now enabled in `deploy/k8s`. It does not apply anything to a cluster.
@@ -19,8 +19,14 @@ images from that exact OpenFlare revision; the base config uses
 `deploy/k8s/base/config/of-host.toml` and the example overlay enable:
 
 - `[scaleToZero] enabled = true` (10 min idle, 2 min residency)
-- `[ingress.websocket] hibernation = true` (64 KiB replay window)
 - `alarmWakeGraceMs = 60000`
+
+An open client WebSocket keeps its tenant resident (the ordinary in-flight
+guard); Durable Objects still hibernate in-process through
+`ctx.acceptWebSocket`. The experimental ingress detach/reattach knobs
+(`[ingress.websocket] hibernation` / `hibernationReplayBytes`) were removed
+from the runtime, and of-host rejects them as unknown keys, so a production
+overlay must not set them.
 
 Confirm the production overlay replaces every `REPLACE_ME_*` value and keeps
 the content-hashed ConfigMaps. A config change must roll the pod.
@@ -41,18 +47,14 @@ the content-hashed ConfigMaps. A config change must roll the pod.
 ## 4. Watch the first tenant cycle
 
 - `of_host_hibernate_total{outcome="committed"}` — tenants actually sleep.
-- `of_host_wake_total{source="alarm"|"websocket"}` and
+- `of_host_wake_total{source="alarm"}` and
   `of_host_wake_seconds{source="alarm"}` — wake path/latency.
-- `of_host_ws_session_end_total{reason="detached"|"reattached"}` — WS
-  sessions survive sleep; `reattach_failed`/`replay_overflow` mean the replay
-  window is too small or the client is misbehaving.
-- Alerts: `OpenflareAlarmWakeSlow`, `OpenflareDoAlarmWakeFailures`,
-  `OpenflareDoSessionsFailReattach` (see `openflare/docs/runtime-alerts.md`).
+- Alerts: `OpenflareAlarmWakeSlow`, `OpenflareDoAlarmWakeFailures`
+  (see `openflare/docs/runtime-alerts.md`).
 
 ## 5. Rollback
 
-Set `[scaleToZero] enabled = false` and
-`[ingress.websocket] hibernation = false` in the overlay and re-apply; the
+Set `[scaleToZero] enabled = false` in the overlay and re-apply; the
 content hash rolls the pod. Remove the `runtime-alerts` component if the
 operator/vmalert is not ready. Existing WebSocket sessions close on the
-config roll, which is the pre-feature behavior.
+config roll.

@@ -46,15 +46,19 @@ const hostConfigs = [
   'deploy/k8s/overlays/example/config/of-host.toml',
 ]
 
-test('shipped cells enable scale-to-zero with detached WebSocket sessions', () => {
+// The experimental ingress WebSocket detach/reattach knobs were removed
+// from the runtime (becoolme/openflare#316); of-host config is
+// deny_unknown_fields, so shipping either key would crash-loop the pod.
+test('shipped cells enable scale-to-zero without the removed WebSocket detach knobs', () => {
   for (const file of hostConfigs) {
     const cfg = parse(readFileSync(file, 'utf8'))
     assert.equal(cfg.scaleToZero?.enabled, true, `${file}: scaleToZero.enabled`)
     assert.ok(cfg.scaleToZero.idleMs >= 1000, `${file}: idleMs`)
     assert.ok(cfg.scaleToZero.alarmWakeGraceMs >= 1000, `${file}: alarmWakeGraceMs`)
-    assert.equal(cfg.ingress?.websocket?.hibernation, true, `${file}: websocket.hibernation`)
-    const replay = cfg.ingress.websocket.hibernationReplayBytes
-    assert.ok(replay >= 1024 && replay <= 1048576, `${file}: hibernationReplayBytes`)
+    const ws = cfg.ingress?.websocket ?? {}
+    for (const key of ['hibernation', 'hibernationReplayBytes']) {
+      assert.ok(!Object.hasOwn(ws, key), `${file}: ingress.websocket.${key} was removed`)
+    }
   }
 })
 
