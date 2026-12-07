@@ -65,7 +65,7 @@ Queue delivered=3、deadLetterDepth=1、backlog=0，SQL 进程重启后不变。
 本地实测的 Runtime 实现提交为 `2659cb7af96e539805cae4d8427ba8addad276fe`，
 Control 的 `OPENFLARE_CONTRACT_REV` 固定该提交，不叠加源码补丁。
 Runtime PR 为 [openflare #319](https://github.com/becoolme/openflare/pull/319)。
-该 PR 后续的 CI 编排修复将 bundled-reference 校验移到实际生成报告的任务，不改变上述实现提交的生产代码。
+该 PR 后续的 CI 编排与测试 fixture 修复不改变上述实现提交的生产代码；bundled-reference 校验由实际生成报告的任务严格执行。
 报告记录 host、controller、provider、of-sql、Plane 五个镜像 ID。
 
 ## 完整统计实测结果
@@ -85,4 +85,13 @@ Runtime PR 为 [openflare #319](https://github.com/becoolme/openflare/pull/319)�
 | of-sql          | `sha256:dd42f95e13b4ca46b9a029591bc5a8703867e1a3615477ff22d9284f14d524fa` |
 | plane           | `sha256:834f1d2981cf63d513547dbd33a29a770023a226d55f1e329e3d41050d307e4c` |
 
-完整 binding、R2/用量、conformance 回归及 PR CI 结果在各自完成后补充。
+其他完整回归分别记录在 `contract/reports/six-bindings.json`、
+`contract/reports/integrated-report.json` 和 Runtime 的 `conformance/results/latest.json`。
+最终覆盖对账由 `contract/reports/acceptance-denominators.json` 生成；未匹配目标身份或 harness 的旧报告不计通过。
+完整回归的最终状态保留在 PR 描述与 CI artifacts，避免把历史报告作为新目标的结果。
+
+[Runtime PR 检查](https://github.com/becoolme/openflare/pull/319/checks) ·
+[Control PR 检查](https://github.com/becoolme/openflare-control/pull/337/checks)
+
+重启、服务代替换后的断言还必须满足 `sampledAt > completedAtMs`。
+报告同时保留 `sampledAt` 和 `requiredAfterMs`；旧采样、相同时间戳、缺失或无效时间戳均拒绝。
