@@ -396,6 +396,10 @@ async function seed({ env }) {
   const workerDetail = await data('GET', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}`)
   const hostname = workerDetail.hostnames.find((entry) => entry.kind === 'MANAGED')?.hostname
   if (!hostname) throw new Error('worker creation did not assign a managed hostname')
+  const customHostname = `custom-${suffix}.${hostname.split('.').slice(-2).join('.')}`
+  await data('POST', `/api/v1/cells/${CELL}/teams/${team}/workers/${worker}/hostnames`, {
+    hostname: customHostname,
+  })
 
   await data(
     'PUT',
@@ -509,6 +513,7 @@ async function seed({ env }) {
     apiKeyId: apiKeyResult.key.id,
     apiKeyToken: apiKeyResult.key.token,
     hostname,
+    customHostname,
     namespaceId,
     bucket,
     databaseId,
@@ -593,6 +598,7 @@ function databaseSnapshot(deployment, seedData) {
     bucket: seedData.bucket,
     databaseId: seedData.databaseId,
     hostname: seedData.hostname,
+    customHostname: seedData.customHostname,
   }
   return snapshot
 }
