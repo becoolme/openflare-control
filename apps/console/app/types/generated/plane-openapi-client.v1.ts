@@ -3,6 +3,8 @@
 import type {
   ApiKey,
   AuditEvent,
+  BackupSettings,
+  BackupableVolume,
   Container,
   ContainerDeployment,
   ContainerInput,
@@ -25,6 +27,8 @@ import type {
   Queue,
   R2Bucket,
   Team,
+  VolumeBackup,
+  VolumeBackupPolicy,
   Worker,
   WorkerBinding,
   WorkerVersion,
@@ -344,6 +348,196 @@ export class PlaneOpenApiClient {
 
   async postBackups(_args: Record<string, never>): Promise<unknown> {
     return this.request<unknown>('POST', `/api/v1/backups`, {}, undefined)
+  }
+
+  async getBackupsSettings(_args: Record<string, never>): Promise<{
+    data: {
+      settings: BackupSettings
+    }
+  }> {
+    return this.request<{
+      data: {
+        settings: BackupSettings
+      }
+    }>('GET', `/api/v1/backups/settings`, {}, undefined)
+  }
+
+  async putBackupsSettings(args: {
+    body: {
+      scheduleHours?: number | null
+      retentionCount?: number | null
+      retentionDays?: number | null
+    }
+  }): Promise<{
+    data: {
+      settings: BackupSettings
+    }
+  }> {
+    return this.request<{
+      data: {
+        settings: BackupSettings
+      }
+    }>('PUT', `/api/v1/backups/settings`, {}, args.body)
+  }
+
+  async getBackupsVolumes(_args: Record<string, never>): Promise<{
+    data: {
+      volumes: Array<BackupableVolume>
+      readiness: {
+        encryption: boolean
+        destinations: Array<{
+          id: string
+          name: string
+        }>
+      }
+    }
+  }> {
+    return this.request<{
+      data: {
+        volumes: Array<BackupableVolume>
+        readiness: {
+          encryption: boolean
+          destinations: Array<{
+            id: string
+            name: string
+          }>
+        }
+      }
+    }>('GET', `/api/v1/backups/volumes`, {}, undefined)
+  }
+
+  async putBackupsVolumesPolicies(args: {
+    body: {
+      volumeIds: Array<string>
+      enabled: boolean
+      intervalHours?: number | null
+      dailyAtUtc?: number | null
+      stopContainer?: boolean
+      retentionCount: number
+      retentionDays: number
+      destinationId?: string | null
+    }
+  }): Promise<{
+    data: {
+      policies: {
+        [key: string]: VolumeBackupPolicy
+      }
+    }
+  }> {
+    return this.request<{
+      data: {
+        policies: {
+          [key: string]: VolumeBackupPolicy
+        }
+      }
+    }>('PUT', `/api/v1/backups/volumes/policies`, {}, args.body)
+  }
+
+  async deleteBackupsVolumesPolicies(args: {
+    body: {
+      volumeIds: Array<string>
+    }
+  }): Promise<{
+    data: {
+      deleted: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        deleted: number
+      }
+    }>('DELETE', `/api/v1/backups/volumes/policies`, {}, args.body)
+  }
+
+  async getBackupsVolumesByVolumeidHistory(args: {
+    path: {
+      volumeId: string
+    }
+  }): Promise<{
+    data: {
+      backups: Array<{
+        id: string
+        volumeId: string
+        teamId: string
+        cellId: string
+        containerId: string
+        volumeName: string
+        containerName: string
+        opId: string | null
+        kind: 'manual' | 'scheduled'
+        status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
+        destinationId: string | null
+        objectKey: string | null
+        bytes: number | null
+        sha256: string | null
+        stoppedContainer: boolean | null
+        error: string | null
+        errorCode: string | null
+        createdAt: string
+        startedAt: string | null
+        finishedAt: string | null
+        deletedAt: string | null
+        downloadUrl: string | null
+      }>
+    }
+  }> {
+    return this.request<{
+      data: {
+        backups: Array<{
+          id: string
+          volumeId: string
+          teamId: string
+          cellId: string
+          containerId: string
+          volumeName: string
+          containerName: string
+          opId: string | null
+          kind: 'manual' | 'scheduled'
+          status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
+          destinationId: string | null
+          objectKey: string | null
+          bytes: number | null
+          sha256: string | null
+          stoppedContainer: boolean | null
+          error: string | null
+          errorCode: string | null
+          createdAt: string
+          startedAt: string | null
+          finishedAt: string | null
+          deletedAt: string | null
+          downloadUrl: string | null
+        }>
+      }
+    }>(
+      'GET',
+      `/api/v1/backups/volumes/${encodeURIComponent(args.path['volumeId'])}/history`,
+      {},
+      undefined
+    )
+  }
+
+  async postBackupsVolumesByVolumeidRun(args: {
+    path: {
+      volumeId: string
+    }
+    body?: {
+      stopContainer?: boolean
+    }
+  }): Promise<{
+    data: {
+      backup: VolumeBackup
+    }
+  }> {
+    return this.request<{
+      data: {
+        backup: VolumeBackup
+      }
+    }>(
+      'POST',
+      `/api/v1/backups/volumes/${encodeURIComponent(args.path['volumeId'])}/run`,
+      {},
+      args.body
+    )
   }
 
   async getBackupsById(args: {
@@ -4751,6 +4945,41 @@ export class PlaneOpenApiClient {
           enabled?: boolean
         }
       | {
+          kind: 'telegram'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'ntfy'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'pushover'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'lark'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'mattermost'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
           kind: 'email'
           name: string
           recipients: Array<string>
@@ -4761,7 +4990,17 @@ export class PlaneOpenApiClient {
     data: {
       id: string
       teamId: string | null
-      kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+      kind:
+        | 'webhook'
+        | 'slack'
+        | 'discord'
+        | 'gotify'
+        | 'telegram'
+        | 'ntfy'
+        | 'pushover'
+        | 'lark'
+        | 'mattermost'
+        | 'email'
       name: string
       enabled: boolean
       events: Array<string>
@@ -4781,7 +5020,17 @@ export class PlaneOpenApiClient {
       data: {
         id: string
         teamId: string | null
-        kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+        kind:
+          | 'webhook'
+          | 'slack'
+          | 'discord'
+          | 'gotify'
+          | 'telegram'
+          | 'ntfy'
+          | 'pushover'
+          | 'lark'
+          | 'mattermost'
+          | 'email'
         name: string
         enabled: boolean
         events: Array<string>
@@ -5128,6 +5377,41 @@ export class PlaneOpenApiClient {
           enabled?: boolean
         }
       | {
+          kind: 'telegram'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'ntfy'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'pushover'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'lark'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'mattermost'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
           kind: 'email'
           name: string
           recipients: Array<string>
@@ -5138,7 +5422,17 @@ export class PlaneOpenApiClient {
     data: {
       id: string
       teamId: string | null
-      kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+      kind:
+        | 'webhook'
+        | 'slack'
+        | 'discord'
+        | 'gotify'
+        | 'telegram'
+        | 'ntfy'
+        | 'pushover'
+        | 'lark'
+        | 'mattermost'
+        | 'email'
       name: string
       enabled: boolean
       events: Array<string>
@@ -5158,7 +5452,17 @@ export class PlaneOpenApiClient {
       data: {
         id: string
         teamId: string | null
-        kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+        kind:
+          | 'webhook'
+          | 'slack'
+          | 'discord'
+          | 'gotify'
+          | 'telegram'
+          | 'ntfy'
+          | 'pushover'
+          | 'lark'
+          | 'mattermost'
+          | 'email'
         name: string
         enabled: boolean
         events: Array<string>
@@ -5648,4 +5952,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 299 as const
+export const generatedOpenApiOperationCount = 306 as const

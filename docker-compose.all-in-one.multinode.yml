@@ -1,0 +1,174 @@
+# All-in-one MULTI-NODE ENROLLMENT test overlay — a second, independent
+# cell ("cell-b") inside the same compose project, provisioned at test
+# time through the OPERATOR-FACING enrollment path rather than by any
+# in-compose bootstrap:
+#
+#   scripts/verify-multi-node.mjs drives, in order:
+#     1. scripts/enroll-node.sh cell-b of-host-b:8080   (management-side
+#        provisioning: cell row, endpoint registration, pull-token mint,
+#        enrollment-info signing material — the exact script an operator
+#        runs on the management node)
+#     2. scripts/install-node-render.mjs                (the exact renderer
+#        install-node.sh uses on the node, fed the enroll output)
+#     3. secret/seed materialization mirroring install-node.sh's
+#        write-once layout, staged on the host and copied into the cell-b
+#        volumes by the cell-b-init one-shot below
+#     4. docker compose … -f docker-compose.all-in-one.multinode.yml up -d
+#
+# Nothing in this file starts with the base `compose up`: the overlay is
+# only ever passed to compose by the verifier AFTER enrollment, because
+# the cell-b configs/secrets cannot exist before the token is minted —
+# that ordering IS the enrollment contract under test.
+#
+# The cell is deliberately minimal: of-host + cell-controller + the
+# plane-loopback forwarder. What multi-server means is real in it — its
+# own enrollment token, signed-snapshot verification, pull/ack loop,
+# ingress serving, per-cell publications — and what is omitted
+# (of-provider/of-sql/redis/silo) only removes binding-backed data-plane
+# services that no assertion here exercises; their binaries are
+# cell-agnostic and covered on the local cell. The d1sql/R2 endpoints in
+# the rendered config are never dialed (no D1/R2/KV ops are ever issued
+# to cell-b). Honest approximations, unchanged from the all-in-one
+# itself: the pull path is plaintext loopback instead of HTTPS (the
+# compose plane serves no TLS), and the "second machine" is a second
+# netns on one host — no real network partition, no heterogeneous
+# architecture. See scripts/verify-multi-node.mjs for the full list.
+
+x-of-cell-b: &of-cell-b
+  user: '${OF_UID:-10001}:${OF_GID:-10001}'
+  restart: unless-stopped
+
+services:
+  # One-shot provisioner — the harness stand-in for the parts of
+  # install-node.sh that write /var/lib/openflare-node as root on a real
+  # host: copy the verifier-staged configs/secrets into the cell-b
+  # volumes and hand them to uid 10001 with the exact modes the cell
+  # binaries fail closed on (token file 0600). Runs once per `up`; the
+  # verifier recreates the volumes when it re-enrolls, so there is no
+  # rotation concern. The socat image is already in the lane's image set
+  # (plane-loopback), carries a POSIX sh, and adds zero pull weight.
+  cell-b-init:
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    user: '0:0'
+    restart: 'no'
+    volumes:
+      - ./.ci/multinode/staging:/staging:ro
+      - cellb-run:/run/of
+      - cellb-config:/etc/of
+      - cellb-data:/data
+      - cellb-cc-data:/cc-data
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        set -e
+        # Configs are world-readable in the all-in-one too (root-owned
+        # 0644, read by the uid-10001 services); secrets are 0600 and
+        # owned by the cell user — of-host refuses anything looser.
+        cp -a /staging/config/. /etc/of/
+        cp -a /staging/run/. /run/of/
+        chmod 0644 /etc/of/*.toml
+        # init-cell.mjs creates the run dirs 0700 and the controller's pod
+        # channel fails closed on anything looser; cp -a would otherwise
+        # carry the staging dir's umask-dependent modes across verbatim.
+        chmod 0700 /run/of/secrets /run/of/pod-delivery /run/of/render-inputs /run/of/listeners
+        chmod 0600 /run/of/secrets/* /run/of/render-inputs/*.json
+        chown -R 10001:10001 /run/of /data /cc-data
+        echo 'cell-b-init: staged enrollment material installed'
+
+  of-host-b:
+    <<: *of-cell-b
+    image: ${OF_MULTINODE_HOST_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.11.1}}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - mkdir -p -m 0700 /data/assets && exec /usr/local/bin/of-host --config /etc/of/of-host.toml
+    # Deliberately no published host port and no cache purge token: the
+    # only legitimate client of this ingress is the cell-router on the
+    # compose network — exactly the production multi-server reachability
+    # contract — and purge capability honestly stays off in a cell
+    # without the shared secret wired.
+    volumes:
+      - cellb-run:/run/of
+      - cellb-config:/etc/of:ro
+      - cellb-data:/data
+    depends_on:
+      cell-b-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # Same contract as the local of-host: process up + metrics listener
+      # bound (127.0.0.1:9494 = 0x2516). Serving readiness is the cell's
+      # publication ack, never a compose ordering primitive.
+      test:
+        [
+          'CMD-SHELL',
+          "test -d /proc/1 && grep -Eq '^ *[0-9]+: 0100007F:2516 [0-9A-F:]+ 0A ' /proc/net/tcp",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+      start_period: 20s
+
+  # Same plane-loopback pattern as the all-in-one local cell: the cell
+  # binaries fail closed on non-loopback plaintext control-plane URLs,
+  # and the compose plane serves no TLS, so the enrolled config renders
+  # http://127.0.0.1:8787 and this forwarder shares the netns. On a real
+  # node the rendered URL is the plane's https endpoint instead — the
+  # TLS transport difference is THE documented harness approximation.
+  plane-loopback-b:
+    <<: *of-cell-b
+    image: alpine/socat:1.8.0.3@sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e
+    network_mode: 'service:of-host-b'
+    depends_on:
+      of-host-b:
+        condition: service_healthy
+    command:
+      - 'tcp-listen:8787,fork,reuseaddr,bind=127.0.0.1'
+      - 'tcp:plane:8787'
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          "test -d /proc/1 && grep -Eq '^ *[0-9]+: 0100007F:2253 [0-9A-F:]+ 0A ' /proc/net/tcp",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+
+  cell-controller-b:
+    <<: *of-cell-b
+    image: ${OF_MULTINODE_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.11.1}}
+    network_mode: 'service:of-host-b'
+    # No OF_KVROCKS_URL / OF_R2_* / OF_CACHE_PURGE_TOKEN, deliberately:
+    # the minimal cell wires no storage/purge executors and the
+    # controller reports those capability bits off — the honest state of
+    # a node without its data-plane services, and nothing here issues
+    # the ops they serve.
+    volumes:
+      - cellb-run:/run/of
+      - cellb-config:/etc/of:ro
+      - cellb-cc-data:/data
+      # of-host-b's data volume read-only, same shape as the local cell:
+      # [objstore] fs root /host-data/objstore is of-host's /data/objstore.
+      - cellb-data:/host-data:ro
+    depends_on:
+      of-host-b:
+        # Not service_started: attaching a container to another's netns
+        # races the target's exec — the ns only exists once its main
+        # process runs.
+        condition: service_healthy
+      plane-loopback-b:
+        condition: service_started
+    healthcheck:
+      # health_listen = 127.0.0.1:9090 (0x2382), same netns as of-host-b.
+      test: ['CMD-SHELL', "grep -Eq '^ *[0-9]+: 0100007F:2382 [0-9A-F:]+ 0A ' /proc/net/tcp"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  cellb-run:
+  cellb-config:
+  cellb-data:
+  cellb-cc-data:

@@ -249,12 +249,21 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
 }
 
 /**
- * Retention sweep: keep the newest `retentionCount` artifact files, unlink
- * the rest. Returns the pruned filenames. Failure rows without artifacts
- * are the plane's business — this sweep is file-oriented because files are
- * what cost storage; the runner reports the prune so rows drop with them.
+ * Retention sweep over local artifact files. An artifact is pruned when it
+ * falls outside the newest `retentionCount` OR is older than `retentionDays`
+ * (0 = no age rule) — either rule is enough — but the newest artifact is
+ * never pruned: whatever the settings, one restore point always survives.
+ * Only successful jobs write artifacts, so "newest file" is "newest
+ * successful backup". Returns the pruned filenames; the caller drops their
+ * plane rows and offsite copies.
  */
-export async function sweepRetention({ backupDir, retentionCount, logger = console }) {
+export async function sweepRetention({
+  backupDir,
+  retentionCount,
+  retentionDays = 0,
+  now = Date.now(),
+  logger = console,
+}) {
   const entries = await readdir(backupDir)
   const artifacts = []
   for (const name of entries) {
@@ -265,8 +274,11 @@ export async function sweepRetention({ backupDir, retentionCount, logger = conso
   // Filename timestamps sort lexicographically already, but mtime is the
   // honest ordering when files were restored/copied around.
   artifacts.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  const cutoff = retentionDays > 0 ? now - retentionDays * 86_400_000 : -Infinity
   const pruned = []
-  for (const victim of artifacts.slice(retentionCount)) {
+  for (const [index, victim] of artifacts.entries()) {
+    if (index === 0) continue
+    if (index < retentionCount && victim.mtimeMs >= cutoff) continue
     await unlink(join(backupDir, victim.name))
     await rm(join(backupDir, checksumSidecarName(victim.name)), { force: true })
     pruned.push(victim.name)

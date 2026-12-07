@@ -45,6 +45,7 @@ const OF_GID = 10001
 const RUN = '/run/of'
 const CONF_IN = '/init/config'
 const CONF_OUT = '/etc/of'
+const VECTORIZE_STORE = '/vectorize-data/store'
 if (!ADMIN) throw new Error('PLANE_ADMIN_TOKEN is required')
 // Opt-in Containers (docker-compose.all-in-one.containers.yml). Validated
 // before any plane call so a bad interceptor reference fails cell-init
@@ -142,6 +143,12 @@ for (const d of ['/host-data', '/host-data/objstore']) {
   await chown(d, OF_UID, OF_GID)
   await chmod(d, 0o700)
 }
+// Vectorize's provider-owned sqlite-vec store. The volume root itself stays
+// root-managed; only this child is handed to uid 10001, at the 0700 data-root
+// convention the provider and the purge executor share.
+await mkdir(VECTORIZE_STORE, { recursive: true, mode: 0o700 })
+await chown(VECTORIZE_STORE, OF_UID, OF_GID)
+await chmod(VECTORIZE_STORE, 0o700)
 // Container-agent handoff dirs, shared by of-host and the supervisor (both
 // uid 10001) on the cell-container-agent volume. The supervisor requires
 // them to exist and be private; it never creates them itself.
@@ -225,8 +232,13 @@ for (const f of ['render-inputs.json', 'pg-credentials.json']) {
 // token the router authenticates with. Both are idempotent: the endpoint
 // PUT is an upsert of static truth, and the token file is write-once with
 // the same truncated-write repair semantics as the cell token above.
+// OF_CELL_ENDPOINT overrides the registered ingress address — used by the
+// multi-node test lane, where a second cell stack shares the project and
+// its of-host is a distinct service name. Production composition never
+// sets it: the default is the local of-host (or the containers host
+// gateway when that overlay is on).
 r = await api('PUT', `/api/v1/cells/${CELL}/endpoint`, {
-  endpoints: [cellIngressEndpoint(CONTAINERS)],
+  endpoints: [process.env.OF_CELL_ENDPOINT ?? cellIngressEndpoint(CONTAINERS)],
 })
 if (r.status !== 200) {
   throw new Error(`register cell endpoint: HTTP ${r.status}`)

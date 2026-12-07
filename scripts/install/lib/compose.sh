@@ -272,8 +272,18 @@ compose_release_image_digests_url() {
   printf 'https://github.com/becoolme/openflare-control/releases/download/%s/image-digests.txt' "$OPENFLARE_VERSION"
 }
 
+# Download the exact-tag digest evidence and authenticate it before any use:
+# first the sigstore bundle verification (signature over the exact bytes,
+# exact release-workflow identity, then the signed commit binding against the
+# checkout), and only then the line-oriented shape validation that parses the
+# now-authenticated content. Pass --skip-commit-binding from flows that never
+# resolve the target tag in the checkout (updater repair reuses the existing
+# checkout rather than checking out the target release).
 compose_fetch_release_image_digests_or_die() {
-  local url err
+  local skip_commit_binding=0 url err
+  if [[ ${1:-} == '--skip-commit-binding' ]]; then
+    skip_commit_binding=1
+  fi
   err="$INSTALLER_TMPDIR/release-image-digests.curl.err"
   url=$(compose_release_image_digests_url)
   if ! curl -fsSL --connect-timeout 5 --max-time 20 --max-filesize 65536 \
@@ -281,6 +291,7 @@ compose_fetch_release_image_digests_or_die() {
     print_file_tail_sanitized "$err" 40 >&2
     die_unavailable 'E_IMAGE_DIGEST' "unable to download the release image digest evidence for $OPENFLARE_VERSION ($url); refusing to pull unverifiable release images"
   fi
+  sigstore_verify_release_digest_evidence_or_die "$skip_commit_binding"
   compose_validate_release_image_digest_asset_or_die "$INSTALLER_TMPDIR/release-image-digests.txt"
 }
 

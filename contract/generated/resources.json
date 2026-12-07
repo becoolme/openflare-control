@@ -381,6 +381,11 @@
           "typed": false
         },
         {
+          "key": "DELETE /api/v1/backups/volumes/policies",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "DELETE /api/v1/backups/{id}",
           "schema": null,
           "typed": false
@@ -394,6 +399,21 @@
           "key": "GET /api/v1/backups",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "GET /api/v1/backups/settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/backups/volumes",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/backups/volumes/{volumeId}/history",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/backups/{id}",
@@ -419,6 +439,21 @@
           "key": "POST /api/v1/backups",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "POST /api/v1/backups/volumes/{volumeId}/run",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/backups/settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/backups/volumes/policies",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -427,9 +462,89 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "volume-backups",
+          "source": "contract/definitions/volume-backups.v1.json"
+        }
+      ],
       "bindingScenarios": [],
-      "parserCases": []
+      "parserCases": [
+        "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].null",
+        "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].omit",
+        "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].pattern-negative",
+        "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.null",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.omit",
+        "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.wrong-type",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.above-max",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.below-min",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.max",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.min",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.null",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.omit",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.wrong-type",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.above-max",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.below-min",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.max",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.min",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.null",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.omit",
+        "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.wrong-type",
+        "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.above-max",
+        "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.below-min",
+        "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.max",
+        "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.min",
+        "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.null",
+        "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.omit",
+        "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.above-max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.below-min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.above-max-length",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.below-min-length",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.max-length",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.min-length",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.enabled.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.enabled.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.enabled.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.above-max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.below-min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.above-max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.below-min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.above-max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.below-min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.max",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.min",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.stopContainer.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.stopContainer.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.stopContainer.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].pattern-negative",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type"
+      ]
     },
     {
       "id": "browser",

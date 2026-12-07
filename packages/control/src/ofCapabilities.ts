@@ -119,6 +119,12 @@ export const OF_CELL_CAPABILITY_KEYS = [
   /** Standalone container ports may declare `protocol: "tcp"` (raw TCP,
    * never routed or HTTP-probed). An older cell rejects the protocol. */
   'containerTcpPorts',
+  /** `CONTAINER_VOLUME_BACKUP` cell ops: the runner archives a standalone
+   * container volume, seals it with age and the controller uploads it
+   * straight to the plane-presigned S3 multipart upload. Reported only when
+   * both cell-controller and of-container-runner support it; the plane
+   * refuses to mint a volume backup op onto a cell without it. */
+  'containerVolumeBackup',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

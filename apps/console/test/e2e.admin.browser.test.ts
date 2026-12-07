@@ -626,8 +626,11 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     await page2.getByRole('button', { name: 'Add destination' }).click()
     // the built SPA and the current source differ in the form markup (ids vs
     // wrapping labels, "Add" vs "Add destination"); label + submit-type
-    // selectors hold for both.
-    const form = page2.locator('main form')
+    // selectors hold for both. The page also carries the backup settings
+    // form (its own submit button), so scope to the form owning Endpoint.
+    const form = page2.locator('main form', {
+      has: page2.getByLabel('Endpoint', { exact: true }),
+    })
     await form.getByLabel('Endpoint', { exact: true }).fill('https://acct.r2.cloudflarestorage.com')
     await form.getByLabel('Name', { exact: true }).fill(`offsite-${suffix}`)
     await form.getByLabel('Bucket', { exact: true }).fill('bk-backups')

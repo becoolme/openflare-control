@@ -103,6 +103,12 @@ jobs:
   images:
     needs: prepare
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      # Keyless image signing: cosign exchanges the job OIDC token for a
+      # Fulcio certificate bound to this workflow's exact ref identity.
+      id-token: write
     strategy:
       # Legs are independent by design: a flaky console build must not cancel
       # the rust compile already underway in the cell leg.
@@ -142,6 +148,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install the pinned cosign binary
+        run: bash scripts/release/install-cosign.sh /tmp/cosign
       - name: Fetch the pinned workerd binary
         if: matrix.leg == 'cells'
         env:
@@ -197,6 +205,27 @@ jobs:
           esac
           docker buildx build "${args[@]}" .
           node -e 'const m=require("/tmp/meta.json");process.stdout.write(`IMAGE ${process.env.OF_REGISTRY}/openflare-${{ matrix.leg }}@${m["containerimage.digest"]}\n`)' > release-digests/${{ matrix.leg }}.txt
+      - name: Keyless-sign the pushed images
+        # Every image this leg pushed is signed by exact digest — never by
+        # tag — with the GitHub Actions OIDC identity of this workflow run.
+        # The signature is recorded in the same registry as an OCI artifact.
+        # These signatures are defense-in-depth for external consumers
+        # (admission controllers, manual cosign verify); the installer and
+        # updater anchor on the signed image-digests.txt evidence instead,
+        # which is verification-equivalent and does not depend on registry
+        # signature artifacts being readable at install time. Signing is a
+        # release precondition: a leg that cannot sign must fail the release
+        # rather than publish unsigned images.
+        run: |
+          while IFS= read -r line; do
+            reference=${line#IMAGE }
+            if [ -z "$reference" ] || [ "$reference" = "$line" ]; then
+              echo "FATAL: malformed digest record line: $line" >&2
+              exit 1
+            fi
+            echo "signing $reference"
+            /tmp/cosign sign --yes "$reference"
+          done < "release-digests/${{ matrix.leg }}.txt"
       - name: Upload the digest evidence
         uses: actions/upload-artifact@v7
         with:
@@ -238,6 +267,13 @@ jobs:
             echo "# tag: ${TAG}"
             echo "# platform: ${PLATFORM}"
             echo "# registry: ${REGISTRY}"
+            # The commit binding is what turns the git checkout content
+            # (compose model, reconcile hooks, templates) into signed-evidence-
+            # covered content: installer/updater compare the tag's resolved
+            # commit against this line after verifying the record's sigstore
+            # bundle, so a clobbered tag that was never re-released cannot
+            # smuggle unverified git content into a verified release train.
+            echo "# commit: ${GITHUB_SHA}"
             echo "# Recorded from this build's own buildx metadata — digests are"
             echo "# never re-resolved from mutable tags after the push."
             sed 's/^IMAGE //' /tmp/all-images.txt
@@ -262,6 +298,10 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Keyless blob signing: install.sh and image-digests.txt are signed
+      # with this workflow's exact tag-ref OIDC identity; the installer and
+      # updater require exactly that certificate identity when verifying.
+      id-token: write
     # Only a tag-triggered build whose image tag IS the checked-out tag can
     # publish aligned assets: a dispatch with an overridden tag would embed
     # one tag into another tag's installer content. arm64 auxiliary builds
@@ -314,6 +354,30 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$DIGEST_RECORD" > dist/release-assets/image-digests.txt
+      - name: Install the pinned cosign binary
+        if: steps.gate.outputs.digests == 'true'
+        run: bash scripts/release/install-cosign.sh /tmp/cosign
+      - name: Keyless-sign the release evidence
+        if: steps.gate.outputs.digests == 'true'
+        env:
+          STABLE: ${{ steps.gate.outputs.stable }}
+        run: |
+          # The bundles below are the entire authentication of the release
+          # evidence chain: the installer/updater require the certificate
+          # identity of exactly this workflow at exactly this tag ref, so a
+          # re-uploaded or replaced asset can never validate. Signing happens
+          # before publication so an unsigned or half-signed asset set fails
+          # the job instead of reaching the release page.
+          cd dist/release-assets
+          /tmp/cosign sign-blob --yes \
+            --bundle image-digests.txt.sigstore.json \
+            image-digests.txt
+          if [ "$STABLE" = 'true' ]; then
+            /tmp/cosign sign-blob --yes \
+              --bundle install.sh.sigstore.json \
+              install.sh
+          fi
+          ls -la *.sigstore.json
       - name: Publish the stable installer assets
         if: steps.gate.outputs.stable == 'true'
         env:
@@ -325,12 +389,21 @@ jobs:
               echo 'Assets:'
               echo ''
               echo '- `install.sh` / `install.sh.sha256` — self-contained installer bundle for exactly this release tag (`bash install.sh`; verify with `sha256sum -c install.sh.sha256`). The sha256 is a transport/TOFU integrity check — corruption and asset-mismatch detection, not a supply-chain signature.'
-              echo '- `image-digests.txt` — digests of the release-train images recorded from this build'"'"'s own metadata. The installer and updater fail closed if pulled release images do not match this record.'
+              echo '- `install.sh.sigstore.json` — cosign keyless sigstore bundle over `install.sh`, signed by this release workflow'"'"'s GitHub Actions OIDC identity. Verify before execution (external trust bootstrap):'
+              echo ''
+              echo '  ```sh'
+              echo '  cosign verify-blob --bundle install.sh.sigstore.json \'
+              echo '    --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/'"$TAG"' \'
+              echo '    --certificate-oidc-issuer https://token.actions.githubusercontent.com \'
+              echo '    install.sh'
+              echo '  ```'
+              echo ''
+              echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the release-train images recorded from this build'"'"'s own metadata, keyless-signed by the same workflow identity. The installer and updater verify the signature, then fail closed if pulled release images do not match this record.'
             } > /tmp/release-notes.md
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md
           fi
           cd dist/release-assets
-          gh release upload "$TAG" install.sh install.sh.sha256 image-digests.txt --clobber
+          gh release upload "$TAG" install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json --clobber
       - name: Publish the rc digest asset
         if: steps.gate.outputs.stable != 'true' && steps.gate.outputs.digests == 'true'
         env:
@@ -341,14 +414,14 @@ jobs:
             {
               echo 'Assets:'
               echo ''
-              echo '- `image-digests.txt` — digests of the rc release-train images recorded from this build'"'"'s own metadata. The updater fails closed if pulled rc images do not match this record.'
+              echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the rc release-train images recorded from this build'"'"'s own metadata, keyless-signed by this release workflow'"'"'s GitHub Actions OIDC identity. The updater verifies the signature, then fails closed if pulled rc images do not match this record.'
               echo ''
               echo 'This is a release candidate. Self-contained installer assets are published only for strict stable tags.'
             } > /tmp/release-notes.md
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md --prerelease
           fi
           cd dist/release-assets
-          gh release upload "$TAG" image-digests.txt --clobber
+          gh release upload "$TAG" image-digests.txt image-digests.txt.sigstore.json --clobber
       - name: Assert the asset contract is published
         if: steps.gate.outputs.digests == 'true'
         env:
@@ -357,9 +430,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          required='image-digests.txt'
+          required='image-digests.txt image-digests.txt.sigstore.json'
           if [ "$STABLE" = 'true' ]; then
-            required='install.sh install.sh.sha256 image-digests.txt'
+            required='install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json'
           fi
           for asset in $required; do
             if ! grep -qx "$asset" <<< "$assets"; then

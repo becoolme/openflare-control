@@ -4,6 +4,7 @@ import {
   RELEASE_TRAIN_IMAGE_NAMES,
   validateReleaseImageDigestTrainCompleteness,
 } from './releaseImageDigests.mjs'
+import { fetchReleaseSignatureBundle } from './releaseSignatureVerification.mjs'
 import {
   compareReleaseVersions,
   latestReleaseVersion,
@@ -23,7 +24,13 @@ export const RELEASE_IMAGE_NAMES = RELEASE_TRAIN_IMAGE_NAMES
 // Cached checks written before digest evidence became a discovery precondition
 // must never become offers after the updater is repaired/refreshed. This value
 // is persisted with each new check; status ignores checks that do not carry it.
-export const RELEASE_EVIDENCE_GATE = 'image-digests-train-v1'
+// v2: the sigstore bundle asset joins the completeness boundary. Any check
+// result cached under the v1 gate is treated as stale (server.mjs drops it),
+// so previously-discovered unsigned releases go invisible rather than being
+// silently accepted. Discovery verifies presence and bundle shape only; the
+// hard cryptographic verification happens pre-mutation in performUpdate,
+// which is the boundary the operator actually depends on.
+export const RELEASE_EVIDENCE_GATE = 'image-digests-train-v2-sigstore'
 
 export class UpdateCheckError extends Error {
   constructor(code, message, cause = undefined) {
@@ -192,7 +199,7 @@ function intersect(values) {
  *  evidence means no offer. */
 async function hasCompleteReleaseEvidence(
   tag,
-  { fetchImpl = fetch, releaseImageDigestsUrlTemplate } = {}
+  { fetchImpl = fetch, releaseImageDigestsUrlTemplate, allowUnsignedReleaseAssets = false } = {}
 ) {
   try {
     const evidence = await fetchReleaseImageDigests(tag, {
@@ -200,6 +207,17 @@ async function hasCompleteReleaseEvidence(
       template: releaseImageDigestsUrlTemplate,
     })
     validateReleaseImageDigestTrainCompleteness(evidence.entries)
+    if (!allowUnsignedReleaseAssets) {
+      // The signature bundle joins the completeness boundary: a release whose
+      // evidence is unsigned (or whose bundle is malformed) is not a
+      // complete release and goes invisible. Cryptographic verification is
+      // deliberately not part of the frequent discovery path - it runs once,
+      // pre-mutation, inside performUpdate.
+      await fetchReleaseSignatureBundle(tag, {
+        fetchImpl,
+        template: releaseImageDigestsUrlTemplate,
+      })
+    }
     return true
   } catch {
     return false
@@ -231,6 +249,7 @@ export async function queryReleaseUpdate({
   imageNames = RELEASE_IMAGE_NAMES,
   fetchImpl = fetch,
   releaseImageDigestsUrlTemplate,
+  allowUnsignedReleaseAssets = false,
 }) {
   const entries = await Promise.all(
     imageNames.map(async (image) => {
@@ -248,7 +267,11 @@ export async function queryReleaseUpdate({
   let latestVersion = null
   for (const candidate of common) {
     if (
-      await hasCompleteReleaseEvidence(candidate, { fetchImpl, releaseImageDigestsUrlTemplate })
+      await hasCompleteReleaseEvidence(candidate, {
+        fetchImpl,
+        releaseImageDigestsUrlTemplate,
+        allowUnsignedReleaseAssets,
+      })
     ) {
       latestVersion = candidate
       break

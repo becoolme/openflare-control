@@ -2341,6 +2341,382 @@
         }
       ],
       "file": "queue-response.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "volume-backups",
+      "version": 1,
+      "owner": "backups",
+      "operations": [
+        {
+          "id": "backups.settings.get",
+          "method": "GET",
+          "path": "/api/v1/backups/settings",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        },
+        {
+          "id": "backups.settings.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/settings",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        },
+        {
+          "id": "backups.volumes.list",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        },
+        {
+          "id": "backups.volumes.policies.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/volumes/policies",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        },
+        {
+          "id": "backups.volumes.policies.delete",
+          "method": "DELETE",
+          "path": "/api/v1/backups/volumes/policies",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        },
+        {
+          "id": "backups.volumes.run",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/run",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        },
+        {
+          "id": "backups.volumes.history",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes/{volumeId}/history",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "backups.settings.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/settings",
+          "io": "body",
+          "fields": [
+            "retentionCount",
+            "retentionDays",
+            "scheduleHours"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+        },
+        {
+          "operation": "backups.volumes.policies.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/volumes/policies",
+          "io": "body",
+          "fields": [
+            "dailyAtUtc",
+            "destinationId",
+            "enabled",
+            "intervalHours",
+            "retentionCount",
+            "retentionDays",
+            "stopContainer",
+            "volumeIds[]"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+        },
+        {
+          "operation": "backups.volumes.policies.delete",
+          "method": "DELETE",
+          "path": "/api/v1/backups/volumes/policies",
+          "io": "body",
+          "fields": [
+            "volumeIds[]"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+        },
+        {
+          "operation": "backups.volumes.run",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/run",
+          "io": "body",
+          "fields": [
+            "stopContainer"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "backups.settings.get",
+          "method": "GET",
+          "path": "/api/v1/backups/settings",
+          "fields": [
+            "settings.retentionCount",
+            "settings.retentionDays",
+            "settings.scheduleHours",
+            "settings.updatedAt"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.settings.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/settings",
+          "fields": [
+            "settings.retentionCount",
+            "settings.retentionDays",
+            "settings.scheduleHours",
+            "settings.updatedAt"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.volumes.list",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes",
+          "fields": [
+            "readiness.destinations[].id",
+            "readiness.destinations[].name",
+            "readiness.encryption",
+            "volumes[].active",
+            "volumes[].capability",
+            "volumes[].cellId",
+            "volumes[].containerId",
+            "volumes[].containerName",
+            "volumes[].defaultStopContainer",
+            "volumes[].deleted",
+            "volumes[].lastBackup.bytes",
+            "volumes[].lastBackup.cellId",
+            "volumes[].lastBackup.containerId",
+            "volumes[].lastBackup.containerName",
+            "volumes[].lastBackup.createdAt",
+            "volumes[].lastBackup.deletedAt",
+            "volumes[].lastBackup.destinationId",
+            "volumes[].lastBackup.error",
+            "volumes[].lastBackup.errorCode",
+            "volumes[].lastBackup.finishedAt",
+            "volumes[].lastBackup.id",
+            "volumes[].lastBackup.kind",
+            "volumes[].lastBackup.objectKey",
+            "volumes[].lastBackup.opId",
+            "volumes[].lastBackup.sha256",
+            "volumes[].lastBackup.startedAt",
+            "volumes[].lastBackup.status",
+            "volumes[].lastBackup.stoppedContainer",
+            "volumes[].lastBackup.teamId",
+            "volumes[].lastBackup.volumeId",
+            "volumes[].lastBackup.volumeName",
+            "volumes[].lastSuccessAt",
+            "volumes[].mountPath",
+            "volumes[].name",
+            "volumes[].policy.dailyAtUtc",
+            "volumes[].policy.destinationId",
+            "volumes[].policy.enabled",
+            "volumes[].policy.intervalHours",
+            "volumes[].policy.nextRunAt",
+            "volumes[].policy.retentionCount",
+            "volumes[].policy.retentionDays",
+            "volumes[].policy.stopContainer",
+            "volumes[].policy.updatedAt",
+            "volumes[].policy.updatedBy",
+            "volumes[].purged",
+            "volumes[].sizeGb",
+            "volumes[].teamId",
+            "volumes[].templateId",
+            "volumes[].volumeId"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.volumes.policies.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/volumes/policies",
+          "fields": [
+            "policies.*"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.volumes.policies.delete",
+          "method": "DELETE",
+          "path": "/api/v1/backups/volumes/policies",
+          "fields": [
+            "deleted"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.volumes.run",
+          "method": "POST",
+          "path": "/api/v1/backups/volumes/{volumeId}/run",
+          "fields": [
+            "backup.bytes",
+            "backup.cellId",
+            "backup.containerId",
+            "backup.containerName",
+            "backup.createdAt",
+            "backup.deletedAt",
+            "backup.destinationId",
+            "backup.error",
+            "backup.errorCode",
+            "backup.finishedAt",
+            "backup.id",
+            "backup.kind",
+            "backup.objectKey",
+            "backup.opId",
+            "backup.sha256",
+            "backup.startedAt",
+            "backup.status",
+            "backup.stoppedContainer",
+            "backup.teamId",
+            "backup.volumeId",
+            "backup.volumeName"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.volumes.history",
+          "method": "GET",
+          "path": "/api/v1/backups/volumes/{volumeId}/history",
+          "fields": [
+            "backups[].bytes",
+            "backups[].cellId",
+            "backups[].containerId",
+            "backups[].containerName",
+            "backups[].createdAt",
+            "backups[].deletedAt",
+            "backups[].destinationId",
+            "backups[].downloadUrl",
+            "backups[].error",
+            "backups[].errorCode",
+            "backups[].finishedAt",
+            "backups[].id",
+            "backups[].kind",
+            "backups[].objectKey",
+            "backups[].opId",
+            "backups[].sha256",
+            "backups[].startedAt",
+            "backups[].status",
+            "backups[].stoppedContainer",
+            "backups[].teamId",
+            "backups[].volumeId",
+            "backups[].volumeName"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        }
+      ],
+      "file": "volume-backups.v1.json"
     }
   ],
   "operations": [
@@ -2446,6 +2822,118 @@
         "kind": "status-quo"
       },
       "owner": "queues"
+    },
+    {
+      "id": "backups.settings.get",
+      "method": "GET",
+      "path": "/api/v1/backups/settings",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.settings.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/settings",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.list",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.policies.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/policies",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.policies.delete",
+      "method": "DELETE",
+      "path": "/api/v1/backups/volumes/policies",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.run",
+      "method": "POST",
+      "path": "/api/v1/backups/volumes/{volumeId}/run",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.history",
+      "method": "GET",
+      "path": "/api/v1/backups/volumes/{volumeId}/history",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
     }
   ],
   "pairwise": [
@@ -2464,7 +2952,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2063,
+    "generatedCases": 2136,
     "deferred": []
   },
   "cases": [
@@ -23772,6 +24260,172 @@
         "name": "valid",
         "resourceId": "loader",
         "type": "WORKER_LOADER"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "volumeIds": [
+          "vol_contract"
+        ]
       },
       "input": {
         "kind": "invalid",
@@ -46682,6 +47336,111 @@
         },
         "outcome": "success",
         "sourceIp": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/run",
+      "operationPart": "body",
+      "path": "stopContainer",
+      "derivedField": {
+        "path": "stopContainer",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "stopContainer": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/run",
+      "operationPart": "body",
+      "path": "stopContainer",
+      "derivedField": {
+        "path": "stopContainer",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "stopContainer": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_backups_volumes_volumeId_run.body.stopContainer.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/backups/volumes/{volumeId}/run",
+      "operationPart": "body",
+      "path": "stopContainer",
+      "derivedField": {
+        "path": "stopContainer",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "stopContainer": true
       },
       "input": {
         "kind": "invalid",
@@ -168740,6 +169499,286 @@
               "defaulted": false,
               "constraints": {
                 "literalValues": [
+                  "telegram"
+                ]
+              },
+              "values": [
+                "telegram"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "ntfy"
+                ]
+              },
+              "values": [
+                "ntfy"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "pushover"
+                ]
+              },
+              "values": [
+                "pushover"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "lark"
+                ]
+              },
+              "values": [
+                "lark"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "mattermost"
+                ]
+              },
+              "values": [
+                "mattermost"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
                   "email"
                 ]
               },
@@ -169061,6 +170100,286 @@
               "defaulted": false,
               "constraints": {
                 "literalValues": [
+                  "telegram"
+                ]
+              },
+              "values": [
+                "telegram"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "ntfy"
+                ]
+              },
+              "values": [
+                "ntfy"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "pushover"
+                ]
+              },
+              "values": [
+                "pushover"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "lark"
+                ]
+              },
+              "values": [
+                "lark"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "mattermost"
+                ]
+              },
+              "values": [
+                "mattermost"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
                   "email"
                 ]
               },
@@ -169330,6 +170649,286 @@
               },
               "values": [
                 "gotify"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "telegram"
+                ]
+              },
+              "values": [
+                "telegram"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "ntfy"
+                ]
+              },
+              "values": [
+                "ntfy"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "pushover"
+                ]
+              },
+              "values": [
+                "pushover"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "lark"
+                ]
+              },
+              "values": [
+                "lark"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "mattermost"
+                ]
+              },
+              "values": [
+                "mattermost"
               ]
             },
             {
@@ -169702,6 +171301,286 @@
               "defaulted": false,
               "constraints": {
                 "literalValues": [
+                  "telegram"
+                ]
+              },
+              "values": [
+                "telegram"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "ntfy"
+                ]
+              },
+              "values": [
+                "ntfy"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "pushover"
+                ]
+              },
+              "values": [
+                "pushover"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "lark"
+                ]
+              },
+              "values": [
+                "lark"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "mattermost"
+                ]
+              },
+              "values": [
+                "mattermost"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
                   "email"
                 ]
               },
@@ -170023,6 +171902,286 @@
               "defaulted": false,
               "constraints": {
                 "literalValues": [
+                  "telegram"
+                ]
+              },
+              "values": [
+                "telegram"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "ntfy"
+                ]
+              },
+              "values": [
+                "ntfy"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "pushover"
+                ]
+              },
+              "values": [
+                "pushover"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "lark"
+                ]
+              },
+              "values": [
+                "lark"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "mattermost"
+                ]
+              },
+              "values": [
+                "mattermost"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
                   "email"
                 ]
               },
@@ -170292,6 +172451,286 @@
               },
               "values": [
                 "gotify"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "telegram"
+                ]
+              },
+              "values": [
+                "telegram"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "ntfy"
+                ]
+              },
+              "values": [
+                "ntfy"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "pushover"
+                ]
+              },
+              "values": [
+                "pushover"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "lark"
+                ]
+              },
+              "values": [
+                "lark"
+              ]
+            },
+            {
+              "path": "name",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "check:overwrite": true,
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            {
+              "path": "url",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 2048
+              }
+            },
+            {
+              "path": "events[]",
+              "type": "string",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "maxLength": 64
+              }
+            },
+            {
+              "path": "enabled",
+              "type": "boolean",
+              "optional": true,
+              "nullable": false,
+              "defaulted": false
+            }
+          ],
+          [
+            {
+              "path": "kind",
+              "type": "literal",
+              "optional": false,
+              "nullable": false,
+              "defaulted": false,
+              "constraints": {
+                "literalValues": [
+                  "mattermost"
+                ]
+              },
+              "values": [
+                "mattermost"
               ]
             },
             {
@@ -172066,6 +174505,3199 @@
         "name": "valid",
         "plan": "valid",
         "teamId": "valid-name"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 1001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 1000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 3651,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 3650
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 3650
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionDays.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "scheduleHours",
+      "derivedField": {
+        "path": "scheduleHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 721,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "scheduleHours",
+      "derivedField": {
+        "path": "scheduleHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "scheduleHours",
+      "derivedField": {
+        "path": "scheduleHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 720
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 720
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "scheduleHours",
+      "derivedField": {
+        "path": "scheduleHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "scheduleHours",
+      "derivedField": {
+        "path": "scheduleHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "scheduleHours",
+      "derivedField": {
+        "path": "scheduleHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/settings",
+      "operationPart": "body",
+      "path": "scheduleHours",
+      "derivedField": {
+        "path": "scheduleHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "scheduleHours": 0
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "dailyAtUtc",
+      "derivedField": {
+        "path": "dailyAtUtc",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 23,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 24,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "dailyAtUtc",
+      "derivedField": {
+        "path": "dailyAtUtc",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 23,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "dailyAtUtc",
+      "derivedField": {
+        "path": "dailyAtUtc",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 23,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 23
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 23
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "dailyAtUtc",
+      "derivedField": {
+        "path": "dailyAtUtc",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 23,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "dailyAtUtc",
+      "derivedField": {
+        "path": "dailyAtUtc",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 23,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "dailyAtUtc",
+      "derivedField": {
+        "path": "dailyAtUtc",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 23,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "dailyAtUtc",
+      "derivedField": {
+        "path": "dailyAtUtc",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 23,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "destinationId",
+      "derivedField": {
+        "path": "destinationId",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "destinationId",
+      "derivedField": {
+        "path": "destinationId",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "destinationId",
+      "derivedField": {
+        "path": "destinationId",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "destinationId",
+      "derivedField": {
+        "path": "destinationId",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "destinationId",
+      "derivedField": {
+        "path": "destinationId",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "destinationId",
+      "derivedField": {
+        "path": "destinationId",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.destinationId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "destinationId",
+      "derivedField": {
+        "path": "destinationId",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.enabled.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.enabled.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.enabled.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "intervalHours",
+      "derivedField": {
+        "path": "intervalHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 721,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "intervalHours",
+      "derivedField": {
+        "path": "intervalHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "intervalHours",
+      "derivedField": {
+        "path": "intervalHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 720
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 720
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "intervalHours",
+      "derivedField": {
+        "path": "intervalHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "intervalHours",
+      "derivedField": {
+        "path": "intervalHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "exactly-one-of"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "intervalHours",
+      "derivedField": {
+        "path": "intervalHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "exactly-one-of"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.intervalHours.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "intervalHours",
+      "derivedField": {
+        "path": "intervalHours",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 720,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 1001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 1000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionCount.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionCount",
+      "derivedField": {
+        "path": "retentionCount",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 1000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 3651,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 3650
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 3650
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.retentionDays.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "retentionDays",
+      "derivedField": {
+        "path": "retentionDays",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.stopContainer.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "stopContainer",
+      "derivedField": {
+        "path": "stopContainer",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.stopContainer.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "stopContainer",
+      "derivedField": {
+        "path": "stopContainer",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.stopContainer.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "stopContainer",
+      "derivedField": {
+        "path": "stopContainer",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "volumeIds[]",
+      "derivedField": {
+        "path": "volumeIds[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^vol_[0-9a-z]{1,64}$"
+        }
+      },
+      "base": {
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
       },
       "input": {
         "kind": "invalid",
@@ -177615,6 +183247,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "3119dc0c6d50883f9276b26b516be8cd6abe757f6ac75011b41bb0f6cca880c2",
-  "planDigest": "e1734f5fc919bc2da405b591e1defa895a5c266e0b475dd28f3413abfed30be1"
+  "definitionsDigest": "898706a6aef2fcc6b002f7610d4a7fde83c2f315da490e9e370308c8ba705f7e",
+  "planDigest": "d009efbed6eb03b981b3ca51bf0009dff87017629a1c450cafcebe5c8072c71a"
 }

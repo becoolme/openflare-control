@@ -90,6 +90,27 @@ test('enroll-node.sh warns that re-running rotates the cell credential', () => {
   assert.match(enroll, /WARNING.*ROTATES/i)
 })
 
+test('node topology wires the same vectorize store into provider, purge executor, and installer layout', () => {
+  assert.match(script, /vectorize-data\/store/)
+  assert.ok(script.includes('"${CONFIG_ROOT}/vectorize-data"'), 'recursive uid handoff missing')
+  const compose = readFileSync(join(root, 'deploy/docker/node/docker-compose.yml'), 'utf8')
+  assert.equal(
+    compose.match(/vectorize-data:\/vectorize-data/g)?.length,
+    2,
+    'cell-controller and of-provider must share the vectorize store mount'
+  )
+  const provider = readFileSync(
+    join(root, 'deploy/docker/all-in-one/config/of-provider.toml'),
+    'utf8'
+  )
+  const controller = readFileSync(
+    join(root, 'deploy/docker/all-in-one/config/cell-controller.toml'),
+    'utf8'
+  )
+  assert.match(provider, /\[vectorize\]\ndir = "\/vectorize-data\/store"/)
+  assert.match(controller, /\[storage_purge\.vectorize\]\ndir = "\/vectorize-data\/store"/)
+})
+
 test('both node scripts are bash-clean', () => {
   for (const s of ['scripts/install-node.sh', 'scripts/enroll-node.sh']) {
     const result = spawnSync('bash', ['-n', join(root, s)], { encoding: 'utf8' })
