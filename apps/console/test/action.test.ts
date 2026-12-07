@@ -36,4 +36,27 @@ describe('useAction', () => {
     expect(action.error.value).toBe('local failure')
     expect(action.errorDetail.value).toEqual({ message: 'local failure' })
   })
+  it('exposes pending through the normal mutation entrypoint and suppresses re-entry', async () => {
+    const action = useAction()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let calls = 0
+    const first = action.run(async () => {
+      calls++
+      await gate
+      return 'done'
+    })
+    expect(action.pending.value).toBe(true)
+    const second = await action.run(async () => {
+      calls++
+      return 'must-not-run'
+    })
+    expect(second).toBeUndefined()
+    expect(calls).toBe(1)
+    release()
+    await expect(first).resolves.toBe('done')
+    expect(action.pending.value).toBe(false)
+  })
 })

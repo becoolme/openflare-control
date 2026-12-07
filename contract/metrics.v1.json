@@ -1,0 +1,1706 @@
+{
+  "schemaVersion": 1,
+  "owner": "contract-matrix",
+  "policy": "Every public metric response field must be covered-real, covered-structural, legacy-gap with explicit local executability reason, or runtime-gap with precise missing runtime evidence. The literal-field discovery in generated surface.json is reconciled against this inventory.",
+  "endpoints": [
+    {
+      "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "databaseId",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "failedOps",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "indexCount",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "lastOpAt",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "ops",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "pageCount",
+          "status": "covered-real",
+          "owner": "d1",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "pageSize",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "pendingMigrations",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "pendingOps",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "queries24h",
+          "status": "covered-real",
+          "owner": "d1",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "sizeBytes",
+          "status": "covered-real",
+          "owner": "d1",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "tableCount",
+          "status": "covered-real",
+          "owner": "d1",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "tables",
+          "status": "covered-real",
+          "owner": "d1",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        },
+        {
+          "path": "userVersion",
+          "status": "covered-observation",
+          "owner": "d1",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.d1.actual-use-stats"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/durable-objects/{className}/instances",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "className",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/durable-objects/{className}/stats",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "activeInstances",
+          "status": "runtime-gap",
+          "owner": "durable-objects",
+          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "bindingRefs",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "bindings",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "className",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "declarations",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "instances",
+          "status": "covered-real",
+          "owner": "durable-objects",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "storageBytes",
+          "status": "covered-real",
+          "owner": "durable-objects",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "truncated",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        },
+        {
+          "path": "workers",
+          "status": "covered-observation",
+          "owner": "durable-objects",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.do.storage-and-instances"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/metrics",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "coldStarts",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "cpuMs",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "durationCount",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "durationSumSeconds",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "errors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "exceptions",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "hibernatedTenants",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "inflight",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "lastEventAt",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "latency.p50",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "latency.p99",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "launches.failed",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "launches.ready",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requestBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "responseBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "serverErrors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "source",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "windowMs",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "workers[].errors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].exceptions",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].inflight",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].latency.p50",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].latency.p99",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].requestBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].requests",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].responseBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].serverErrors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].workerId",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/queues/{queueId}/stats",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "backlog",
+          "status": "covered-real",
+          "owner": "queues",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.dead-letter-depth"
+        },
+        {
+          "path": "backlogBytes",
+          "status": "covered-real",
+          "owner": "queues",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "consumerWorkers",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "consumers",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "deadLetterDepth",
+          "status": "covered-real",
+          "owner": "queues",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.dead-letter-depth"
+        },
+        {
+          "path": "delayed",
+          "status": "covered-real",
+          "owner": "queues",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "delivered",
+          "status": "runtime-gap",
+          "owner": "queues-runtime",
+          "reason": "runtime does not include the delivered counter in the pod scrape/cell report; the endpoint intentionally returns null",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "deliveryDelaySeconds",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "inFlight",
+          "status": "covered-real",
+          "owner": "queues",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.dead-letter-depth"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "oldestMessageAgeMs",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "producerWorkers",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "producers",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "queueId",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "queues",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        },
+        {
+          "path": "visible",
+          "status": "covered-real",
+          "owner": "queues",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.queue.actual-use-stats"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "bucketName",
+          "status": "covered-observation",
+          "owner": "r2",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "classAOps",
+          "status": "covered-real",
+          "owner": "r2",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "classBOps",
+          "status": "covered-real",
+          "owner": "r2",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "error",
+          "status": "covered-observation",
+          "owner": "r2",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "failedOps",
+          "status": "covered-observation",
+          "owner": "r2",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "lastOpAt",
+          "status": "covered-real",
+          "owner": "r2",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "r2",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "objects",
+          "status": "covered-real",
+          "owner": "r2",
+          "sourceAnchor": "c.json",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "ops",
+          "status": "covered-real",
+          "owner": "r2",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "pending",
+          "status": "covered-observation",
+          "owner": "r2",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "pendingOps",
+          "status": "covered-observation",
+          "owner": "r2",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "r2",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "sizeBytes",
+          "status": "covered-real",
+          "owner": "r2",
+          "sourceAnchor": "c.json",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "stale",
+          "status": "covered-observation",
+          "owner": "r2",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        },
+        {
+          "path": "truncated",
+          "status": "covered-observation",
+          "owner": "r2",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.r2.fresh-scan-contract"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+      "source": "apps/plane/src/admin/standaloneContainers.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "instances",
+          "status": "legacy-gap",
+          "owner": "containers",
+          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "instances[]",
+          "status": "legacy-gap",
+          "owner": "containers",
+          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "series",
+          "status": "legacy-gap",
+          "owner": "containers",
+          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "series[].labels",
+          "status": "legacy-gap",
+          "owner": "containers",
+          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "series[].metric",
+          "status": "legacy-gap",
+          "owner": "containers",
+          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "series[].points[].t",
+          "status": "legacy-gap",
+          "owner": "containers",
+          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "series[].points[].v",
+          "status": "legacy-gap",
+          "owner": "containers",
+          "reason": "Scenario metrics.container.real-cgroup-sample is executable locally only with gVisor runsc and standaloneContainers. Blocked on this target: Docker registers runc only; user confirmed no alternate cell. Do not count empty series as coverage.",
+          "sourceAnchor": "c.json"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "durationCount",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "durationSumSeconds",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "errors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "exceptions",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "inflight",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "lastEventAt",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "latency.p50",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "latency.p99",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requestBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "responseBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "serverErrors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "source",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "windowMs",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "workers[].errors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].exceptions",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].inflight",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].latency.p50",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].latency.p99",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].requestBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].requests",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].responseBytes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].serverErrors",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].workerId",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "points",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "source",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "stepMs",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "windowMs",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+      "source": "apps/plane/src/admin/services/workflows.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "instances",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "instances[].id",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "instances[].lastSeen",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "instances[].status",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "className",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "completedInstances",
+          "status": "runtime-gap",
+          "owner": "workflows",
+          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "erroredInstances",
+          "status": "runtime-gap",
+          "owner": "workflows",
+          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "failedOps",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "instances",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "ops",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "pendingOps",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "runningInstances",
+          "status": "runtime-gap",
+          "owner": "workflows",
+          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "sampledAt",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "storageBytes",
+          "status": "covered-real",
+          "owner": "workflows",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "truncated",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "waitingInstances",
+          "status": "runtime-gap",
+          "owner": "workflows",
+          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "sourceAnchor": "c.json"
+        },
+        {
+          "path": "workflow",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/usage",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": ["workers[].subrequests"],
+      "fields": [
+        {
+          "path": "batches",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "entries",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "newestWindow",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "oldestWindow",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "windowMs",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].cronInvocations",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].errors",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].requestBytes",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].requests",
+          "status": "covered-real",
+          "owner": "metering",
+          "sourceAnchor": "c.json",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].responseBytes",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].subrequests",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.binding.subrequest-accounting"
+        },
+        {
+          "path": "workers[].workerId",
+          "status": "covered-observation",
+          "owner": "metering",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/workflows/{name}/instances",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "note",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        },
+        {
+          "path": "workflow",
+          "status": "covered-observation",
+          "owner": "workflows",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.workflow.operations-and-storage"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/metrics/alerts",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "alerts[].detail",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.alert.real-host-threshold"
+        },
+        {
+          "path": "alerts[].rule",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.alert.real-host-threshold"
+        },
+        {
+          "path": "alerts[].startedAt",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.alert.real-host-threshold"
+        },
+        {
+          "path": "alerts[].state",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.alert.real-host-threshold"
+        },
+        {
+          "path": "alerts[].subject",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.alert.real-host-threshold"
+        },
+        {
+          "path": "alerts[].teamId",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.alert.real-host-threshold"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/metrics/host",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "nodes",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        },
+        {
+          "path": "series",
+          "status": "covered-observation",
+          "owner": "r2",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        },
+        {
+          "path": "series[].labels.cell",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        },
+        {
+          "path": "series[].labels.mount",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        },
+        {
+          "path": "series[].labels.node",
+          "status": "covered-observation",
+          "owner": "metrics",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        },
+        {
+          "path": "series[].metric",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        },
+        {
+          "path": "series[].points[].t",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        },
+        {
+          "path": "series[].points[].v",
+          "status": "covered-real",
+          "owner": "metrics",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.host.real-samples"
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/teams/{teamId}/usage",
+      "source": "apps/plane/src/admin/stats.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "asOf",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "cpuMs",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "cpuMs.firstSample",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "cpuMs.lastSample",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "cpuMs.limit",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "cpuMs.status",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "cpuMs.used",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "currentWorkers",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "currentWorkers.limit",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "currentWorkers.status",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "currentWorkers.used",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "end",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests.firstSample",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests.lastSample",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests.limit",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests.status",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "requests.used",
+          "status": "covered-real",
+          "owner": "metering",
+          "sourceAnchor": "c.json",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.worker.actual-use-window-series"
+        },
+        {
+          "path": "start",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "subrequests",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.binding.subrequest-accounting"
+        },
+        {
+          "path": "teamId",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].cellId",
+          "status": "covered-observation",
+          "owner": "metering",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].cronInvocations",
+          "status": "covered-observation",
+          "owner": "metering",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].errors",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].requests",
+          "status": "covered-real",
+          "owner": "metering",
+          "sourceAnchor": "c.json",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].responseBytes",
+          "status": "covered-real",
+          "owner": "metering",
+          "reason": "event proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "sourceAnchor": "c.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        },
+        {
+          "path": "workers[].workerId",
+          "status": "covered-observation",
+          "owner": "metering",
+          "sourceAnchor": "c.json",
+          "reason": "observation proof: declared real fixture/action/endpoint-readback assertion passed in contract/reports/metrics-report.json",
+          "coveredBy": "metrics.worker.errors-and-bytes"
+        }
+      ]
+    }
+  ]
+}

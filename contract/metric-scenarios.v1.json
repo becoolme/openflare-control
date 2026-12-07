@@ -1,0 +1,3130 @@
+{
+  "schemaVersion": 1,
+  "description": "Declarative fixtures/actions/assertions for locally executable public metric fields. Scenario-specific setup is interpreted by scripts/contract-matrix-metrics.mjs; no assertion is counted unless the live endpoint readback passes.",
+  "scenarios": [
+    {
+      "id": "metrics.d1.actual-use-stats",
+      "fixture": "d1-worker",
+      "actions": [
+        {
+          "type": "ingress",
+          "path": "/d1-init"
+        },
+        {
+          "type": "ingress",
+          "path": "/d1-write",
+          "repeat": 6
+        },
+        {
+          "type": "ingress",
+          "path": "/d1-read",
+          "repeat": 3
+        },
+        {
+          "type": "ingress",
+          "path": "/d1-error",
+          "repeat": 2
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "d1Stats",
+          "path": "databaseId",
+          "op": "contextDatabaseId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "ops",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "pendingOps",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "failedOps",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "lastOpAt",
+          "op": "null",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "pendingMigrations",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "sizeBytes",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "pageCount",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "pageSize",
+          "op": "positive",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "tableCount",
+          "op": "atLeastOne",
+          "proof": "event"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "tables",
+          "op": "containsMetricTable",
+          "proof": "event"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "indexCount",
+          "op": "nonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "userVersion",
+          "op": "number",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "queries24h",
+          "op": "d1QueriesObserved",
+          "proof": "event"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "sampledAt",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "d1Stats",
+          "path": "note",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        }
+      ]
+    },
+    {
+      "id": "metrics.queue.actual-use-stats",
+      "fixture": "queue-worker",
+      "actions": [
+        {
+          "type": "ingress",
+          "path": "/send-delayed",
+          "body": {
+            "probe": "delayed"
+          }
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "queueStats",
+          "path": "queueId",
+          "op": "contextQueueId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "deliveryDelaySeconds",
+          "op": "contextQueueDelay",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "consumers",
+          "op": "one",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "producers",
+          "op": "one",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "consumerWorkers",
+          "op": "nonEmptyArray",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "producerWorkers",
+          "op": "nonEmptyArray",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "backlog",
+          "op": "atLeastOne",
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "backlogBytes",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "visible",
+          "op": "zero",
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "inFlight",
+          "op": "zero",
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "delayed",
+          "op": "atLeastOne",
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "oldestMessageAgeMs",
+          "op": "numberOrNull",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "deadLetterDepth",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "delivered",
+          "op": "null",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "sampledAt",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "note",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        }
+      ]
+    },
+    {
+      "id": "metrics.worker.actual-use-window-series",
+      "fixture": "plain-worker",
+      "actions": [
+        {
+          "type": "ingress",
+          "path": "/",
+          "repeat": 5
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "teamUsage",
+          "path": "requests.used",
+          "op": "usageDeltaObserved",
+          "proof": "event"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers[].requests",
+          "op": "workerDeltaObserved",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].requests",
+          "op": "cellUsageDeltaObserved",
+          "proof": "event"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "points",
+          "op": "seriesDeltaObserved",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "source",
+          "op": "equalsRuntime",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "windowMs",
+          "op": "window",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "lastEventAt",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "source",
+          "op": "equalsRuntime",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "windowMs",
+          "op": "window",
+          "proof": "observation"
+        }
+      ]
+    },
+    {
+      "id": "metrics.worker.errors-and-bytes",
+      "fixture": "error-worker",
+      "actions": [
+        {
+          "type": "ingress",
+          "path": "/",
+          "repeat": 5,
+          "body": "abc"
+        },
+        {
+          "type": "ingress",
+          "path": "/500",
+          "repeat": 3,
+          "body": "abc",
+          "expectStatus": 500
+        },
+        {
+          "type": "ingress",
+          "path": "/throw",
+          "repeat": 2,
+          "body": "abc",
+          "expectStatus": 500
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "workerMetrics",
+          "path": "requests",
+          "op": "counterDelta",
+          "delta": 10,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "errors",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "serverErrors",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "exceptions",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "requestBytes",
+          "op": "counterDelta",
+          "delta": 30,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "responseBytes",
+          "op": "counterDelta",
+          "delta": "responseBytes",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].requests",
+          "op": "counterDelta",
+          "delta": 10,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].errors",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].serverErrors",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].exceptions",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].requestBytes",
+          "op": "counterDelta",
+          "delta": 30,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].responseBytes",
+          "op": "counterDelta",
+          "delta": "responseBytes",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "durationCount",
+          "op": "counterDelta",
+          "delta": 10,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].requests",
+          "op": "counterDelta",
+          "delta": 10,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].errors",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].responseBytes",
+          "op": "counterDelta",
+          "delta": "responseBytes",
+          "proof": "event"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers[].requests",
+          "op": "counterDelta",
+          "delta": 10,
+          "proof": "event"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers[].errors",
+          "op": "counterDelta",
+          "delta": 5,
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "durationSumSeconds",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "latency.p50",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "latency.p99",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "inflight",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].inflight",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].latency.p50",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].latency.p99",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "workers[].workerId",
+          "op": "contextWorkerId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "note",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "source",
+          "op": "equalsRuntime",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "windowMs",
+          "op": "window",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "lastEventAt",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "durationSumSeconds",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "latency.p50",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "latency.p99",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "inflight",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].inflight",
+          "op": "zero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].latency.p50",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].latency.p99",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].workerId",
+          "op": "contextWorkerId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "note",
+          "op": "nonEmptyString",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "source",
+          "op": "equalsRuntime",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "windowMs",
+          "op": "window",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "lastEventAt",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].requests",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 10
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].errors",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 5
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].serverErrors",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 5
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].exceptions",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 5
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].requestBytes",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 30
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].responseBytes",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": "responseBytes"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "coldStarts",
+          "op": "nonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "hibernatedTenants",
+          "op": "nonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "launches.failed",
+          "op": "nonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "launches.ready",
+          "op": "nonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "cpuMs",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "requests",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 10
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "errors",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 5
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "exceptions",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 5
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "serverErrors",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 5
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "requestBytes",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 30
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "responseBytes",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": "responseBytes"
+        },
+        {
+          "endpoint": "cellMetrics",
+          "path": "durationCount",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 10
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].requestBytes",
+          "op": "counterDelta",
+          "proof": "event",
+          "delta": 30
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "batches",
+          "op": "positive",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "entries",
+          "op": "positive",
+          "proof": "event"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "newestWindow",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "oldestWindow",
+          "op": "iso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "windowMs",
+          "op": "window",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].workerId",
+          "op": "contextWorkerId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].cronInvocations",
+          "op": "decimalZero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].subrequests",
+          "op": "object",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "source",
+          "op": "equals",
+          "proof": "observation",
+          "value": "meter"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "stepMs",
+          "op": "positive",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "windowMs",
+          "op": "window",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "asOf",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "requests.firstSample",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "requests.lastSample",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "cpuMs.firstSample",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "cpuMs.lastSample",
+          "op": "freshIso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "start",
+          "op": "iso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "end",
+          "op": "iso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "teamId",
+          "op": "contextTeamId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers[].workerId",
+          "op": "contextWorkerId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers[].cellId",
+          "op": "contextCellId",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "cpuMs",
+          "op": "object",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "requests",
+          "op": "object",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "currentWorkers",
+          "op": "object",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "subrequests",
+          "op": "object",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "cpuMs.used",
+          "op": "decimalNonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "cpuMs.limit",
+          "op": "decimalNonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "requests.limit",
+          "op": "decimalNonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "currentWorkers.limit",
+          "op": "decimalNonnegative",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "cpuMs.status",
+          "op": "equals",
+          "proof": "observation",
+          "value": "below"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "requests.status",
+          "op": "equals",
+          "proof": "observation",
+          "value": "below"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "currentWorkers.status",
+          "op": "equals",
+          "proof": "observation",
+          "value": "below"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers",
+          "op": "nonEmptyArray",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers[].cronInvocations",
+          "op": "decimalZero",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "currentWorkers.used",
+          "op": "decimalOne",
+          "proof": "event"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "workers[].responseBytes",
+          "op": "counterDelta",
+          "delta": "responseBytes",
+          "proof": "event"
+        }
+      ],
+      "priming": [
+        {
+          "type": "ingress",
+          "path": "/",
+          "body": "abc"
+        },
+        {
+          "type": "ingress",
+          "path": "/500",
+          "body": "abc",
+          "expectStatus": 500
+        },
+        {
+          "type": "ingress",
+          "path": "/throw",
+          "body": "abc",
+          "expectStatus": 500
+        }
+      ]
+    },
+    {
+      "id": "metrics.do.storage-and-instances",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "create-worker"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "write-storage"
+        },
+        {
+          "type": "recipe",
+          "step": "stats"
+        },
+        {
+          "type": "recipe",
+          "step": "instances"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "doStats",
+          "path": "className",
+          "op": "equal",
+          "value": "MatrixObject",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "workers",
+          "op": "equal",
+          "value": 1,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "bindings",
+          "op": "equal",
+          "value": 1,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "declarations",
+          "op": "type",
+          "value": "array",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "declarations.0.workerId",
+          "op": "equal",
+          "value": "{{team}}:{{name}}",
+          "proof": "observation",
+          "inventory": false
+        },
+        {
+          "endpoint": "doStats",
+          "path": "declarations.0.active",
+          "op": "equal",
+          "value": true,
+          "proof": "observation",
+          "inventory": false
+        },
+        {
+          "endpoint": "doStats",
+          "path": "bindingRefs",
+          "op": "type",
+          "value": "array",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "bindingRefs.0.workerId",
+          "op": "equal",
+          "value": "{{team}}:{{name}}",
+          "proof": "observation",
+          "inventory": false
+        },
+        {
+          "endpoint": "doStats",
+          "path": "instances",
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "storageBytes",
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "activeInstances",
+          "op": "equal",
+          "value": null,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "truncated",
+          "op": "equal",
+          "value": false,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "sampledAt",
+          "op": "iso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "note",
+          "op": "match",
+          "value": ".+",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doInstances",
+          "path": "className",
+          "op": "equal",
+          "value": "MatrixObject",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doInstances",
+          "path": "note",
+          "op": "match",
+          "value": ".+",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "doInstances",
+          "path": "instances.length",
+          "op": "gte",
+          "value": 1,
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "doInstances",
+          "path": "instances[].workerId",
+          "op": "equal",
+          "value": "{{team}}:{{name}}",
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "doInstances",
+          "path": "instances[].id",
+          "op": "match",
+          "value": ".+",
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "doInstances",
+          "path": "storageBytes",
+          "op": "gte",
+          "value": 1,
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "doInstances",
+          "path": "sampledAt",
+          "op": "iso",
+          "proof": "observation",
+          "inventory": false
+        }
+      ],
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "import {DurableObject} from 'cloudflare:workers';export class MatrixObject extends DurableObject {async fetch(){await this.ctx.storage.put('proof',42);return Response.json({value:await this.ctx.storage.get('proof')})}}export default {fetch(req,env){return env.OBJ.get(env.OBJ.idFromName('matrix')).fetch(req)}}",
+          "bindings": [
+            {
+              "name": "OBJ",
+              "type": "DO",
+              "resourceId": "{{team}}:{{name}}:MatrixObject"
+            }
+          ],
+          "extra": {
+            "durableObjectClasses": [
+              {
+                "className": "MatrixObject",
+                "enableSql": true
+              }
+            ]
+          },
+          "save": "deployed"
+        },
+        {
+          "id": "write-storage",
+          "op": "request",
+          "assertions": [
+            {
+              "path": "value",
+              "op": "equal",
+              "value": 42,
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "stats",
+          "op": "metric",
+          "endpoint": "doStats",
+          "path": "{{root}}/durable-objects/MatrixObject/stats",
+          "assertions": [
+            {
+              "path": "className",
+              "op": "equal",
+              "value": "MatrixObject",
+              "proof": "observation"
+            },
+            {
+              "path": "workers",
+              "op": "equal",
+              "value": 1,
+              "proof": "observation"
+            },
+            {
+              "path": "bindings",
+              "op": "equal",
+              "value": 1,
+              "proof": "observation"
+            },
+            {
+              "path": "declarations",
+              "op": "type",
+              "value": "array",
+              "proof": "observation"
+            },
+            {
+              "path": "declarations.0.workerId",
+              "op": "equal",
+              "value": "{{team}}:{{name}}",
+              "proof": "observation"
+            },
+            {
+              "path": "declarations.0.active",
+              "op": "equal",
+              "value": true,
+              "proof": "observation"
+            },
+            {
+              "path": "bindingRefs",
+              "op": "type",
+              "value": "array",
+              "proof": "observation"
+            },
+            {
+              "path": "bindingRefs.0.workerId",
+              "op": "equal",
+              "value": "{{team}}:{{name}}",
+              "proof": "observation"
+            },
+            {
+              "path": "instances",
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "storageBytes",
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "activeInstances",
+              "op": "equal",
+              "value": null,
+              "proof": "observation"
+            },
+            {
+              "path": "truncated",
+              "op": "equal",
+              "value": false,
+              "proof": "observation"
+            },
+            {
+              "path": "sampledAt",
+              "op": "iso",
+              "proof": "observation"
+            },
+            {
+              "path": "note",
+              "op": "match",
+              "value": ".+",
+              "proof": "observation"
+            }
+          ],
+          "wait": true,
+          "timeoutMs": 180000
+        },
+        {
+          "id": "instances",
+          "op": "metric",
+          "endpoint": "doInstances",
+          "path": "{{root}}/durable-objects/MatrixObject/instances",
+          "assertions": [
+            {
+              "path": "className",
+              "op": "equal",
+              "value": "MatrixObject",
+              "proof": "observation"
+            },
+            {
+              "path": "note",
+              "op": "match",
+              "value": ".+",
+              "proof": "observation"
+            },
+            {
+              "path": "instances.length",
+              "op": "gte",
+              "value": 1,
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "instances[].workerId",
+              "op": "equal",
+              "value": "{{team}}:{{name}}",
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "instances[].id",
+              "op": "match",
+              "value": ".+",
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "storageBytes",
+              "op": "gte",
+              "value": 1,
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "sampledAt",
+              "op": "iso",
+              "proof": "observation",
+              "inventory": false
+            }
+          ],
+          "wait": true,
+          "timeoutMs": 180000
+        }
+      ]
+    },
+    {
+      "id": "metrics.workflow.operations-and-storage",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "create-worker"
+        },
+        {
+          "type": "recipe",
+          "step": "declare"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "create-instance"
+        },
+        {
+          "type": "recipe",
+          "step": "complete"
+        },
+        {
+          "type": "recipe",
+          "step": "get-op"
+        },
+        {
+          "type": "recipe",
+          "step": "wait-op"
+        },
+        {
+          "type": "recipe",
+          "step": "stats"
+        },
+        {
+          "type": "recipe",
+          "step": "logical-instances"
+        },
+        {
+          "type": "recipe",
+          "step": "cell-instances"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "workflowStats",
+          "path": "workflow",
+          "op": "equal",
+          "value": "matrix-flow",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "className",
+          "op": "equal",
+          "value": "MatrixFlow",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "ops",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "pendingOps",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "failedOps",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "instances",
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "storageBytes",
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "truncated",
+          "op": "equal",
+          "value": false,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "sampledAt",
+          "op": "iso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "runningInstances",
+          "op": "equal",
+          "value": null,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "waitingInstances",
+          "op": "equal",
+          "value": null,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "completedInstances",
+          "op": "equal",
+          "value": null,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "erroredInstances",
+          "op": "equal",
+          "value": null,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "note",
+          "op": "match",
+          "value": ".+",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowWorkerInstances",
+          "path": "instances",
+          "op": "type",
+          "value": "array",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowWorkerInstances",
+          "path": "instances[].id",
+          "op": "equal",
+          "value": "matrix-instance",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowWorkerInstances",
+          "path": "instances[].status",
+          "op": "equal",
+          "value": "complete",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowWorkerInstances",
+          "path": "instances[].lastSeen",
+          "op": "iso",
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowCellInstances",
+          "path": "workflow",
+          "op": "equal",
+          "value": "matrix-flow",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowCellInstances",
+          "path": "note",
+          "op": "match",
+          "value": ".+",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workflowCellInstances",
+          "path": "instances.length",
+          "op": "gte",
+          "value": 1,
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "workflowCellInstances",
+          "path": "instances[].workerId",
+          "op": "equal",
+          "value": "{{team}}:{{name}}",
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "workflowCellInstances",
+          "path": "instances[].id",
+          "op": "match",
+          "value": ".+",
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "workflowCellInstances",
+          "path": "storageBytes",
+          "op": "gte",
+          "value": 1,
+          "proof": "event",
+          "inventory": false
+        },
+        {
+          "endpoint": "workflowCellInstances",
+          "path": "sampledAt",
+          "op": "iso",
+          "proof": "observation",
+          "inventory": false
+        }
+      ],
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "declare",
+          "op": "api",
+          "method": "POST",
+          "path": "{{base}}/workflows",
+          "status": 201,
+          "body": {
+            "name": "matrix-flow",
+            "className": "MatrixFlow",
+            "binding": "WF"
+          }
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "import {WorkflowEntrypoint} from 'cloudflare:workers';export class MatrixFlow extends WorkflowEntrypoint {async run(event,step){return await step.do('proof',async()=>({value:42}))}}export default {async fetch(req,env){const p=new URL(req.url).pathname;if(p==='/create'){const i=await env.WF.create({id:'matrix-instance'});return Response.json({id:i.id})}return Response.json(await (await env.WF.get('matrix-instance')).status())}}",
+          "bindings": [],
+          "extra": {},
+          "save": "deployed"
+        },
+        {
+          "id": "create-instance",
+          "op": "request",
+          "path": "/create",
+          "assertions": [
+            {
+              "path": "id",
+              "op": "equal",
+              "value": "matrix-instance",
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "complete",
+          "op": "request",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "status",
+              "op": "equal",
+              "value": "complete",
+              "proof": "observation"
+            },
+            {
+              "path": "output.value",
+              "op": "equal",
+              "value": 42,
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "get-op",
+          "op": "api",
+          "method": "POST",
+          "path": "{{base}}/workflows/matrix-flow/ops",
+          "status": 202,
+          "body": {
+            "kind": "WF_GET",
+            "instanceId": "matrix-instance"
+          },
+          "save": "getOp"
+        },
+        {
+          "id": "wait-op",
+          "op": "api",
+          "method": "GET",
+          "path": "{{root}}/ops/{{getOp.opId}}",
+          "status": 200,
+          "wait": true,
+          "assertions": [
+            {
+              "path": "op.status",
+              "op": "equal",
+              "value": "DONE",
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "stats",
+          "op": "metric",
+          "endpoint": "workflowStats",
+          "path": "{{base}}/workflows/matrix-flow/stats",
+          "assertions": [
+            {
+              "path": "workflow",
+              "op": "equal",
+              "value": "matrix-flow",
+              "proof": "observation"
+            },
+            {
+              "path": "className",
+              "op": "equal",
+              "value": "MatrixFlow",
+              "proof": "observation"
+            },
+            {
+              "path": "ops",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "pendingOps",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "failedOps",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "instances",
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "storageBytes",
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "truncated",
+              "op": "equal",
+              "value": false,
+              "proof": "observation"
+            },
+            {
+              "path": "sampledAt",
+              "op": "iso",
+              "proof": "observation"
+            },
+            {
+              "path": "runningInstances",
+              "op": "equal",
+              "value": null,
+              "proof": "observation"
+            },
+            {
+              "path": "waitingInstances",
+              "op": "equal",
+              "value": null,
+              "proof": "observation"
+            },
+            {
+              "path": "completedInstances",
+              "op": "equal",
+              "value": null,
+              "proof": "observation"
+            },
+            {
+              "path": "erroredInstances",
+              "op": "equal",
+              "value": null,
+              "proof": "observation"
+            },
+            {
+              "path": "note",
+              "op": "match",
+              "value": ".+",
+              "proof": "observation"
+            }
+          ],
+          "wait": true,
+          "timeoutMs": 180000
+        },
+        {
+          "id": "logical-instances",
+          "op": "metric",
+          "endpoint": "workflowWorkerInstances",
+          "path": "{{base}}/workflows/matrix-flow/instances",
+          "assertions": [
+            {
+              "path": "instances",
+              "op": "type",
+              "value": "array",
+              "proof": "observation"
+            },
+            {
+              "path": "instances[].id",
+              "op": "equal",
+              "value": "matrix-instance",
+              "proof": "event"
+            },
+            {
+              "path": "instances[].status",
+              "op": "equal",
+              "value": "complete",
+              "proof": "event"
+            },
+            {
+              "path": "instances[].lastSeen",
+              "op": "iso",
+              "proof": "event"
+            }
+          ],
+          "wait": true,
+          "timeoutMs": 180000
+        },
+        {
+          "id": "cell-instances",
+          "op": "metric",
+          "endpoint": "workflowCellInstances",
+          "path": "{{root}}/workflows/matrix-flow/instances?workerId={{team}}:{{name}}",
+          "assertions": [
+            {
+              "path": "workflow",
+              "op": "equal",
+              "value": "matrix-flow",
+              "proof": "observation"
+            },
+            {
+              "path": "note",
+              "op": "match",
+              "value": ".+",
+              "proof": "observation"
+            },
+            {
+              "path": "instances.length",
+              "op": "gte",
+              "value": 1,
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "instances[].workerId",
+              "op": "equal",
+              "value": "{{team}}:{{name}}",
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "instances[].id",
+              "op": "match",
+              "value": ".+",
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "storageBytes",
+              "op": "gte",
+              "value": 1,
+              "proof": "event",
+              "inventory": false
+            },
+            {
+              "path": "sampledAt",
+              "op": "iso",
+              "proof": "observation",
+              "inventory": false
+            }
+          ],
+          "wait": true,
+          "timeoutMs": 180000
+        }
+      ]
+    },
+    {
+      "id": "metrics.host.real-samples",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "cell-identity"
+        },
+        {
+          "type": "recipe",
+          "step": "host"
+        },
+        {
+          "type": "recipe",
+          "step": "host-mounts"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "hostMetrics",
+          "path": "nodes",
+          "op": "type",
+          "value": "array",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "nodes.length",
+          "op": "gte",
+          "value": 1,
+          "proof": "event",
+          "inventoryPath": "nodes"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "series",
+          "op": "type",
+          "value": "array",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "series[].metric",
+          "op": "match",
+          "value": "^(cpu_usage_ratio|mem_used_ratio|disk_used_ratio|load1)$",
+          "proof": "event"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "series[].labels.cell",
+          "op": "equal",
+          "value": {
+            "$ref": "cellIdentity.cellId"
+          },
+          "proof": "observation"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "series[].labels.node",
+          "op": "match",
+          "value": ".+",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "series[].points[].t",
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "series[].points[].v",
+          "op": "gte",
+          "value": 0,
+          "proof": "event",
+          "samples": "observed"
+        },
+        {
+          "endpoint": "hostMetrics",
+          "path": "series[].labels.mount",
+          "op": "match",
+          "value": "^/",
+          "proof": "observation"
+        }
+      ],
+      "recipe": [
+        {
+          "id": "cell-identity",
+          "op": "api",
+          "method": "GET",
+          "path": "{{root}}",
+          "save": "cellIdentity"
+        },
+        {
+          "id": "host",
+          "op": "metric",
+          "endpoint": "hostMetrics",
+          "path": "/api/v1/metrics/host",
+          "assertions": [
+            {
+              "path": "nodes",
+              "op": "type",
+              "value": "array",
+              "proof": "observation"
+            },
+            {
+              "path": "nodes.length",
+              "op": "gte",
+              "value": 1,
+              "proof": "event",
+              "inventoryPath": "nodes"
+            },
+            {
+              "path": "series",
+              "op": "type",
+              "value": "array",
+              "proof": "observation"
+            },
+            {
+              "path": "series[].metric",
+              "op": "match",
+              "value": "^(cpu_usage_ratio|mem_used_ratio|disk_used_ratio|load1)$",
+              "proof": "event"
+            },
+            {
+              "path": "series[].labels.cell",
+              "op": "equal",
+              "value": {
+                "$ref": "cellIdentity.cellId"
+              },
+              "proof": "observation"
+            },
+            {
+              "path": "series[].labels.node",
+              "op": "match",
+              "value": ".+",
+              "proof": "observation"
+            },
+            {
+              "path": "series[].points[].t",
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "series[].points[].v",
+              "op": "gte",
+              "value": 0,
+              "proof": "event",
+              "samples": "observed"
+            }
+          ],
+          "wait": true,
+          "timeoutMs": 180000
+        },
+        {
+          "id": "host-mounts",
+          "op": "metric",
+          "endpoint": "hostMetrics",
+          "path": "/api/v1/metrics/host",
+          "select": {
+            "path": "series",
+            "key": "metric",
+            "value": "disk_used_ratio"
+          },
+          "wait": true,
+          "assertions": [
+            {
+              "path": "series[].labels.mount",
+              "op": "match",
+              "value": "^/",
+              "proof": "observation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "metrics.r2.fresh-scan-contract",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "create-bucket",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/r2/buckets",
+          "status": 201,
+          "body": {
+            "teamId": "{{team}}",
+            "bucketName": "{{team}}-bucket"
+          }
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){await env.BUCKET.put('proof','abc');return Response.json({value:await (await env.BUCKET.get('proof')).text()})}}",
+          "bindings": [
+            {
+              "name": "BUCKET",
+              "type": "R2",
+              "resourceId": "{{team}}-bucket"
+            }
+          ],
+          "save": "deployed"
+        },
+        {
+          "id": "write-read",
+          "op": "request",
+          "assertions": [
+            {
+              "path": "value",
+              "op": "equal",
+              "value": "abc",
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "admin-put",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/r2/buckets/{{team}}-bucket/ops",
+          "status": 202,
+          "body": {
+            "kind": "R2_PUT",
+            "payload": {
+              "key": "ledger-probe",
+              "body": "xy"
+            }
+          },
+          "save": "putOp"
+        },
+        {
+          "id": "settled-put",
+          "op": "api",
+          "method": "GET",
+          "path": "{{root}}/ops/{{putOp.opId}}",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "op.status",
+              "op": "equal",
+              "value": "DONE"
+            }
+          ]
+        },
+        {
+          "id": "admin-get",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/r2/buckets/{{team}}-bucket/ops",
+          "status": 202,
+          "body": {
+            "kind": "R2_GET",
+            "payload": {
+              "key": "ledger-probe"
+            }
+          },
+          "save": "getOp"
+        },
+        {
+          "id": "settled-get",
+          "op": "api",
+          "method": "GET",
+          "path": "{{root}}/ops/{{getOp.opId}}",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "op.status",
+              "op": "equal",
+              "value": "DONE"
+            },
+            {
+              "path": "op.result.bodyBase64",
+              "op": "equal",
+              "value": "eHk="
+            }
+          ]
+        },
+        {
+          "id": "admin-delete",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/r2/buckets/{{team}}-bucket/ops",
+          "status": 202,
+          "body": {
+            "kind": "R2_DELETE",
+            "payload": {
+              "keys": ["ledger-probe"]
+            }
+          },
+          "save": "deleteOp"
+        },
+        {
+          "id": "settled-delete",
+          "op": "api",
+          "method": "GET",
+          "path": "{{root}}/ops/{{deleteOp.opId}}",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "op.status",
+              "op": "equal",
+              "value": "DONE"
+            }
+          ]
+        },
+        {
+          "id": "admin-missing",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/r2/buckets/{{team}}-bucket/ops",
+          "status": 202,
+          "body": {
+            "kind": "R2_GET",
+            "payload": {
+              "key": "ledger-probe"
+            }
+          },
+          "save": "missingOp"
+        },
+        {
+          "id": "settled-missing",
+          "op": "api",
+          "method": "GET",
+          "path": "{{root}}/ops/{{missingOp.opId}}",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "op.status",
+              "op": "equal",
+              "value": "DONE"
+            },
+            {
+              "path": "op.result.found",
+              "op": "equal",
+              "value": false
+            }
+          ]
+        },
+        {
+          "id": "fresh-stats",
+          "op": "metric",
+          "endpoint": "r2Stats",
+          "path": "{{root}}/r2/buckets/{{team}}-bucket/stats?refresh=1&waitMs=5000",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "bucketName",
+              "op": "equal",
+              "value": "{{team}}-bucket",
+              "proof": "observation"
+            },
+            {
+              "path": "objects",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "sizeBytes",
+              "op": "equal",
+              "value": 3,
+              "proof": "event"
+            },
+            {
+              "path": "ops",
+              "op": "equal",
+              "value": 4,
+              "proof": "event"
+            },
+            {
+              "path": "failedOps",
+              "op": "equal",
+              "value": 0,
+              "proof": "observation"
+            },
+            {
+              "path": "pendingOps",
+              "op": "equal",
+              "value": 0,
+              "proof": "observation"
+            },
+            {
+              "path": "truncated",
+              "op": "equal",
+              "value": false,
+              "proof": "observation"
+            },
+            {
+              "path": "stale",
+              "op": "equal",
+              "value": false,
+              "proof": "observation"
+            },
+            {
+              "path": "pending",
+              "op": "equal",
+              "value": false,
+              "proof": "observation"
+            },
+            {
+              "path": "error",
+              "op": "equal",
+              "value": null,
+              "proof": "observation"
+            },
+            {
+              "path": "sampledAt",
+              "op": "iso",
+              "proof": "observation"
+            },
+            {
+              "path": "note",
+              "op": "match",
+              "value": "bounded R2 list scan",
+              "proof": "observation"
+            },
+            {
+              "path": "classAOps",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "classBOps",
+              "op": "equal",
+              "value": 2,
+              "proof": "event"
+            },
+            {
+              "path": "lastOpAt",
+              "op": "iso",
+              "proof": "event"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "create-worker"
+        },
+        {
+          "type": "recipe",
+          "step": "create-bucket"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "write-read"
+        },
+        {
+          "type": "recipe",
+          "step": "admin-put"
+        },
+        {
+          "type": "recipe",
+          "step": "settled-put"
+        },
+        {
+          "type": "recipe",
+          "step": "admin-get"
+        },
+        {
+          "type": "recipe",
+          "step": "settled-get"
+        },
+        {
+          "type": "recipe",
+          "step": "admin-delete"
+        },
+        {
+          "type": "recipe",
+          "step": "settled-delete"
+        },
+        {
+          "type": "recipe",
+          "step": "admin-missing"
+        },
+        {
+          "type": "recipe",
+          "step": "settled-missing"
+        },
+        {
+          "type": "recipe",
+          "step": "fresh-stats"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "r2Stats",
+          "path": "bucketName",
+          "op": "equal",
+          "value": "{{team}}-bucket",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "objects",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "sizeBytes",
+          "op": "equal",
+          "value": 3,
+          "proof": "event"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "ops",
+          "op": "equal",
+          "value": 4,
+          "proof": "event"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "failedOps",
+          "op": "equal",
+          "value": 0,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "pendingOps",
+          "op": "equal",
+          "value": 0,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "truncated",
+          "op": "equal",
+          "value": false,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "stale",
+          "op": "equal",
+          "value": false,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "pending",
+          "op": "equal",
+          "value": false,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "error",
+          "op": "equal",
+          "value": null,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "sampledAt",
+          "op": "iso",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "note",
+          "op": "match",
+          "value": "bounded R2 list scan",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "classAOps",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "classBOps",
+          "op": "equal",
+          "value": 2,
+          "proof": "event"
+        },
+        {
+          "endpoint": "r2Stats",
+          "path": "lastOpAt",
+          "op": "iso",
+          "proof": "event"
+        }
+      ]
+    },
+    {
+      "id": "metrics.alert.real-host-threshold",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/metrics/alerts.ts"
+      },
+      "recipe": [
+        {
+          "id": "disk-alert",
+          "op": "metric",
+          "endpoint": "alerts",
+          "path": "/api/v1/metrics/alerts?state=all",
+          "select": {
+            "path": "alerts",
+            "key": "rule",
+            "value": "disk_full"
+          },
+          "wait": true,
+          "timeoutMs": 240000,
+          "assertions": [
+            {
+              "path": "alerts[].rule",
+              "op": "equal",
+              "value": "disk_full",
+              "proof": "event"
+            },
+            {
+              "path": "alerts[].state",
+              "op": "equal",
+              "value": "firing",
+              "proof": "event"
+            },
+            {
+              "path": "alerts[].startedAt",
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "alerts[].subject",
+              "op": "match",
+              "value": ".+",
+              "proof": "event"
+            },
+            {
+              "path": "alerts[].teamId",
+              "op": "equal",
+              "value": null,
+              "proof": "observation"
+            },
+            {
+              "path": "alerts[].detail",
+              "op": "type",
+              "value": "object",
+              "proof": "event"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "disk-alert"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "alerts",
+          "path": "alerts[].rule",
+          "op": "equal",
+          "value": "disk_full",
+          "proof": "event"
+        },
+        {
+          "endpoint": "alerts",
+          "path": "alerts[].state",
+          "op": "equal",
+          "value": "firing",
+          "proof": "event"
+        },
+        {
+          "endpoint": "alerts",
+          "path": "alerts[].startedAt",
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "alerts",
+          "path": "alerts[].subject",
+          "op": "match",
+          "value": ".+",
+          "proof": "event"
+        },
+        {
+          "endpoint": "alerts",
+          "path": "alerts[].teamId",
+          "op": "equal",
+          "value": null,
+          "proof": "observation"
+        },
+        {
+          "endpoint": "alerts",
+          "path": "alerts[].detail",
+          "op": "type",
+          "value": "object",
+          "proof": "event"
+        }
+      ]
+    },
+    {
+      "id": "metrics.queue.dead-letter-depth",
+      "fixture": "live-recipe",
+      "owner": "metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "queue",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/queues",
+          "status": 201,
+          "body": {
+            "teamId": "{{team}}",
+            "name": "{{team}}"
+          },
+          "save": "queue"
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){await env.Q.send({marker:'{{team}}'});return Response.json({sent:true})},queue(batch){for(const m of batch.messages)m.retry({delaySeconds:0})}}",
+          "bindings": [
+            {
+              "name": "Q",
+              "type": "QUEUE",
+              "resourceId": {
+                "$ref": "queue.queue.queue_id"
+              }
+            }
+          ],
+          "extra": {
+            "queueConsumers": [
+              {
+                "queueId": {
+                  "$ref": "queue.queue.queue_id"
+                },
+                "queueName": "{{team}}",
+                "maxBatchSize": 1,
+                "maxBatchTimeoutMs": 1000,
+                "maxRetries": 0,
+                "retryDelaySeconds": 0
+              }
+            ]
+          },
+          "save": "deployed"
+        },
+        {
+          "id": "send",
+          "op": "request",
+          "assertions": [
+            {
+              "path": "sent",
+              "op": "equal",
+              "value": true
+            }
+          ]
+        },
+        {
+          "id": "dead-letter-count",
+          "op": "metric",
+          "endpoint": "queueStats",
+          "path": "{{root}}/queues/{{queue.queue.queue_id}}/stats",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "deadLetterDepth",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "backlog",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "inFlight",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "create-worker"
+        },
+        {
+          "type": "recipe",
+          "step": "queue"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "send"
+        },
+        {
+          "type": "recipe",
+          "step": "dead-letter-count"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "queueStats",
+          "path": "deadLetterDepth",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "backlog",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "inFlight",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        }
+      ]
+    },
+    {
+      "id": "metrics.binding.subrequest-accounting",
+      "fixture": "live-recipe",
+      "owner": "metering",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/teamUsage.ts"
+      },
+      "recipe": [
+        {
+          "id": "create-worker",
+          "op": "worker"
+        },
+        {
+          "id": "kv",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/kv/namespaces",
+          "status": 201,
+          "body": {
+            "teamId": "{{team}}",
+            "title": "{{team}}"
+          },
+          "save": "kv"
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){if(new URL(req.url).pathname==='/prime'){await env.KV.get('proof');return Response.json({primed:true})}await env.KV.put('proof','42');return Response.json({value:await env.KV.get('proof')})}}",
+          "bindings": [
+            {
+              "name": "KV",
+              "type": "KV",
+              "resourceId": {
+                "$ref": "kv.namespace.namespace_id"
+              }
+            }
+          ],
+          "save": "deployed"
+        },
+        {
+          "id": "prime-series",
+          "op": "request",
+          "path": "/prime",
+          "assertions": [
+            {
+              "path": "primed",
+              "op": "equal",
+              "value": true,
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "sampling-barrier",
+          "op": "metric",
+          "endpoint": "workerMetrics",
+          "path": "{{base}}/metrics",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "source",
+              "op": "equal",
+              "value": "runtime",
+              "proof": "observation"
+            },
+            {
+              "path": "workers[].workerId",
+              "op": "equal",
+              "value": "{{team}}:{{name}}",
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "cell-baseline",
+          "op": "metric",
+          "endpoint": "cellUsage",
+          "path": "{{root}}/usage?teamId={{team}}",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "workers[].subrequests.kv",
+              "op": "equal",
+              "value": 1,
+              "proof": "event",
+              "inventoryPath": "workers[].subrequests"
+            }
+          ]
+        },
+        {
+          "id": "team-baseline",
+          "op": "metric",
+          "endpoint": "teamUsage",
+          "path": "/api/v1/teams/{{team}}/usage",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "subrequests.kv",
+              "op": "equal",
+              "value": "1",
+              "proof": "event",
+              "inventoryPath": "subrequests"
+            }
+          ]
+        },
+        {
+          "id": "two-binding-subrequests",
+          "op": "request",
+          "assertions": [
+            {
+              "path": "value",
+              "op": "equal",
+              "value": "42",
+              "proof": "observation"
+            }
+          ]
+        },
+        {
+          "id": "cell-ledger",
+          "op": "metric",
+          "endpoint": "cellUsage",
+          "path": "{{root}}/usage?teamId={{team}}",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "workers[].subrequests.kv",
+              "op": "equal",
+              "value": 3,
+              "proof": "event",
+              "inventoryPath": "workers[].subrequests"
+            }
+          ]
+        },
+        {
+          "id": "team-ledger",
+          "op": "metric",
+          "endpoint": "teamUsage",
+          "path": "/api/v1/teams/{{team}}/usage",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "subrequests.kv",
+              "op": "equal",
+              "value": "3",
+              "proof": "event",
+              "inventoryPath": "subrequests"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "create-worker"
+        },
+        {
+          "type": "recipe",
+          "step": "kv"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "prime-series"
+        },
+        {
+          "type": "recipe",
+          "step": "sampling-barrier"
+        },
+        {
+          "type": "recipe",
+          "step": "cell-baseline"
+        },
+        {
+          "type": "recipe",
+          "step": "team-baseline"
+        },
+        {
+          "type": "recipe",
+          "step": "two-binding-subrequests"
+        },
+        {
+          "type": "recipe",
+          "step": "cell-ledger"
+        },
+        {
+          "type": "recipe",
+          "step": "team-ledger"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "workerMetrics",
+          "path": "source",
+          "op": "equal",
+          "value": "runtime",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "workerMetrics",
+          "path": "workers[].workerId",
+          "op": "equal",
+          "value": "{{team}}:{{name}}",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].subrequests.kv",
+          "op": "equal",
+          "value": 1,
+          "proof": "event",
+          "inventoryPath": "workers[].subrequests"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "subrequests.kv",
+          "op": "equal",
+          "value": "1",
+          "proof": "event",
+          "inventoryPath": "subrequests"
+        },
+        {
+          "endpoint": "cellUsage",
+          "path": "workers[].subrequests.kv",
+          "op": "equal",
+          "value": 3,
+          "proof": "event",
+          "inventoryPath": "workers[].subrequests"
+        },
+        {
+          "endpoint": "teamUsage",
+          "path": "subrequests.kv",
+          "op": "equal",
+          "value": "3",
+          "proof": "event",
+          "inventoryPath": "subrequests"
+        }
+      ]
+    },
+    {
+      "id": "metrics.container.real-cgroup-sample",
+      "fixture": "live-recipe",
+      "owner": "container-runtime",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "apps/plane/src/admin/standaloneContainers.ts"
+      },
+      "prerequisites": [
+        "standaloneContainers capability from a gVisor-enabled cell",
+        "CONTRACT_CONTAINER_IMAGE: digest-pinned HTTP container listening on port 80"
+      ],
+      "recipe": [
+        {
+          "id": "requires-gvisor-cell",
+          "op": "requireCapability",
+          "capability": "standaloneContainers"
+        },
+        {
+          "id": "create-container",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/teams/{{team}}/containers",
+          "status": 201,
+          "body": {
+            "name": "{{name}}",
+            "image": "{{containerImage}}",
+            "ports": [
+              {
+                "name": "http",
+                "containerPort": 80
+              }
+            ],
+            "replicas": 1
+          },
+          "save": "container"
+        },
+        {
+          "id": "actual-cgroup-series",
+          "op": "metric",
+          "endpoint": "containerMetrics",
+          "path": "{{root}}/teams/{{team}}/containers/{{name}}/metrics",
+          "select": {
+            "path": "series",
+            "key": "metric",
+            "value": "memory_bytes"
+          },
+          "wait": true,
+          "timeoutMs": 240000,
+          "assertions": [
+            {
+              "path": "instances",
+              "op": "type",
+              "value": "array",
+              "proof": "observation"
+            },
+            {
+              "path": "instances.length",
+              "op": "gte",
+              "value": 1,
+              "proof": "event",
+              "inventoryPath": "instances"
+            },
+            {
+              "path": "instances[]",
+              "op": "match",
+              "value": ".+",
+              "proof": "event"
+            },
+            {
+              "path": "series",
+              "op": "type",
+              "value": "array",
+              "proof": "observation"
+            },
+            {
+              "path": "series[].labels",
+              "op": "type",
+              "value": "object",
+              "proof": "observation"
+            },
+            {
+              "path": "series[].metric",
+              "op": "equal",
+              "value": "memory_bytes",
+              "proof": "event"
+            },
+            {
+              "path": "series[].points[].t",
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "series[].points[].v",
+              "op": "gte",
+              "value": 1,
+              "proof": "event",
+              "samples": "observed"
+            }
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "requires-gvisor-cell"
+        },
+        {
+          "type": "recipe",
+          "step": "create-container"
+        },
+        {
+          "type": "recipe",
+          "step": "actual-cgroup-series"
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "containerMetrics",
+          "path": "instances",
+          "op": "type",
+          "value": "array",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "containerMetrics",
+          "path": "instances.length",
+          "op": "gte",
+          "value": 1,
+          "proof": "event",
+          "inventoryPath": "instances"
+        },
+        {
+          "endpoint": "containerMetrics",
+          "path": "instances[]",
+          "op": "match",
+          "value": ".+",
+          "proof": "event"
+        },
+        {
+          "endpoint": "containerMetrics",
+          "path": "series",
+          "op": "type",
+          "value": "array",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "containerMetrics",
+          "path": "series[].labels",
+          "op": "type",
+          "value": "object",
+          "proof": "observation"
+        },
+        {
+          "endpoint": "containerMetrics",
+          "path": "series[].metric",
+          "op": "equal",
+          "value": "memory_bytes",
+          "proof": "event"
+        },
+        {
+          "endpoint": "containerMetrics",
+          "path": "series[].points[].t",
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "containerMetrics",
+          "path": "series[].points[].v",
+          "op": "gte",
+          "value": 1,
+          "proof": "event",
+          "samples": "observed"
+        }
+      ]
+    }
+  ]
+}

@@ -37,6 +37,8 @@ jobs:
       # Repo script tests (compose statics, installer release packaging, k8s
       # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
       - run: pnpm test:scripts
+      - run: node scripts/check-test-counters.mjs
+      - run: pnpm check:config-inventory
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
       - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q

@@ -1,0 +1,344 @@
+import assert from 'node:assert/strict'
+import WebSocket from 'ws'
+import { metricField } from './metric-delta.mjs'
+import { probePublicationConverged } from './publication-convergence.mjs'
+export function valueAt(value, path = '') {
+  return path ? path.split('.').reduce((v, k) => v?.[k], value) : value
+}
+export function resolveRecipe(value, vars) {
+  if (Array.isArray(value)) return value.map((v) => resolveRecipe(v, vars))
+  if (value && typeof value === 'object') {
+    if (Object.keys(value).length === 1 && value.$ref) {
+      const v = valueAt(vars, value.$ref)
+      assert.notEqual(v, undefined, `missing recipe ref ${value.$ref}`)
+      return v
+    }
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, resolveRecipe(v, vars)]))
+  }
+  return typeof value === 'string'
+    ? value.replace(/\{\{([\w.]+)\}\}/g, (_, key) => {
+        const v = valueAt(vars, key)
+        assert.notEqual(v, undefined, `missing recipe ref ${key}`)
+        return String(v)
+      })
+    : value
+}
+export function recipeValues(body, path) {
+  if (!path) return [body]
+  let values = [body]
+  for (const part of path.split('.')) {
+    const array = part.endsWith('[]'),
+      key = array ? part.slice(0, -2) : part
+    values = values.flatMap((value) =>
+      array ? (Array.isArray(value?.[key]) ? value[key] : []) : [value?.[key]]
+    )
+  }
+  return values
+}
+export function observedMetricValues(values, assertion) {
+  if (assertion.samples === undefined) return values
+  assert.equal(assertion.samples, 'observed', 'unknown metric sample selection')
+  assert.ok(assertion.path.endsWith('.points[].v'), 'sample selection requires a series value')
+  const observed = values.filter((value) => value !== null)
+  assert.ok(observed.length > 0, 'metric series contains no observed samples')
+  return observed
+}
+export function assertRecipe(body, assertions) {
+  assert.ok(assertions?.length, 'recipe requires assertions')
+  for (const a of assertions) {
+    const v = valueAt(body, a.path)
+    switch (a.op ?? 'equal') {
+      case 'equal':
+        assert.deepEqual(v, a.value, `recipe field ${a.path ?? '<root>'}`)
+        break
+      case 'mimeText': {
+        assert.ok(typeof v === 'string', 'MIME message required')
+        const split = v.indexOf('\r\n\r\n')
+        assert.ok(split >= 0, 'MIME header/body separator required')
+        const headers = v.slice(0, split),
+          encoded = v.slice(split + 4).replace(/\s/g, '')
+        assert.match(headers, /^Content-Type:\s*text\/plain[;\r\n]/im)
+        assert.match(headers, /^Content-Transfer-Encoding:\s*base64\s*$/im)
+        const bytes = Buffer.from(encoded, 'base64')
+        assert.equal(bytes.toString('base64'), encoded, 'invalid MIME base64')
+        assert.equal(bytes.toString('utf8'), a.value, 'SMTP plaintext mismatch')
+        break
+      }
+      case 'type':
+        assert.ok(
+          a.value === 'array'
+            ? Array.isArray(v)
+            : a.value === 'object'
+              ? v !== null && typeof v === 'object' && !Array.isArray(v)
+              : typeof v === a.value,
+          `recipe type ${a.path}`
+        )
+        break
+      case 'iso':
+        assert.ok(
+          typeof v === 'string' && Number.isFinite(Date.parse(v)),
+          `recipe timestamp ${a.path}`
+        )
+        break
+      case 'gte':
+        assert.ok(
+          typeof v === 'number' && Number.isFinite(v) && v >= a.value,
+          `recipe lower bound ${a.path}`
+        )
+        break
+      case 'match':
+        assert.ok(typeof v === 'string' && new RegExp(a.value).test(v), `recipe pattern ${a.path}`)
+        break
+      case 'includes':
+        assert.ok(
+          (typeof v === 'string' || Array.isArray(v)) && v.includes(a.value),
+          `recipe includes ${a.path}`
+        )
+        break
+      case 'absentText':
+        assert.ok(!JSON.stringify(body).includes(a.value), 'recipe leaked protected value')
+        break
+      default:
+        throw new Error(`unknown recipe assertion ${a.op}`)
+    }
+  }
+}
+export function websocketExchange(url, host, messages) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, { headers: { host }, handshakeTimeout: 10000 })
+    const observed = []
+    const timer = setTimeout(() => ws.terminate(), 12000)
+    ws.on('open', () => ws.send(messages[0]))
+    ws.on('message', (v) => {
+      observed.push(v.toString())
+      if (observed.length === messages.length) ws.close(1000, 'done')
+      else ws.send(messages[observed.length])
+    })
+    ws.on('error', reject)
+    ws.on('close', (code) => {
+      clearTimeout(timer)
+      try {
+        assert.equal(code, 1000)
+        assert.deepEqual(
+          observed,
+          messages.map((x) => `echo:${x}`)
+        )
+        resolve({ messages: observed, closeCode: code })
+      } catch (e) {
+        reject(e)
+      }
+    })
+  })
+}
+export function validateLiveRecipe(scenario) {
+  assert.ok(
+    Array.isArray(scenario.recipe) && scenario.recipe.length > 0,
+    'live recipe must contain steps'
+  )
+  const allowed = new Set([
+    'worker',
+    'api',
+    'fixture',
+    'deploy',
+    'publish',
+    'request',
+    'websocket',
+    'analyticsQuery',
+    'metric',
+    'requireCapability',
+  ])
+  const seen = new Set()
+  for (const step of scenario.recipe) {
+    assert.ok(
+      typeof step.id === 'string' && step.id && !seen.has(step.id),
+      'live recipe step id missing or duplicate'
+    )
+    seen.add(step.id)
+    assert.ok(allowed.has(step.op), `unknown live recipe operation ${step.op}`)
+    if (step.wait && step.op === 'api')
+      assert.equal(step.method ?? 'GET', 'GET', 'cannot poll a mutating API')
+    if (['request', 'websocket', 'analyticsQuery', 'metric'].includes(step.op))
+      assert.ok(step.assertions?.length, 'live observation requires assertions')
+    for (const a of step.assertions ?? [])
+      assert.ok(
+        ['equal', 'type', 'iso', 'gte', 'match', 'includes', 'absentText', 'mimeText'].includes(
+          a.op ?? 'equal'
+        ),
+        'unknown recipe assertion'
+      )
+    if (step.op === 'metric')
+      for (const a of step.assertions)
+        assert.ok(['event', 'observation'].includes(a.proof), 'metric proof must be declared')
+  }
+}
+export async function runLiveRecipe({
+  scenario,
+  api,
+  waitFor,
+  ingress,
+  cell,
+  team,
+  name,
+  ingressUrl,
+}) {
+  validateLiveRecipe(scenario)
+  const vars = {
+    teamHex: Buffer.from(team).toString('hex'),
+    containerImage: process.env.CONTRACT_CONTAINER_IMAGE,
+    root: `/api/v1/cells/${cell}`,
+    team,
+    name,
+    base: `/api/v1/cells/${cell}/teams/${team}/workers/${name}`,
+    fixtureUrl: process.env.CONTRACT_UPSTREAM_URL ?? 'http://127.0.0.1:18889',
+  }
+  const checks = []
+  const metricChecks = []
+  const data = async (method, path, body) => {
+    const r = await api(method, path, body)
+    assert.ok(
+      [200, 201, 202].includes(r.status),
+      `recipe API ${method} ${path}: ${r.status} ${JSON.stringify(r.body?.error)}`
+    )
+    return r.body.data
+  }
+  for (const raw of scenario.recipe) {
+    const step = resolveRecipe(raw, vars)
+    let value
+    const execute = async () => {
+      if (step.op === 'requireCapability') {
+        const info = await data('GET', vars.root)
+        if (info.capabilities?.[step.capability] !== true) {
+          const error = new Error(
+            `required cell capability ${step.capability} unavailable; ${scenario.prerequisites?.join('; ') ?? 'enable the real backend'}`
+          )
+          error.code = 'MATRIX_PREREQUISITE_UNAVAILABLE'
+          throw error
+        }
+        return { capability: step.capability, available: true }
+      }
+      if (step.op === 'worker')
+        return data('POST', `${vars.root}/workers`, { teamId: team, name: step.name ?? name })
+      if (step.op === 'api') {
+        const r = await api(step.method ?? 'GET', step.path, step.body)
+        assert.equal(
+          r.status,
+          step.status ?? 200,
+          `recipe API status ${step.path}: ${JSON.stringify(r.body?.error)}`
+        )
+        return r.body?.data
+      }
+      if (step.op === 'metric') {
+        let body = await data('GET', step.path)
+        if (step.select) {
+          const rows = valueAt(body, step.select.path)
+          assert.ok(Array.isArray(rows))
+          body = {
+            ...body,
+            [step.select.path]: rows.filter((row) => row[step.select.key] === step.select.value),
+          }
+        }
+        for (const assertion of step.assertions) {
+          const values = assertion.path.startsWith('workers[].')
+            ? [metricField(body, assertion.path, `${team}:${name}`)]
+            : recipeValues(body, assertion.path)
+          assert.ok(values.length > 0, `missing metric rows ${assertion.path}`)
+          for (const value of observedMetricValues(values, assertion))
+            assertRecipe({ value }, [{ ...assertion, path: 'value' }])
+        }
+        return body
+      }
+      if (step.op === 'fixture') {
+        const r = await fetch(vars.fixtureUrl + step.path, {
+          method: step.method ?? 'GET',
+          headers: { 'content-type': 'application/json' },
+          body: step.body ? JSON.stringify(step.body) : undefined,
+          signal: AbortSignal.timeout(10000),
+        })
+        assert.equal(r.status, 200)
+        return r.json()
+      }
+      if (step.op === 'deploy') {
+        const base = `${vars.root}/teams/${team}/workers/${step.name ?? name}`
+        const d = await data('POST', `${base}/deploy-source`, {
+          compatibilityDate: '2025-04-01',
+          modules: [{ name: 'main.js', type: 'esModule', text: step.source }],
+          bindings: step.bindings ?? [],
+          ...step.extra,
+        })
+        await waitFor(
+          () => probePublicationConverged({ data, root: vars.root, revision: d.revision }),
+          'recipe publication',
+          180000
+        )
+        const detail = await data('GET', base)
+        const host = detail.hostnames.find((x) => x.kind === 'MANAGED')?.hostname
+        assert.ok(host)
+        return { host, workerId: `${team}:${step.name ?? name}` }
+      }
+      if (step.op === 'publish') {
+        const d = await data('POST', `${vars.root}/publish`, {})
+        await waitFor(
+          () => probePublicationConverged({ data, root: vars.root, revision: d.revision }),
+          'recipe publication',
+          180000
+        )
+        return d
+      }
+      if (step.op === 'request') {
+        const r = await ingress(step.host ?? vars.deployed.host, step.path ?? '/', step.options)
+        assert.equal(r.status, step.status ?? 200)
+        return step.text ? r.body : JSON.parse(r.body)
+      }
+      if (step.op === 'websocket')
+        return websocketExchange(
+          ingressUrl.replace(/^http/, 'ws') + (step.path ?? '/'),
+          vars.deployed.host,
+          step.messages
+        )
+      if (step.op === 'analyticsQuery') {
+        const d = await data('POST', `${vars.root}/analytics/query`, {
+          teamId: team,
+          dataset: step.dataset,
+          sql: step.sql,
+        })
+        return waitFor(
+          async () => {
+            const { op } = await data('GET', `${vars.root}/analytics/ops/${d.opId}`)
+            if (op.status === 'FAILED')
+              throw new Error(`AE query failed: ${JSON.stringify(op.error)}`)
+            return op.status === 'DONE'
+              ? { ...op.result, data: JSON.parse(op.result.rows_json) }
+              : false
+          },
+          'AE query completion',
+          45000
+        )
+      }
+      throw new Error(`unknown live recipe operation ${step.op}`)
+    }
+    const check = async () => {
+      const v = await execute()
+      if (step.assertions && step.op !== 'metric') assertRecipe(v, step.assertions)
+      return v
+    }
+    value = step.wait
+      ? await waitFor(check, `recipe ${scenario.id} ${step.id}`, step.timeoutMs ?? 180000, 3000)
+      : await check()
+    if (step.save) vars[step.save] = value
+    if (step.op === 'metric')
+      for (const a of step.assertions)
+        metricChecks.push({
+          endpoint: step.endpoint,
+          path: a.path,
+          proof: a.proof,
+          status: 'passed',
+        })
+    checks.push({
+      id: step.id,
+      op: step.op,
+      status: 'passed',
+      assertions: step.assertions?.length ?? 0,
+    })
+  }
+  return { checks, metricChecks }
+}

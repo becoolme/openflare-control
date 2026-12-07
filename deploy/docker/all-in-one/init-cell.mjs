@@ -4,7 +4,7 @@
 // seeds the shared secrets and directories on the cell-run volume.
 // Idempotent: existing files are never overwritten (no silent rotation).
 
-import { readFile, mkdir, chown } from 'node:fs/promises'
+import { readFile, mkdir, chown, chmod } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { renderClientIpTemplate } from './client-ip-config.mjs'
@@ -133,6 +133,14 @@ for (const name of ['of-host', 'of-provider', 'of-sql', 'cell-controller']) {
 for (const d of ['secrets', 'pod-delivery', 'render-inputs', 'listeners']) {
   await mkdir(`${RUN}/${d}`, { recursive: true, mode: 0o700 })
   await chown(`${RUN}/${d}`, OF_UID, OF_GID)
+}
+// The controller opens the host object store through a read-only mount.
+// Create its root before either reader or lazy host placement initialization
+// can race on a fresh volume. Keep the volume's private host ownership.
+for (const d of ['/host-data', '/host-data/objstore']) {
+  await mkdir(d, { recursive: true, mode: 0o700 })
+  await chown(d, OF_UID, OF_GID)
+  await chmod(d, 0o700)
 }
 // Container-agent handoff dirs, shared by of-host and the supervisor (both
 // uid 10001) on the cell-container-agent volume. The supervisor requires

@@ -370,6 +370,7 @@ services:
       - cell-run:/run/of
       - cell-config:/etc/of
       - edge-secrets:/run/edge
+      - cell-data:/host-data
     # C1: bootstrap only talks to the plane (backend); no data-plane access.
     networks: ['backend']
     restart: 'no'

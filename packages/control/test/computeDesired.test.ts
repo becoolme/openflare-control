@@ -52,6 +52,34 @@ describe('compute.desired builder', () => {
     expect(tenants[0]!.workers[1]!.bindings).toHaveLength(1)
   })
 
+  it('publishes SERVICE props as an object through the final wire-shape backstop', () => {
+    const built = build([
+      view({
+        bindings: [
+          {
+            name: 'TARGET',
+            type: 'SERVICE',
+            resourceId: 'w2',
+            entrypoint: 'Named',
+            props: '{"region":"test","nested":{"flag":true}}',
+            permissionRead: true,
+            permissionWrite: true,
+          },
+        ],
+      }),
+      view({ workerId: 'w2', name: 'callee', hostnames: [] }),
+    ])
+    expect(built.excluded).toEqual([])
+    const wire = JSON.parse(JSON.stringify(built.payload))
+    expect(wire.tenants[0].workers[0].bindings[0]).toEqual({
+      type: 'service',
+      name: 'TARGET',
+      workerId: 'w2',
+      entrypoint: 'Named',
+      props: { region: 'test', nested: { flag: true } },
+    })
+  })
+
   it('emits D1 queryInsights only when the control-plane row opted in', () => {
     const databaseId = 'a'.repeat(26)
     const base = {

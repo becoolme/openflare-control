@@ -22262,9 +22262,36 @@
             "type": "string"
           },
           "delivery_delay_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "http_pull": {
+            "type": "boolean"
+          },
+          "http_max_retries": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
+          },
+          "http_dead_letter_queue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "http_dead_letter_queue_id": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "created_at": {
             "type": "string"
@@ -22276,6 +22303,10 @@
           "cluster_id",
           "name",
           "delivery_delay_seconds",
+          "http_pull",
+          "http_max_retries",
+          "http_dead_letter_queue",
+          "http_dead_letter_queue_id",
           "created_at"
         ]
       },

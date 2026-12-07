@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
@@ -13,6 +14,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+      - id: contract-quality
+        run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v5
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v6
@@ -25,6 +28,38 @@ jobs:
       # docs/openapi.json must match the registered /api/v1 routes (typecheck
       # above has built openflare-control, which the generator imports).
       - run: pnpm check:openapi
+      # Materialize the external Runtime only after Control lint/format/type checks.
+      - uses: actions/checkout@v6
+        with:
+          repository: becoolme/openflare
+          path: openflare
+          ref: ${{ steps.contract-quality.outputs.sha }}
+      # Contract matrix generation/discovery, structural replay, and sensitivity controls.
+      - name: Contract matrix pilot (advisory)
+        id: contract-matrix
+        continue-on-error: true
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+        run: pnpm check:contract-matrix
+      - name: Preserve matrix pilot evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-matrix-pilot
+          path: |
+            contract/reports/
+            contract/generated/
+          if-no-files-found: warn
+      # Fail closed on unconditional test skips; explicit environment gates are reported.
+      - run: node scripts/check-test-skips.mjs
+        continue-on-error: true
+      # Executable minimum counters for contract-critical fast lanes.
+      - run: node scripts/check-test-counters.mjs
+        continue-on-error: true
+        env:
+          OPENFLARE_RUNTIME_DIR: openflare
+      # Installer/compose/updater config inventory cross-consumer validation.
+      - run: pnpm check:config-inventory
       # Management API compatibility against the PR base's committed spec.
       # Intentional breaks are shipped with the `api-breaking` label.
       - name: OpenAPI breaking-change check
@@ -53,6 +88,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v6
@@ -60,6 +96,7 @@ jobs:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
+          fetch-depth: 0
       - uses: pnpm/action-setup@v5
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v6
@@ -67,6 +104,21 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The runtime owns the wire contract: fail if the vendored fixtures drifted.
       - run: OPENFLARE_DIR=openflare pnpm run check:openflare-contract
+      # D/pilot: replay producer fixtures and TS-generated compute.desired through both implementations.
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: openflare }
+      - continue-on-error: true
+        env:
+          OPENFLARE_PINNED_SOURCE_DIR: openflare
+          OPENFLARE_RUNTIME_DIR: openflare
+        run: pnpm check:contract-wire-replay
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-wire-pilot
+          path: contract/reports/
+          if-no-files-found: warn
       - run: pnpm --filter openflare-control test:coverage
       # Integration: consume the packed artifact from an empty project.
       - run: pnpm run check:package-consumption
@@ -94,10 +146,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
       - run: pnpm --filter openflare-plane build
-      - name: Unit + Postgres conformance coverage
+      - name: Unit + Postgres conformance coverage (includes contract-matrix HTTP cases)
         env:
           DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
         run: pnpm --filter openflare-plane test:coverage
+      - name: Contract matrix missing-write sensitivity control
+        continue-on-error: true
+        env:
+          DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
+        run: pnpm test:contract-matrix:missing-write
 
   image:
     needs: quality
@@ -137,6 +194,7 @@ jobs:
       # the browser e2e serves the built SPA — it must exist before tests run
       - run: pnpm --filter openflare-console build
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium
+      - run: pnpm check:console-contract
       - run: pnpm --filter openflare-console test
       - run: pnpm --filter openflare-console typecheck
 
@@ -261,7 +319,7 @@ jobs:
   e2e-all-in-one:
     needs: quality
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       PLANE_ADMIN_TOKEN: aio-e2e-admin-token-0123456789abcdef
       PLANE_SIGNING_SECRET: aio-e2e-signing-secret-0123456789
@@ -280,7 +338,7 @@ jobs:
       OF_CELL_ID: aio-e2e
       # CI exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.contract-matrix.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
       - uses: actions/checkout@v6
@@ -296,6 +354,23 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
+      - name: Apply the verified matrix Runtime patch
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import { createHash } from 'node:crypto'
+          import { execFileSync } from 'node:child_process'
+          import path from 'node:path'
+          const meta = JSON.parse(fs.readFileSync('contract/runtime-patches/complete-binding-matrix.json'))
+          const patch = path.resolve('contract/runtime-patches', meta.patch)
+          const hash = createHash('sha256').update(fs.readFileSync(patch)).digest('hex')
+          const runtime = process.env.OPENFLARE_DIR
+          const rev = execFileSync('git', ['-C', runtime, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+          if (hash !== meta.sha256 || rev !== meta.baseRevision) throw new Error('matrix patch identity mismatch')
+          execFileSync('git', ['-C', runtime, 'apply', '--check', patch])
+          execFileSync('git', ['-C', runtime, 'apply', patch])
+          fs.appendFileSync(process.env.GITHUB_ENV, `OPENFLARE_RUNTIME_PATCH_SHA256=${hash}\n`)
+          JS
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       # The source build is A4; ship-config keeps [cacheUpper] commented for
@@ -322,6 +397,62 @@ jobs:
       - uses: docker/setup-buildx-action@v4
       - uses: crazy-max/ghaction-github-runtime@v4
       - run: docker compose up -d --build
+      - name: Record matrix image identities
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs'
+          import { execFileSync } from 'node:child_process'
+          const images = {}
+          for (const name of ['of-host', 'cell-controller', 'of-provider', 'plane']) {
+            const id = execFileSync('docker', ['compose', 'ps', '-q', name], { encoding: 'utf8' }).trim()
+            images[name] = execFileSync('docker', ['inspect', '--format', '{{.Image}}', id], { encoding: 'utf8' }).trim()
+          }
+          fs.appendFileSync(process.env.GITHUB_ENV, `OPENFLARE_IMAGE_PROVENANCE=${JSON.stringify(images)}\n`)
+          JS
+      - name: Real binding matrix (advisory)
+        continue-on-error: true
+        env:
+          E2E_PLANE_URL: http://127.0.0.1:8787
+          E2E_INGRESS_URL: http://127.0.0.1:8080
+          OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
+        run: pnpm test:contract-bindings
+      - name: Reset disposable matrix resources
+        run: |
+          docker compose down --volumes --remove-orphans
+          docker compose up -d silo-init
+          bootstrap_id=$(docker compose ps -a -q silo-init)
+          test "$(docker wait "$bootstrap_id")" = 0
+          docker compose up -d --wait --wait-timeout 180 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
+      - name: Real metric matrix (advisory)
+        continue-on-error: true
+        env:
+          PLANE_URL: http://127.0.0.1:8787
+          OPENFLARE_INGRESS_URL: http://127.0.0.1:8080
+          OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
+        run: pnpm test:contract-metrics
+      - name: Reset resources after metric matrix
+        run: |
+          docker compose down --volumes --remove-orphans
+          docker compose up -d silo-init
+          bootstrap_id=$(docker compose ps -a -q silo-init)
+          test "$(docker wait "$bootstrap_id")" = 0
+          docker compose up -d --wait --wait-timeout 180 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
+      - name: Real R2 and usage matrix (advisory)
+        continue-on-error: true
+        env:
+          PLANE_URL: http://127.0.0.1:8787
+          INGRESS_URL: http://127.0.0.1:8080
+          OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
+        run: node scripts/contract-matrix-integrated.mjs --require
+      - name: Preserve real matrix reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: contract-matrix-real
+          path: contract/reports/
+          if-no-files-found: warn
+      - name: Restore the full all-in-one service set
+        run: docker compose up -d
       - run: node scripts/e2e-all-in-one.mjs
       - name: D1 failover drill (Docker)
         run: node scripts/e2e-d1-failover-docker.mjs
@@ -645,3 +776,4 @@ jobs:
         run: |
           node scripts/of-k8s-check.mjs --template deploy/k8s/overlays/example
           node --test scripts/test/*.test.mjs
+          pnpm check:config-inventory

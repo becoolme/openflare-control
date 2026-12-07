@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "description": "Approved minimum executable pass counters for fast contract-critical lanes. Raising coverage requires raising these minima in the same reviewed change; lowering them is shrink-only forbidden unless the covered lane is intentionally removed.",
+  "lanes": [
+    {
+      "id": "contract-matrix-unit",
+      "command": ["node", "--test", "--test-reporter=tap", "scripts/test/contract-matrix.test.mjs"],
+      "passPattern": "^# pass (\\d+)$",
+      "minimumPassed": 13
+    },
+    {
+      "id": "console-openapi-generated-and-pending",
+      "command": [
+        "pnpm",
+        "--filter",
+        "openflare-console",
+        "exec",
+        "vitest",
+        "run",
+        "test/action.test.ts",
+        "test/no-refresh-flicker.test.ts",
+        "test/openapi-generated-client.test.ts",
+        "test/openapi-generated-contract.test.ts"
+      ],
+      "passPattern": "Tests\\s+(\\d+) passed",
+      "minimumPassed": 10
+    },
+    {
+      "id": "contract-matrix-sensitivity",
+      "command": ["node", "scripts/contract-matrix-sensitivity.mjs"],
+      "passPattern": "^sensitivity controls passed: (\\d+)$",
+      "minimumPassed": 9
+    }
+  ]
+}
