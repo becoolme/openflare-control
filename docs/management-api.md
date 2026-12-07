@@ -673,17 +673,17 @@ Each service has a resource table plus a data channel. Data operations are
 asynchronous cell-ops, so they return `{opId, channel}` (`202`) and the caller
 polls `GET /api/v1/cells/{cell}/ops/{opId}?waitMs=`.
 
-| Service    | Resource endpoints                                                               | Data/ops                                                                                                                                          |
-| ---------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, `GET .../ops` |
-| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                    |
-| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                    |
-| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | `POST .../messages`; producers/consumers are worker bindings                                                                                      |
-| K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                            |
-| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                              |
-| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                    |
-| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                  |
-| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                       |
+| Service    | Resource endpoints                                                               | Data/ops                                                                                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1         | `GET/POST /d1/databases`, `GET/DELETE /d1/databases/{id}`, `GET .../promotions`  | `POST .../query {sql,params?}`, `POST/GET .../migrations`, `GET .../migrations/status`, `POST .../promote`, `POST .../time-travel`, transfer export/import endpoints below, `GET .../ops` |
+| R2         | `GET/POST /r2/buckets`, `DELETE /r2/buckets/{name}`                              | `POST .../ops {kind,payload}` for `R2_LIST/HEAD/GET/PUT/DELETE`; `GET .../ops`                                                                                                            |
+| KV         | `GET/POST /kv/namespaces`, `DELETE /kv/namespaces/{id}`                          | `POST .../ops {kind,payload}` for `KV_GET/PUT/DELETE/LIST/BULK_PUT/BULK_DELETE`; `GET .../ops`                                                                                            |
+| Queues     | `GET/POST /queues`, `PATCH/DELETE /queues/{id}`                                  | `POST .../messages`; producers/consumers are worker bindings                                                                                                                              |
+| K2         | `GET/POST /k2/streams`, `GET/DELETE /k2/streams/{id}`                            | `GET .../{id}/binding`; produce stays on the worker binding data plane                                                                                                                    |
+| Workflows  | `GET/POST/DELETE .../workers/{name}/workflows[/{wf}]`                            | `POST .../workflows/{wf}/ops` for `WF_CREATE/GET/ACTION/EVENT/DELETE`; `GET .../ops`                                                                                                      |
+| Vectorize  | `GET/POST /vectorize/indexes`, `DELETE /vectorize/indexes/{id}`                  | `GET .../{id}/binding`; DELETE queues `STORAGE_PURGE` and returns `202 {opId}`                                                                                                            |
+| Hyperdrive | `GET/POST /hyperdrive`, `GET/DELETE /hyperdrive/{id}`, `PUT .../{id}/credential` | `GET .../{id}/binding`; credentials are write-only and delivered only through cell render-inputs                                                                                          |
+| PG         | `GET/POST /pg`, `GET/PATCH/DELETE /pg/{id}`, `PUT .../{id}/credential`           | `GET .../{id}/binding`; tokens are write-only and delivered only through cell render-inputs                                                                                               |
 
 Per-bucket R2 proxies accept an optional `backend` on creation. The supported types are `cloudflare-r2` and `s3`. Use `POST /r2/backend-tests` for preflight and `POST /r2/buckets/{name}/probe` for a retry or credential rotation. A ready proxy detaches asynchronously and preserves remote objects. [Request examples and operation results](r2-proxy-backends.zh-CN.md)
 
@@ -987,6 +987,60 @@ Exact semantics:
   observation errored (errored statements carry no latency sample).
 - Insights rows are keyed by the reporting cell. A database failed over to
   another cell starts a fresh series there.
+
+### D1 transfer export/import
+
+D1 export and import share a byte-artifact side channel plus the ordinary
+database op ledger. Artifact bytes never travel inside a cell-op payload: an
+asset is uploaded first, the plane records the server-observed sha256 and byte
+count, and `POST .../d1/databases/{id}/import` binds that asset id to exactly
+one IMPORT op. The cell downloads the artifact digest-verified and of-sql
+executes it through the same idempotent writer path as other D1 writes. Both
+the input upload and the stored artifact are bounded by the transfer cap
+(default 256 MiB).
+
+| Method | Path                                                                 | Purpose                                                                                                                   |
+| ------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/export`                      | enqueue an EXPORT op (`{mode?, tables?}`) producing a SQLite SQL artifact                                                 |
+| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/exports/{opId}/download-url` | mint a short-lived signed artifact download URL for a DONE export                                                         |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets`               | upload raw SQL bytes as an import artifact; response attests `assetId`, `sha256`, `bytes`                                 |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import-assets/csv?table=...` | stream UTF-8 CSV, convert it server-side into a SQL artifact, and return the same asset reference plus input attestations |
+| POST   | `/api/v1/cells/{cell}/d1/databases/{id}/import`                      | `{assetId}` — dispatch the unchanged IMPORT op path                                                                       |
+| GET    | `/api/v1/cells/{cell}/d1/databases/{id}/ops`                         | inspect pending/terminal transfer ops                                                                                     |
+
+CSV import targets an **existing table only**. There is no create-table mode
+and no data-dependent type inference. The first record is required as a header
+and supplies the exact column list used in generated `INSERT` statements.
+Malformed headers, duplicate/empty column names, row arity mismatches,
+unterminated or misplaced quoting, non-UTF-8 bytes, and unsupported declared
+charsets are typed `400` conversion failures. RFC 4180 quoting, CRLF/LF
+record endings, embedded commas/newlines, doubled quotes and a leading UTF-8
+BOM are supported.
+
+The converter emits one explicit-column `INSERT` per data row. It emits no
+`BEGIN`/`COMMIT`: of-sql already executes the whole generated script in one
+transaction, so schema mismatches and constraint violations abort atomically.
+Every non-NULL field is emitted as a correctly escaped SQL text literal;
+SQLite column affinity then applies exactly as it would for ordinary INSERTs
+into the pre-created table. Because CSV has no standard NULL literal, empty
+fields remain empty text unless a marker is configured. `nullValue=` (the
+empty value) maps empty fields to NULL; any other `nullValue` must be a whole,
+exact field value and matches even when that field was quoted. The plane
+cannot validate the live cell-side schema at conversion time, but the explicit
+column list makes unknown/missing columns fail immediately during execution
+rather than guessing positions.
+
+The CSV conversion response includes `rows`, `table`, `columns`, the generated
+artifact `sha256`/`bytes`, and `inputSha256`/`inputBytes` for the raw CSV
+bytes the plane consumed. Clients that upload CSV must verify the input
+attestation against the bytes they sent before dispatching `/import`; a
+mismatch means the input was torn in transit and must never execute. The
+generated artifact is otherwise indistinguishable from a SQL import artifact:
+same-team/cell ownership, one-shot binding, pending-work serialization,
+transfer-cap enforcement, retention pruning and capability gating all apply.
+Because SQL generation expands input data, a CSV below the input cap can still
+produce an over-cap artifact; that typed failure (`OF_D1_CSV_SQL_TOO_LARGE`)
+means chunk the input rather than bypassing the cap.
 
 ### Operations
 

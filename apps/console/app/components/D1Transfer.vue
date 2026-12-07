@@ -212,6 +212,140 @@ async function runImport() {
   }
 }
 
+/* ---------- CSV import ---------- */
+const csvFile = ref<File | null>(null)
+const csvTable = ref('')
+const csvNullMode = ref<'none' | 'empty' | 'marker'>('none')
+const csvNullMarker = ref('\\N')
+const csvConfirm = ref('')
+const csvBusy = ref(false)
+const csvError = ref('')
+const csvDone = ref<{
+  convertedRows: number
+  columns: string[]
+  statements: number
+  rowsWritten: number
+  inputDigestVerified: boolean
+} | null>(null)
+const csvPending = ref(false)
+
+function pickCsvFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  csvFile.value = input.files?.[0] ?? null
+  csvDone.value = null
+  csvError.value = ''
+}
+
+const csvTableValid = computed(
+  () =>
+    csvTable.value.length > 0 && csvTable.value.length <= 256 && !csvTable.value.includes('\u0000')
+)
+
+const csvNullValue = computed(() => {
+  if (csvNullMode.value === 'empty') return ''
+  if (csvNullMode.value === 'marker') return csvNullMarker.value
+  return null
+})
+
+const csvReady = computed(() => {
+  if (csvFile.value === null || csvConfirm.value !== props.db.name || csvBusy.value) return false
+  if (!csvTableValid.value) return false
+  if (csvNullMode.value === 'marker') {
+    return csvNullMarker.value.length > 0 && csvNullMarker.value.length <= 128
+  }
+  return true
+})
+
+async function responseFailure(res: Response, prefix: string): Promise<Error> {
+  const text = await res.text()
+  try {
+    const parsed = JSON.parse(text) as { error?: { code?: string; message?: string } }
+    if (parsed.error?.code) {
+      return new Error(`${prefix}: ${parsed.error.code}: ${parsed.error.message ?? ''}`.trim())
+    }
+  } catch {
+    // Fall through to the bounded raw response below.
+  }
+  return new Error(`${prefix}: HTTP ${res.status} ${text.slice(0, 240)}`)
+}
+
+async function runCsvImport() {
+  if (!csvFile.value) return
+  csvError.value = ''
+  csvDone.value = null
+  if (csvFile.value.size === 0) {
+    csvError.value = 'the CSV file is empty'
+    return
+  }
+  if (csvFile.value.size > IMPORT_CAP) {
+    csvError.value = 'the CSV file exceeds the 256 MiB transfer cap'
+    return
+  }
+  csvBusy.value = true
+  csvPending.value = false
+  try {
+    const bytes = new Uint8Array(await csvFile.value.arrayBuffer())
+    // The plane converts the CSV into an ordinary SQL import artifact. It
+    // also attests the exact input bytes it observed; verify that attestation
+    // before allowing those bytes anywhere near execution.
+    const localDigest = crypto.subtle ? await sha256hex(bytes) : null
+    const params = new URLSearchParams({ table: csvTable.value })
+    const nullValue = csvNullValue.value
+    if (nullValue !== null) params.set('nullValue', nullValue)
+    const uploadRes = await fetch(`${base.value}/import-assets/csv?${params.toString()}`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/csv; charset=utf-8' },
+      body: bytes,
+      credentials: 'same-origin',
+    })
+    if (!uploadRes.ok) throw await responseFailure(uploadRes, 'CSV conversion failed')
+    const asset = (await uploadRes.json()) as {
+      data: {
+        assetId: string
+        inputSha256: string
+        inputBytes: number
+        rows: number
+        columns: string[]
+      }
+    }
+    if (asset.data.inputBytes !== bytes.byteLength) {
+      throw new Error(
+        'CSV conversion input byte count mismatch — the plane observed different bytes than were sent; refusing to execute'
+      )
+    }
+    if (localDigest !== null && asset.data.inputSha256 !== localDigest) {
+      throw new Error(
+        'CSV conversion input digest mismatch — the plane observed different bytes than were sent; refusing to execute'
+      )
+    }
+    const submitted = await consoleApi<{ opId: string }>(`${base.value}/import`, {
+      method: 'POST',
+      body: { assetId: asset.data.assetId },
+    })
+    csvPending.value = true
+    const op = await waitForOp(props.cell, submitted.opId, 15 * 60_000)
+    csvPending.value = false
+    if (op.status !== 'DONE') {
+      csvError.value = `CSV import ${op.status}${op.error ? `: ${op.error}` : ''}. Schema mismatches and constraint violations abort the single transaction; if the op expired or transport failed, verify database state before retrying.`
+      return
+    }
+    const result = op.result as { statements?: number; rowsWritten?: number } | null
+    csvDone.value = {
+      convertedRows: asset.data.rows,
+      columns: asset.data.columns,
+      statements: Number(result?.statements ?? 0),
+      rowsWritten: Number(result?.rowsWritten ?? 0),
+      inputDigestVerified: localDigest !== null,
+    }
+    csvFile.value = null
+    csvConfirm.value = ''
+  } catch (e) {
+    csvError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    csvBusy.value = false
+  }
+}
+
 const fmtBytes = (n: number) => {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`
@@ -266,7 +400,78 @@ const fmtBytes = (n: number) => {
     </section>
 
     <section class="panel">
-      <h3>Import</h3>
+      <h3>Import CSV</h3>
+      <p class="hint">
+        Import rows into an <strong>existing</strong> table in ONE transaction. The first CSV record
+        must be a header whose names exactly match columns in that table; the table is never created
+        and types are never inferred from the data. Every field is submitted as text — SQLite column
+        affinity then applies its normal INSERT conversion — unless the selected exact NULL marker
+        matches. Schema mismatches and constraint violations fail the op before any row can land.
+      </p>
+      <div class="row">
+        <input
+          type="file"
+          accept=".csv,text/csv,text/plain"
+          :disabled="csvBusy"
+          @change="pickCsvFile"
+        />
+        <label>
+          Target table
+          <input
+            v-model="csvTable"
+            type="text"
+            maxlength="256"
+            placeholder="users"
+            :disabled="csvBusy"
+          />
+        </label>
+        <label>
+          NULL handling
+          <select v-model="csvNullMode" :disabled="csvBusy">
+            <option value="none">never — empty fields stay empty text</option>
+            <option value="empty">empty fields become NULL</option>
+            <option value="marker">exact marker becomes NULL</option>
+          </select>
+        </label>
+        <label v-if="csvNullMode === 'marker'">
+          NULL marker
+          <input v-model="csvNullMarker" type="text" maxlength="128" :disabled="csvBusy" />
+        </label>
+      </div>
+      <p v-if="csvNullMode !== 'none'" class="hint">
+        NULL recognition is exact-field equality, including when the CSV field was quoted. Without a
+        configured marker every CSV field remains text; CSV itself has no standard NULL literal.
+      </p>
+      <div v-if="csvFile" class="row">
+        <label class="grow">
+          Type <strong>{{ props.db.name }}</strong> to confirm importing
+          {{ fmtBytes(csvFile.size) }} into <strong>{{ csvTable || '…' }}</strong>
+          <input v-model="csvConfirm" type="text" :disabled="csvBusy" />
+        </label>
+        <button class="danger" :disabled="!csvReady" @click="runCsvImport">
+          {{ csvPending ? 'importing…' : csvBusy ? 'converting…' : 'Import CSV' }}
+        </button>
+      </div>
+      <p v-if="csvPending" class="pending">
+        The CSV import op is still pending — no rows are complete unless the op acks DONE. This page
+        keeps waiting; the op continues even if you leave.
+      </p>
+      <div v-if="csvDone" class="done">
+        <p>
+          CSV import finished: {{ csvDone.convertedRows }} row(s) converted into
+          {{ csvDone.columns.length }} column(s), {{ csvDone.statements }} statement(s),
+          {{ csvDone.rowsWritten }} row(s) written.
+        </p>
+        <p v-if="!csvDone.inputDigestVerified" class="pending">
+          Browser-side sha256 verification unavailable on plain HTTP — input byte count verified,
+          plane attestation trusted.
+        </p>
+      </div>
+      <p v-if="csvError" class="error">{{ csvError }}</p>
+    </section>
+
+    <section class="panel">
+      <h3>Import SQL</h3>
       <p class="hint">
         Apply a SQL script in ONE transaction — either every statement lands or the database is
         untouched. Foreign keys are enforced at commit, so dumps with cyclic references load

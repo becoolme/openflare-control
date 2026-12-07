@@ -24,6 +24,13 @@ import {
   DEFAULT_D1_TRANSFER_MAX_BYTES,
   mintD1TransferArtifactId,
 } from '../../d1TransferArtifacts.js'
+import {
+  D1_CSV_MAX_IDENTIFIER_CHARS,
+  D1_CSV_MAX_NULL_MARKER_CHARS,
+  D1CsvImportError,
+  createD1CsvSqlStream,
+  validD1CsvIdentifier,
+} from '../../d1CsvImport.js'
 import { orderD1MigrationRows } from './d1MigrationOrder.js'
 import { mutateCellAndPublish } from '../../publish.js'
 
@@ -847,6 +854,133 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     )
     return c.json(
       { data: { assetId: artifactId, sha256: stored.sha256, bytes: stored.bytes } },
+      201
+    )
+  })
+
+  // CSV import asset conversion. This is deliberately a conversion step into
+  // the SAME import-artifact channel, not a parallel execution path: the
+  // response asset is an ordinary SQL import asset and only the existing
+  // `/import` endpoint can bind it to an IMPORT op. The generated SQL is what
+  // the cell downloads and digest-verifies; `inputSha256`/`inputBytes` attest
+  // the raw CSV bytes the plane observed so console/CLI callers can verify
+  // their upload fail-closed before dispatch.
+  app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/import-assets/csv', async (c) => {
+    const cell = c.req.param('cellId')
+    const id = c.req.param('databaseId')
+    parse(databaseId, id)
+    const query = parse(
+      z
+        .object({
+          table: z.string().min(1).max(D1_CSV_MAX_IDENTIFIER_CHARS),
+          nullValue: z.string().max(D1_CSV_MAX_NULL_MARKER_CHARS).optional(),
+        })
+        .strict(),
+      c.req.query()
+    )
+    if (!validD1CsvIdentifier(query.table)) {
+      throw new OfControlError(
+        400,
+        'target table names must be non-empty, at most 256 characters, and contain no NUL',
+        'OF_D1_CSV_TABLE'
+      )
+    }
+    const store = deps.d1TransferArtifactStore
+    if (!store) {
+      throw new OfControlError(501, 'D1 transfer artifact store is not configured')
+    }
+    const [dbRow] = await rows(
+      deps,
+      'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
+      [id, cell]
+    )
+    if (!dbRow) throw new OfControlError(404, 'D1 database not found')
+    await transferCaps(cell)
+    const maxBytes = deps.d1TransferArtifactMaxBytes ?? DEFAULT_D1_TRANSFER_MAX_BYTES
+    const declaredLength = Number(c.req.header('content-length') ?? '0')
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      throw new OfControlError(413, 'Payload too large', 'OF_D1_CSV_TOO_LARGE')
+    }
+    const contentType = c.req.header('content-type') ?? ''
+    const charset = /(?:^|;)\s*charset\s*=\s*"?([^";]+)"?/i.exec(contentType)?.[1]
+    if (charset && !['utf-8', 'utf8', 'us-ascii', 'ascii'].includes(charset.toLowerCase())) {
+      throw new OfControlError(
+        400,
+        `CSV input must be UTF-8; declared charset '${charset}' is not supported`,
+        'OF_D1_CSV_INVALID_UTF8'
+      )
+    }
+    if (!c.req.raw.body) {
+      throw new OfControlError(400, 'CSV body is empty', 'OF_D1_CSV_NO_ROWS')
+    }
+
+    const { Readable } = await import('node:stream')
+    const source = Readable.fromWeb(c.req.raw.body as never)
+    let conversion: ReturnType<typeof createD1CsvSqlStream>
+    try {
+      conversion = createD1CsvSqlStream(source, {
+        table: query.table,
+        nullValue: query.nullValue,
+        inputMaxBytes: maxBytes,
+      })
+    } catch (error) {
+      if (error instanceof D1CsvImportError) {
+        throw new OfControlError(error.status, error.message, error.errorCode)
+      }
+      throw error
+    }
+
+    const artifactId = mintD1TransferArtifactId()
+    let stored: { sha256: string; bytes: number }
+    try {
+      stored = await store.putStream(cell, artifactId, conversion.stream, maxBytes)
+    } catch (error) {
+      const csvError = (value: unknown): D1CsvImportError | null => {
+        if (value instanceof D1CsvImportError) return value
+        if (!value || typeof value !== 'object' || !('cause' in value)) return null
+        return csvError((value as { cause?: unknown }).cause)
+      }
+      const conversionError = csvError(error)
+      if (conversionError) {
+        throw new OfControlError(
+          conversionError.status,
+          conversionError.message,
+          conversionError.errorCode
+        )
+      }
+      if (error instanceof Error && error.message.includes('byte cap')) {
+        throw new OfControlError(
+          413,
+          'generated SQL exceeds the transfer byte cap; import in smaller CSV chunks',
+          'OF_D1_CSV_SQL_TOO_LARGE'
+        )
+      }
+      throw error
+    }
+    if (stored.bytes === 0) {
+      await store.delete(cell, artifactId)
+      throw new OfControlError(400, 'CSV input produced no SQL rows', 'OF_D1_CSV_NO_ROWS')
+    }
+    await deps.pool.query(
+      `insert into plane_d1_transfer_artifacts
+           (artifact_id, cell_id, team_id, database_id, direction, op_id, sha256, bytes)
+         values ($1,$2,$3,$4,'import',null,$5,$6)`,
+      [artifactId, cell, String(dbRow.team_id), id, stored.sha256, stored.bytes]
+    )
+    const stats = conversion.stats()
+    return c.json(
+      {
+        data: {
+          assetId: artifactId,
+          sha256: stored.sha256,
+          bytes: stored.bytes,
+          inputSha256: stats.inputSha256,
+          inputBytes: stats.inputBytes,
+          rows: stats.rows,
+          table: query.table,
+          columns: stats.columns,
+        },
+      },
       201
     )
   })
