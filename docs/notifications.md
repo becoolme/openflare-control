@@ -9,6 +9,11 @@ deploys, backups, certificates, cells and quotas. Events go to **channels**:
 - **discord**: an HTTPS `POST` to a Discord webhook URL, rendered as a
   mention-safe embed;
 - **gotify**: an HTTPS `POST` to a Gotify message URL, rendered with Gotify severity priorities;
+- **telegram**: a Telegram Bot API `sendMessage` call, rendered as bounded HTML;
+- **ntfy**: a JSON publish to an ntfy server, rendered with ntfy priorities and tags;
+- **pushover**: a Pushover `messages.json` call, rendered with Pushover priorities;
+- **lark**: an HTTPS `POST` to a Lark/Feishu custom-bot webhook, rendered as plain text;
+- **mattermost**: an HTTPS `POST` to a Mattermost incoming webhook, rendered as markdown;
 - **email**: a plain-text message sent through an SMTP relay that you
   configure.
 
@@ -133,7 +138,7 @@ To verify a signature:
 
 ### Outbound network policy
 
-A webhook, Slack, Discord or Gotify URL is chosen by a tenant or an operator. The plane
+A URL channel target is chosen by a tenant or an operator. The plane
 therefore treats every webhook request as untrusted egress, through the plane's single SSRF
 guard `apps/plane/src/outboundUrl.ts`. MCP client metadata fetches use the
 same `public` policy; self-hosted GitLab/Gitea base URLs use its
@@ -253,6 +258,76 @@ bounded plain `title`/`message` plus severity priority (`info` 2, `warning` 5,
 `error` 8). Details are included as bounded, already-redacted JSON in the plain
 message.
 
+## Telegram delivery
+
+Telegram channels use the Bot API `sendMessage` endpoint as their canonical URL:
+
+```
+https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>
+```
+
+The bot token comes from `@BotFather`; `chat_id` is the numeric user, group or
+channel id (negative for groups/channels — `@userinfobot` or the `getUpdates`
+API reveal it). A self-hosted Bot API server works the same way. The whole URL
+is a credential: sealed at rest, masked in display, rotated by `PATCH`ing a
+replacement URL. At delivery time `chat_id` is lifted out of the query string
+into the JSON body, so neither it nor the token appears in a request line.
+
+The message is bounded HTML (`parse_mode=HTML`, previews disabled, 4096
+character cap): a severity icon and bold title, the summary, details as a
+`<pre>` block, and the event context. Severity does not change delivery —
+Telegram has no priority concept.
+
+## ntfy delivery
+
+ntfy channels use the topic URL, on `ntfy.sh` or a self-hosted server:
+
+```
+https://ntfy.sh/<topic>
+```
+
+The topic is a single path segment, and the topic name is the credential —
+pick something unguessable. ntfy publishes JSON at the server **root** with
+the topic inside the body (`{"topic": …, "title": …, "message": …,
+"priority": …, "tags": …}`), so delivery rewrites the topic URL accordingly.
+Protected topics can carry credentials in the query string
+(`?auth=<base64-of-user:password-or-token>` per the ntfy authentication docs);
+the query rides along to the publish request and is sealed at rest like the
+rest of the URL. Priorities map `info` 2, `warning` 4, `error` 5; tags carry a
+severity emoji shortcode.
+
+## Pushover delivery
+
+Pushover channels use the `messages.json` endpoint with both credentials in
+the query string:
+
+```
+https://api.pushover.net/1/messages.json?token=<app-token>&user=<user-key>
+```
+
+The application token comes from a registered Pushover application; `user` is
+the user or group key. At delivery time both are lifted into the JSON body and
+the query is stripped. Priorities map `info` -1 (quiet), `warning` 0 (normal),
+`error` 1 (high); emergency priority (2) needs retry/expire mechanics and is
+deliberately not used. Messages are bounded to the Pushover 1024/250 character
+caps.
+
+## Lark delivery
+
+Lark channels use a Lark/Feishu custom-bot webhook URL
+(`https://open.larksuite.com/open-apis/bot/v2/hook/…` or the Feishu
+equivalent). The body is a `msg_type: text` message with the title, summary,
+details and event context as plain text. Lark bot keyword/signature security
+settings are server-side and orthogonal; the webhook path itself is the
+credential.
+
+## Mattermost delivery
+
+Mattermost channels use an incoming webhook URL
+(`https://<server>/hooks/…`). The body is Slack-shaped markdown (`username:
+OpenFlare`, `text` with a severity icon, bold title, summary, details in a
+fenced block and the event context), which Mattermost renders natively.
+
 ## Email
 
 Email channels need SMTP. Without `PLANE_SMTP_HOST`, the API refuses to
@@ -336,6 +411,11 @@ These are the create bodies:
 { "kind": "slack", "name": "slack-ops", "url": "https://hooks.slack.com/services/T…/B…/…", "events": ["deploy.failed"] }
 { "kind": "discord", "name": "discord-ops", "url": "https://discord.com/api/webhooks/…/…", "events": ["deploy.failed"] }
 { "kind": "gotify", "name": "gotify-ops", "url": "https://gotify.example/message?token=…", "events": ["deploy.failed"] }
+{ "kind": "telegram", "name": "tg-ops", "url": "https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>", "events": ["deploy.failed"] }
+{ "kind": "ntfy", "name": "ntfy-ops", "url": "https://ntfy.sh/<topic>", "events": ["deploy.failed"] }
+{ "kind": "pushover", "name": "push-ops", "url": "https://api.pushover.net/1/messages.json?token=<app>&user=<user>", "events": ["deploy.failed"] }
+{ "kind": "lark", "name": "lark-ops", "url": "https://open.larksuite.com/open-apis/bot/v2/hook/…", "events": ["deploy.failed"] }
+{ "kind": "mattermost", "name": "mm-ops", "url": "https://mattermost.example/hooks/…", "events": ["deploy.failed"] }
 { "kind": "email", "name": "oncall", "recipients": ["oncall@example.com"], "events": ["backup.failed"] }
 ```
 

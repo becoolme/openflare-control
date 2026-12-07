@@ -1,5 +1,6 @@
 <script setup lang="ts">
-/** Notification channels: signed webhooks, Slack, Discord, Gotify and email, per team or
+/** Notification channels: signed webhooks, Slack, Discord, Gotify, Telegram, ntfy,
+ *  Pushover, Lark, Mattermost and email, per team or
  *  installation-wide. Events fan out through the plane's outbox with retries;
  *  see docs/notifications.md for payloads and signature verification. */
 definePageMeta({
@@ -17,7 +18,17 @@ interface EventType {
 interface Channel {
   id: string
   teamId: string | null
-  kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+  kind:
+    | 'webhook'
+    | 'slack'
+    | 'discord'
+    | 'gotify'
+    | 'telegram'
+    | 'ntfy'
+    | 'pushover'
+    | 'lark'
+    | 'mattermost'
+    | 'email'
   name: string
   enabled: boolean
   events: string[]
@@ -76,6 +87,49 @@ const recipients = ref('')
 const picked = reactive<Record<string, boolean>>({})
 const createError = ref<string | null>(null)
 const revealed = ref<{ name: string; secret: string } | null>(null)
+
+const URL_HINTS: Record<string, { placeholder: string; hint: string }> = {
+  webhook: {
+    placeholder: 'https://hooks.example.com/openflare',
+    hint: 'Any HTTPS endpoint. The body is the signed JSON event payload.',
+  },
+  slack: {
+    placeholder: 'https://hooks.slack.com/services/T…/B…/…',
+    hint: 'Slack incoming webhook URL (slack.com/apps → Incoming Webhooks).',
+  },
+  discord: {
+    placeholder: 'https://discord.com/api/webhooks/…/…',
+    hint: 'Discord channel webhook URL (channel settings → Integrations → Webhooks).',
+  },
+  gotify: {
+    placeholder: 'https://gotify.example/message?token=…',
+    hint: 'Gotify message URL including the application token.',
+  },
+  telegram: {
+    placeholder: 'https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>',
+    hint: 'Bot API sendMessage URL: bot<token> from @BotFather, chat_id as a query parameter (get it from @userinfobot or the getUpdates API).',
+  },
+  ntfy: {
+    placeholder: 'https://ntfy.sh/<topic>',
+    hint: 'Topic URL on ntfy.sh or a self-hosted server. The topic name is the secret; protected topics can carry ?auth=<base64> (see docs).',
+  },
+  pushover: {
+    placeholder: 'https://api.pushover.net/1/messages.json?token=<app>&user=<user>',
+    hint: 'Pushover messages endpoint with your application token and user/group key as query parameters.',
+  },
+  lark: {
+    placeholder: 'https://open.larksuite.com/open-apis/bot/v2/hook/…',
+    hint: 'Lark/Feishu custom bot webhook URL (group chat → Bots → add a custom bot).',
+  },
+  mattermost: {
+    placeholder: 'https://mattermost.example/hooks/…',
+    hint: 'Mattermost incoming webhook URL (Integrations → Incoming Webhooks).',
+  },
+}
+const urlPlaceholder = computed(
+  () => (URL_HINTS[kind.value] ?? URL_HINTS.webhook!).placeholder
+)
+const urlHint = computed(() => (URL_HINTS[kind.value] ?? URL_HINTS.webhook!).hint)
 
 function resetForm() {
   name.value = ''
@@ -200,10 +254,11 @@ async function copySecret(secret: string) {
         </h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
           Send deploy, backup, certificate, cell and quota events to a signed webhook, Slack,
-          Discord, Gotify or email. Team channels receive that team's events; installation-wide channels also receive
+          Discord, Gotify, Telegram, ntfy, Pushover, Lark, Mattermost or email. Team channels receive
+          that team's events; installation-wide channels also receive
           operator events such as backup failures and offline cells. Generic webhook bodies are
-          signed with HMAC-SHA256 and the signing secret is shown only once; Slack, Discord and Gotify
-          use their secret webhook URLs instead.
+          signed with HMAC-SHA256 and the signing secret is shown only once; the other URL channels
+          authenticate through their secret target URLs instead.
         </p>
       </div>
       <UiButton v-if="!showCreate" variant="primary" @click="showCreate = true">
@@ -240,12 +295,18 @@ async function copySecret(secret: string) {
             <option value="slack">Slack</option>
             <option value="discord">Discord</option>
             <option value="gotify">Gotify</option>
+            <option value="telegram">Telegram</option>
+            <option value="ntfy">ntfy</option>
+            <option value="pushover">Pushover</option>
+            <option value="lark">Lark</option>
+            <option value="mattermost">Mattermost</option>
             <option value="email" :disabled="!smtpConfigured">Email{{ smtpConfigured ? '' : ' (SMTP not configured)' }}</option>
           </UiSelect>
         </label>
         <label class="control-field">Name<input v-model="name" required maxlength="80" class="inp" placeholder="ops-alerts"></label>
         <label v-if="kind !== 'email'" class="control-field span-all">URL (https)
-          <input v-model="url" required type="url" class="inp" :placeholder="kind === 'slack' ? 'https://hooks.slack.com/services/T…/B…/…' : kind === 'discord' ? 'https://discord.com/api/webhooks/…/…' : kind === 'gotify' ? 'https://gotify.example/message?token=…' : 'https://hooks.example.com/openflare'">
+          <input v-model="url" required type="url" class="inp" :placeholder="urlPlaceholder">
+          <span class="csf-hint">{{ urlHint }}</span>
         </label>
         <label v-else class="control-field span-all">Recipients (comma separated)
           <input v-model="recipients" required class="inp" placeholder="oncall@example.com, ops@example.com">

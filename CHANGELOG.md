@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Notification channels
+
+- **Telegram, ntfy, Pushover, Lark and Mattermost notification channels** join webhook/Slack/Discord/Gotify/email. Telegram uses the canonical Bot API `sendMessage` URL with `chat_id` in the query string, Pushover carries the application token and user key as query parameters, and ntfy publishes JSON at the server root with optional `?auth=` credentials for protected topics; in all three the credential parameters are lifted into the request body at delivery time so they never appear in a request line. Lark renders plain-text custom-bot messages and Mattermost renders Slack-shaped markdown. Every new kind is sealed at rest, masked in display, validated for shape at create/patch time, and covered by renderer unit tests plus end-to-end delivery tests.
+
 ## 2026-12-07 — 0.11.1: worker publication and standalone-container firewall hotfix
 
 - **Fix worker publication after upgrades across the `vrt` → `of` rename.** Schema apply now migrates databases whose `plane_workers.runtime` default or rows still carry the pre-rename label, so upgraded and newly inserted workers are projected as `OF` again. Publication also fails closed with `409 OF_PUBLICATION_TARGET_MISSING` when the targeted active worker is absent from the signed `compute.desired` payload, instead of reporting success for a worker the cell cannot serve.

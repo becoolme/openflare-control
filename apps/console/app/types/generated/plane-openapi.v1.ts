@@ -273,7 +273,17 @@ export type KvNamespace = {
 export type NotificationChannel = {
   id: string
   teamId: string | null
-  kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
+  kind:
+    | 'webhook'
+    | 'slack'
+    | 'discord'
+    | 'gotify'
+    | 'telegram'
+    | 'ntfy'
+    | 'pushover'
+    | 'lark'
+    | 'mattermost'
+    | 'email'
   name: string
   enabled: boolean
   events: Array<string>

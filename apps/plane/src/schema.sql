@@ -1854,7 +1854,7 @@ end $$;
 create table if not exists plane_notification_channels (
   channel_id text primary key,
   team_id text references plane_teams(team_id) on delete cascade,
-  kind text not null check (kind in ('webhook','slack','discord','gotify','email')),
+  kind text not null check (kind in ('webhook','slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost','email')),
   name text not null,
   enabled boolean not null default true,
   url_sealed text,
@@ -1863,14 +1863,14 @@ create table if not exists plane_notification_channels (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   check ((kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
-      or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
+      or (kind in ('slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost') and url_sealed is not null and secret_sealed is null)
       or (kind = 'email' and cardinality(recipients) > 0))
 );
 do $$
 begin
   if not exists (
     select 1 from pg_constraint
-      where conname = 'plane_notification_channels_kind_v4'
+      where conname = 'plane_notification_channels_kind_v5'
         and conrelid = 'plane_notification_channels'::regclass
   ) then
     alter table plane_notification_channels
@@ -1880,12 +1880,14 @@ begin
     alter table plane_notification_channels
       drop constraint if exists plane_notification_channels_kind_v3;
     alter table plane_notification_channels
-      add constraint plane_notification_channels_kind_v4
-      check (kind in ('webhook','slack','discord','gotify','email'));
+      drop constraint if exists plane_notification_channels_kind_v4;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_kind_v5
+      check (kind in ('webhook','slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost','email'));
   end if;
   if not exists (
     select 1 from pg_constraint
-      where conname = 'plane_notification_channels_shape_v4'
+      where conname = 'plane_notification_channels_shape_v5'
         and conrelid = 'plane_notification_channels'::regclass
   ) then
     alter table plane_notification_channels
@@ -1895,9 +1897,11 @@ begin
     alter table plane_notification_channels
       drop constraint if exists plane_notification_channels_shape_v3;
     alter table plane_notification_channels
-      add constraint plane_notification_channels_shape_v4 check (
+      drop constraint if exists plane_notification_channels_shape_v4;
+    alter table plane_notification_channels
+      add constraint plane_notification_channels_shape_v5 check (
         (kind = 'webhook' and url_sealed is not null and secret_sealed is not null)
-        or (kind in ('slack','discord','gotify') and url_sealed is not null and secret_sealed is null)
+        or (kind in ('slack','discord','gotify','telegram','ntfy','pushover','lark','mattermost') and url_sealed is not null and secret_sealed is null)
         or (kind = 'email' and cardinality(recipients) > 0)
       );
   end if;
