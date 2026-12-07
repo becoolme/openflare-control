@@ -292,7 +292,7 @@ tenants hibernate after `OPENFLARE_SCALE_TO_ZERO_IDLE_MS` milliseconds
 (default `600000`, ten minutes); HTTP, cron, queue and alarm traffic wakes
 them on demand. The runtime remains fail-closed: active requests, pending
 `waitUntil` work, unsafe Durable Object alarm state and workflows do not
-hibernate. WebSocket hibernation remains a separate ingress opt-in.
+hibernate, and an open client WebSocket keeps its tenant resident.
 
 New installations persist the policy explicitly as:
 
