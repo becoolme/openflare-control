@@ -35,6 +35,7 @@ export function validString(field) {
   if (pattern === '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$') return 'valid-name'
   if (pattern === '^[a-z0-9][a-z0-9-]{0,62}$') return 'valid-name'
   if (pattern === '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$') return 'valid.name'
+  if (pattern === '^vol_[0-9a-z]{1,64}$') return 'vol_contract'
   if (c.minLength && c.minLength > 1) return 'a'.repeat(c.minLength)
   return 'valid'
 }
@@ -277,7 +278,41 @@ function operationIdPart(key) {
   return key.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
 }
 
+/** Cross-field refinements the approved per-field surface cannot express:
+ * exactly one member of each group must be non-null. The generated base keeps
+ * the first member; cases that set another member drop the rest, and cases
+ * that omit or null the kept member expect the refinement's rejection. */
+export const EXACTLY_ONE_OF = {
+  'PUT /api/v1/backups/volumes/policies body': ['intervalHours', 'dailyAtUtc'],
+}
+
+function exactlyOneGroup(operation, source) {
+  return EXACTLY_ONE_OF[`${operation.key} ${source}`] ?? null
+}
+
+function applyExactlyOneOfBase(operation, source, base) {
+  const group = exactlyOneGroup(operation, source)
+  if (!group) return base
+  const kept = { ...base }
+  for (const member of group.slice(1)) delete kept[member]
+  return kept
+}
+
 function addOperationCase(cases, operation, source, field, base, input) {
+  const group = exactlyOneGroup(operation, source)
+  let expect = expectationForDerived(field, input)
+  if (group?.includes(field.path)) {
+    const setsValue = input.kind !== 'omit' && input.kind !== 'null'
+    if (setsValue) {
+      base = { ...base }
+      for (const member of group) if (member !== field.path) delete base[member]
+    } else if (
+      base[field.path] != null &&
+      !group.some((m) => m !== field.path && base[m] != null)
+    ) {
+      expect = { outcome: 'reject', reason: 'exactly-one-of' }
+    }
+  }
   cases.push({
     id: `derived.operation.${operationIdPart(operation.key)}.${source}.${field.path}.${input.label}`,
     kind: 'derived-parser-input',
@@ -290,7 +325,7 @@ function addOperationCase(cases, operation, source, field, base, input) {
     derivedField: field,
     base,
     input,
-    expect: expectationForDerived(field, input),
+    expect,
     basis: {
       kind: 'approved-derived-snapshot',
       ref: 'contract/derived/control-zod-surface-approved.v1.json',
@@ -459,6 +494,7 @@ function operationInputCases(operation, source, fields, cases, deferred, rootFix
     return
   }
   const flat = constructDeepBase(fields)
+  flat.base = applyExactlyOneOfBase(operation, source, flat.base)
   for (const item of flat.deferred)
     deferred.push({ surface: `zod-operation-${source}`, operation: operation.key, ...item })
   if (!flat.constructible) {
@@ -581,6 +617,14 @@ export function generateDerivedZodOperationCases(approved, cases, deferred, root
       !operation?.[`${fixture.part}Fields`]?.some((f) => f.path === '<root>' && f.type === 'union')
     )
       throw new Error(`dangling root union fixture: ${key}`)
+  }
+  for (const [key, group] of Object.entries(EXACTLY_ONE_OF)) {
+    const part = key.slice(key.lastIndexOf(' ') + 1)
+    const operation = approved.operations?.find((o) => `${o.key} ${part}` === key)
+    if (!operation) continue
+    const paths = new Set((operation[`${part}Fields`] ?? []).map((f) => f.path))
+    if (!group.every((member) => paths.has(member)))
+      throw new Error(`dangling exactly-one-of group: ${key}`)
   }
   for (const operation of approved.operations ?? []) {
     operationInputCases(

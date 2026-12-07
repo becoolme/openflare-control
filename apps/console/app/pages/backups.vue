@@ -24,6 +24,14 @@ interface BackupJob {
   error: string | null
 }
 
+const route = useRoute()
+type BackupTab = 'system' | 'apps'
+const tab = computed<BackupTab>(() => (route.query.tab === 'apps' ? 'apps' : 'system'))
+const TABS: { key: BackupTab; label: string }[] = [
+  { key: 'system', label: 'System' },
+  { key: 'apps', label: 'Apps' },
+]
+
 const action = useAction()
 const { data, pending, error, refresh } = useLazyAsyncData('backups', () =>
   consoleApi<{ backups: BackupJob[] }>('/api/v1/backups')
@@ -171,17 +179,41 @@ function downloadUrl(job: BackupJob) {
         <div class="gl" style="margin-bottom: 6px">Infrastructure</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Backups</h1>
         <p class="muted" style="margin: 6px 0 0; font-size: 13.5px; max-width: 720px">
-          Control-plane restore points: the postgres database, worker bundle/asset stores, and the
-          installer state (secrets and configuration). Scheduled daily by default with retention
-          pruning; an automatic snapshot also precedes every console-driven update. Restore with
-          <span class="mono" style="color: var(--t2)">scripts/restore.sh</span> — cell-local data
-          (KV/D1/R2) is not part of this backup scope.
+          <template v-if="tab === 'system'">
+            Control-plane restore points: the postgres database, worker bundle/asset stores, and the
+            installer state (secrets and configuration). Scheduled with retention pruning; an
+            automatic snapshot also precedes every console-driven update. Restore with
+            <span class="mono" style="color: var(--t2)">scripts/restore.sh</span>.
+          </template>
+          <template v-else>
+            Application data: container volumes archived on their cell, encrypted with age and
+            uploaded to an S3 destination. Restore with
+            <span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span>.
+          </template>
         </p>
       </div>
-      <UiButton variant="primary" :disabled="action.pending.value" @click="triggerBackup">
+      <UiButton
+        v-if="tab === 'system'"
+        variant="primary"
+        :disabled="action.pending.value"
+        @click="triggerBackup"
+      >
         Back up now
       </UiButton>
     </div>
+    <UiTabs
+      ><UiTab
+        v-for="t in TABS"
+        :key="t.key"
+        :to="{ query: { ...route.query, tab: t.key } }"
+        :active="tab === t.key"
+        :aria-current="tab === t.key ? 'page' : undefined"
+        >{{ t.label }}</UiTab
+      ></UiTabs
+    >
+    <VolumeBackups v-if="tab === 'apps'" />
+    <template v-else>
+      <BackupSystemSettings />
     <UiBanner v-if="triggerError" tone="err" icon="warn">{{ triggerError }}</UiBanner>
 
     <section
@@ -384,6 +416,7 @@ function downloadUrl(job: BackupJob) {
         </tbody>
       </table>
     </section>
+    </template>
   </div>
 </template>
 

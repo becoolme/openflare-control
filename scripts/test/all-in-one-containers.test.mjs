@@ -334,7 +334,10 @@ test('enabled Standalone renders the [standalone] delivery dir', () => {
   )
   const rendered = parseToml(fillPlaceholders(text))
   assert.equal(rendered.containers, true)
-  assert.deepEqual({ ...rendered.standalone }, { dir: '/run/openflare/standalone' })
+  assert.deepEqual(
+    { ...rendered.standalone },
+    { dir: '/run/openflare/standalone', volume_backup: true }
+  )
   // Every pre-existing table survives untouched.
   const base = parseToml(fillPlaceholders(cellControllerTemplate))
   for (const key of Object.keys(base)) assert.deepEqual(rendered[key], base[key], key)
@@ -388,6 +391,7 @@ test('Standalone public TCP is off unless an address is set', () => {
     { ...rendered.standalone, public_tcp: { ...rendered.standalone.public_tcp } },
     {
       dir: '/run/openflare/standalone',
+      volume_backup: true,
       public_tcp: { address: '203.0.113.10', port_min: 20000, port_max: 20999 },
     }
   )

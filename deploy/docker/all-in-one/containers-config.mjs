@@ -224,5 +224,5 @@ export function renderStandaloneCellController(template, settings) {
   const publicTcp = pub
     ? `\n# Public TCP for standalone containers (opt-in, rendered by cell-init).\n[standalone.public_tcp]\naddress = "${pub.address}"\nport_min = ${pub.portMin}\nport_max = ${pub.portMax}\n`
     : ''
-  return `${body}\n# Standalone containers runner delivery (opt-in, rendered by cell-init).\n[standalone]\ndir = "${settings.deliveryDir}"\n${publicTcp}`
+  return `${body}\n# Standalone containers runner delivery (opt-in, rendered by cell-init).\n[standalone]\ndir = "${settings.deliveryDir}"\n# Container volume backups (containerVolumeBackup capability): the plane\n# still refuses them until OPENFLARE_BACKUP_AGE_RECIPIENTS is configured.\nvolume_backup = true\n${publicTcp}`
 }

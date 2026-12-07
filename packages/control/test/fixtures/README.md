@@ -1,7 +1,9 @@
 Wire fixtures copied from OpenFlare's `fixtures/of-wire/` (MIT, © 2026
 becoolme). The Rust cell-controller and this TypeScript plane validate the
-same JSON, so these files are the cross-language contract for `desired/ack`
-and the periodic `cell-report`.
+same JSON, so these files are the cross-language contract for `desired/ack`,
+the periodic `cell-report`, and the `CONTAINER_VOLUME_BACKUP` upload channel
+(`volume-backup-{start,complete}-body.json`, `volume-backup-ack-{done,failed}.json`,
+fed through the real handlers in `apps/plane/src/volumeBackups.e2e.test.ts`).
 
 **The runtime owns this contract.** Do not edit these files locally. CI checks
 out the exact OpenFlare commit in [`OPENFLARE_CONTRACT_REV`](../../../../OPENFLARE_CONTRACT_REV)
