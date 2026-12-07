@@ -771,12 +771,16 @@ export async function verifyR2({ api, waitFor, ingressBase, composeArgs, cell, t
   const chkGhost = await op({ op: 'head', key: 'chk/object2' })
   assert.equal(chkGhost.value, null, 'rejected checksum write leaves no object')
 
+  const delA = new Uint8Array([1, 0, 255])
+  const delB = new Uint8Array([2, 0, 254])
   const delKeep = new Uint8Array([9, 9, 9])
   const delOtherBucket = new Uint8Array([8, 8, 8])
-  await op({ op: 'put', key: 'del/a', bodyBase64: b64e(new Uint8Array([1, 0, 255])) })
-  await op({ op: 'put', key: 'del/b', bodyBase64: b64e(new Uint8Array([2, 0, 254])) })
+  await op({ op: 'put', key: 'del/a', bodyBase64: b64e(delA) })
+  await op({ op: 'put', key: 'del/b', bodyBase64: b64e(delB) })
   await op({ op: 'put', key: 'del/keep', bodyBase64: b64e(delKeep) })
   await op({ op: 'put', key: 'del/a', bodyBase64: b64e(delOtherBucket), binding: 'B2' })
+  await assertByteExact('del/a', delA, 'delete fixture del/a starts present')
+  await assertByteExact('del/b', delB, 'delete fixture del/b starts present')
   const delOut = await op({ op: 'delete', keys: ['del/a', 'del/b'] })
   assert.deepEqual(delOut, { ok: true }, 'delete of existing keys succeeds')
   for (const key of ['del/a', 'del/b']) {
