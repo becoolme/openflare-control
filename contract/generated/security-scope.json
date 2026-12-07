@@ -1,0 +1,1276 @@
+{
+  "schemaVersion": 1,
+  "source": "contract/generated/surface.json",
+  "scopedTeamRouteCount": 141,
+  "scopedRoutes": [
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/members/{login}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/projects/{project}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/teams/{teamId}/registry-credentials/{ref}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs/{opId}/artifact",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/cache/purges",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/container-templates",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}/references",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests/{digest}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs/{attempt}/{stage}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/source",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/notifications/channels",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/deliveries",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/projects",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/projects/{project}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/projects/{project}/environments",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/projects/{project}/environments/{env}/graph",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/registry-credentials",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/registry-credentials/{ref}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/usage",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/projects/{project}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}/registry-credentials/{ref}",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/browser-run/runner",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/notifications/channels",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/rotate-secret",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/notifications/channels/{channelId}/test",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/projects",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/projects/{project}/environments",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/teams/{teamId}/registry-credentials",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/default-hostname",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/members/{login}",
+      "scopes": [
+        "teamId"
+      ]
+    }
+  ],
+  "pilots": {
+    "workerEnvDualTenant": {
+      "description": "Every discovered worker vars/secrets route scoped by cell+team+worker must reject the same worker name under a second tenant and under a second cell before reading or mutating state.",
+      "routes": [
+        {
+          "method": "DELETE",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name",
+            "key"
+          ]
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name",
+            "key"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name",
+            "key"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
+          "scopes": [
+            "cellId",
+            "teamId",
+            "name",
+            "key"
+          ]
+        }
+      ]
+    },
+    "memberBasicCsrf": {
+      "description": "Basic member credentials are ambient console credentials; state-changing requests must require x-openflare-console-request: 1.",
+      "header": "x-openflare-console-request",
+      "applicable": true
+    }
+  }
+}

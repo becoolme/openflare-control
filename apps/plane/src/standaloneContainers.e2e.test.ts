@@ -660,6 +660,307 @@ maybe('standalone containers e2e', () => {
     await pool.query('update plane_workers set active_version_id=null where id=$1', [id])
   })
 
+  it('gates tcp ports and public TCP exposure on cell capabilities', async () => {
+    const pgBody = createBody('pg', {
+      image: 'postgres:18',
+      ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
+      healthCheck: { kind: 'tcp', portName: 'pg' },
+      volumes: [{ name: 'data', mountPath: '/var/lib/postgresql', sizeGb: 10 }],
+    })
+    // Cell without containerTcpPorts: tcp ports are refused before any write.
+    const noTcp = await call('POST', base, pgBody)
+    expect(noTcp.status).toBe(409)
+    expect(noTcp.body.error?.code ?? noTcp.body.code).toBe('container_tcp_ports_unsupported')
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true,"containerTcpPorts":true}'::jsonb
+        where cell_id=$1`,
+      [cell]
+    )
+    // tcp ports are never routed or HTTP-probed.
+    expect((await call('POST', base, { ...pgBody, autoDomain: true })).status).toBe(400)
+    expect(
+      (await call('POST', base, { ...pgBody, healthCheck: { kind: 'http', portName: 'pg' } }))
+        .status
+    ).toBe(400)
+    const created = await call('POST', base, pgBody)
+    expect(created.status).toBe(201)
+    expect(created.body.data.container.spec.ports).toEqual([
+      { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+    ])
+    expect(created.body.data.container.publicPorts).toEqual([])
+    expect(
+      (await call('POST', `${base}/pg/domains`, { hostname: 'pg.customer.test', portName: 'pg' }))
+        .status
+    ).toBe(400)
+
+    let tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
+    let ctr = tenant.standaloneContainers.find((x: any) => x.name === 'pg')
+    expect(ctr.ports).toEqual([{ name: 'pg', containerPort: 5432, protocol: 'tcp' }])
+    expect(ctr.publicTcp).toBeUndefined()
+
+    // Public TCP is off until the cell reports a pool.
+    const expose = { portName: 'pg', allowCidrs: ['198.51.100.7/32'] }
+    const noPool = await call('POST', `${base}/pg/public-ports`, expose)
+    expect(noPool.status).toBe(409)
+    expect(noPool.body.error?.code ?? noPool.body.code).toBe('public_tcp_unsupported')
+    await pool.query(`update plane_cells set capabilities=$2::jsonb where cell_id=$1`, [
+      cell,
+      JSON.stringify({
+        standaloneContainers: true,
+        containerTcpPorts: true,
+        standaloneContainersPublicTcp: { address: '203.0.113.10', portRange: [20000, 20001] },
+      }),
+    ])
+    // Validation: tcp port only, CIDR host bits clear, explicit internet opt-in.
+    expect(
+      (await call('POST', `${base}/shop/public-ports`, { ...expose, portName: 'http' })).status
+    ).toBe(400)
+    expect(
+      (
+        await call('POST', `${base}/pg/public-ports`, {
+          ...expose,
+          allowCidrs: ['198.51.100.7/24'],
+        })
+      ).status
+    ).toBe(400)
+    const open = await call('POST', `${base}/pg/public-ports`, {
+      ...expose,
+      allowCidrs: ['0.0.0.0/0'],
+    })
+    expect(open.status).toBe(400)
+    expect(open.body.error?.code ?? open.body.code).toBe('OF_CONFIRMATION_REQUIRED')
+
+    const ok = await call('POST', `${base}/pg/public-ports`, expose)
+    expect(ok.status).toBe(201)
+    expect(ok.body.data.publicPort).toMatchObject({
+      portName: 'pg',
+      hostPort: 20000,
+      address: '203.0.113.10',
+      allowCidrs: ['198.51.100.7/32'],
+      status: 'ACTIVE',
+      openToInternet: false,
+    })
+    expect((await call('POST', `${base}/pg/public-ports`, expose)).status).toBe(409)
+
+    tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
+    ctr = tenant.standaloneContainers.find((x: any) => x.name === 'pg')
+    expect(ctr.publicTcp).toEqual([
+      { portName: 'pg', hostPort: 20000, allowCidrs: ['198.51.100.7/32'] },
+    ])
+
+    // Widening to the internet needs confirmation and is audited as such.
+    const widen = { allowCidrs: ['0.0.0.0/0', '::/0'] }
+    expect((await call('PATCH', `${base}/pg/public-ports/pg`, widen)).status).toBe(400)
+    const widened = await call('PATCH', `${base}/pg/public-ports/pg`, {
+      ...widen,
+      confirmOpenToInternet: true,
+    })
+    expect(widened.status).toBe(200)
+    expect(widened.body.data.publicPort.openToInternet).toBe(true)
+    const audit = await pool.query(
+      `select action, details from plane_audit_events
+        where team_id=$1 and action like 'container.publicPort.%' order by id`,
+      [team]
+    )
+    expect(audit.rows.map((r) => r.action)).toEqual([
+      'container.publicPort.expose',
+      'container.publicPort.update',
+    ])
+    expect(audit.rows[1].details).toMatchObject({ openToInternet: true, hostPort: 20000 })
+
+    // An exposed port may not disappear or turn into http.
+    const dropped = await call('PATCH', `${base}/pg`, {
+      ports: [{ name: 'pg', containerPort: 5432, protocol: 'http' }],
+      healthCheck: null,
+    })
+    expect(dropped.status).toBe(409)
+    expect(dropped.body.error?.code ?? dropped.body.code).toBe('OF_CONTAINER_PORT_IN_USE')
+
+    // Runner-reported listener state shows on the exposure.
+    const view = (await call('GET', `${base}/pg`)).body.data.container
+    const push = await call('POST', `/api/internal/clusters/${cell}/of/containers/status`, {
+      observedAtMs: Date.now() + 60_000,
+      revision: 10,
+      containers: [
+        {
+          tenantId: team,
+          containerId: view.containerId,
+          deploymentId: view.activeDeploymentId,
+          desiredReplicas: 1,
+          readyReplicas: 1,
+          publicTcp: [
+            { portName: 'pg', hostPort: 20000, state: 'bind_failed', error: 'EADDRINUSE' },
+          ],
+        },
+      ],
+    })
+    expect(push.status).toBe(200)
+    const listed = await call('GET', `${base}/pg/public-ports`)
+    expect(listed.body.data.publicPorts[0].listener).toEqual({
+      state: 'bind_failed',
+      error: 'EADDRINUSE',
+    })
+
+    // A shrunk pool suspends (keeps, stops rendering) the exposure.
+    await pool.query(
+      `update plane_cells set capabilities=jsonb_set(capabilities,
+         '{standaloneContainersPublicTcp,portRange}', '[20001,20001]') where cell_id=$1`,
+      [cell]
+    )
+    expect((await call('GET', `${base}/pg/public-ports`)).body.data.publicPorts[0].status).toBe(
+      'SUSPENDED'
+    )
+    // Capability changes apply on the next publication (as for every bit).
+    expect((await call('PUT', `${base}/pg/vars/POSTGRES_DB`, { value: 'app' })).status).toBe(200)
+    tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
+    expect(tenant.standaloneContainers.find((x: any) => x.name === 'pg').publicTcp).toBeUndefined()
+    await pool.query(
+      `update plane_cells set capabilities=jsonb_set(capabilities,
+         '{standaloneContainersPublicTcp,portRange}', '[20000,20001]') where cell_id=$1`,
+      [cell]
+    )
+
+    // Unexpose releases with a cooldown: the port is not reused immediately.
+    expect((await call('DELETE', `${base}/pg/public-ports/pg`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/pg/public-ports/pg`)).status).toBe(404)
+    const again = await call('POST', `${base}/pg/public-ports`, expose)
+    expect(again.status).toBe(201)
+    expect(again.body.data.publicPort.hostPort).toBe(20001)
+    // Pool [20000,20001]: 20000 cooling down, 20001 taken → exhausted.
+    const second = await call('POST', base, { ...pgBody, name: 'pg2' })
+    expect(second.status).toBe(201)
+    const full = await call('POST', `${base}/pg2/public-ports`, expose)
+    expect(full.status).toBe(409)
+    expect(full.body.error?.code ?? full.body.code).toBe('OF_PUBLIC_PORT_POOL_EXHAUSTED')
+
+    // Deleting the container releases its exposure.
+    expect((await call('DELETE', `${base}/pg`)).status).toBe(200)
+    expect((await call('DELETE', `${base}/pg2`)).status).toBe(200)
+    const active = await pool.query(
+      `select 1 from plane_container_public_ports where cluster_id=$1 and released_at is null`,
+      [cell]
+    )
+    expect(active.rowCount).toBe(0)
+  })
+
+  it('creates PostgreSQL and Redis containers from templates', async () => {
+    const tplBase = `/api/v1/cells/${cell}/teams/${team}/container-templates`
+    const catalog = await call('GET', tplBase)
+    expect(catalog.status).toBe(200)
+    const pgTpl = catalog.body.data.templates.find((t: any) => t.id === 'postgres')
+    expect(pgTpl.available).toBe(true)
+    expect(pgTpl.versions.map((v: any) => [v.major, v.default])).toEqual([
+      ['18', true],
+      ['19', false],
+    ])
+    expect(catalog.body.data.templates.find((t: any) => t.id === 'redis').versions[0].image).toBe(
+      'redis:8'
+    )
+    // A bare cell (no tcp ports) shows the catalog as unavailable and refuses creation.
+    const bareCatalog = await call(
+      'GET',
+      `/api/v1/cells/${bareCell}/teams/${team}/container-templates`
+    )
+    expect(bareCatalog.body.data.templates[0].available).toBe(false)
+
+    const created = await call('POST', base, {
+      name: 'tpl-db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop', volumeGb: 20 },
+    })
+    expect(created.status).toBe(201)
+    const pw = created.body.data.generatedSecrets[0]
+    expect(pw.name).toBe('POSTGRES_PASSWORD')
+    expect(pw.value).toMatch(/^[A-Za-z0-9]{32}$/)
+    expect(created.body.data.connection.internal).toBe(
+      `postgres://postgres:${pw.value}@tpl-db.internal:5432/shop`
+    )
+    const ctr = created.body.data.container
+    expect(ctr.template).toEqual({
+      id: 'postgres',
+      major: '18',
+      connection: {
+        internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
+        public: null,
+        cli: 'psql "postgres://postgres:***@tpl-db.internal:5432/shop"',
+      },
+    })
+    expect(ctr.secrets).toEqual(['POSTGRES_PASSWORD'])
+    expect(ctr.spec.image).toBe('postgres:18')
+    expect(ctr.spec.volumes).toMatchObject([
+      { name: 'data', mountPath: '/var/lib/postgresql', sizeGb: 20 },
+    ])
+    expect(JSON.stringify(ctr)).not.toContain(pw.value)
+    const [audit] = (
+      await pool.query(
+        `select details from plane_audit_events where action='container.create' and resource_id=$1`,
+        [ctr.containerId]
+      )
+    ).rows
+    expect(audit.details.template).toEqual({ id: 'postgres', major: '18' })
+    expect(JSON.stringify(audit.details)).not.toContain(pw.value)
+    // Desired carries a digest, never the tag.
+    const tenant = (await desired()).payload.tenants.find((t: any) => t.tenantId === team)
+    expect(tenant.standaloneContainers.find((x: any) => x.name === 'tpl-db').image).toMatch(
+      /@sha256:/
+    )
+
+    // Later reads never return the password.
+    const read = await call('GET', `${base}/tpl-db`)
+    expect(read.body.data.generatedSecrets).toBeUndefined()
+
+    // Minor updates within the major are allowed; a major swap is refused.
+    expect((await call('PATCH', `${base}/tpl-db`, { image: 'postgres:18.8' })).status).toBe(200)
+    const major = await call('PATCH', `${base}/tpl-db`, { image: 'postgres:19' })
+    expect(major.status).toBe(409)
+    expect(major.body.error?.code ?? major.body.code).toBe('OF_TEMPLATE_MAJOR_UPGRADE')
+    expect((await call('POST', `${base}/tpl-db/deployments`, { image: 'mysql:18' })).status).toBe(
+      409
+    )
+
+    // Public access surfaces in the masked connection info.
+    await pool.query(
+      `update plane_cells set capabilities=jsonb_set(capabilities,
+         '{standaloneContainersPublicTcp,portRange}', '[20100,20110]') where cell_id=$1`,
+      [cell]
+    )
+    const exposed = await call('POST', `${base}/tpl-db/public-ports`, {
+      portName: 'pg',
+      allowCidrs: ['198.51.100.0/24'],
+    })
+    expect(exposed.status).toBe(201)
+    expect(
+      (await call('GET', `${base}/tpl-db`)).body.data.container.template.connection.public
+    ).toBe('postgres://postgres:***@203.0.113.10:20100/shop?sslmode=prefer')
+
+    const redis = await call('POST', base, {
+      name: 'tpl-cache',
+      template: { id: 'redis', major: '8' },
+    })
+    expect(redis.status).toBe(201)
+    expect(redis.body.data.container.spec.volumes).toMatchObject([
+      { name: 'data', mountPath: '/data', sizeGb: 5 },
+    ])
+    expect(redis.body.data.generatedSecrets[0].name).toBe('REDIS_PASSWORD')
+
+    // Invalid template requests fail validation before any write.
+    for (const bad of [
+      { name: 'x1', template: { id: 'postgres', major: '17' } },
+      { name: 'x2', template: { id: 'redis', major: '8', tag: '7.4' } },
+      { name: 'x3', template: { id: 'mysql', major: '8' } },
+      { name: 'x4', template: { id: 'postgres', major: '18' }, image: 'postgres:18' },
+    ])
+      expect((await call('POST', base, bad)).status, JSON.stringify(bad)).toBe(400)
+    const refused = await call('POST', `/api/v1/cells/${bareCell}/teams/${team}/containers`, {
+      name: 'tpl-bare',
+      template: { id: 'redis', major: '8' },
+    })
+    expect(refused.status).toBeGreaterThanOrEqual(400)
+
+    for (const n of ['tpl-db', 'tpl-cache'])
+      expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
+  })
+
   it('deletes with tombstones and retained or purged volumes', async () => {
     const [row] = (
       await pool.query('select container_id from plane_containers where team_id=$1 and name=$2', [

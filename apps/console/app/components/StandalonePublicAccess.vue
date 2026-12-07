@@ -1,0 +1,327 @@
+<script setup lang="ts">
+import {
+  cidrError,
+  opensToInternet,
+  publicEndpoint,
+  splitCidrs,
+  type ContainerPort,
+  type ContainerPublicPort,
+  type StandaloneContainer,
+} from '~/utils/standaloneContainers'
+/**
+ * Connection info (template containers) and public TCP exposure
+ * (containers-public-tcp-design) for a standalone container's Overview tab.
+ * Public TCP is off by default; exposing a port allocates a cell host port
+ * and admits only the listed source CIDRs. No TLS is terminated: clients
+ * connect to IP:port and the database's own TLS settings apply.
+ */
+const props = defineProps<{ container: StandaloneContainer; apiPath: string }>()
+const emit = defineEmits<{ changed: [] }>()
+const { caps } = useCellCapabilities()
+const { copy } = useCopy()
+const action = useAction()
+
+const ports = computed<ContainerPort[]>(
+  () =>
+    props.container.ports ??
+    (props.container as { spec?: { ports?: ContainerPort[] } }).spec?.ports ??
+    []
+)
+const tcpPorts = computed(() => ports.value.filter((p) => p.protocol === 'tcp'))
+const exposed = computed<ContainerPublicPort[]>(() => props.container.publicPorts ?? [])
+const unexposed = computed(() =>
+  tcpPorts.value.filter((p) => !exposed.value.some((x) => x.portName === p.name))
+)
+// An object ({address, portRange}) when the cell serves public TCP. An
+// existing ACTIVE exposure also proves it (capabilities may lag).
+const cellServes = computed(
+  () =>
+    !!caps.value?.standaloneContainersPublicTcp || exposed.value.some((p) => p.status === 'ACTIVE')
+)
+const connection = computed(() => props.container.template?.connection ?? null)
+
+/* ---------- expose / edit dialog ---------- */
+interface Editing {
+  portName: string
+  existing: boolean
+  cidrs: string
+  confirm: boolean
+}
+const editing = ref<Editing | null>(null)
+const parsed = computed(() => (editing.value ? splitCidrs(editing.value.cidrs) : []))
+const cidrErrors = computed(() =>
+  parsed.value.map(cidrError).filter((e): e is string => e !== null)
+)
+const wide = computed(() => opensToInternet(parsed.value))
+const canSave = computed(
+  () =>
+    !!editing.value &&
+    parsed.value.length > 0 &&
+    parsed.value.length <= 32 &&
+    !cidrErrors.value.length &&
+    (!wide.value || editing.value.confirm)
+)
+function openExpose(portName: string) {
+  editing.value = { portName, existing: false, cidrs: '', confirm: false }
+}
+function openEdit(p: ContainerPublicPort) {
+  editing.value = {
+    portName: p.portName,
+    existing: true,
+    cidrs: p.allowCidrs.join('\n'),
+    confirm: false,
+  }
+}
+async function save() {
+  const e = editing.value
+  if (!e || !canSave.value) return
+  const body = {
+    allowCidrs: parsed.value,
+    ...(wide.value ? { confirmOpenToInternet: true } : {}),
+  }
+  const done = await action.run(
+    () =>
+      e.existing
+        ? consoleApi(`${props.apiPath}/public-ports/${encodeURIComponent(e.portName)}`, {
+            method: 'PATCH',
+            body,
+          })
+        : consoleApi(`${props.apiPath}/public-ports`, {
+            method: 'POST',
+            body: { portName: e.portName, ...body },
+          }),
+    { success: e.existing ? `${e.portName} allow-list updated` : `${e.portName} exposed` }
+  )
+  if (done !== undefined) {
+    editing.value = null
+    emit('changed')
+  }
+}
+
+const removing = ref<string | null>(null)
+async function unexpose() {
+  const portName = removing.value
+  if (!portName) return
+  const done = await action.run(
+    () =>
+      consoleApi(`${props.apiPath}/public-ports/${encodeURIComponent(portName)}`, {
+        method: 'DELETE',
+      }),
+    { success: `${portName} is internal again` }
+  )
+  if (done !== undefined) {
+    removing.value = null
+    emit('changed')
+  }
+}
+
+function listenerTone(p: ContainerPublicPort): 'ok' | 'warn' | 'err' | 'neu' {
+  if (p.status === 'SUSPENDED') return 'warn'
+  if (!p.listener) return 'neu'
+  return p.listener.state === 'listening' ? 'ok' : 'err'
+}
+function listenerLabel(p: ContainerPublicPort): string {
+  if (p.status === 'SUSPENDED') return 'suspended'
+  return p.listener?.state ?? 'pending'
+}
+</script>
+
+<template>
+  <section v-if="connection" class="card" style="padding: 16px" data-connection-card>
+    <div class="ch-h">
+      <span class="t">Connection</span>
+      <span class="muted" style="font-size: 12px"
+        >{{ container.template?.id }} {{ container.template?.major }} · password is masked</span
+      >
+    </div>
+    <div class="sc-kv">
+      <div>
+        <span class="muted">Internal</span>
+        <span class="spa-val"
+          ><span class="mono">{{ connection.internal }}</span
+          ><UiButton variant="secondary" size="sm" @click="copy(connection.internal)"
+            >Copy</UiButton
+          ></span
+        >
+      </div>
+      <div v-if="connection.public" data-connection="public">
+        <span class="muted">Public</span>
+        <span class="spa-val"
+          ><span class="mono">{{ connection.public }}</span
+          ><UiButton variant="secondary" size="sm" @click="copy(connection.public)"
+            >Copy</UiButton
+          ></span
+        >
+      </div>
+      <div>
+        <span class="muted">CLI</span>
+        <span class="spa-val"
+          ><span class="mono">{{ connection.cli }}</span
+          ><UiButton variant="secondary" size="sm" @click="copy(connection.cli)"
+            >Copy</UiButton
+          ></span
+        >
+      </div>
+    </div>
+    <p class="muted" style="font-size: 12px; margin: 8px 0 0">
+      Replace <span class="mono">***</span> with the password shown at creation. Forgot it? Set a
+      new value for the password secret in Variables and redeploy.
+    </p>
+  </section>
+
+  <section v-if="tcpPorts.length || exposed.length" class="card" style="padding: 0" data-public-tcp>
+    <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)">
+      <span class="sec-t" style="font-size: 14px">Public TCP access</span>
+      <span class="muted" style="font-size: 12px; margin-left: 8px"
+        >off by default · plain TCP on the cell's IP, no TLS termination</span
+      >
+    </div>
+    <UiBanner v-if="!cellServes" tone="info" icon="info" style="margin: 12px 16px">
+      This cell does not offer public TCP. Ask the operator to configure a public TCP address and
+      port range.
+    </UiBanner>
+    <table class="tbl">
+      <tbody>
+        <tr v-for="p in exposed" :key="p.portName" :data-public-port="p.portName">
+          <td class="mono">{{ p.portName }}</td>
+          <td class="mono">
+            <span v-if="publicEndpoint(p)">{{ publicEndpoint(p) }}</span>
+            <span v-else class="dim">:{{ p.hostPort }}</span>
+            <UiButton
+              v-if="publicEndpoint(p)"
+              variant="secondary"
+              size="sm"
+              style="margin-left: 8px"
+              @click="copy(publicEndpoint(p)!)"
+              >Copy</UiButton
+            >
+          </td>
+          <td class="sm">
+            <UiBadge v-if="p.openToInternet" tone="warn">open to internet</UiBadge>
+            <span v-else class="mono dim">{{ p.allowCidrs.join(', ') }}</span>
+          </td>
+          <td>
+            <UiBadge :tone="listenerTone(p)" dot :title="p.listener?.error ?? undefined">{{
+              listenerLabel(p)
+            }}</UiBadge>
+          </td>
+          <td style="text-align: right; white-space: nowrap">
+            <UiButton variant="secondary" size="sm" @click="openEdit(p)">Allow-list</UiButton>
+            <UiButton
+              variant="secondary"
+              size="sm"
+              style="margin-left: 6px"
+              @click="removing = p.portName"
+              >Make internal</UiButton
+            >
+          </td>
+        </tr>
+        <tr v-for="p in unexposed" :key="p.name" :data-internal-port="p.name">
+          <td class="mono">{{ p.name }}</td>
+          <td class="mono dim">{{ container.name }}.internal:{{ p.containerPort }}</td>
+          <td colspan="2"><UiBadge tone="neu">Internal</UiBadge></td>
+          <td style="text-align: right">
+            <UiButton
+              variant="secondary"
+              size="sm"
+              :disabled="!cellServes"
+              @click="openExpose(p.name)"
+              >Expose publicly</UiButton
+            >
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p v-if="exposed.some((p) => p.status === 'SUSPENDED')" class="muted spa-note">
+      Suspended ports keep their allocation but are not served, because the cell stopped offering
+      public TCP or moved its port range.
+    </p>
+  </section>
+
+  <UiDialog
+    :open="!!editing"
+    :label="editing?.existing ? 'Edit allow-list' : 'Expose port publicly'"
+    width="480px"
+    @close="editing = null"
+  >
+    <template #title>{{
+      editing?.existing ? `Allow-list for ${editing?.portName}` : `Expose ${editing?.portName}`
+    }}</template>
+    <div v-if="editing" class="dlg-body">
+      <p class="muted" style="font-size: 13px; margin: 0">
+        Only these source addresses can connect. One IP or CIDR per line, e.g.
+        <span class="mono">203.0.113.7/32</span>. Traffic is not encrypted by OpenFlare; use the
+        database's own TLS or a strong password.
+      </p>
+      <textarea
+        v-model="editing.cidrs"
+        class="inp mono"
+        rows="4"
+        aria-label="Allowed CIDRs"
+        placeholder="203.0.113.7/32"
+        spellcheck="false"
+      />
+      <ul v-if="cidrErrors.length" role="alert" class="nc-errs">
+        <li v-for="e in cidrErrors" :key="e">{{ e }}</li>
+      </ul>
+      <template v-if="wide">
+        <UiBanner tone="warn" icon="warn"
+          ><b>0.0.0.0/0</b> or <b>::/0</b> lets anyone on the internet reach this port and try
+          passwords. The change is recorded in the audit log.</UiBanner
+        >
+        <label class="csf-check"
+          ><input v-model="editing.confirm" type="checkbox" aria-label="Confirm open to internet" />
+          I understand this port will be open to the whole internet</label
+        >
+      </template>
+      <div class="dlg-acts">
+        <UiButton variant="secondary" @click="editing = null">Cancel</UiButton>
+        <UiButton variant="primary" :disabled="action.pending.value || !canSave" @click="save">{{
+          editing.existing ? 'Save' : 'Expose'
+        }}</UiButton>
+      </div>
+    </div>
+  </UiDialog>
+
+  <UiDialog
+    :open="!!removing"
+    label="Make port internal"
+    width="400px"
+    alert
+    @close="removing = null"
+  >
+    <template #title>Make {{ removing }} internal?</template>
+    <div class="dlg-body">
+      <p class="muted" style="font-size: 13px; margin: 0">
+        Public connections are closed. The host port is held for 24 hours before it can be given to
+        another container.
+      </p>
+      <div class="dlg-acts">
+        <UiButton variant="secondary" @click="removing = null">Cancel</UiButton>
+        <UiButton
+          variant="primary"
+          style="background: var(--err)"
+          :disabled="action.pending.value"
+          @click="unexpose"
+          >Make internal</UiButton
+        >
+      </div>
+    </div>
+  </UiDialog>
+</template>
+
+<style>
+.spa-val {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  word-break: break-all;
+  text-align: right;
+}
+.spa-note {
+  font-size: 12px;
+  padding: 0 16px 12px;
+  margin: 0;
+}
+</style>

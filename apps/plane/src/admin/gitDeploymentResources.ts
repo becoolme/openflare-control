@@ -449,38 +449,55 @@ async function translateD1Family(
   }
 }
 
+export interface GitQueueBindingTarget {
+  name: string
+  queue: string
+  deliveryDelaySeconds?: number
+}
+
+/** Pure validation/projection for one `[bindings.queue]` entry. Exported so
+ * contract-matrix structural tests exercise the production parser instead of
+ * a copied schema; resolution side effects stay in translateQueueFamily. */
+export function parseGitQueueBindingTarget(
+  rawName: unknown,
+  target: unknown
+): GitQueueBindingTarget {
+  const name = bindingName(rawName, 'bindings.queue binding name')
+  if (typeof target === 'string') return { name, queue: target }
+  if (!isPlainObject(target)) invalid(`bindings.queue.${name} must be a queue name or a table`)
+  exactKeys(target, ['queue', 'deliveryDelaySeconds'], `bindings.queue.${name}`)
+  if (typeof target.queue !== 'string' || target.queue.length === 0) {
+    invalid(`bindings.queue.${name}.queue must be a non-empty string`)
+  }
+  const out: GitQueueBindingTarget = { name, queue: target.queue }
+  const raw = target.deliveryDelaySeconds
+  if (raw !== undefined && raw !== null) {
+    if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 86_400) {
+      invalid(`bindings.queue.${name}.deliveryDelaySeconds must be an integer within 0..86400`)
+    }
+    out.deliveryDelaySeconds = raw
+  }
+  return out
+}
+
 async function translateQueueFamily(
   ctx: TranslationContext,
   entries: [string, unknown][],
   push: (binding: BindingOut) => void
 ): Promise<void> {
   for (const [rawName, target] of entries) {
-    const name = bindingName(rawName, 'bindings.queue binding name')
-    let queueValue: string
-    let delay: number | undefined
-    if (typeof target === 'string') {
-      queueValue = target
-    } else if (isPlainObject(target)) {
-      exactKeys(target, ['queue', 'deliveryDelaySeconds'], `bindings.queue.${name}`)
-      if (typeof target.queue !== 'string' || target.queue.length === 0) {
-        invalid(`bindings.queue.${name}.queue must be a non-empty string`)
-      }
-      queueValue = target.queue
-      const raw = target.deliveryDelaySeconds
-      if (raw !== undefined && raw !== null) {
-        if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw > 86_400) {
-          invalid(`bindings.queue.${name}.deliveryDelaySeconds must be an integer within 0..86400`)
-        }
-        delay = raw
-      }
-    } else {
-      invalid(`bindings.queue.${name} must be a queue name or a table`)
-    }
-    const resolved = await ctx.memoized.queue(queueValue)
+    const parsed = parseGitQueueBindingTarget(rawName, target)
+    const resolved = await ctx.memoized.queue(parsed.queue)
     ctx.resolution.track('QUEUE', resolved)
-    const record: Record<string, unknown> = { name, type: 'QUEUE', resourceId: resolved.resourceId }
-    if (delay !== undefined) record.deliveryDelaySeconds = delay
-    push({ name, record })
+    const record: Record<string, unknown> = {
+      name: parsed.name,
+      type: 'QUEUE',
+      resourceId: resolved.resourceId,
+    }
+    if (parsed.deliveryDelaySeconds !== undefined) {
+      record.deliveryDelaySeconds = parsed.deliveryDelaySeconds
+    }
+    push({ name: parsed.name, record })
   }
 }
 

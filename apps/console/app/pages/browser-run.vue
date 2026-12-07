@@ -246,14 +246,14 @@ const restSnippet = `# OpenFlare control-plane binding record
       <form style="display: grid; grid-template-columns: minmax(220px, 1.4fr) minmax(180px, 0.8fr) auto; gap: 10px; padding: 14px 16px; align-items: end" @submit.prevent="submitAttach">
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Worker</span>
-          <select v-model="selectedWorker" class="inp" style="padding: 8px 10px; background: var(--s1); color: inherit; font: inherit; border: none; outline: none">
+          <UiSelect v-model="selectedWorker">
             <option value="" disabled>Select a deployed worker…</option>
             <option v-for="worker in selectableWorkers" :key="worker.workerId" :value="worker.workerId">{{ worker.name }} · {{ worker.teamId }}</option>
-          </select>
+          </UiSelect>
         </label>
         <label style="display: flex; flex-direction: column; gap: 6px; font-size: 13px">
           <span class="muted">Binding name</span>
-          <input v-model="bindingName" class="inp" style="padding: 8px 10px; background: none; border: none; outline: none; color: inherit; font: inherit" placeholder="BROWSER" />
+          <input v-model="bindingName" class="inp" placeholder="BROWSER" />
         </label>
         <UiButton variant="primary" type="submit" :disabled="action.pending.value || !overview?.capability">
           <UiIcon name="plus" />{{ action.pending.value ? 'Publishing…' : 'Attach binding' }}

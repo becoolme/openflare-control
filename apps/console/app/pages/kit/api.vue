@@ -18,10 +18,10 @@ const rows = ref<Row[]>([])
 const pending = ref(true)
 const error = ref<string | null>(null)
 
-async function probe(path: string): Promise<Row['status']> {
+async function probe(path: string, fields: string[] = []): Promise<Row['status']> {
   try {
-    await consoleApi(path)
-    return 'live'
+    const data = await consoleApi<Record<string, unknown>>(path)
+    return fields.every(field => typeof data[field] === 'number') ? 'live' : 'partial'
   } catch (e) {
     return e instanceof ConsoleApiError && (e.status === 404 || e.status === 501) ? 'missing' : 'error'
   }
@@ -76,7 +76,7 @@ async function run() {
     probes.push([
       'Queue stats',
       `${base}/queues/${queues.queues[0].queue_id}/stats`,
-      'backlog/visible/in-flight/delayed/DLQ',
+      'depth and successful acknowledgements',
     ])
   }
   const wf = catalog.workflows[0]
@@ -85,13 +85,14 @@ async function run() {
     const worker = parts.join(':')
     const wfBase = `${base}/teams/${encodeURIComponent(teamId ?? '')}/workers/${encodeURIComponent(worker)}/workflows/${encodeURIComponent(wf.name)}`
     probes.push(
-      ['Workflow stats', `${wfBase}/stats`, 'instance count/storage + op ledger'],
+      ['Workflow stats', `${wfBase}/stats`, 'committed engine states and storage'],
       ['Workflow instances', `${base}/workflows/${encodeURIComponent(wf.name)}/instances`, 'engine class-dir files']
     )
   }
   const out: Row[] = []
   for (const [feature, endpoint, note] of probes) {
-    out.push({ feature, endpoint, note, status: await probe(endpoint) })
+    const fields = feature === 'Queue stats' ? ['delivered'] : feature === 'Workflow stats' ? ['runningInstances', 'waitingInstances', 'completedInstances', 'erroredInstances'] : []
+    out.push({ feature, endpoint, note, status: await probe(endpoint, fields) })
   }
   // Honest partials: the endpoint is live, but the runtime cannot measure this.
   out.push(
@@ -100,24 +101,6 @@ async function run() {
       endpoint: `${base}/teams/{team}/workers/{name}/metrics`,
       status: 'partial',
       note: 'null by design: CPU is per tenant process, launches are per pod',
-    },
-    {
-      feature: 'Workflow per-state counters',
-      endpoint: `${base}/teams/{team}/workers/{name}/workflows/{name}/stats`,
-      status: 'partial',
-      note: 'instance files are listed; running/waiting/completed need an engine status index',
-    },
-    {
-      feature: 'DO active instances',
-      endpoint: `${base}/durable-objects/{class}/stats`,
-      status: 'partial',
-      note: 'instance/storage real; active count needs a liveness index',
-    },
-    {
-      feature: 'Queue delivered',
-      endpoint: `${base}/queues/{id}/stats`,
-      status: 'partial',
-      note: 'backlog real; the delivered counter is not in the pod scrape yet',
     },
     {
       feature: 'Team/user profile',

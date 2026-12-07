@@ -1,0 +1,1804 @@
+{
+  "schemaVersion": 1,
+  "policy": "shrink-only",
+  "owner": "contract-matrix",
+  "reason": "Explicit legacy surface baseline. Entries are obligations not yet migrated into pilot behavior definitions; they may be removed as coverage migrates or the surface is intentionally removed, but new entries are forbidden.",
+  "apiRoutes": [
+    "DELETE /api/v1/api-keys/{id}",
+    "DELETE /api/v1/backup-destinations/{id}",
+    "DELETE /api/v1/backups/{id}",
+    "DELETE /api/v1/cells/{cellId}",
+    "DELETE /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+    "DELETE /api/v1/cells/{cellId}/endpoint",
+    "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}",
+    "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}",
+    "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}",
+    "DELETE /api/v1/cells/{cellId}/pg/{pgId}",
+    "DELETE /api/v1/cells/{cellId}/queues/{queueId}",
+    "DELETE /api/v1/cells/{cellId}/r2/buckets/{bucketName}",
+    "DELETE /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}",
+    "DELETE /api/v1/cells/{cellId}/vectorize/indexes/{indexId}",
+    "DELETE /api/v1/edge/tokens/{tokenHash}",
+    "DELETE /api/v1/members/{login}",
+    "DELETE /api/v1/notifications/channels/{channelId}",
+    "DELETE /api/v1/teams/{teamId}",
+    "DELETE /api/v1/teams/{teamId}/members/{login}",
+    "DELETE /api/v1/teams/{teamId}/notifications/channels/{channelId}",
+    "DELETE /api/v1/teams/{teamId}/projects/{project}",
+    "DELETE /api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+    "DELETE /api/v1/teams/{teamId}/registry-credentials/{ref}",
+    "GET /api/v1/api-keys",
+    "GET /api/v1/audit-events",
+    "GET /api/v1/backup-destinations",
+    "GET /api/v1/backups",
+    "GET /api/v1/backups/{id}",
+    "GET /api/v1/backups/{id}/download",
+    "GET /api/v1/cells",
+    "GET /api/v1/cells/{cellId}",
+    "GET /api/v1/cells/{cellId}/analytics/ops",
+    "GET /api/v1/cells/{cellId}/analytics/ops/{opId}",
+    "GET /api/v1/cells/{cellId}/browser-run",
+    "GET /api/v1/cells/{cellId}/bundles/{digest}",
+    "GET /api/v1/cells/{cellId}/cell-ops",
+    "GET /api/v1/cells/{cellId}/containers",
+    "GET /api/v1/cells/{cellId}/containers/{className}",
+    "GET /api/v1/cells/{cellId}/d1-ops",
+    "GET /api/v1/cells/{cellId}/d1/databases",
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations/status",
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/ops",
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/promotions",
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/workers",
+    "GET /api/v1/cells/{cellId}/do-alarms",
+    "GET /api/v1/cells/{cellId}/durable-object-classes",
+    "GET /api/v1/cells/{cellId}/durable-objects/{className}/instances",
+    "GET /api/v1/cells/{cellId}/durable-objects/{className}/stats",
+    "GET /api/v1/cells/{cellId}/git-deploy/bindings",
+    "GET /api/v1/cells/{cellId}/hostnames/external",
+    "GET /api/v1/cells/{cellId}/hyperdrive",
+    "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}",
+    "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/binding",
+    "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/workers",
+    "GET /api/v1/cells/{cellId}/k2/streams",
+    "GET /api/v1/cells/{cellId}/k2/streams/{streamId}",
+    "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+    "GET /api/v1/cells/{cellId}/kv/namespaces",
+    "GET /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+    "GET /api/v1/cells/{cellId}/logs",
+    "GET /api/v1/cells/{cellId}/metrics",
+    "GET /api/v1/cells/{cellId}/ops/{id}",
+    "GET /api/v1/cells/{cellId}/pg",
+    "GET /api/v1/cells/{cellId}/pg/{pgId}",
+    "GET /api/v1/cells/{cellId}/pg/{pgId}/binding",
+    "GET /api/v1/cells/{cellId}/publications",
+    "GET /api/v1/cells/{cellId}/publications/{revision}",
+    "GET /api/v1/cells/{cellId}/queues",
+    "GET /api/v1/cells/{cellId}/queues/{queueId}/stats",
+    "GET /api/v1/cells/{cellId}/r2/buckets",
+    "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+    "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats",
+    "GET /api/v1/cells/{cellId}/render-inputs",
+    "GET /api/v1/cells/{cellId}/services",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs/{opId}/artifact",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/cache/purges",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/secrets-store",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}/references",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests/{digest}",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs/{attempt}/{stage}",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/source",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+    "GET /api/v1/cells/{cellId}/usage",
+    "GET /api/v1/cells/{cellId}/vectorize/indexes",
+    "GET /api/v1/cells/{cellId}/vectorize/indexes/{indexId}/binding",
+    "GET /api/v1/cells/{cellId}/workers",
+    "GET /api/v1/cells/{cellId}/workflows/{name}/instances",
+    "GET /api/v1/cron/preview",
+    "GET /api/v1/edge/tokens",
+    "GET /api/v1/enrollment-info",
+    "GET /api/v1/git-deploy/available-installations",
+    "GET /api/v1/git-deploy/connections",
+    "GET /api/v1/git-deploy/connections/{connectionId}",
+    "GET /api/v1/git-deploy/installations",
+    "GET /api/v1/git-deploy/installations/{installationId}",
+    "GET /api/v1/git-deploy/installations/{installationId}/catalog",
+    "GET /api/v1/identity",
+    "GET /api/v1/identity/workers",
+    "GET /api/v1/members",
+    "GET /api/v1/metrics/alerts",
+    "GET /api/v1/metrics/host",
+    "GET /api/v1/notifications/channels",
+    "GET /api/v1/notifications/channels/{channelId}",
+    "GET /api/v1/notifications/channels/{channelId}/deliveries",
+    "GET /api/v1/notifications/event-types",
+    "GET /api/v1/openapi.json",
+    "GET /api/v1/teams",
+    "GET /api/v1/teams/{teamId}",
+    "GET /api/v1/teams/{teamId}/notifications/channels",
+    "GET /api/v1/teams/{teamId}/notifications/channels/{channelId}",
+    "GET /api/v1/teams/{teamId}/notifications/channels/{channelId}/deliveries",
+    "GET /api/v1/teams/{teamId}/projects",
+    "GET /api/v1/teams/{teamId}/projects/{project}",
+    "GET /api/v1/teams/{teamId}/projects/{project}/environments",
+    "GET /api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+    "GET /api/v1/teams/{teamId}/projects/{project}/environments/{env}/graph",
+    "GET /api/v1/teams/{teamId}/registry-credentials",
+    "GET /api/v1/teams/{teamId}/registry-credentials/{ref}",
+    "GET /api/v1/teams/{teamId}/usage",
+    "GET /api/v1/worker-compatibility",
+    "PATCH /api/v1/api-keys/{id}",
+    "PATCH /api/v1/backup-destinations/{id}",
+    "PATCH /api/v1/cells/{cellId}/pg/{pgId}",
+    "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+    "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+    "PATCH /api/v1/git-deploy/connections/{connectionId}",
+    "PATCH /api/v1/notifications/channels/{channelId}",
+    "PATCH /api/v1/teams/{teamId}",
+    "PATCH /api/v1/teams/{teamId}/notifications/channels/{channelId}",
+    "PATCH /api/v1/teams/{teamId}/projects/{project}",
+    "PATCH /api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+    "PATCH /api/v1/teams/{teamId}/registry-credentials/{ref}",
+    "POST /api/v1/api-keys",
+    "POST /api/v1/audit-events",
+    "POST /api/v1/backup-destinations",
+    "POST /api/v1/backups",
+    "POST /api/v1/cells",
+    "POST /api/v1/cells/{cellId}/analytics/query",
+    "POST /api/v1/cells/{cellId}/cell-ops",
+    "POST /api/v1/cells/{cellId}/d1-ops",
+    "POST /api/v1/cells/{cellId}/d1/databases",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/export",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/exports/{opId}/download-url",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
+    "POST /api/v1/cells/{cellId}/hyperdrive",
+    "POST /api/v1/cells/{cellId}/k2/streams",
+    "POST /api/v1/cells/{cellId}/kv/namespaces",
+    "POST /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+    "POST /api/v1/cells/{cellId}/pg",
+    "POST /api/v1/cells/{cellId}/publish",
+    "POST /api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
+    "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
+    "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/pull",
+    "POST /api/v1/cells/{cellId}/r2/backend-tests",
+    "POST /api/v1/cells/{cellId}/r2/buckets",
+    "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+    "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+    "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runner",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+    "POST /api/v1/cells/{cellId}/token",
+    "POST /api/v1/cells/{cellId}/vectorize/indexes",
+    "POST /api/v1/cells/{cellId}/workers",
+    "POST /api/v1/cli-auth/approve",
+    "POST /api/v1/cli-auth/exchange",
+    "POST /api/v1/edge/tokens",
+    "POST /api/v1/git-deploy/connections",
+    "POST /api/v1/maintenance/prune",
+    "POST /api/v1/members",
+    "POST /api/v1/members/{login}/rotate",
+    "POST /api/v1/notifications/channels",
+    "POST /api/v1/notifications/channels/{channelId}/rotate-secret",
+    "POST /api/v1/notifications/channels/{channelId}/test",
+    "POST /api/v1/teams/{teamId}/notifications/channels",
+    "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/rotate-secret",
+    "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/test",
+    "POST /api/v1/teams/{teamId}/projects",
+    "POST /api/v1/teams/{teamId}/projects/{project}/environments",
+    "POST /api/v1/teams/{teamId}/registry-credentials",
+    "PUT /api/v1/cells/{cellId}/bundles/{digest}",
+    "PUT /api/v1/cells/{cellId}/endpoint",
+    "PUT /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/connection",
+    "PUT /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/credential",
+    "PUT /api/v1/cells/{cellId}/pg/{pgId}/credential",
+    "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access",
+    "PUT /api/v1/cells/{cellId}/status",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/default-hostname",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
+    "PUT /api/v1/git-deploy/installations/{installationId}",
+    "PUT /api/v1/teams/{teamId}/members/{login}"
+  ],
+  "bindingVariants": {
+    "AI": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "ANALYTICS_ENGINE": {
+      "present": true,
+      "fields": ["name", "resourceId", "type"]
+    },
+    "ASSETS": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "BROWSER": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "D1": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "DO": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "FLAGSHIP": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "HYPERDRIVE": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "IMAGES": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "K2": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "KV": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "PG": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "QUEUE": {
+      "present": false,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "R2": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "RATELIMIT": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "SECRET": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "SECRETS_STORE": {
+      "present": true,
+      "fields": [
+        "name",
+        "permissionRead",
+        "permissionWrite",
+        "resourceId",
+        "secretName",
+        "storeId",
+        "type"
+      ]
+    },
+    "SEND_EMAIL": {
+      "present": true,
+      "fields": [
+        "allowedDestinationAddresses[]",
+        "allowedDestinationAddresses[]",
+        "allowedSenderAddresses[]",
+        "allowedSenderAddresses[]",
+        "destinationAddress",
+        "name",
+        "permissionRead",
+        "permissionWrite",
+        "resourceId",
+        "type"
+      ]
+    },
+    "SERVICE": {
+      "present": false,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "UNSAFE_EVAL": {
+      "present": true,
+      "fields": ["name", "resourceId", "type"]
+    },
+    "VAR": {
+      "present": true,
+      "fields": ["name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "VECTORIZE": {
+      "present": false,
+      "fields": ["indexName", "name", "permissionRead", "permissionWrite", "resourceId", "type"]
+    },
+    "WORKER_LOADER": {
+      "present": true,
+      "fields": ["name", "resourceId", "type"]
+    }
+  },
+  "operationFields": {
+    "DELETE /api/v1/api-keys/{id}": {
+      "response": ["revoked"]
+    },
+    "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}": {
+      "response": ["deleted"]
+    },
+    "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}": {
+      "response": ["deleted"]
+    },
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}": {
+      "query": ["purgeVolumes"],
+      "response": ["deleted", "revision"]
+    },
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}": {
+      "response": ["deleted", "revision"]
+    },
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}": {
+      "response": [
+        "preview.accessMode",
+        "preview.approvedSha",
+        "preview.baseWorkerId",
+        "preview.bindingId",
+        "preview.cellId",
+        "preview.closedAt",
+        "preview.createdAt",
+        "preview.expiresAt",
+        "preview.headBranch",
+        "preview.headSha",
+        "preview.hostname",
+        "preview.isFork",
+        "preview.lastDeploymentId",
+        "preview.prNumber",
+        "preview.previewId",
+        "preview.provider",
+        "preview.status",
+        "preview.statusReason",
+        "preview.teamId",
+        "preview.updatedAt",
+        "preview.url",
+        "preview.workerName"
+      ]
+    },
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}": {
+      "response": ["deleted", "revision"]
+    },
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}": {
+      "response": ["deleted", "revision"]
+    },
+    "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}": {
+      "response": ["deleted", "revision"]
+    },
+    "DELETE /api/v1/notifications/channels/{channelId}": {
+      "response": ["deleted", "id"]
+    },
+    "DELETE /api/v1/teams/{teamId}": {
+      "response": ["deleted"]
+    },
+    "DELETE /api/v1/teams/{teamId}/notifications/channels/{channelId}": {
+      "response": ["deleted", "id"]
+    },
+    "DELETE /api/v1/teams/{teamId}/projects/{project}": {
+      "response": ["deleted"]
+    },
+    "DELETE /api/v1/teams/{teamId}/projects/{project}/environments/{env}": {
+      "response": ["deleted"]
+    },
+    "GET /api/v1/api-keys": {
+      "response": [
+        "keys[].createdAt",
+        "keys[].expiresAt",
+        "keys[].id",
+        "keys[].label",
+        "keys[].lastUsedAt",
+        "keys[].revokedAt",
+        "keys[].scopes[]"
+      ]
+    },
+    "GET /api/v1/audit-events": {
+      "query": [
+        "action",
+        "actor",
+        "actorKind",
+        "cursor",
+        "format",
+        "limit",
+        "outcome",
+        "resource",
+        "since",
+        "team",
+        "until"
+      ],
+      "response": [
+        "events[].action",
+        "events[].actor.id",
+        "events[].actor.kind",
+        "events[].id",
+        "events[].occurredAt",
+        "events[].outcome",
+        "events[].requestId",
+        "events[].resource.id",
+        "events[].resource.kind",
+        "events[].sourceIp",
+        "events[].teamId",
+        "nextCursor"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/d1/databases": {
+      "query": ["teamId"],
+      "response": [
+        "databases[].cluster_id",
+        "databases[].created_at",
+        "databases[].database_id",
+        "databases[].name",
+        "databases[].team_id"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}": {
+      "response": [
+        "database.cluster_id",
+        "database.created_at",
+        "database.database_id",
+        "database.name",
+        "database.team_id"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/hyperdrive": {
+      "query": ["teamId"],
+      "response": [
+        "hyperdrives[].cluster_id",
+        "hyperdrives[].credentialConfigured",
+        "hyperdrives[].hyperdrive_id",
+        "hyperdrives[].name",
+        "hyperdrives[].origin",
+        "hyperdrives[].team_id"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}": {
+      "response": [
+        "hyperdrive.cluster_id",
+        "hyperdrive.credentialConfigured",
+        "hyperdrive.hyperdrive_id",
+        "hyperdrive.name",
+        "hyperdrive.origin",
+        "hyperdrive.team_id"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/kv/namespaces": {
+      "query": ["teamId"],
+      "response": [
+        "namespaces[].cluster_id",
+        "namespaces[].created_at",
+        "namespaces[].namespace_id",
+        "namespaces[].physical_id",
+        "namespaces[].team_id",
+        "namespaces[].title"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/ops/{id}": {
+      "query": ["waitMs"],
+      "response": ["error", "id", "kind", "result", "status"]
+    },
+    "GET /api/v1/cells/{cellId}/queues": {
+      "query": ["teamId"],
+      "response": [
+        "queues[].cluster_id",
+        "queues[].created_at",
+        "queues[].delivery_delay_seconds",
+        "queues[].name",
+        "queues[].queue_id",
+        "queues[].team_id"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/r2/buckets": {
+      "query": ["teamId"],
+      "response": [
+        "buckets[].bucket_name",
+        "buckets[].cluster_id",
+        "buckets[].created_at",
+        "buckets[].team_id"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers": {
+      "response": [
+        "containers[].activeDeploymentId",
+        "containers[].cellId",
+        "containers[].containerId",
+        "containers[].createdAt",
+        "containers[].environmentId",
+        "containers[].environmentName",
+        "containers[].hostnames[].hostname",
+        "containers[].hostnames[].kind",
+        "containers[].hostnames[].portName",
+        "containers[].hostnames[].status",
+        "containers[].hostnames[].verification.expiresAt",
+        "containers[].hostnames[].verification.name",
+        "containers[].hostnames[].verification.value",
+        "containers[].name",
+        "containers[].projectName",
+        "containers[].secrets[]",
+        "containers[].status",
+        "containers[].teamId",
+        "containers[].updatedAt"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}": {
+      "response": [
+        "container.activeDeploymentId",
+        "container.cellId",
+        "container.containerId",
+        "container.createdAt",
+        "container.environmentId",
+        "container.environmentName",
+        "container.hostnames[].hostname",
+        "container.hostnames[].kind",
+        "container.hostnames[].portName",
+        "container.hostnames[].status",
+        "container.hostnames[].verification.expiresAt",
+        "container.hostnames[].verification.name",
+        "container.hostnames[].verification.value",
+        "container.name",
+        "container.projectName",
+        "container.secrets[]",
+        "container.status",
+        "container.teamId",
+        "container.updatedAt"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments": {
+      "response": [
+        "deployments[].active",
+        "deployments[].cause",
+        "deployments[].createdAt",
+        "deployments[].createdBy",
+        "deployments[].deploymentId"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}": {
+      "response": [
+        "defaultHostname",
+        "hostnames[].hostname",
+        "hostnames[].kind",
+        "hostnames[].status",
+        "secretKeys[]",
+        "vars[].key",
+        "vars[].value",
+        "versions[].bundleBytes",
+        "versions[].bundleSha256",
+        "versions[].compatibilityDate",
+        "versions[].compatibilityFlags[]",
+        "versions[].createdAt",
+        "versions[].id",
+        "versions[].mainModule",
+        "versions[].status",
+        "versions[].statusReason",
+        "versions[].versionId",
+        "versions[].workerId",
+        "worker.activeVersionId",
+        "worker.clusterId",
+        "worker.compatibilityDate",
+        "worker.deployedAt",
+        "worker.entrypoint",
+        "worker.name",
+        "worker.pendingTemplate.attemptId",
+        "worker.pendingTemplate.name",
+        "worker.runtime",
+        "worker.status",
+        "worker.statusReason",
+        "worker.teamId",
+        "worker.workerId"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings": {
+      "response": [
+        "settings.accessMode",
+        "settings.allowResourceBindings",
+        "settings.approvalLabel",
+        "settings.enabled",
+        "settings.environment[].name",
+        "settings.previewDomain",
+        "settings.ttlSeconds"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews": {
+      "query": ["limit", "state"],
+      "response": [
+        "previews[].accessMode",
+        "previews[].approvedSha",
+        "previews[].baseWorkerId",
+        "previews[].bindingId",
+        "previews[].cellId",
+        "previews[].closedAt",
+        "previews[].createdAt",
+        "previews[].expiresAt",
+        "previews[].headBranch",
+        "previews[].headSha",
+        "previews[].hostname",
+        "previews[].isFork",
+        "previews[].lastDeploymentId",
+        "previews[].prNumber",
+        "previews[].previewId",
+        "previews[].provider",
+        "previews[].status",
+        "previews[].statusReason",
+        "previews[].teamId",
+        "previews[].updatedAt",
+        "previews[].url",
+        "previews[].workerName"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}": {
+      "response": [
+        "preview.accessMode",
+        "preview.approvedSha",
+        "preview.baseWorkerId",
+        "preview.bindingId",
+        "preview.cellId",
+        "preview.closedAt",
+        "preview.createdAt",
+        "preview.expiresAt",
+        "preview.headBranch",
+        "preview.headSha",
+        "preview.hostname",
+        "preview.isFork",
+        "preview.lastDeploymentId",
+        "preview.prNumber",
+        "preview.previewId",
+        "preview.provider",
+        "preview.status",
+        "preview.statusReason",
+        "preview.teamId",
+        "preview.updatedAt",
+        "preview.url",
+        "preview.workerName"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets": {
+      "response": ["keys[]"]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars": {
+      "response": ["vars[].key", "vars[].value"]
+    },
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions": {
+      "response": [
+        "versions[].bundleBytes",
+        "versions[].bundleSha256",
+        "versions[].compatibilityDate",
+        "versions[].compatibilityFlags[]",
+        "versions[].createdAt",
+        "versions[].id",
+        "versions[].mainModule",
+        "versions[].status",
+        "versions[].statusReason",
+        "versions[].versionId",
+        "versions[].workerId"
+      ]
+    },
+    "GET /api/v1/cells/{cellId}/workers": {
+      "query": ["teamId"],
+      "response": [
+        "workers[].activeVersionId",
+        "workers[].clusterId",
+        "workers[].compatibilityDate",
+        "workers[].deployedAt",
+        "workers[].entrypoint",
+        "workers[].name",
+        "workers[].pendingTemplate.attemptId",
+        "workers[].pendingTemplate.name",
+        "workers[].runtime",
+        "workers[].status",
+        "workers[].statusReason",
+        "workers[].teamId",
+        "workers[].workerId"
+      ]
+    },
+    "GET /api/v1/git-deploy/connections": {
+      "response": [
+        "connections[].baseUrl",
+        "connections[].bindings",
+        "connections[].connectionId",
+        "connections[].createdAt",
+        "connections[].displayName",
+        "connections[].hasAccessToken",
+        "connections[].provider",
+        "connections[].status",
+        "connections[].tokenUsername",
+        "connections[].updatedAt",
+        "connections[].webhookPath"
+      ]
+    },
+    "GET /api/v1/git-deploy/connections/{connectionId}": {
+      "response": [
+        "connection.baseUrl",
+        "connection.bindings",
+        "connection.connectionId",
+        "connection.createdAt",
+        "connection.displayName",
+        "connection.hasAccessToken",
+        "connection.provider",
+        "connection.status",
+        "connection.tokenUsername",
+        "connection.updatedAt",
+        "connection.webhookPath"
+      ]
+    },
+    "GET /api/v1/identity": {
+      "response": [
+        "authType",
+        "key.createdAt",
+        "key.expiresAt",
+        "key.id",
+        "key.label",
+        "key.lastUsedAt",
+        "key.scopes[]",
+        "login"
+      ]
+    },
+    "GET /api/v1/notifications/channels": {
+      "response": [
+        "[].createdAt",
+        "[].enabled",
+        "[].events[]",
+        "[].id",
+        "[].kind",
+        "[].lastDelivery.at",
+        "[].lastDelivery.error",
+        "[].lastDelivery.status",
+        "[].name",
+        "[].recipients[]",
+        "[].recipients[]",
+        "[].teamId",
+        "[].updatedAt",
+        "[].url"
+      ]
+    },
+    "GET /api/v1/notifications/channels/{channelId}": {
+      "response": [
+        "createdAt",
+        "enabled",
+        "events[]",
+        "id",
+        "kind",
+        "lastDelivery.at",
+        "lastDelivery.error",
+        "lastDelivery.status",
+        "name",
+        "recipients[]",
+        "recipients[]",
+        "teamId",
+        "updatedAt",
+        "url"
+      ]
+    },
+    "GET /api/v1/notifications/channels/{channelId}/deliveries": {
+      "response": [
+        "[].attempts",
+        "[].createdAt",
+        "[].deliveredAt",
+        "[].eventId",
+        "[].eventType",
+        "[].id",
+        "[].lastError",
+        "[].lastStatusCode",
+        "[].maxAttempts",
+        "[].nextAttemptAt",
+        "[].status"
+      ]
+    },
+    "GET /api/v1/notifications/event-types": {
+      "response": [
+        "eventTypes[].description",
+        "eventTypes[].emitted",
+        "eventTypes[].scope",
+        "eventTypes[].severity",
+        "eventTypes[].type",
+        "smtpConfigured"
+      ]
+    },
+    "GET /api/v1/teams": {
+      "response": [
+        "teams[].allowMemberContainerDeploy",
+        "teams[].createdAt",
+        "teams[].name",
+        "teams[].plan",
+        "teams[].quotas.cpuMsMonth",
+        "teams[].quotas.previewsMax",
+        "teams[].quotas.requestsMonth",
+        "teams[].quotas.workersMax",
+        "teams[].teamId",
+        "teams[].workers"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}": {
+      "response": [
+        "team.allowMemberContainerDeploy",
+        "team.createdAt",
+        "team.name",
+        "team.plan",
+        "team.quotas.cpuMsMonth",
+        "team.quotas.previewsMax",
+        "team.quotas.requestsMonth",
+        "team.quotas.workersMax",
+        "team.teamId",
+        "team.workers"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}/notifications/channels": {
+      "response": [
+        "[].createdAt",
+        "[].enabled",
+        "[].events[]",
+        "[].id",
+        "[].kind",
+        "[].lastDelivery.at",
+        "[].lastDelivery.error",
+        "[].lastDelivery.status",
+        "[].name",
+        "[].recipients[]",
+        "[].recipients[]",
+        "[].teamId",
+        "[].updatedAt",
+        "[].url"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}/notifications/channels/{channelId}": {
+      "response": [
+        "createdAt",
+        "enabled",
+        "events[]",
+        "id",
+        "kind",
+        "lastDelivery.at",
+        "lastDelivery.error",
+        "lastDelivery.status",
+        "name",
+        "recipients[]",
+        "recipients[]",
+        "teamId",
+        "updatedAt",
+        "url"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}/notifications/channels/{channelId}/deliveries": {
+      "response": [
+        "[].attempts",
+        "[].createdAt",
+        "[].deliveredAt",
+        "[].eventId",
+        "[].eventType",
+        "[].id",
+        "[].lastError",
+        "[].lastStatusCode",
+        "[].maxAttempts",
+        "[].nextAttemptAt",
+        "[].status"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}/projects": {
+      "response": [
+        "projects[].createdAt",
+        "projects[].environments[].createdAt",
+        "projects[].environments[].egressMode",
+        "projects[].environments[].environmentId",
+        "projects[].environments[].name",
+        "projects[].environments[].resourceCount",
+        "projects[].environments[].updatedAt",
+        "projects[].name",
+        "projects[].projectId",
+        "projects[].resourceCount",
+        "projects[].teamId",
+        "projects[].updatedAt"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}/projects/{project}": {
+      "response": [
+        "project.createdAt",
+        "project.environments[].createdAt",
+        "project.environments[].egressMode",
+        "project.environments[].environmentId",
+        "project.environments[].name",
+        "project.environments[].resourceCount",
+        "project.environments[].updatedAt",
+        "project.name",
+        "project.projectId",
+        "project.resourceCount",
+        "project.teamId",
+        "project.updatedAt"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}/projects/{project}/environments": {
+      "response": [
+        "environments[].createdAt",
+        "environments[].egressMode",
+        "environments[].environmentId",
+        "environments[].name",
+        "environments[].resourceCount",
+        "environments[].updatedAt"
+      ]
+    },
+    "GET /api/v1/teams/{teamId}/projects/{project}/environments/{env}": {
+      "response": [
+        "environment.createdAt",
+        "environment.egressMode",
+        "environment.environmentId",
+        "environment.name",
+        "environment.resourceCount",
+        "environment.updatedAt"
+      ]
+    },
+    "PATCH /api/v1/api-keys/{id}": {
+      "body": ["expiresAt", "label", "scopes[]", "scopes[]"],
+      "response": [
+        "key.createdAt",
+        "key.expiresAt",
+        "key.id",
+        "key.label",
+        "key.lastUsedAt",
+        "key.revokedAt",
+        "key.scopes[]"
+      ]
+    },
+    "PATCH /api/v1/cells/{cellId}/queues/{queueId}": {
+      "response": [
+        "queue.cluster_id",
+        "queue.created_at",
+        "queue.delivery_delay_seconds",
+        "queue.name",
+        "queue.queue_id",
+        "queue.team_id"
+      ]
+    },
+    "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}": {
+      "body": [
+        "args[]",
+        "args[]",
+        "command[]",
+        "command[]",
+        "env[].name",
+        "env[].value",
+        "healthCheck.intervalSecs",
+        "healthCheck.kind",
+        "healthCheck.path",
+        "healthCheck.portName",
+        "healthCheck.retries",
+        "healthCheck.startPeriodSecs",
+        "healthCheck.timeoutSecs",
+        "image",
+        "imageCredentialRef",
+        "instance",
+        "ports[].containerPort",
+        "ports[].name",
+        "ports[].protocol",
+        "readonlyRootfs",
+        "replicas",
+        "restartPolicy"
+      ],
+      "response": [
+        "container.activeDeploymentId",
+        "container.cellId",
+        "container.containerId",
+        "container.createdAt",
+        "container.environmentId",
+        "container.environmentName",
+        "container.hostnames[].hostname",
+        "container.hostnames[].kind",
+        "container.hostnames[].portName",
+        "container.hostnames[].status",
+        "container.hostnames[].verification.expiresAt",
+        "container.hostnames[].verification.name",
+        "container.hostnames[].verification.value",
+        "container.name",
+        "container.projectName",
+        "container.secrets[]",
+        "container.status",
+        "container.teamId",
+        "container.updatedAt",
+        "deployment.active",
+        "deployment.cause",
+        "deployment.createdAt",
+        "deployment.createdBy",
+        "deployment.deploymentId",
+        "revision"
+      ]
+    },
+    "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}": {
+      "body": ["compatibilityDate", "entrypoint", "status"],
+      "response": [
+        "revision",
+        "worker.activeVersionId",
+        "worker.clusterId",
+        "worker.compatibilityDate",
+        "worker.deployedAt",
+        "worker.entrypoint",
+        "worker.name",
+        "worker.pendingTemplate.attemptId",
+        "worker.pendingTemplate.name",
+        "worker.runtime",
+        "worker.status",
+        "worker.statusReason",
+        "worker.teamId",
+        "worker.workerId"
+      ]
+    },
+    "PATCH /api/v1/git-deploy/connections/{connectionId}": {
+      "body": ["accessToken", "displayName", "rotateWebhookSecret", "status", "tokenUsername"],
+      "response": [
+        "connection.baseUrl",
+        "connection.bindings",
+        "connection.connectionId",
+        "connection.createdAt",
+        "connection.displayName",
+        "connection.hasAccessToken",
+        "connection.provider",
+        "connection.status",
+        "connection.tokenUsername",
+        "connection.updatedAt",
+        "connection.webhookPath",
+        "webhookSecret"
+      ]
+    },
+    "PATCH /api/v1/notifications/channels/{channelId}": {
+      "body": ["enabled", "events[]", "events[]", "name", "recipients[]", "recipients[]", "url"],
+      "response": [
+        "createdAt",
+        "enabled",
+        "events[]",
+        "id",
+        "kind",
+        "lastDelivery.at",
+        "lastDelivery.error",
+        "lastDelivery.status",
+        "name",
+        "recipients[]",
+        "recipients[]",
+        "teamId",
+        "updatedAt",
+        "url"
+      ]
+    },
+    "PATCH /api/v1/teams/{teamId}": {
+      "body": [
+        "allowMemberContainerDeploy",
+        "name",
+        "plan",
+        "quotas.cpuMsMonth",
+        "quotas.previewsMax",
+        "quotas.requestsMonth",
+        "quotas.workersMax"
+      ],
+      "response": [
+        "team.allowMemberContainerDeploy",
+        "team.createdAt",
+        "team.name",
+        "team.plan",
+        "team.quotas.cpuMsMonth",
+        "team.quotas.previewsMax",
+        "team.quotas.requestsMonth",
+        "team.quotas.workersMax",
+        "team.teamId",
+        "team.workers"
+      ]
+    },
+    "PATCH /api/v1/teams/{teamId}/notifications/channels/{channelId}": {
+      "body": ["enabled", "events[]", "events[]", "name", "recipients[]", "recipients[]", "url"],
+      "response": [
+        "createdAt",
+        "enabled",
+        "events[]",
+        "id",
+        "kind",
+        "lastDelivery.at",
+        "lastDelivery.error",
+        "lastDelivery.status",
+        "name",
+        "recipients[]",
+        "recipients[]",
+        "teamId",
+        "updatedAt",
+        "url"
+      ]
+    },
+    "PATCH /api/v1/teams/{teamId}/projects/{project}": {
+      "body": ["name"],
+      "response": [
+        "project.createdAt",
+        "project.environments[].createdAt",
+        "project.environments[].egressMode",
+        "project.environments[].environmentId",
+        "project.environments[].name",
+        "project.environments[].resourceCount",
+        "project.environments[].updatedAt",
+        "project.name",
+        "project.projectId",
+        "project.resourceCount",
+        "project.teamId",
+        "project.updatedAt"
+      ]
+    },
+    "PATCH /api/v1/teams/{teamId}/projects/{project}/environments/{env}": {
+      "body": ["egressMode", "name"],
+      "response": [
+        "environment.createdAt",
+        "environment.egressMode",
+        "environment.environmentId",
+        "environment.name",
+        "environment.resourceCount",
+        "environment.updatedAt"
+      ]
+    },
+    "POST /api/v1/api-keys": {
+      "body": ["expiresAt", "label", "scopes[]"],
+      "response": [
+        "key.createdAt",
+        "key.expiresAt",
+        "key.id",
+        "key.label",
+        "key.lastUsedAt",
+        "key.revokedAt",
+        "key.scopes[]",
+        "key.token"
+      ]
+    },
+    "POST /api/v1/audit-events": {
+      "body": ["action", "actorId", "details.*", "outcome", "sourceIp"],
+      "response": ["recorded"]
+    },
+    "POST /api/v1/cells/{cellId}/d1/databases": {
+      "body": ["name", "teamId"],
+      "response": [
+        "database.cluster_id",
+        "database.created_at",
+        "database.database_id",
+        "database.name",
+        "database.team_id"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query": {
+      "body": ["expiresAt", "params[]", "params[]", "sql"],
+      "response": ["channel", "opId"]
+    },
+    "POST /api/v1/cells/{cellId}/hyperdrive": {
+      "body": ["caching", "credentials.password", "credentials.user", "name", "origin", "teamId"],
+      "response": [
+        "hyperdrive.cluster_id",
+        "hyperdrive.credentialConfigured",
+        "hyperdrive.hyperdrive_id",
+        "hyperdrive.name",
+        "hyperdrive.origin",
+        "hyperdrive.team_id"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/kv/namespaces": {
+      "body": ["teamId", "title"],
+      "response": [
+        "namespace.cluster_id",
+        "namespace.created_at",
+        "namespace.namespace_id",
+        "namespace.physical_id",
+        "namespace.team_id",
+        "namespace.title"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/queues": {
+      "body": ["name", "teamId"],
+      "response": [
+        "queue.cluster_id",
+        "queue.created_at",
+        "queue.delivery_delay_seconds",
+        "queue.name",
+        "queue.queue_id",
+        "queue.team_id"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/queues/{queueId}/messages": {
+      "body": ["expiresAt", "messages[].delaySecs"],
+      "response": ["channel", "messages", "opId"]
+    },
+    "POST /api/v1/cells/{cellId}/r2/buckets": {
+      "body": ["backend", "bucketName", "teamId"],
+      "response": ["bucket.bucket_name", "bucket.cluster_id", "bucket.created_at", "bucket.team_id"]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers": {
+      "body": [],
+      "response": [
+        "container.activeDeploymentId",
+        "container.cellId",
+        "container.containerId",
+        "container.createdAt",
+        "container.environmentId",
+        "container.environmentName",
+        "container.hostnames[].hostname",
+        "container.hostnames[].kind",
+        "container.hostnames[].portName",
+        "container.hostnames[].status",
+        "container.hostnames[].verification.expiresAt",
+        "container.hostnames[].verification.name",
+        "container.hostnames[].verification.value",
+        "container.name",
+        "container.projectName",
+        "container.secrets[]",
+        "container.status",
+        "container.teamId",
+        "container.updatedAt",
+        "deployment.active",
+        "deployment.cause",
+        "deployment.createdAt",
+        "deployment.createdBy",
+        "deployment.deploymentId",
+        "revision"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments": {
+      "body": [
+        "args[]",
+        "args[]",
+        "command[]",
+        "command[]",
+        "env[].name",
+        "env[].value",
+        "healthCheck.intervalSecs",
+        "healthCheck.kind",
+        "healthCheck.path",
+        "healthCheck.portName",
+        "healthCheck.retries",
+        "healthCheck.startPeriodSecs",
+        "healthCheck.timeoutSecs",
+        "image",
+        "imageCredentialRef",
+        "instance",
+        "ports[].containerPort",
+        "ports[].name",
+        "ports[].protocol",
+        "readonlyRootfs",
+        "replicas",
+        "restartPolicy"
+      ],
+      "response": [
+        "container.activeDeploymentId",
+        "container.cellId",
+        "container.containerId",
+        "container.createdAt",
+        "container.environmentId",
+        "container.environmentName",
+        "container.hostnames[].hostname",
+        "container.hostnames[].kind",
+        "container.hostnames[].portName",
+        "container.hostnames[].status",
+        "container.hostnames[].verification.expiresAt",
+        "container.hostnames[].verification.name",
+        "container.hostnames[].verification.value",
+        "container.name",
+        "container.projectName",
+        "container.secrets[]",
+        "container.status",
+        "container.teamId",
+        "container.updatedAt",
+        "deployment.active",
+        "deployment.cause",
+        "deployment.createdAt",
+        "deployment.createdBy",
+        "deployment.deploymentId",
+        "revision"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy": {
+      "body": [
+        "activate",
+        "assetsBasePath",
+        "assetsRouting",
+        "assetsRunWorkerFirst[]",
+        "assetsRunWorkerFirst[]",
+        "bindings[]",
+        "bindings[]",
+        "bundleBytes",
+        "bundleSha256",
+        "cache.crossVersionCache",
+        "cache.enabled",
+        "cache.key.excludeQuery[]",
+        "cache.key.excludeQuery[]",
+        "cache.key.includeQuery[]",
+        "cache.key.includeQuery[]",
+        "changeNote",
+        "compatibilityDate",
+        "compatibilityFlags[]",
+        "compatibilityFlags[]",
+        "containers[].className",
+        "containers[].imageCredentialRef",
+        "containers[].imageName",
+        "containers[].instance.diskMb",
+        "containers[].instance.memoryMib",
+        "containers[].instance.vcpuMicros",
+        "containers[].maxInstances",
+        "containers[].namedImages[].credentialRef",
+        "containers[].namedImages[].image",
+        "containers[].namedImages[].name",
+        "containers[].schedulingPolicy",
+        "crons[].expression",
+        "crons[].scheduleId",
+        "durableObjectClasses[].className",
+        "durableObjectClasses[].enableSql",
+        "exportedClassNames[]",
+        "exportedClassNames[]",
+        "mainModule",
+        "modules[]",
+        "modules[]",
+        "observability.enabled",
+        "observability.headSamplingRatePpm",
+        "observability.invocationLogs",
+        "observability.logsEnabled",
+        "publish",
+        "queueConsumers[].deadLetterQueueId",
+        "queueConsumers[].maxBatchSize",
+        "queueConsumers[].maxBatchTimeoutMs",
+        "queueConsumers[].maxConcurrency",
+        "queueConsumers[].maxRetries",
+        "queueConsumers[].queueId",
+        "queueConsumers[].queueName",
+        "queueConsumers[].retryDelaySeconds",
+        "quotas.cpuMs",
+        "quotas.memoryMb",
+        "quotas.outboundConnections",
+        "quotas.subrequests",
+        "streamingTailConsumers[]",
+        "streamingTailConsumers[]",
+        "tag",
+        "tailConsumers[]",
+        "tailConsumers[]",
+        "vars.*",
+        "versionId",
+        "versionMetadata"
+      ],
+      "response": [
+        "activated",
+        "created",
+        "revision",
+        "version.bundleBytes",
+        "version.bundleSha256",
+        "version.compatibilityDate",
+        "version.compatibilityFlags[]",
+        "version.createdAt",
+        "version.id",
+        "version.mainModule",
+        "version.status",
+        "version.statusReason",
+        "version.versionId",
+        "version.workerId"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve": {
+      "body": ["headSha"],
+      "response": [
+        "deploymentId",
+        "outcome",
+        "preview.accessMode",
+        "preview.approvedSha",
+        "preview.baseWorkerId",
+        "preview.bindingId",
+        "preview.cellId",
+        "preview.closedAt",
+        "preview.createdAt",
+        "preview.expiresAt",
+        "preview.headBranch",
+        "preview.headSha",
+        "preview.hostname",
+        "preview.isFork",
+        "preview.lastDeploymentId",
+        "preview.prNumber",
+        "preview.previewId",
+        "preview.provider",
+        "preview.status",
+        "preview.statusReason",
+        "preview.teamId",
+        "preview.updatedAt",
+        "preview.url",
+        "preview.workerName"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link": {
+      "response": [
+        "accessUrl",
+        "preview.accessMode",
+        "preview.approvedSha",
+        "preview.baseWorkerId",
+        "preview.bindingId",
+        "preview.cellId",
+        "preview.closedAt",
+        "preview.createdAt",
+        "preview.expiresAt",
+        "preview.headBranch",
+        "preview.headSha",
+        "preview.hostname",
+        "preview.isFork",
+        "preview.lastDeploymentId",
+        "preview.prNumber",
+        "preview.previewId",
+        "preview.provider",
+        "preview.status",
+        "preview.statusReason",
+        "preview.teamId",
+        "preview.updatedAt",
+        "preview.url",
+        "preview.workerName"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames": {
+      "body": ["hostname"],
+      "response": [
+        "hostname",
+        "status",
+        "verification.expiresAt",
+        "verification.name",
+        "verification.value"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify": {
+      "response": ["hostname", "status"]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions": {
+      "body": [
+        "assetsBasePath",
+        "assetsRouting",
+        "assetsRunWorkerFirst[]",
+        "assetsRunWorkerFirst[]",
+        "bindings[]",
+        "bindings[]",
+        "bundleBytes",
+        "bundleSha256",
+        "cache.crossVersionCache",
+        "cache.enabled",
+        "cache.key.excludeQuery[]",
+        "cache.key.excludeQuery[]",
+        "cache.key.includeQuery[]",
+        "cache.key.includeQuery[]",
+        "changeNote",
+        "compatibilityDate",
+        "compatibilityFlags[]",
+        "compatibilityFlags[]",
+        "containers[].className",
+        "containers[].imageCredentialRef",
+        "containers[].imageName",
+        "containers[].instance.diskMb",
+        "containers[].instance.memoryMib",
+        "containers[].instance.vcpuMicros",
+        "containers[].maxInstances",
+        "containers[].namedImages[].credentialRef",
+        "containers[].namedImages[].image",
+        "containers[].namedImages[].name",
+        "containers[].schedulingPolicy",
+        "crons[].expression",
+        "crons[].scheduleId",
+        "durableObjectClasses[].className",
+        "durableObjectClasses[].enableSql",
+        "exportedClassNames[]",
+        "exportedClassNames[]",
+        "mainModule",
+        "modules[]",
+        "modules[]",
+        "observability.enabled",
+        "observability.headSamplingRatePpm",
+        "observability.invocationLogs",
+        "observability.logsEnabled",
+        "queueConsumers[].deadLetterQueueId",
+        "queueConsumers[].maxBatchSize",
+        "queueConsumers[].maxBatchTimeoutMs",
+        "queueConsumers[].maxConcurrency",
+        "queueConsumers[].maxRetries",
+        "queueConsumers[].queueId",
+        "queueConsumers[].queueName",
+        "queueConsumers[].retryDelaySeconds",
+        "quotas.cpuMs",
+        "quotas.memoryMb",
+        "quotas.outboundConnections",
+        "quotas.subrequests",
+        "streamingTailConsumers[]",
+        "streamingTailConsumers[]",
+        "tag",
+        "tailConsumers[]",
+        "tailConsumers[]",
+        "vars.*",
+        "versionId",
+        "versionMetadata"
+      ],
+      "response": [
+        "created",
+        "version.bundleBytes",
+        "version.bundleSha256",
+        "version.compatibilityDate",
+        "version.compatibilityFlags[]",
+        "version.createdAt",
+        "version.id",
+        "version.mainModule",
+        "version.status",
+        "version.statusReason",
+        "version.versionId",
+        "version.workerId"
+      ]
+    },
+    "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate": {
+      "response": ["activated", "revision", "versionId", "workerId"]
+    },
+    "POST /api/v1/cells/{cellId}/workers": {
+      "body": [
+        "compatibilityDate",
+        "creationKey",
+        "entrypoint",
+        "git.branch",
+        "git.buildCommand",
+        "git.buildEnvironment[].name",
+        "git.buildEnvironment[].secret",
+        "git.buildEnvironment[].value",
+        "git.commitSha",
+        "git.installCommand",
+        "git.installationId",
+        "git.repositoryName",
+        "git.repositoryOwner",
+        "git.rootDirectory",
+        "name",
+        "teamId",
+        "template"
+      ],
+      "response": [
+        "gitDeploymentId",
+        "resumed",
+        "worker.activeVersionId",
+        "worker.clusterId",
+        "worker.compatibilityDate",
+        "worker.deployedAt",
+        "worker.entrypoint",
+        "worker.name",
+        "worker.pendingTemplate.attemptId",
+        "worker.pendingTemplate.name",
+        "worker.runtime",
+        "worker.status",
+        "worker.statusReason",
+        "worker.teamId",
+        "worker.workerId"
+      ]
+    },
+    "POST /api/v1/git-deploy/connections": {
+      "body": [
+        "accessToken",
+        "baseUrl",
+        "displayName",
+        "provider",
+        "tokenUsername",
+        "webhookSecret"
+      ],
+      "response": [
+        "connection.baseUrl",
+        "connection.bindings",
+        "connection.connectionId",
+        "connection.createdAt",
+        "connection.displayName",
+        "connection.hasAccessToken",
+        "connection.provider",
+        "connection.status",
+        "connection.tokenUsername",
+        "connection.updatedAt",
+        "connection.webhookPath",
+        "webhookSecret"
+      ]
+    },
+    "POST /api/v1/notifications/channels": {
+      "body": ["<root>"],
+      "response": [
+        "createdAt",
+        "enabled",
+        "events[]",
+        "id",
+        "kind",
+        "lastDelivery.at",
+        "lastDelivery.error",
+        "lastDelivery.status",
+        "name",
+        "recipients[]",
+        "recipients[]",
+        "secret",
+        "teamId",
+        "updatedAt",
+        "url"
+      ]
+    },
+    "POST /api/v1/notifications/channels/{channelId}/rotate-secret": {
+      "response": ["id", "secret"]
+    },
+    "POST /api/v1/notifications/channels/{channelId}/test": {
+      "response": ["deliveryId", "error", "ok", "statusCode"]
+    },
+    "POST /api/v1/teams": {
+      "body": ["name", "plan"],
+      "response": [
+        "team.allowMemberContainerDeploy",
+        "team.createdAt",
+        "team.name",
+        "team.plan",
+        "team.quotas.cpuMsMonth",
+        "team.quotas.previewsMax",
+        "team.quotas.requestsMonth",
+        "team.quotas.workersMax",
+        "team.teamId",
+        "team.workers"
+      ]
+    },
+    "POST /api/v1/teams/{teamId}/notifications/channels": {
+      "body": ["<root>"],
+      "response": [
+        "createdAt",
+        "enabled",
+        "events[]",
+        "id",
+        "kind",
+        "lastDelivery.at",
+        "lastDelivery.error",
+        "lastDelivery.status",
+        "name",
+        "recipients[]",
+        "recipients[]",
+        "secret",
+        "teamId",
+        "updatedAt",
+        "url"
+      ]
+    },
+    "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/rotate-secret": {
+      "response": ["id", "secret"]
+    },
+    "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/test": {
+      "response": ["deliveryId", "error", "ok", "statusCode"]
+    },
+    "POST /api/v1/teams/{teamId}/projects": {
+      "body": ["environments[].egressMode", "environments[].name", "name"],
+      "response": [
+        "project.createdAt",
+        "project.environments[].createdAt",
+        "project.environments[].egressMode",
+        "project.environments[].environmentId",
+        "project.environments[].name",
+        "project.environments[].resourceCount",
+        "project.environments[].updatedAt",
+        "project.name",
+        "project.projectId",
+        "project.resourceCount",
+        "project.teamId",
+        "project.updatedAt"
+      ]
+    },
+    "POST /api/v1/teams/{teamId}/projects/{project}/environments": {
+      "body": ["egressMode", "name"],
+      "response": [
+        "environment.createdAt",
+        "environment.egressMode",
+        "environment.environmentId",
+        "environment.name",
+        "environment.resourceCount",
+        "environment.updatedAt"
+      ]
+    },
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/default-hostname": {
+      "body": ["enabled", "hostname"],
+      "response": ["enabled", "hostname", "revision"]
+    },
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings": {
+      "body": [
+        "accessMode",
+        "allowResourceBindings",
+        "approvalLabel",
+        "enabled",
+        "environment[].name",
+        "environment[].secret",
+        "environment[].value",
+        "ttlSeconds"
+      ],
+      "response": [
+        "settings.accessMode",
+        "settings.allowResourceBindings",
+        "settings.approvalLabel",
+        "settings.enabled",
+        "settings.environment[].name",
+        "settings.previewDomain",
+        "settings.ttlSeconds",
+        "tornDown"
+      ]
+    },
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}": {
+      "body": ["value"],
+      "response": ["key", "revision"]
+    },
+    "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}": {
+      "body": ["value"],
+      "response": ["key", "revision", "value"]
+    }
+  },
+  "metricFields": {}
+}

@@ -102,8 +102,7 @@ tenantInflightBytes = 4194304
 # DO alarm via the cell-controller alarm index + gate). Structural
 # holds: workflow tenants never sleep; DO tenants need a safe alarm
 # gate; in-flight requests and pending waitUntil block (fail closed).
-# WebSocket sessions need the separate opt-in
-# `[ingress.websocket] hibernation = true`.
+# An open client WebSocket keeps the tenant resident (in-flight guard).
 # Values are rendered by cell-init from the installer-persisted
 # OPENFLARE_SCALE_TO_ZERO* contract. Scale-to-zero is ON by default.
 [scaleToZero]

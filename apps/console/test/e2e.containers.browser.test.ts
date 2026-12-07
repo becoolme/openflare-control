@@ -149,27 +149,79 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     })
     const base = `**/api/v1/cells/${cellId}/teams/${team}/containers`
     const posted: unknown[] = []
+    await page.route(`**/api/v1/cells/${cellId}/teams/${team}/container-templates`, (route) =>
+      route.fulfill(
+        json({
+          publicTcp: true,
+          templates: [
+            {
+              id: 'postgres',
+              name: 'PostgreSQL',
+              description: 'Relational database',
+              license: 'PostgreSQL',
+              versions: [
+                { major: '18', image: 'postgres:18', default: true },
+                { major: '19', image: 'postgres:19', default: false, note: 'Beta' },
+              ],
+              defaults: { volumeGb: 10, instance: 'standard-1', database: 'app' },
+              port: { name: 'pg', containerPort: 5432, protocol: 'tcp' },
+              available: true,
+            },
+          ],
+        })
+      )
+    )
     await page.route(base, async (route) => {
       if (route.request().method() !== 'POST') return route.fallback()
-      const body = route.request().postDataJSON() as { name: string }
+      const body = route.request().postDataJSON() as { name: string; template?: unknown }
       posted.push(body)
-      await route.fulfill(json({ container: { ...row, name: body.name } }, 201))
+      await route.fulfill(
+        json(
+          body.template
+            ? {
+                container: { ...row, name: body.name },
+                generatedSecrets: [{ name: 'POSTGRES_PASSWORD', value: 'pw-once-123' }],
+                connection: {
+                  internal: `postgres://app:pw-once-123@${body.name}.internal:5432/app`,
+                  cli: `psql -h ${body.name}.internal -U app app`,
+                },
+              }
+            : { container: { ...row, name: body.name } },
+          201
+        )
+      )
     })
+    // The detail shape the plane serves: spec nested, hostnames as objects.
     const container = {
       containerId: 'ctr_1',
       name: 'web',
       teamId: team,
       projectName: 'web',
       environmentName: 'production',
-      image: 'ghcr.io/acme/web:1',
-      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
-      instance: { vcpuMicros: 1_000_000, memoryMib: 1024, diskMb: 4000 },
-      replicas: 1,
-      restartPolicy: 'always',
-      readonlyRootfs: true,
-      status: 'running',
-      hostnames: [],
+      status: 'ACTIVE',
+      activeDeploymentId: 'dep_2',
       runsAsRoot: true,
+      spec: {
+        image: 'ghcr.io/acme/web:1',
+        ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+        instance: 'standard-1',
+        instanceSize: { vcpuMicros: 1_000_000, memoryMib: 1024, diskMb: 4000 },
+        replicas: 1,
+        restartPolicy: 'always',
+        readonlyRootfs: true,
+      },
+      hostnames: [],
+      runtime: {
+        deploymentId: 'dep_2',
+        desiredReplicas: 1,
+        readyReplicas: 1,
+        error: null,
+        observedAt: '2026-12-01T00:00:00Z',
+        publicTcp: [],
+        instances: [
+          { id: 'web-0', state: 'running', restarts: 0, startedAt: '2026-12-01T00:00:00Z' },
+        ],
+      },
     }
     await page.route(`${base}/web`, (route) => route.fulfill(json({ container })))
     await page.route(`${base}/web/vars`, (route) => route.fulfill(json({ vars: [] })))
@@ -208,15 +260,16 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
           deployments: [
             {
               deploymentId: 'dep_2',
-              status: 'active',
-              image: 'ghcr.io/acme/web@sha256:22',
+              cause: 'CONFIG',
+              spec: { image: 'ghcr.io/acme/web:1', imageDigest: 'ghcr.io/acme/web@sha256:22' },
               active: true,
               createdAt: '2026-12-01T00:00:00Z',
             },
             {
               deploymentId: 'dep_1',
-              status: 'superseded',
-              image: 'ghcr.io/acme/web@sha256:11',
+              cause: 'CREATE',
+              createdBy: 'admin',
+              spec: { image: 'ghcr.io/acme/web:1', imageDigest: 'ghcr.io/acme/web@sha256:11' },
               createdAt: '2026-11-30T00:00:00Z',
             },
           ],
@@ -251,6 +304,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.goto(`/containers/s/web?team=${team}`, { waitUntil: 'domcontentloaded' })
     await expect.poll(() => page.locator('[data-internal]').count(), T).toBe(1)
     expect(await page.locator('[data-warn="root"]').count()).toBe(1)
+    await expect.poll(() => page.locator('[data-instance="web-0"]').count(), T).toBe(1)
+    expect(await page.locator('[data-replicas]').innerText()).toBe('1 / 1')
     for (const tab of [
       'Overview',
       'Deployments',
@@ -263,6 +318,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
       expect(await page.getByRole('link', { name: tab, exact: true }).count()).toBeGreaterThan(0)
     await page.getByRole('link', { name: 'Deployments', exact: true }).click()
     await expect.poll(() => page.locator('[data-deployment]').count(), T).toBe(2)
+    expect(await page.locator('[data-deployment="dep_1"]').innerText()).toContain('created')
     await page.getByRole('link', { name: 'Logs', exact: true }).click()
     await expect.poll(() => page.locator('[data-log-row]').count(), T).toBe(2)
     expect(await page.locator('[data-log-row]').first().innerText()).toContain('boom')
@@ -272,6 +328,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
   it('the wizard posts the container and opens its detail', async () => {
     const page = await openPage('/containers/new')
     const posted = await mockStandalone(page)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    // The wizard opens on the template catalog; a custom image is one click away.
+    await page.getByRole('button', { name: 'Custom image' }).click()
     await page.getByLabel('Name', { exact: true }).fill('web')
     await page.getByLabel('Image reference').fill('ghcr.io/acme/web:1')
     await expect
@@ -281,6 +340,28 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.waitForURL((u) => u.pathname === '/containers/s/web', T)
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatchObject({ name: 'web', image: 'ghcr.io/acme/web:1', autoDomain: true })
+    await page.context().close()
+  })
+
+  it('a template creates a database and shows its password once', async () => {
+    const page = await openPage('/containers/new')
+    const posted = await mockStandalone(page)
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await page.locator('[data-template="postgres"]').click()
+    await page.getByLabel('Template container name').fill('db')
+    await page.getByLabel('Version').selectOption('19')
+    await expect.poll(() => page.locator('[data-version-note]').count(), T).toBe(1)
+    await page.getByRole('button', { name: 'Create container' }).click()
+    const created = page.locator('[data-template-created]')
+    await expect.poll(() => created.count(), T).toBe(1)
+    expect(await created.locator('[data-generated-secret]').innerText()).toContain('pw-once-123')
+    expect(await created.locator('[data-connection="internal"]').innerText()).toContain(
+      'db.internal:5432'
+    )
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({ name: 'db', template: { id: 'postgres', major: '19' } })
+    await page.getByRole('button', { name: /open container/ }).click()
+    await page.waitForURL((u) => u.pathname === '/containers/s/db', T)
     await page.context().close()
   })
 

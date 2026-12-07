@@ -34,6 +34,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_ENABLE_CONTAINERS OF_CONTAINER_INTERCEPTOR_IMAGE OF_CONTAINER_RUNTIME
   OF_CONTAINER_ALLOW_RUNC_DEV OF_DOCKER_SOCKET_GID
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS OF_STANDALONE_RUNTIME
+  OF_STANDALONE_PUBLIC_TCP_ADDRESS OF_STANDALONE_PUBLIC_TCP_PORTS
   WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
   OF_TLS_EMAIL PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
   CF_ZONE_API_TOKEN_FILE CF_DNS_API_TOKEN_FILE
@@ -47,6 +48,8 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS GIT_RUNNER_VERIFY_PROBE OPENFLARE_GIT_VERIFY_PROBE
   OPENFLARE_CLOUDFLARE_EDGE_MODE OPENFLARE_TRAEFIK_TRUSTED_IPS
   OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
+  OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_SIGSTORE_TRUSTED_ROOT
+  OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
   OF_PORT WORKERS_DNS_PORT OPENFLARE_BACKUP_AGE_RECIPIENTS
 )
 
@@ -272,8 +275,15 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_CONTAINER_ALLOW_RUNC_DEV OF_CONTAINER_ALLOW_RUNC_DEV
   reconfigure_load_env_key OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_ENABLE_STANDALONE_CONTAINERS
   reconfigure_load_env_key OPENFLARE_STANDALONE_RUNTIME OF_STANDALONE_RUNTIME
+  reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OF_STANDALONE_PUBLIC_TCP_ADDRESS
+  reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS OF_STANDALONE_PUBLIC_TCP_PORTS
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
   reconfigure_load_env_key OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_BACKUP_AGE_RECIPIENTS
+  reconfigure_load_env_key OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS
+  reconfigure_load_env_key OPENFLARE_SIGSTORE_TRUSTED_ROOT OPENFLARE_SIGSTORE_TRUSTED_ROOT
+  reconfigure_load_env_key OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_BIN
+  reconfigure_load_env_key OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_URL
+  reconfigure_load_env_key OPENFLARE_COSIGN_SHA256 OPENFLARE_COSIGN_SHA256
   reconfigure_load_env_key OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_WEBHOOK_HOST
   reconfigure_load_env_key OPENFLARE_GITHUB_APP_ID OPENFLARE_GITHUB_APP_ID
   # The env file deliberately stores the installer-managed secret copies, not
@@ -866,6 +876,11 @@ render_env_content() {
     if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
       content+='OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1'$'\n'
       content+="OF_STANDALONE_RUNTIME=$OPENFLARE_STANDALONE_RUNTIME"$'\n'
+      # Public TCP stays off (no key) unless an address was given.
+      if [[ -n ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} ]]; then
+        content+="OF_STANDALONE_PUBLIC_TCP_ADDRESS=$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS"$'\n'
+        content+="OF_STANDALONE_PUBLIC_TCP_PORTS=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}"$'\n'
+      fi
     fi
   fi
   content+="OPENFLARE_CLOUDFLARE_EDGE_MODE=$INSTALLER_CLOUDFLARE_EDGE_MODE"$'\n'
@@ -901,6 +916,27 @@ render_env_content() {
   # Single-quoted: ssh recipients contain a space, and restore.sh sources
   # this file with bash (compose and dotenv_get both strip the quotes).
   content+="OPENFLARE_BACKUP_AGE_RECIPIENTS='${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}'"$'\n'
+  # Sigstore verification policy is durable operator intent: an installation
+  # created with the unsigned-evidence hatch or air-gap verifier overrides
+  # must keep exactly that policy across in-panel updates, because the
+  # updater container reads these keys from the rendered env through compose.
+  # Absent keys mean verification enabled with the embedded pin - the stock
+  # default - so they are only written when explicitly non-default.
+  if [[ ${OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS:-0} == 1 ]]; then
+    content+='OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1'$'\n'
+  fi
+  if [[ -n ${OPENFLARE_SIGSTORE_TRUSTED_ROOT:-} ]]; then
+    content+="OPENFLARE_SIGSTORE_TRUSTED_ROOT=$OPENFLARE_SIGSTORE_TRUSTED_ROOT"$'\n'
+  fi
+  if [[ -n ${OPENFLARE_COSIGN_BIN:-} ]]; then
+    content+="OPENFLARE_COSIGN_BIN=$OPENFLARE_COSIGN_BIN"$'\n'
+  fi
+  if [[ -n ${OPENFLARE_COSIGN_URL:-} ]]; then
+    content+="OPENFLARE_COSIGN_URL=$OPENFLARE_COSIGN_URL"$'\n'
+  fi
+  if [[ -n ${OPENFLARE_COSIGN_SHA256:-} ]]; then
+    content+="OPENFLARE_COSIGN_SHA256=$OPENFLARE_COSIGN_SHA256"$'\n'
+  fi
   content+="COMPOSE_PROFILES=$profiles"$'\n'
   content+='CF_ZONE_API_TOKEN_FILE=/run/secrets/cloudflare_zone_api_token'$'\n'
   content+='CF_DNS_API_TOKEN_FILE=/run/secrets/cloudflare_dns_api_token'$'\n'

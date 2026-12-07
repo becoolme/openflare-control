@@ -45,6 +45,14 @@ authSecretFile = "/run/of/secrets/of-sql-auth-secret"
 [assets]
 dir = "/data/assets"
 
+# Vectorize: sqlite-vec index files, one DB per server-minted index under
+# <dir>/<tenant>/<indexId>.vec.db. This dedicated volume is writable by the
+# provider (unlike /data, which is read-only static-asset state) and is also
+# mounted into cell-controller for bounded STORAGE_PURGE deletion. Keep
+# cell-controller.toml [storage_purge.vectorize] pointed at this exact dir.
+[vectorize]
+dir = "/vectorize-data/store"
+
 [pg]
 credentialsFile = "/run/of/render-inputs/pg-credentials.json"
 

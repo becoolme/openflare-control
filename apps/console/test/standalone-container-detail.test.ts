@@ -1,0 +1,294 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import {
+  Suspense,
+  computed,
+  defineComponent,
+  h,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+  type Component,
+} from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import OverviewPage from '~/pages/containers/s/[name]/index.vue'
+import DeploymentsPage from '~/pages/containers/s/[name]/deployments.vue'
+import DomainsPage from '~/pages/containers/s/[name]/domains.vue'
+import UiBadge from '~/components/ui/Badge.vue'
+import UiBanner from '~/components/ui/Banner.vue'
+import UiButton from '~/components/ui/Button.vue'
+import UiDialog from '~/components/ui/Dialog.vue'
+import UiIcon from '~/components/ui/Icon.vue'
+import UiIconButton from '~/components/ui/IconButton.vue'
+import UiMetricCard from '~/components/ui/MetricCard.vue'
+import UiMetricFoot from '~/components/ui/MetricFoot.vue'
+import UiSelect from '~/components/ui/Select.vue'
+import UiSkeleton from '~/components/ui/Skeleton.vue'
+import { useAction } from '~/composables/useAction'
+import {
+  normalizeStandaloneContainer,
+  type StandaloneContainer,
+} from '~/utils/standaloneContainers'
+
+const api = vi.fn()
+const refresh = vi.fn()
+const copy = vi.fn()
+const PATH = '/api/v1/cells/cell-1/teams/team-1/containers/pg'
+
+/** The detail shape the plane serves, normalized as the composable does. */
+function planeContainer(over: Record<string, unknown> = {}): StandaloneContainer {
+  return normalizeStandaloneContainer({
+    name: 'pg',
+    teamId: 'team-1',
+    status: 'ACTIVE',
+    activeDeploymentId: 'dep_2',
+    template: { id: 'postgres', major: '18' },
+    projectName: 'shop',
+    environmentName: 'production',
+    spec: {
+      image: 'postgres:18',
+      imageDigest: 'postgres@sha256:0123456789abcdef0123456789',
+      ports: [{ name: 'pg', containerPort: 5432, protocol: 'tcp' }],
+      instance: 'standard-1',
+      instanceSize: { vcpuMicros: 250_000, memoryMib: 1024, diskMb: 4000 },
+      replicas: 1,
+      restartPolicy: 'always',
+      readonlyRootfs: false,
+      volumes: [{ name: 'data', mountPath: '/var/lib/postgresql', sizeGb: 10 }],
+    },
+    hostnames: [],
+    runtime: {
+      deploymentId: 'dep_2',
+      desiredReplicas: 1,
+      readyReplicas: 1,
+      error: null,
+      observedAt: '2026-12-07T00:00:00Z',
+      publicTcp: [],
+      instances: [
+        {
+          id: 'pg-0',
+          state: 'running',
+          restarts: 2,
+          startedAt: '2026-12-07T00:00:00Z',
+          lastExit: { code: 137, reason: 'OOMKilled' },
+        },
+      ],
+    },
+    ...over,
+  })
+}
+
+let current: StandaloneContainer
+
+const NuxtLink = defineComponent({
+  props: { to: { type: String, default: '' } },
+  setup:
+    (props, { slots }) =>
+    () =>
+      h('a', { href: props.to }, slots.default?.()),
+})
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  api.mockReset()
+  refresh.mockReset()
+  refresh.mockResolvedValue(undefined)
+  copy.mockReset()
+  current = planeContainer()
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    watch,
+    reactive,
+    onMounted,
+    onBeforeUnmount,
+    definePageMeta: () => undefined,
+    useAction,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useCopy: () => ({ copy }),
+    useRoute: () => ({ params: { name: 'pg' }, query: { team: 'team-1' } }),
+    useStandaloneContainer: () => ({
+      detail: computed(() => ({ container: current })),
+      apiPath: ref(PATH),
+      refresh,
+    }),
+    consoleApi: api,
+  }))
+    vi.stubGlobal(name, value)
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+function mountPage(page: Component) {
+  return mount(
+    defineComponent({ setup: () => () => h(Suspense, null, { default: () => h(page) }) }),
+    {
+      global: {
+        components: {
+          NuxtLink,
+          UiBadge,
+          UiBanner,
+          UiButton,
+          UiDialog,
+          UiIcon,
+          UiIconButton,
+          UiMetricCard,
+          UiMetricFoot,
+          UiSelect,
+          UiSkeleton,
+        },
+        stubs: { teleport: true, StandalonePublicAccess: true },
+      },
+    }
+  )
+}
+
+describe('standalone container overview', () => {
+  it('renders the plane detail: replicas, instances and configuration', async () => {
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    expect(w.get('[data-replicas]').text()).toBe('1 / 1')
+    const row = w.get('[data-instance="pg-0"]')
+    expect(row.text()).toContain('running')
+    expect(row.text()).toContain('137 · OOMKilled')
+    expect(w.text()).toContain('pg:5432/tcp')
+    expect(w.text()).toContain('postgres 18')
+    expect(w.text()).toContain('data → /var/lib/postgresql')
+    expect(w.text()).toContain('sha256:0123456789ab…')
+    // Templates need a writable rootfs; no nagging.
+    expect(w.find('[data-warn="rootfs"]').exists()).toBe(false)
+  })
+
+  it('surfaces the runtime error and polls until the cell converges', async () => {
+    current = planeContainer({
+      runtime: {
+        deploymentId: 'dep_1',
+        desiredReplicas: 1,
+        readyReplicas: 0,
+        error: 'image pull failed',
+        observedAt: null,
+        instances: [],
+      },
+    })
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    expect(w.get('[data-warn="runtime"]').text()).toContain('image pull failed')
+    expect(w.text()).toContain('No instance is running.')
+    expect(refresh).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    w.unmount()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not poll once converged', async () => {
+    mountPage(OverviewPage)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('warns about a writable rootfs on a custom image', async () => {
+    current = planeContainer({ template: null })
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    expect(w.find('[data-warn="rootfs"]').exists()).toBe(true)
+  })
+})
+
+describe('standalone container deployments', () => {
+  it('lists causes and digests and rolls back', async () => {
+    api.mockResolvedValue({
+      deployments: [
+        {
+          deploymentId: 'dep_1',
+          cause: 'CREATE',
+          createdBy: 'admin',
+          createdAt: '2026-12-06T00:00:00Z',
+          spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:aaaaaaaaaaaaaaaa' },
+        },
+        {
+          deploymentId: 'dep_2',
+          cause: 'CONFIG',
+          createdAt: '2026-12-07T00:00:00Z',
+          active: true,
+          spec: { image: 'postgres:18' },
+        },
+      ],
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    const rows = w.findAll('[data-deployment]')
+    expect(rows.map((r) => r.attributes('data-deployment'))).toEqual(['dep_2', 'dep_1'])
+    expect(rows[0]!.text()).toContain('config change')
+    expect(rows[1]!.text()).toContain('created')
+    expect(rows[1]!.text()).toContain('aaaaaaaaaaaa')
+    expect(rows[1]!.text()).toContain('admin')
+    expect(rows[0]!.text()).not.toContain('Roll back')
+    await rows[1]!
+      .findAll('button')
+      .find((b) => b.text() === 'Roll back')!
+      .trigger('click')
+    api.mockResolvedValue({})
+    const confirm = w
+      .findAll('button')
+      .filter((b) => b.text() === 'Roll back')
+      .pop()!
+    await confirm.trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/rollback`, {
+      method: 'POST',
+      body: { deploymentId: 'dep_1' },
+    })
+    expect(refresh).toHaveBeenCalled()
+  })
+})
+
+describe('standalone container domains', () => {
+  it('explains that a TCP-only container cannot take a domain', async () => {
+    api.mockResolvedValue({ domains: [] })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    expect(w.find('[data-no-http]').exists()).toBe(true)
+    expect(w.find('input').exists()).toBe(false)
+  })
+
+  it('shows the TXT record for a pending domain and verifies it', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    api.mockResolvedValue({
+      domains: [
+        {
+          hostname: 'api.example.com',
+          portName: 'http',
+          status: 'PENDING',
+          verification: { name: '_openflare.api.example.com', value: 'tok-123' },
+        },
+      ],
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    expect(w.find('[data-no-http]').exists()).toBe(false)
+    const txt = w.get('[data-verification="api.example.com"]')
+    expect(txt.text()).toContain('_openflare.api.example.com')
+    expect(txt.text()).toContain('tok-123')
+    api.mockResolvedValue({ status: 'VERIFIED' })
+    await w
+      .get('[data-domain="api.example.com"]')
+      .findAll('button')
+      .find((b) => b.text() === 'Verify')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/domains/api.example.com/verify`, { method: 'POST' })
+    expect(refresh).toHaveBeenCalled()
+  })
+})

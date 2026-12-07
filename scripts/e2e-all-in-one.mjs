@@ -14,11 +14,14 @@ import { verifyQueueRoundtrip } from './verify-queue-roundtrip.mjs'
 import { verifyBrowserRun } from './verify-browser-run.mjs'
 import { verifyHyperdrive } from './verify-hyperdrive.mjs'
 import { verifyDurableObjects } from './verify-durable-objects.mjs'
+import { verifyWorkflows } from './verify-workflows.mjs'
 import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { verifyD1Insights } from './verify-d1-insights.mjs'
 import { verifyMultiCellRouting } from './verify-multi-cell-routing.mjs'
 import { verifyInvocationMetrics } from './verify-invocation-metrics.mjs'
+import { verifyWorkerLogs } from './verify-logs.mjs'
+import { verifyVectorize } from './verify-vectorize.mjs'
 import { buildRuntimeBundle } from '../packages/control/dist/index.js'
 
 // Compose invocations honor COMPOSE_FILE (colon-separated, the docker
@@ -614,6 +617,15 @@ await verifyHyperdrive({
   name: 'hd-' + suffix,
 })
 await verifyDurableObjects({ api, waitFor, ingress, cell: CELL, team, name: 'do-' + suffix })
+await verifyWorkflows({
+  api,
+  waitFor,
+  ingress,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: 'wf-' + suffix,
+})
 await verifyCronWebSocket({
   api,
   waitFor,
@@ -624,6 +636,7 @@ await verifyCronWebSocket({
   team,
   name: worker,
 })
+await verifyWorkerLogs({ api, waitFor, ingress, cell: CELL, team, name: 'log-' + suffix })
 await verifyD1Insights({ api, waitFor, ingress, cell: CELL, team, name: 'in-' + suffix })
 await verifyMultiCellRouting({ api, waitFor, throughCellRouter, team, name: 'ms-' + suffix })
 await verifyInvocationMetrics({
@@ -635,7 +648,18 @@ await verifyInvocationMetrics({
   name: 'im-' + suffix,
 })
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
+// Vectorize restarts of-provider for its persistence proof; keep it last so
+// that backend restart cannot perturb any other verifier's in-flight state.
+await verifyVectorize({
+  api,
+  waitFor,
+  ingress,
+  composeArgs,
+  cell: CELL,
+  team,
+  name: 'vx-' + suffix,
+})
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + invocation metrics exactness + backup drill OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + multi-cell routing + invocation metrics exactness + backup drill + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
 )

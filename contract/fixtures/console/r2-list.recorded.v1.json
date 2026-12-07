@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "operation": "GET /api/v1/cells/ce2e-1eeffe/r2/buckets?teamId=...",
+  "source": "real Plane through real Console authenticated proxy",
+  "recordedAt": "2026-12-06T19:01:49.243Z",
+  "redaction": "test fixture identifiers are synthetic e2e values; secrets are absent by contract",
+  "response": {
+    "status": 200,
+    "body": {
+      "data": {
+        "buckets": [
+          {
+            "bucket_name": "e2e-bucket",
+            "bucket_id": "of-6d617e40fd15723f527b0c1c4a",
+            "team_id": "ce2e-team-1eeffe",
+            "cluster_id": "ce2e-1eeffe",
+            "created_at": "2026-12-06T19:01:49.223Z",
+            "shared_storage": true,
+            "public_access": false,
+            "backend": null,
+            "backend_state": null,
+            "checked_at": null,
+            "last_probe": null,
+            "probe_id": null,
+            "domains": []
+          }
+        ]
+      }
+    }
+  }
+}

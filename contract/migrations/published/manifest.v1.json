@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "description": "Published control-plane schema/data snapshots replayed to HEAD. Covers every schema/tag snapshot locally available in this directory.",
+  "snapshots": [
+    {
+      "tag": "v0.9.0",
+      "schema": "v0.9.0/schema.sql",
+      "seed": "v0.9.0/seed.sql",
+      "expected": {
+        "workerId": "mig-team:mig-worker",
+        "teamId": "mig-team",
+        "cellId": "mig-cell",
+        "workerName": "mig-worker",
+        "varKey": "MIGRATION_MARKER",
+        "varValue": "survives-v0.9.0",
+        "kvNamespaceId": "mig-kv",
+        "secretKey": "MIGRATION_SECRET",
+        "d1DatabaseId": "mig-d1",
+        "r2BucketName": "migration-r2",
+        "queueId": "mig-queue",
+        "queueDelaySeconds": 7
+      }
+    },
+    {
+      "tag": "v0.10.2",
+      "schema": "v0.10.2/schema.sql",
+      "seed": "v0.10.2/seed.sql",
+      "expected": {
+        "workerId": "mig-team:mig-worker",
+        "teamId": "mig-team",
+        "cellId": "mig-cell",
+        "workerName": "mig-worker",
+        "varKey": "MIGRATION_MARKER",
+        "varValue": "survives-v0.10.2",
+        "kvNamespaceId": "mig-kv",
+        "secretKey": "MIGRATION_SECRET",
+        "d1DatabaseId": "mig-d1",
+        "r2BucketName": "migration-r2",
+        "queueId": "mig-queue",
+        "queueDelaySeconds": 7
+      }
+    }
+  ]
+}

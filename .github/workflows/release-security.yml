@@ -10,6 +10,11 @@ permissions:
   contents: read
 
 jobs:
+  # Full resource behavior is release-only. Both artifact publishers already
+  # require this entire reusable workflow to succeed before publication.
+  resource-matrix:
+    uses: ./.github/workflows/release-matrix.yml
+
   # A release tag must be self-certifying even when an operator cuts it before
   # watching the main-branch CI run. Keep this aligned with ci.yml's quality
   # job; it runs in parallel with the security lanes and blocks prepare.
@@ -37,6 +42,8 @@ jobs:
       # Repo script tests (compose statics, installer release packaging, k8s
       # render gates): self-skipping when docker/OPENFLARE_DIR are absent.
       - run: pnpm test:scripts
+      - run: node scripts/check-test-counters.mjs
+      - run: pnpm check:config-inventory
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
       - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q

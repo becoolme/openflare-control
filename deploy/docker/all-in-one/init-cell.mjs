@@ -4,7 +4,7 @@
 // seeds the shared secrets and directories on the cell-run volume.
 // Idempotent: existing files are never overwritten (no silent rotation).
 
-import { readFile, mkdir, chown } from 'node:fs/promises'
+import { readFile, mkdir, chown, chmod } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { renderClientIpTemplate } from './client-ip-config.mjs'
@@ -45,6 +45,7 @@ const OF_GID = 10001
 const RUN = '/run/of'
 const CONF_IN = '/init/config'
 const CONF_OUT = '/etc/of'
+const VECTORIZE_STORE = '/vectorize-data/store'
 if (!ADMIN) throw new Error('PLANE_ADMIN_TOKEN is required')
 // Opt-in Containers (docker-compose.all-in-one.containers.yml). Validated
 // before any plane call so a bad interceptor reference fails cell-init
@@ -134,6 +135,20 @@ for (const d of ['secrets', 'pod-delivery', 'render-inputs', 'listeners']) {
   await mkdir(`${RUN}/${d}`, { recursive: true, mode: 0o700 })
   await chown(`${RUN}/${d}`, OF_UID, OF_GID)
 }
+// The controller opens the host object store through a read-only mount.
+// Create its root before either reader or lazy host placement initialization
+// can race on a fresh volume. Keep the volume's private host ownership.
+for (const d of ['/host-data', '/host-data/objstore']) {
+  await mkdir(d, { recursive: true, mode: 0o700 })
+  await chown(d, OF_UID, OF_GID)
+  await chmod(d, 0o700)
+}
+// Vectorize's provider-owned sqlite-vec store. The volume root itself stays
+// root-managed; only this child is handed to uid 10001, at the 0700 data-root
+// convention the provider and the purge executor share.
+await mkdir(VECTORIZE_STORE, { recursive: true, mode: 0o700 })
+await chown(VECTORIZE_STORE, OF_UID, OF_GID)
+await chmod(VECTORIZE_STORE, 0o700)
 // Container-agent handoff dirs, shared by of-host and the supervisor (both
 // uid 10001) on the cell-container-agent volume. The supervisor requires
 // them to exist and be private; it never creates them itself.
@@ -153,7 +168,15 @@ if (STANDALONE.enabled) {
   await chown(STANDALONE.runtimeDir, OF_UID, OF_GID)
   // Gateway map (runner writes, gateway reads) and per-network ingress
   // sockets (of-host binds, gateway connects): same uid/gid, group-only.
-  for (const d of [STANDALONE.gatewayMapDir, STANDALONE.networkIngressDir]) {
+  // Public TCP map (runner writes, of-tcp-ingress reads) and the ingress's
+  // listener status (ingress writes, runner reads): created even while public
+  // TCP is off, so turning it on needs no new volume or permission fix-up.
+  for (const d of [
+    STANDALONE.gatewayMapDir,
+    STANDALONE.networkIngressDir,
+    STANDALONE.publicTcpDir,
+    STANDALONE.publicTcpStatusDir,
+  ]) {
     await mkdir(d, { recursive: true, mode: 0o750 })
     await chown(d, OF_UID, OF_GID)
   }

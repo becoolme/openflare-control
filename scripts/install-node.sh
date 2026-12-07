@@ -120,7 +120,9 @@ esac
 info "preparing ${CONFIG_ROOT}"
 mkdir -p "${CONFIG_ROOT}"/{run,config,data,cc-data,sql-data,kv-data,r2-data}
 mkdir -p "${CONFIG_ROOT}/run/secrets" "${CONFIG_ROOT}/run/pod-delivery" \
-  "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners"
+  "${CONFIG_ROOT}/run/render-inputs" "${CONFIG_ROOT}/run/listeners" \
+  "${CONFIG_ROOT}/vectorize-data/store"
+chmod 700 "${CONFIG_ROOT}/vectorize-data/store"
 
 ENV_FILE="${CONFIG_ROOT}/.env"
 touch "$ENV_FILE"
@@ -203,7 +205,7 @@ node "${SCRIPT_DIR}/install-node-render.mjs"
 
 # ---------- compose project ----------
 cp "$NODE_COMPOSE" "${CONFIG_ROOT}/docker-compose.yml"
-chown -R 10001:10001 "${CONFIG_ROOT}/run" "${CONFIG_ROOT}/data" "${CONFIG_ROOT}/cc-data" "${CONFIG_ROOT}/sql-data" 2>/dev/null || true
+chown -R 10001:10001 "${CONFIG_ROOT}/run" "${CONFIG_ROOT}/data" "${CONFIG_ROOT}/cc-data" "${CONFIG_ROOT}/sql-data" "${CONFIG_ROOT}/vectorize-data" 2>/dev/null || true
 
 info 'starting the cell stack'
 docker compose --project-directory "$CONFIG_ROOT" --env-file "$ENV_FILE" \
