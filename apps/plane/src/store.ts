@@ -1636,8 +1636,26 @@ class PlaneCellTx {
   async readWorkerForDelete(): Promise<null> {
     return null
   }
-  async readWorkerState(): Promise<null> {
-    return null
+  /** Re-read the worker row inside the cell lock. The publication
+   * target-presence check derives "is this worker supposed to serve" from
+   * the post-mutation state — deliberately without the runtime column: a
+   * serving row missing from compute.desired is a projection bug the
+   * publish must surface, never a legitimate absence. */
+  async readWorkerState(workerId: string): Promise<{
+    status: string
+    statusReason: string | null
+    activeOfVersionId: string | null
+  } | null> {
+    const [row] = await this.rows(
+      'select status, status_reason, active_version_id from plane_workers where id=$1 and cluster_id=$2',
+      [workerId, this.clusterId]
+    )
+    if (!row) return null
+    return {
+      status: String(row.status),
+      statusReason: row.status_reason == null ? null : String(row.status_reason),
+      activeOfVersionId: row.active_version_id == null ? null : String(row.active_version_id),
+    }
   }
   async clearCellApplyMark(): Promise<void> {
     return
