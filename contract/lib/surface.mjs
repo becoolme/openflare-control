@@ -55,6 +55,11 @@ export function coverageFromMatrix(matrix) {
     }
   }
   for (const definition of matrix.definitions ?? []) {
+    for (const coverage of definition.inputCoverage ?? []) {
+      const key = `${coverage.method} ${coverage.path}`
+      apiRoutes.add(key)
+      for (const field of coverage.fields) addOperationField(key, coverage.io, field)
+    }
     for (const responseCoverage of definition.responseCoverage ?? []) {
       const key = `${responseCoverage.method} ${responseCoverage.path}`
       apiRoutes.add(key)

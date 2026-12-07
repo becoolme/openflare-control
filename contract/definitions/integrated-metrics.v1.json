@@ -167,6 +167,39 @@
         "ref": "apps/plane/src/admin/teamUsage.ts"
       },
       "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.do.open-store-lifecycle",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.workflow.persisted-state-lifecycle",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
+    },
+    {
+      "id": "metrics.queue.durable-ack-counter",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs"
     }
   ]
 }

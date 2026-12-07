@@ -199,7 +199,7 @@ source 的基目录为 openflare-control/apps/plane/src。fixture 和 readBack �
 | 统计对象 | 生成的动作与观测 |
 | --- | --- |
 | R2 对象数、字节数 | 在专用空桶写入已知字节，读取，再删除。每阶段等待晚于该阶段动作的扫描（见下文 freshScan）并核对 objects、sizeBytes。classAOps/classBOps 来自控制面操作账本，另用相应管理操作验证。 |
-| Queue 积压 | 给独占队列发一条已知消息，暂缓消费者，等新样本中 backlog 为 1，再启用消费并确认，等 backlog 回到 0。另测首次采样前 backlog 为 null；现有 delivered 字段固定返回 null。 |
+| Queue 积压 | 给独占队列发一条已知消息，暂缓消费者，等新样本中 backlog 为 1，再启用消费并确认，等 backlog 回到 0。另测首次采样前 backlog 为 null；delivered 按成功 ACK 计数，覆盖重复确认、重试、DLQ 与 SQL 进程重启后持久读回。 |
 | D1 资源与查询 | 在独占数据库建一张表，比对新快照的 tableCount 增量；执行已知 SELECT 验证结果行和查询统计。先记录建表后的基线，按已执行语句与返回行数计算期望。管理迁移账本另行核对。 |
 | Worker 请求、Team 月用量 | 预热专用 Worker，待预热批次入账；向它发送固定数量的请求，再从 cell usage 的 worker 项与 team usage 的同 cell/worker 项核对增量。用单独团队和 Worker 承载就绪检查及背景流量。团队月度计数按 UTC window_start 归属，按接口类型解码十进制字符串。 |
 | CPU、延迟等环境相关读数 | 用隔离负载验证出现有效样本、单位及归属；聚合精度用可控时钟和已知数列验证。按定义分别覆盖无样本、真零、窗口边界、重复上报与旧样本迟到。 |

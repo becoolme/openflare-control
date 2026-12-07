@@ -1,5 +1,7 @@
 # Contract matrix 第二批扩展
 
+> 本文保留该批历史验收。后续 6 项 Runtime 统计实现、当前源码与实测结果见 [Runtime 真实统计](runtime-live-statistics.md)。
+
 第三批新增 10 类 binding 与全部统计字段验证义务，见 [完整实测覆盖](contract-test-matrix-complete.md)。本页保留对应阶段的结果。
 
 本批在首批基础上增加真实调用、统计错误路径和已有 binding 的边缘行为。

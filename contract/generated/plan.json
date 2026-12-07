@@ -143,6 +143,102 @@
     },
     {
       "schemaVersion": 1,
+      "id": "d1-insights-typed",
+      "version": 1,
+      "owner": "d1-insights",
+      "inputCoverage": [
+        {
+          "operation": "d1.insights.read",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+          "fields": [
+            "limit",
+            "sort",
+            "source",
+            "window"
+          ],
+          "owner": "d1-insights",
+          "basis": {
+            "kind": "pinned-protocol",
+            "ref": "apps/plane/src/admin/services/d1.ts"
+          },
+          "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint",
+          "io": "query"
+        },
+        {
+          "operation": "d1.insights.settings",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+          "fields": [
+            "enabled"
+          ],
+          "owner": "d1-insights",
+          "basis": {
+            "kind": "pinned-protocol",
+            "ref": "apps/plane/src/admin/services/d1.ts"
+          },
+          "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint",
+          "io": "body"
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "d1.insights.read",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+          "fields": [
+            "approximate",
+            "droppedStatements",
+            "enabled",
+            "lastIngestedAt",
+            "partial",
+            "queries[].avgDurationMs",
+            "queries[].avgRowsRead",
+            "queries[].avgRowsWritten",
+            "queries[].count",
+            "queries[].errors",
+            "queries[].lastSeenMs",
+            "queries[].maxDurationMs",
+            "queries[].p99Approximate",
+            "queries[].p99Ms",
+            "queries[].queryHash",
+            "queries[].rowsRead",
+            "queries[].rowsWritten",
+            "queries[].shape",
+            "queries[].source",
+            "queries[].totalDurationMs",
+            "sort",
+            "window"
+          ],
+          "owner": "d1-insights",
+          "basis": {
+            "kind": "pinned-protocol",
+            "ref": "apps/plane/src/admin/services/d1.ts"
+          },
+          "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint"
+        },
+        {
+          "operation": "d1.insights.settings",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+          "fields": [
+            "enabled",
+            "note",
+            "propagation",
+            "revision"
+          ],
+          "owner": "d1-insights",
+          "basis": {
+            "kind": "pinned-protocol",
+            "ref": "apps/plane/src/admin/services/d1.ts"
+          },
+          "evidence": "Approved typed Zod operation parser matrix; apps/plane/src/services.e2e.test.ts and scripts/verify-d1-insights.mjs exercise the real endpoint"
+        }
+      ],
+      "file": "d1-insights-typed.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "extended-binding-smokes",
       "version": 1,
       "owner": "runtime-bindings",
@@ -1405,6 +1501,39 @@
             "ref": "apps/plane/src/admin/teamUsage.ts"
           },
           "probe": "scripts/contract-matrix-metrics.mjs"
+        },
+        {
+          "id": "metrics.do.open-store-lifecycle",
+          "layer": "metrics-plane-real-workerd",
+          "fixture": "live-recipe",
+          "owner": "runtime-metrics",
+          "basis": {
+            "kind": "reviewed-product-contract",
+            "ref": "docs/runtime-live-statistics.md"
+          },
+          "probe": "scripts/contract-matrix-metrics.mjs"
+        },
+        {
+          "id": "metrics.workflow.persisted-state-lifecycle",
+          "layer": "metrics-plane-real-workerd",
+          "fixture": "live-recipe",
+          "owner": "runtime-metrics",
+          "basis": {
+            "kind": "reviewed-product-contract",
+            "ref": "docs/runtime-live-statistics.md"
+          },
+          "probe": "scripts/contract-matrix-metrics.mjs"
+        },
+        {
+          "id": "metrics.queue.durable-ack-counter",
+          "layer": "metrics-plane-real-workerd",
+          "fixture": "live-recipe",
+          "owner": "runtime-metrics",
+          "basis": {
+            "kind": "reviewed-product-contract",
+            "ref": "docs/runtime-live-statistics.md"
+          },
+          "probe": "scripts/contract-matrix-metrics.mjs"
         }
       ],
       "file": "integrated-metrics.v1.json"
@@ -1856,7 +1985,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 1958,
+    "generatedCases": 1980,
     "deferred": []
   },
   "cases": [
@@ -26140,6 +26269,989 @@
         "since": "2025-01-01T00:00:00Z",
         "team": "valid-name",
         "until": "2025-01-01T00:00:00Z"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.limit.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 50,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 101,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.limit.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 50,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.limit.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 50,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 100
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 100
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.limit.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 50,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.limit.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 50,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.limit.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 50,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": 50
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.limit.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "limit",
+      "derivedField": {
+        "path": "limit",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 50,
+        "constraints": {
+          "coerce": true,
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "not-a-number",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.sort.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "sort",
+      "derivedField": {
+        "path": "sort",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "duration",
+        "constraints": {
+          "values": [
+            "duration",
+            "rows_read",
+            "count",
+            "rows_written"
+          ]
+        },
+        "values": [
+          "duration",
+          "rows_read",
+          "count",
+          "rows_written"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.sort.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "sort",
+      "derivedField": {
+        "path": "sort",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "duration",
+        "constraints": {
+          "values": [
+            "duration",
+            "rows_read",
+            "count",
+            "rows_written"
+          ]
+        },
+        "values": [
+          "duration",
+          "rows_read",
+          "count",
+          "rows_written"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.sort.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "sort",
+      "derivedField": {
+        "path": "sort",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "duration",
+        "constraints": {
+          "values": [
+            "duration",
+            "rows_read",
+            "count",
+            "rows_written"
+          ]
+        },
+        "values": [
+          "duration",
+          "rows_read",
+          "count",
+          "rows_written"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": "duration"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.sort.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "sort",
+      "derivedField": {
+        "path": "sort",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "duration",
+        "constraints": {
+          "values": [
+            "duration",
+            "rows_read",
+            "count",
+            "rows_written"
+          ]
+        },
+        "values": [
+          "duration",
+          "rows_read",
+          "count",
+          "rows_written"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.source.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "source",
+      "derivedField": {
+        "path": "source",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "worker",
+            "console",
+            "migration",
+            "internal",
+            "unknown"
+          ]
+        },
+        "values": [
+          "worker",
+          "console",
+          "migration",
+          "internal",
+          "unknown"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.source.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "source",
+      "derivedField": {
+        "path": "source",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "worker",
+            "console",
+            "migration",
+            "internal",
+            "unknown"
+          ]
+        },
+        "values": [
+          "worker",
+          "console",
+          "migration",
+          "internal",
+          "unknown"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.source.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "source",
+      "derivedField": {
+        "path": "source",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "worker",
+            "console",
+            "migration",
+            "internal",
+            "unknown"
+          ]
+        },
+        "values": [
+          "worker",
+          "console",
+          "migration",
+          "internal",
+          "unknown"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.source.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "source",
+      "derivedField": {
+        "path": "source",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "worker",
+            "console",
+            "migration",
+            "internal",
+            "unknown"
+          ]
+        },
+        "values": [
+          "worker",
+          "console",
+          "migration",
+          "internal",
+          "unknown"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.window.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "24h",
+        "constraints": {
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "1h",
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.window.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "24h",
+        "constraints": {
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "1h",
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.window.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "24h",
+        "constraints": {
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "1h",
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": "24h"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_cells_cellId_d1_databases_databaseId_insights.query.window.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "operationPart": "query",
+      "path": "window",
+      "derivedField": {
+        "path": "window",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "24h",
+        "constraints": {
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
+        },
+        "values": [
+          "1h",
+          "24h",
+          "7d"
+        ]
+      },
+      "base": {
+        "limit": 1,
+        "sort": "duration",
+        "source": "worker",
+        "window": "1h"
       },
       "input": {
         "kind": "invalid",
@@ -160878,6 +161990,111 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_d1_databases_databaseId_insights_settings.body.enabled.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_d1_databases_databaseId_insights_settings.body.enabled.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_d1_databases_databaseId_insights_settings.body.enabled.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_default_hostname.body.enabled.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -164166,6 +165383,18 @@
       "status": "supported"
     },
     {
+      "id": "metrics.do.open-store-lifecycle",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs",
+      "status": "supported"
+    },
+    {
       "id": "metrics.do.storage-and-instances",
       "layer": "metrics-plane-real-workerd",
       "fixture": "live-recipe",
@@ -164213,6 +165442,18 @@
       "status": "supported"
     },
     {
+      "id": "metrics.queue.durable-ack-counter",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs",
+      "status": "supported"
+    },
+    {
       "id": "metrics.r2.fresh-scan-contract",
       "layer": "metrics-plane-real-workerd",
       "fixture": "live-recipe",
@@ -164254,6 +165495,18 @@
       "basis": {
         "kind": "reviewed-product-contract",
         "ref": "apps/plane/src/admin/stats.ts"
+      },
+      "probe": "scripts/contract-matrix-metrics.mjs",
+      "status": "supported"
+    },
+    {
+      "id": "metrics.workflow.persisted-state-lifecycle",
+      "layer": "metrics-plane-real-workerd",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
       },
       "probe": "scripts/contract-matrix-metrics.mjs",
       "status": "supported"
@@ -166266,6 +167519,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "6bd8623aaaa6a46de8cfb22cda06a2971cdb63ea0d6b1444742562e5a813c9ba",
-  "planDigest": "2ac2c9b28d5ccdd62b42c4ed6a5e1bfa0385cee2447735abf4cd1f57cadbcb39"
+  "definitionsDigest": "7f4dc959ccab08f7b7b4305d73ac1d7c77267a8b050d37e98efe5e4fb5aba258",
+  "planDigest": "b4efdefdafaca5f4b49930909660728a009d0ea80f0ff40c7e73363370bb3a54"
 }

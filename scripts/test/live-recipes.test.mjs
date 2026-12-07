@@ -80,3 +80,34 @@ test('sample assertions require real finite values and never count chart null pa
     assert.throws(() => assertRecipe({ v }, [{ path: 'v', op: 'gte', value: 0 }]))
   assert.throws(() => observedMetricValues([1], { path: 'unrelated', samples: 'observed' }))
 })
+
+test('restart recipes cannot target unrelated services or poll a mutation', async () => {
+  const { validateLiveRecipe } = await import('../lib/live-recipes.mjs')
+  validateLiveRecipe({ recipe: [{ id: 'restart-sql', op: 'restart', services: ['of-sql'] }] })
+  for (const services of [[], ['plane'], ['of-host'], ['of-sql', 'plane'], ['of-sql', 'of-sql']])
+    assert.throws(() =>
+      validateLiveRecipe({ recipe: [{ id: 'restart', op: 'restart', services }] })
+    )
+  assert.throws(() =>
+    validateLiveRecipe({
+      recipe: [{ id: 'restart', op: 'restart', services: ['of-sql'], wait: true }],
+    })
+  )
+})
+
+test('post-restart evidence rejects cached, missing and invalid source timestamps', async () => {
+  const { assertFreshMetric } = await import('../lib/live-recipes.mjs')
+  const boundary = Date.parse('2026-12-07T01:00:00.000Z')
+  assertFreshMetric({ sampledAt: '2026-12-07T01:00:00.001Z' }, boundary)
+  for (const sampledAt of [
+    undefined,
+    null,
+    0,
+    'invalid',
+    '2026-12-07T00:59:59Z',
+    '2026-12-07T01:00:00.000Z',
+  ])
+    assert.throws(() => assertFreshMetric({ sampledAt }, boundary))
+  for (const invalid of [undefined, null, '1', NaN, Infinity, 0, -1])
+    assert.throws(() => assertFreshMetric({ sampledAt: '2026-12-07T01:00:00.001Z' }, invalid))
+})

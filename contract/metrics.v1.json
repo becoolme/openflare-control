@@ -168,9 +168,9 @@
       "fields": [
         {
           "path": "activeInstances",
-          "status": "runtime-gap",
+          "status": "legacy-gap",
           "owner": "durable-objects",
-          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
           "sourceAnchor": "c.json"
         },
         {
@@ -557,9 +557,9 @@
         },
         {
           "path": "delivered",
-          "status": "runtime-gap",
+          "status": "legacy-gap",
           "owner": "queues-runtime",
-          "reason": "runtime does not include the delivered counter in the pod scrape/cell report; the endpoint intentionally returns null",
+          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
           "sourceAnchor": "c.json"
         },
         {
@@ -1119,16 +1119,16 @@
         },
         {
           "path": "completedInstances",
-          "status": "runtime-gap",
+          "status": "legacy-gap",
           "owner": "workflows",
-          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
           "sourceAnchor": "c.json"
         },
         {
           "path": "erroredInstances",
-          "status": "runtime-gap",
+          "status": "legacy-gap",
           "owner": "workflows",
-          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
           "sourceAnchor": "c.json"
         },
         {
@@ -1173,9 +1173,9 @@
         },
         {
           "path": "runningInstances",
-          "status": "runtime-gap",
+          "status": "legacy-gap",
           "owner": "workflows",
-          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
           "sourceAnchor": "c.json"
         },
         {
@@ -1204,9 +1204,9 @@
         },
         {
           "path": "waitingInstances",
-          "status": "runtime-gap",
+          "status": "legacy-gap",
           "owner": "workflows",
-          "reason": "Current Plane stats contract returns null: Runtime resource collection reports class-dir instances/storage, but does not report per-instance liveness or workflow engine status indexes; live null readback is not event evidence.",
+          "reason": "New runtime source implements this metric; executable locally through declared real state transitions, pending fresh target verification.",
           "sourceAnchor": "c.json"
         },
         {

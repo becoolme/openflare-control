@@ -3389,6 +3389,261 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 50,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "sort",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "duration",
+          "constraints": {
+            "values": ["duration", "rows_read", "count", "rows_written"]
+          },
+          "values": ["duration", "rows_read", "count", "rows_written"]
+        },
+        {
+          "path": "source",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["worker", "console", "migration", "internal", "unknown"]
+          },
+          "values": ["worker", "console", "migration", "internal", "unknown"]
+        },
+        {
+          "path": "window",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "24h",
+          "constraints": {
+            "values": ["1h", "24h", "7d"]
+          },
+          "values": ["1h", "24h", "7d"]
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "approximate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "droppedStatements",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "lastIngestedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "partial",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].avgDurationMs",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].avgRowsRead",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].avgRowsWritten",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].count",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "queries[].errors",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "queries[].lastSeenMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "queries[].maxDurationMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].p99Approximate",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "queries[].p99Ms",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].queryHash",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].rowsRead",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "queries[].rowsWritten",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "queries[].shape",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "queries[].source",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["worker", "console", "migration", "internal", "unknown"]
+          },
+          "values": ["worker", "console", "migration", "internal", "unknown"]
+        },
+        {
+          "path": "queries[].totalDurationMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "sort",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["duration", "rows_read", "count", "rows_written"]
+          },
+          "values": ["duration", "rows_read", "count", "rows_written"]
+        },
+        {
+          "path": "window",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["1h", "24h", "7d"]
+          },
+          "values": ["1h", "24h", "7d"]
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/hyperdrive",
       "typed": true,
       "bodyFields": [],
@@ -5257,9 +5512,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "[].lastDelivery.at",
@@ -5367,9 +5622,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "lastDelivery.at",
@@ -5788,9 +6043,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "[].lastDelivery.at",
@@ -5898,9 +6153,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "lastDelivery.at",
@@ -7607,9 +7862,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "lastDelivery.at",
@@ -7959,9 +8214,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "lastDelivery.at",
@@ -12697,9 +12952,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "lastDelivery.at",
@@ -13000,9 +13255,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["webhook", "email"]
+            "values": ["webhook", "slack", "discord", "gotify", "email"]
           },
-          "values": ["webhook", "email"]
+          "values": ["webhook", "slack", "discord", "gotify", "email"]
         },
         {
           "path": "lastDelivery.at",
@@ -13354,6 +13609,58 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "note",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "propagation",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["signed-desired", "unpublished-signing-unavailable"]
+          },
+          "values": ["signed-desired", "unpublished-signing-unavailable"]
+        },
+        {
+          "path": "revision",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         }
       ]
     },

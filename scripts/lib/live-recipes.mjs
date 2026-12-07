@@ -1,3 +1,5 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import assert from 'node:assert/strict'
 import WebSocket from 'ws'
 import { metricField } from './metric-delta.mjs'
@@ -34,6 +36,15 @@ export function recipeValues(body, path) {
     )
   }
   return values
+}
+export function assertFreshMetric(body, afterMs) {
+  assert.ok(Number.isSafeInteger(afterMs) && afterMs > 0, 'metric freshness boundary invalid')
+  assert.equal(typeof body.sampledAt, 'string', 'metric source timestamp missing')
+  const sampledAtMs = Date.parse(body.sampledAt)
+  assert.ok(
+    Number.isFinite(sampledAtMs) && sampledAtMs > afterMs,
+    'metric sample predates completed action'
+  )
 }
 export function observedMetricValues(values, assertion) {
   if (assertion.samples === undefined) return values
@@ -146,6 +157,7 @@ export function validateLiveRecipe(scenario) {
     'analyticsQuery',
     'metric',
     'requireCapability',
+    'restart',
   ])
   const seen = new Set()
   for (const step of scenario.recipe) {
@@ -155,6 +167,14 @@ export function validateLiveRecipe(scenario) {
     )
     seen.add(step.id)
     assert.ok(allowed.has(step.op), `unknown live recipe operation ${step.op}`)
+    if (step.op === 'restart') {
+      assert.deepEqual(
+        step.services,
+        ['of-sql'],
+        'only the declared disposable SQL service may restart'
+      )
+      assert.ok(!step.wait, 'restart cannot be polled')
+    }
     if (step.wait && step.op === 'api')
       assert.equal(step.method ?? 'GET', 'GET', 'cannot poll a mutating API')
     if (['request', 'websocket', 'analyticsQuery', 'metric'].includes(step.op))
@@ -216,6 +236,51 @@ export async function runLiveRecipe({
         }
         return { capability: step.capability, available: true }
       }
+      if (step.op === 'restart') {
+        const project = process.env.CONTRACT_MATRIX_COMPOSE_PROJECT
+        assert.match(
+          project ?? '',
+          /^[a-z0-9][a-z0-9_-]{0,62}$/,
+          'explicit disposable Compose project required'
+        )
+        const run = promisify(execFile)
+        await run('docker', ['compose', '-p', project, 'restart', '--no-deps', ...step.services], {
+          timeout: 180000,
+          maxBuffer: 1024 * 1024,
+        })
+        // Inspect the restarted containers; `compose up` can reconcile unrelated
+        // network/config changes and is outside a single-service restart.
+        const { stdout } = await run('docker', [
+          'compose',
+          '-p',
+          project,
+          'ps',
+          '-q',
+          ...step.services,
+        ])
+        const ids = stdout.trim().split(/\s+/).filter(Boolean)
+        assert.equal(ids.length, step.services.length, 'restarted service container missing')
+        await waitFor(
+          async () => {
+            const { stdout } = await run('docker', [
+              'inspect',
+              '--format',
+              '{{json .State}}',
+              ...ids,
+            ])
+            return stdout
+              .trim()
+              .split('\n')
+              .every((line) => {
+                const state = JSON.parse(line)
+                return state.Status === 'running' && state.Health?.Status === 'healthy'
+              })
+          },
+          'restarted SQL service health',
+          120000
+        )
+        return { project, services: step.services, restarted: true, completedAtMs: Date.now() }
+      }
       if (step.op === 'worker')
         return data('POST', `${vars.root}/workers`, { teamId: team, name: step.name ?? name })
       if (step.op === 'api') {
@@ -229,6 +294,7 @@ export async function runLiveRecipe({
       }
       if (step.op === 'metric') {
         let body = await data('GET', step.path)
+        if (step.freshAfter !== undefined) assertFreshMetric(body, step.freshAfter)
         if (step.select) {
           const rows = valueAt(body, step.select.path)
           assert.ok(Array.isArray(rows))
@@ -273,7 +339,7 @@ export async function runLiveRecipe({
         const detail = await data('GET', base)
         const host = detail.hostnames.find((x) => x.kind === 'MANAGED')?.hostname
         assert.ok(host)
-        return { host, workerId: `${team}:${step.name ?? name}` }
+        return { host, workerId: `${team}:${step.name ?? name}`, completedAtMs: Date.now() }
       }
       if (step.op === 'publish') {
         const d = await data('POST', `${vars.root}/publish`, {})
@@ -332,6 +398,14 @@ export async function runLiveRecipe({
           path: a.path,
           proof: a.proof,
           status: 'passed',
+          sampledAt: value.sampledAt ?? null,
+          ...(step.freshAfter === undefined ? {} : { requiredAfterMs: step.freshAfter }),
+          observedValues: (a.path.startsWith('workers[].')
+            ? [metricField(value, a.path, `${team}:${name}`)]
+            : recipeValues(value, a.path)
+          )
+            .filter((v) => a.samples !== 'observed' || v !== null)
+            .slice(0, 8),
         })
     checks.push({
       id: step.id,

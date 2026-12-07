@@ -219,7 +219,7 @@
         {
           "endpoint": "queueStats",
           "path": "delivered",
-          "op": "null",
+          "op": "zero",
           "proof": "observation"
         },
         {
@@ -1076,9 +1076,9 @@
         {
           "endpoint": "doStats",
           "path": "activeInstances",
-          "op": "equal",
-          "value": null,
-          "proof": "observation"
+          "op": "gte",
+          "value": 1,
+          "proof": "event"
         },
         {
           "endpoint": "doStats",
@@ -1260,9 +1260,9 @@
             },
             {
               "path": "activeInstances",
-              "op": "equal",
-              "value": null,
-              "proof": "observation"
+              "op": "gte",
+              "value": 1,
+              "proof": "event"
             },
             {
               "path": "truncated",
@@ -1460,28 +1460,28 @@
           "endpoint": "workflowStats",
           "path": "runningInstances",
           "op": "equal",
-          "value": null,
+          "value": 0,
           "proof": "observation"
         },
         {
           "endpoint": "workflowStats",
           "path": "waitingInstances",
           "op": "equal",
-          "value": null,
+          "value": 0,
           "proof": "observation"
         },
         {
           "endpoint": "workflowStats",
           "path": "completedInstances",
           "op": "equal",
-          "value": null,
-          "proof": "observation"
+          "value": 1,
+          "proof": "event"
         },
         {
           "endpoint": "workflowStats",
           "path": "erroredInstances",
           "op": "equal",
-          "value": null,
+          "value": 0,
           "proof": "observation"
         },
         {
@@ -1719,25 +1719,25 @@
             {
               "path": "runningInstances",
               "op": "equal",
-              "value": null,
+              "value": 0,
               "proof": "observation"
             },
             {
               "path": "waitingInstances",
               "op": "equal",
-              "value": null,
+              "value": 0,
               "proof": "observation"
             },
             {
               "path": "completedInstances",
               "op": "equal",
-              "value": null,
-              "proof": "observation"
+              "value": 1,
+              "proof": "event"
             },
             {
               "path": "erroredInstances",
               "op": "equal",
-              "value": null,
+              "value": 0,
               "proof": "observation"
             },
             {
@@ -3123,6 +3123,850 @@
           "value": 1,
           "proof": "event",
           "samples": "observed"
+        }
+      ]
+    },
+    {
+      "id": "metrics.do.open-store-lifecycle",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "worker"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "first-a"
+        },
+        {
+          "type": "recipe",
+          "step": "first-b"
+        },
+        {
+          "type": "recipe",
+          "step": "two-live"
+        },
+        {
+          "type": "recipe",
+          "step": "replace-engine"
+        },
+        {
+          "type": "recipe",
+          "step": "persisted-but-not-open"
+        },
+        {
+          "type": "recipe",
+          "step": "reopen-a"
+        },
+        {
+          "type": "recipe",
+          "step": "one-reopened"
+        }
+      ],
+      "recipe": [
+        {
+          "id": "worker",
+          "op": "worker"
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "import {DurableObject} from 'cloudflare:workers';export class LiveObject extends DurableObject {async fetch(){const value=(await this.ctx.storage.get('n')??41)+1;await this.ctx.storage.put('n',value);this.ctx.waitUntil((async()=>{const until=Date.now()+30000;while(Date.now()<until){this.ctx.storage.sql.exec('SELECT 1').toArray();await new Promise(r=>setTimeout(r,250))}})());return Response.json({value})}}export default {fetch(req,env){const path=new URL(req.url).pathname;if(path==='/ready')return Response.json({ready:true});return env.OBJ.get(env.OBJ.idFromName(path.slice(1))).fetch(req)}}",
+          "bindings": [
+            {
+              "name": "OBJ",
+              "type": "DO",
+              "resourceId": "{{team}}:{{name}}:LiveObject"
+            }
+          ],
+          "extra": {
+            "durableObjectClasses": [
+              {
+                "className": "LiveObject",
+                "enableSql": true
+              }
+            ]
+          },
+          "save": "deployed"
+        },
+        {
+          "id": "first-a",
+          "op": "request",
+          "path": "/a",
+          "assertions": [
+            {
+              "path": "value",
+              "op": "equal",
+              "value": 42,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "first-b",
+          "op": "request",
+          "path": "/b",
+          "assertions": [
+            {
+              "path": "value",
+              "op": "equal",
+              "value": 42,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "two-live",
+          "op": "metric",
+          "endpoint": "doStats",
+          "path": "{{root}}/durable-objects/LiveObject/stats?workerId={{team}}:{{name}}",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "instances",
+              "op": "equal",
+              "value": 2,
+              "proof": "event"
+            },
+            {
+              "path": "activeInstances",
+              "op": "equal",
+              "value": 2,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "replace-engine",
+          "op": "deploy",
+          "source": "import {DurableObject} from 'cloudflare:workers';export class LiveObject extends DurableObject {async fetch(){const value=(await this.ctx.storage.get('n')??41)+1;await this.ctx.storage.put('n',value);this.ctx.waitUntil((async()=>{const until=Date.now()+30000;while(Date.now()<until){this.ctx.storage.sql.exec('SELECT 1').toArray();await new Promise(r=>setTimeout(r,250))}})());return Response.json({value})}}export default {fetch(req,env){const path=new URL(req.url).pathname;if(path==='/ready')return Response.json({ready:true});return env.OBJ.get(env.OBJ.idFromName(path.slice(1))).fetch(req)}}\n// generation two",
+          "bindings": [
+            {
+              "name": "OBJ",
+              "type": "DO",
+              "resourceId": "{{team}}:{{name}}:LiveObject"
+            }
+          ],
+          "extra": {
+            "durableObjectClasses": [
+              {
+                "className": "LiveObject",
+                "enableSql": true
+              }
+            ]
+          },
+          "save": "replacement"
+        },
+        {
+          "id": "persisted-but-not-open",
+          "op": "metric",
+          "endpoint": "doStats",
+          "path": "{{root}}/durable-objects/LiveObject/stats?workerId={{team}}:{{name}}",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "instances",
+              "op": "equal",
+              "value": 2,
+              "proof": "event"
+            },
+            {
+              "path": "activeInstances",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            }
+          ],
+          "freshAfter": {
+            "$ref": "replacement.completedAtMs"
+          }
+        },
+        {
+          "id": "reopen-a",
+          "op": "request",
+          "path": "/a",
+          "assertions": [
+            {
+              "path": "value",
+              "op": "equal",
+              "value": 43,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "one-reopened",
+          "op": "metric",
+          "endpoint": "doStats",
+          "path": "{{root}}/durable-objects/LiveObject/stats?workerId={{team}}:{{name}}",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "instances",
+              "op": "equal",
+              "value": 2,
+              "proof": "event"
+            },
+            {
+              "path": "activeInstances",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            }
+          ]
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "doStats",
+          "path": "instances",
+          "op": "equal",
+          "value": 2,
+          "proof": "event"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "activeInstances",
+          "op": "equal",
+          "value": 2,
+          "proof": "event"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "instances",
+          "op": "equal",
+          "value": 2,
+          "proof": "event"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "activeInstances",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "instances",
+          "op": "equal",
+          "value": 2,
+          "proof": "event"
+        },
+        {
+          "endpoint": "doStats",
+          "path": "activeInstances",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        }
+      ]
+    },
+    {
+      "id": "metrics.workflow.persisted-state-lifecycle",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "worker"
+        },
+        {
+          "type": "recipe",
+          "step": "declare"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "create-run"
+        },
+        {
+          "type": "recipe",
+          "step": "create-wait"
+        },
+        {
+          "type": "recipe",
+          "step": "create-done"
+        },
+        {
+          "type": "recipe",
+          "step": "create-error"
+        },
+        {
+          "type": "recipe",
+          "step": "all-states"
+        },
+        {
+          "type": "recipe",
+          "step": "transition"
+        },
+        {
+          "type": "recipe",
+          "step": "settled-states"
+        },
+        {
+          "type": "recipe",
+          "step": "replace-engine"
+        },
+        {
+          "type": "recipe",
+          "step": "states-survive-engine"
+        }
+      ],
+      "recipe": [
+        {
+          "id": "worker",
+          "op": "worker"
+        },
+        {
+          "id": "declare",
+          "op": "api",
+          "method": "POST",
+          "path": "{{base}}/workflows",
+          "status": 201,
+          "body": {
+            "name": "state-flow",
+            "className": "StateFlow",
+            "binding": "WF"
+          }
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "import {WorkflowEntrypoint} from 'cloudflare:workers';export class StateFlow extends WorkflowEntrypoint {async run(event,step){if(event.payload.mode==='error')throw new Error('intentional-matrix-error');if(event.payload.mode==='run')await new Promise(r=>setTimeout(r,240000));if(event.payload.mode==='wait')await step.waitForEvent('hold',{type:'resume',timeout:'1 day'});return {value:42}}}export default {async fetch(req,env){const u=new URL(req.url);if(u.pathname==='/create'){const id=u.searchParams.get('mode');await env.WF.create({id,params:{mode:id}});return Response.json({id})}if(u.pathname==='/transition'){await (await env.WF.get('run')).terminate();await (await env.WF.get('wait')).sendEvent({type:'resume',payload:{value:42}});return Response.json({sent:true})}if(u.pathname==='/ready')return Response.json({ready:true});return Response.json(await (await env.WF.get(u.searchParams.get('mode')??'done')).status())}}",
+          "bindings": [],
+          "extra": {},
+          "save": "deployed"
+        },
+        {
+          "id": "create-run",
+          "op": "request",
+          "path": "/create?mode=run",
+          "assertions": [
+            {
+              "path": "id",
+              "op": "equal",
+              "value": "run",
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "create-wait",
+          "op": "request",
+          "path": "/create?mode=wait",
+          "assertions": [
+            {
+              "path": "id",
+              "op": "equal",
+              "value": "wait",
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "create-done",
+          "op": "request",
+          "path": "/create?mode=done",
+          "assertions": [
+            {
+              "path": "id",
+              "op": "equal",
+              "value": "done",
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "create-error",
+          "op": "request",
+          "path": "/create?mode=error",
+          "assertions": [
+            {
+              "path": "id",
+              "op": "equal",
+              "value": "error",
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "all-states",
+          "op": "metric",
+          "endpoint": "workflowStats",
+          "path": "{{base}}/workflows/state-flow/stats",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "runningInstances",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "waitingInstances",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "completedInstances",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "erroredInstances",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "transition",
+          "op": "request",
+          "path": "/transition",
+          "assertions": [
+            {
+              "path": "sent",
+              "op": "equal",
+              "value": true,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "settled-states",
+          "op": "metric",
+          "endpoint": "workflowStats",
+          "path": "{{base}}/workflows/state-flow/stats",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "runningInstances",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "waitingInstances",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "completedInstances",
+              "op": "equal",
+              "value": 2,
+              "proof": "event"
+            },
+            {
+              "path": "erroredInstances",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "replace-engine",
+          "op": "deploy",
+          "source": "import {WorkflowEntrypoint} from 'cloudflare:workers';export class StateFlow extends WorkflowEntrypoint {async run(event,step){if(event.payload.mode==='error')throw new Error('intentional-matrix-error');if(event.payload.mode==='run')await new Promise(r=>setTimeout(r,240000));if(event.payload.mode==='wait')await step.waitForEvent('hold',{type:'resume',timeout:'1 day'});return {value:42}}}export default {async fetch(req,env){const u=new URL(req.url);if(u.pathname==='/create'){const id=u.searchParams.get('mode');await env.WF.create({id,params:{mode:id}});return Response.json({id})}if(u.pathname==='/transition'){await (await env.WF.get('run')).terminate();await (await env.WF.get('wait')).sendEvent({type:'resume',payload:{value:42}});return Response.json({sent:true})}if(u.pathname==='/ready')return Response.json({ready:true});return Response.json(await (await env.WF.get(u.searchParams.get('mode')??'done')).status())}}\n// generation two",
+          "bindings": [],
+          "extra": {},
+          "save": "replacement"
+        },
+        {
+          "id": "states-survive-engine",
+          "op": "metric",
+          "endpoint": "workflowStats",
+          "path": "{{base}}/workflows/state-flow/stats",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "runningInstances",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "waitingInstances",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "completedInstances",
+              "op": "equal",
+              "value": 2,
+              "proof": "event"
+            },
+            {
+              "path": "erroredInstances",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            }
+          ],
+          "freshAfter": {
+            "$ref": "replacement.completedAtMs"
+          }
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "workflowStats",
+          "path": "runningInstances",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "waitingInstances",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "completedInstances",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "erroredInstances",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "runningInstances",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "waitingInstances",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "completedInstances",
+          "op": "equal",
+          "value": 2,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "erroredInstances",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "runningInstances",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "waitingInstances",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "completedInstances",
+          "op": "equal",
+          "value": 2,
+          "proof": "event"
+        },
+        {
+          "endpoint": "workflowStats",
+          "path": "erroredInstances",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        }
+      ]
+    },
+    {
+      "id": "metrics.queue.durable-ack-counter",
+      "fixture": "live-recipe",
+      "owner": "runtime-metrics",
+      "basis": {
+        "kind": "reviewed-product-contract",
+        "ref": "docs/runtime-live-statistics.md"
+      },
+      "actions": [
+        {
+          "type": "recipe",
+          "step": "worker"
+        },
+        {
+          "type": "recipe",
+          "step": "queue"
+        },
+        {
+          "type": "recipe",
+          "step": "deploy"
+        },
+        {
+          "type": "recipe",
+          "step": "zero-before-events"
+        },
+        {
+          "type": "recipe",
+          "step": "send"
+        },
+        {
+          "type": "recipe",
+          "step": "only-acks-count"
+        },
+        {
+          "type": "recipe",
+          "step": "restart-sql"
+        },
+        {
+          "type": "recipe",
+          "step": "counter-survives-sql"
+        }
+      ],
+      "recipe": [
+        {
+          "id": "worker",
+          "op": "worker"
+        },
+        {
+          "id": "queue",
+          "op": "api",
+          "method": "POST",
+          "path": "{{root}}/queues",
+          "status": 201,
+          "body": {
+            "teamId": "{{team}}",
+            "name": "{{team}}"
+          },
+          "save": "queue"
+        },
+        {
+          "id": "deploy",
+          "op": "deploy",
+          "source": "export default {async fetch(req,env){if(new URL(req.url).pathname==='/send'){await env.Q.sendBatch([{body:{kind:'ok'}},{body:{kind:'ok'}},{body:{kind:'retry'}},{body:{kind:'poison'}}]);return Response.json({sent:4})}return Response.json({ready:true})},queue(batch){for(const m of batch.messages){if(m.body.kind==='poison'||(m.body.kind==='retry'&&m.attempts===1))m.retry({delaySeconds:0});else m.ack()}}}",
+          "bindings": [
+            {
+              "name": "Q",
+              "type": "QUEUE",
+              "resourceId": {
+                "$ref": "queue.queue.queue_id"
+              }
+            }
+          ],
+          "extra": {
+            "queueConsumers": [
+              {
+                "queueId": {
+                  "$ref": "queue.queue.queue_id"
+                },
+                "queueName": "{{team}}",
+                "maxBatchSize": 4,
+                "maxBatchTimeoutMs": 1000,
+                "maxRetries": 1,
+                "retryDelaySeconds": 0
+              }
+            ]
+          },
+          "save": "deployed"
+        },
+        {
+          "id": "zero-before-events",
+          "op": "metric",
+          "endpoint": "queueStats",
+          "path": "{{root}}/queues/{{queue.queue.queue_id}}/stats",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "delivered",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "send",
+          "op": "request",
+          "path": "/send",
+          "assertions": [
+            {
+              "path": "sent",
+              "op": "equal",
+              "value": 4,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "only-acks-count",
+          "op": "metric",
+          "endpoint": "queueStats",
+          "path": "{{root}}/queues/{{queue.queue.queue_id}}/stats",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "delivered",
+              "op": "equal",
+              "value": 3,
+              "proof": "event"
+            },
+            {
+              "path": "deadLetterDepth",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "backlog",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            },
+            {
+              "path": "inFlight",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            }
+          ]
+        },
+        {
+          "id": "restart-sql",
+          "op": "restart",
+          "services": ["of-sql"],
+          "save": "sqlRestart"
+        },
+        {
+          "id": "counter-survives-sql",
+          "op": "metric",
+          "endpoint": "queueStats",
+          "path": "{{root}}/queues/{{queue.queue.queue_id}}/stats",
+          "wait": true,
+          "timeoutMs": 180000,
+          "assertions": [
+            {
+              "path": "delivered",
+              "op": "equal",
+              "value": 3,
+              "proof": "event"
+            },
+            {
+              "path": "deadLetterDepth",
+              "op": "equal",
+              "value": 1,
+              "proof": "event"
+            },
+            {
+              "path": "backlog",
+              "op": "equal",
+              "value": 0,
+              "proof": "event"
+            }
+          ],
+          "freshAfter": {
+            "$ref": "sqlRestart.completedAtMs"
+          }
+        }
+      ],
+      "assertions": [
+        {
+          "endpoint": "queueStats",
+          "path": "delivered",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "delivered",
+          "op": "equal",
+          "value": 3,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "deadLetterDepth",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "backlog",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "inFlight",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "delivered",
+          "op": "equal",
+          "value": 3,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "deadLetterDepth",
+          "op": "equal",
+          "value": 1,
+          "proof": "event"
+        },
+        {
+          "endpoint": "queueStats",
+          "path": "backlog",
+          "op": "equal",
+          "value": 0,
+          "proof": "event"
         }
       ]
     }

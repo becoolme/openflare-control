@@ -75,6 +75,20 @@ export function validateDefinitions(definitions) {
         if (!entryIds.has(input)) throw new Error(`${operation.id}: unknown input entry ${input}`)
       }
     }
+    for (const coverage of definition.inputCoverage ?? []) {
+      if (
+        !coverage.operation ||
+        !coverage.method ||
+        !coverage.path ||
+        !['query', 'body'].includes(coverage.io) ||
+        !Array.isArray(coverage.fields) ||
+        !coverage.fields.length ||
+        !coverage.evidence ||
+        !coverage.owner ||
+        !coverage.basis?.kind
+      )
+        throw new Error(`input coverage is incomplete: ${stableStringify(coverage)}`)
+    }
     for (const responseCoverage of definition.responseCoverage ?? []) {
       if (
         !responseCoverage.operation ||

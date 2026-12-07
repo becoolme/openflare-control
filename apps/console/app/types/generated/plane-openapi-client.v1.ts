@@ -8,6 +8,7 @@ import type {
   ContainerInput,
   ContainerPatch,
   D1Database,
+  D1Insight,
   Environment,
   Error,
   GitConnection,
@@ -724,11 +725,44 @@ export class PlaneOpenApiClient {
       cellId: string
       databaseId: string
     }
-  }): Promise<unknown> {
-    return this.request<unknown>(
+    query?: {
+      window?: '1h' | '24h' | '7d'
+      sort?: 'duration' | 'rows_read' | 'count' | 'rows_written'
+      limit?: number
+      source?: 'worker' | 'console' | 'migration' | 'internal' | 'unknown'
+    }
+  }): Promise<{
+    data: {
+      enabled: boolean
+      window: '1h' | '24h' | '7d'
+      sort: 'duration' | 'rows_read' | 'count' | 'rows_written'
+      approximate: boolean
+      partial: boolean
+      droppedStatements: number
+      lastIngestedAt: string | null
+      queries: Array<D1Insight>
+    }
+  }> {
+    return this.request<{
+      data: {
+        enabled: boolean
+        window: '1h' | '24h' | '7d'
+        sort: 'duration' | 'rows_read' | 'count' | 'rows_written'
+        approximate: boolean
+        partial: boolean
+        droppedStatements: number
+        lastIngestedAt: string | null
+        queries: Array<D1Insight>
+      }
+    }>(
       'GET',
       `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/d1/databases/${encodeURIComponent(args.path['databaseId'])}/insights`,
-      {},
+      {
+        window: args.query?.['window'],
+        sort: args.query?.['sort'],
+        limit: args.query?.['limit'],
+        source: args.query?.['source'],
+      },
       undefined
     )
   }
@@ -738,12 +772,29 @@ export class PlaneOpenApiClient {
       cellId: string
       databaseId: string
     }
-  }): Promise<unknown> {
-    return this.request<unknown>(
+    body: {
+      enabled: boolean
+    }
+  }): Promise<{
+    data: {
+      enabled: boolean
+      revision: number | null
+      propagation: 'signed-desired' | 'unpublished-signing-unavailable'
+      note: string
+    }
+  }> {
+    return this.request<{
+      data: {
+        enabled: boolean
+        revision: number | null
+        propagation: 'signed-desired' | 'unpublished-signing-unavailable'
+        note: string
+      }
+    }>(
       'PUT',
       `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/d1/databases/${encodeURIComponent(args.path['databaseId'])}/insights/settings`,
       {},
-      undefined
+      args.body
     )
   }
 
@@ -4468,6 +4519,27 @@ export class PlaneOpenApiClient {
           enabled?: boolean
         }
       | {
+          kind: 'slack'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'discord'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'gotify'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
           kind: 'email'
           name: string
           recipients: Array<string>
@@ -4478,7 +4550,7 @@ export class PlaneOpenApiClient {
     data: {
       id: string
       teamId: string | null
-      kind: 'webhook' | 'email'
+      kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
       name: string
       enabled: boolean
       events: Array<string>
@@ -4498,7 +4570,7 @@ export class PlaneOpenApiClient {
       data: {
         id: string
         teamId: string | null
-        kind: 'webhook' | 'email'
+        kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
         name: string
         enabled: boolean
         events: Array<string>
@@ -4824,6 +4896,27 @@ export class PlaneOpenApiClient {
           enabled?: boolean
         }
       | {
+          kind: 'slack'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'discord'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
+          kind: 'gotify'
+          name: string
+          url: string
+          events: Array<string>
+          enabled?: boolean
+        }
+      | {
           kind: 'email'
           name: string
           recipients: Array<string>
@@ -4834,7 +4927,7 @@ export class PlaneOpenApiClient {
     data: {
       id: string
       teamId: string | null
-      kind: 'webhook' | 'email'
+      kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
       name: string
       enabled: boolean
       events: Array<string>
@@ -4854,7 +4947,7 @@ export class PlaneOpenApiClient {
       data: {
         id: string
         teamId: string | null
-        kind: 'webhook' | 'email'
+        kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
         name: string
         enabled: boolean
         events: Array<string>

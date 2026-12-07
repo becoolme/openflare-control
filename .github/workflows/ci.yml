@@ -35,9 +35,8 @@ jobs:
           path: openflare
           ref: ${{ steps.contract-quality.outputs.sha }}
       # Contract matrix generation/discovery, structural replay, and sensitivity controls.
-      - name: Contract matrix pilot (advisory)
+      - name: Contract matrix
         id: contract-matrix
-        continue-on-error: true
         env:
           OPENFLARE_RUNTIME_DIR: openflare
         run: pnpm check:contract-matrix
@@ -339,6 +338,8 @@ jobs:
       # CI exercises the source-build path: the dev override layers build
       # sections back onto the prebuilt base. Users ride the base alone.
       COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml:.github/docker-compose.contract-matrix.yml
+      COMPOSE_PROJECT_NAME: openflare-matrix-${{ github.run_id }}
+      CONTRACT_MATRIX_COMPOSE_PROJECT: openflare-matrix-${{ github.run_id }}
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
       - uses: actions/checkout@v6
@@ -354,23 +355,8 @@ jobs:
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control build
-      - name: Apply the verified matrix Runtime patch
-        run: |
-          node --input-type=module <<'JS'
-          import fs from 'node:fs'
-          import { createHash } from 'node:crypto'
-          import { execFileSync } from 'node:child_process'
-          import path from 'node:path'
-          const meta = JSON.parse(fs.readFileSync('contract/runtime-patches/complete-binding-matrix.json'))
-          const patch = path.resolve('contract/runtime-patches', meta.patch)
-          const hash = createHash('sha256').update(fs.readFileSync(patch)).digest('hex')
-          const runtime = process.env.OPENFLARE_DIR
-          const rev = execFileSync('git', ['-C', runtime, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
-          if (hash !== meta.sha256 || rev !== meta.baseRevision) throw new Error('matrix patch identity mismatch')
-          execFileSync('git', ['-C', runtime, 'apply', '--check', patch])
-          execFileSync('git', ['-C', runtime, 'apply', patch])
-          fs.appendFileSync(process.env.GITHUB_ENV, `OPENFLARE_RUNTIME_PATCH_SHA256=${hash}\n`)
-          JS
+      - name: Verify the exact Runtime source pin
+        run: test "$(git -C "$OPENFLARE_DIR" rev-parse HEAD)" = "$(cat OPENFLARE_CONTRACT_REV)"
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       # The source build is A4; ship-config keeps [cacheUpper] commented for
@@ -403,14 +389,13 @@ jobs:
           import fs from 'node:fs'
           import { execFileSync } from 'node:child_process'
           const images = {}
-          for (const name of ['of-host', 'cell-controller', 'of-provider', 'plane']) {
+          for (const name of ['of-host', 'cell-controller', 'of-provider', 'of-sql', 'plane']) {
             const id = execFileSync('docker', ['compose', 'ps', '-q', name], { encoding: 'utf8' }).trim()
             images[name] = execFileSync('docker', ['inspect', '--format', '{{.Image}}', id], { encoding: 'utf8' }).trim()
           }
           fs.appendFileSync(process.env.GITHUB_ENV, `OPENFLARE_IMAGE_PROVENANCE=${JSON.stringify(images)}\n`)
           JS
-      - name: Real binding matrix (advisory)
-        continue-on-error: true
+      - name: Real binding matrix
         env:
           E2E_PLANE_URL: http://127.0.0.1:8787
           E2E_INGRESS_URL: http://127.0.0.1:8080
@@ -423,13 +408,12 @@ jobs:
           bootstrap_id=$(docker compose ps -a -q silo-init)
           test "$(docker wait "$bootstrap_id")" = 0
           docker compose up -d --wait --wait-timeout 180 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
-      - name: Real metric matrix (advisory)
-        continue-on-error: true
+      - name: Real metric matrix (Container prerequisite reported separately)
         env:
           PLANE_URL: http://127.0.0.1:8787
           OPENFLARE_INGRESS_URL: http://127.0.0.1:8080
           OPENFLARE_SUT_REV: ${{ steps.contract.outputs.sha }}
-        run: pnpm test:contract-metrics
+        run: pnpm test:contract-metrics || node scripts/check-local-metric-report.mjs
       - name: Reset resources after metric matrix
         run: |
           docker compose down --volumes --remove-orphans
@@ -437,8 +421,7 @@ jobs:
           bootstrap_id=$(docker compose ps -a -q silo-init)
           test "$(docker wait "$bootstrap_id")" = 0
           docker compose up -d --wait --wait-timeout 180 plane of-host plane-loopback cell-controller of-provider of-sql redis hyperdrive-pg contract-upstream
-      - name: Real R2 and usage matrix (advisory)
-        continue-on-error: true
+      - name: Real R2 and usage matrix
         env:
           PLANE_URL: http://127.0.0.1:8787
           INGRESS_URL: http://127.0.0.1:8080

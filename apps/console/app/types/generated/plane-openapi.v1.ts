@@ -164,6 +164,24 @@ export type D1Database = {
   created_at: string
 }
 
+export type D1Insight = {
+  queryHash: string
+  source: 'worker' | 'console' | 'migration' | 'internal' | 'unknown'
+  shape: string
+  count: number
+  errors: number
+  rowsRead: number
+  rowsWritten: number
+  avgRowsRead: number
+  avgRowsWritten: number
+  totalDurationMs: number
+  avgDurationMs: number | null
+  p99Ms: number | null
+  p99Approximate: true
+  maxDurationMs: number
+  lastSeenMs: number
+}
+
 export type Environment = {
   environmentId: string
   name: string
@@ -229,7 +247,7 @@ export type KvNamespace = {
 export type NotificationChannel = {
   id: string
   teamId: string | null
-  kind: 'webhook' | 'email'
+  kind: 'webhook' | 'slack' | 'discord' | 'gotify' | 'email'
   name: string
   enabled: boolean
   events: Array<string>
