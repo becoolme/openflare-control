@@ -4,6 +4,8 @@
 `runningInstances`、`waitingInstances`、`completedInstances`、`erroredInstances`。
 Container 的 7 个字段仍保留 gVisor/standaloneContainers 环境阻塞，不改用 runc 或空数据通过。
 
+API、binding、Runtime 协议、统计与测试的统一引用入口见 [统一资源目录](resource-catalog.md)。
+
 ## 定义与事实来源
 
 | 字段                        | 唯一事实来源                         | 口径                                                           |

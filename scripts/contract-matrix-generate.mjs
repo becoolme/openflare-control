@@ -4,6 +4,9 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { generateMatrix, renderPlan, stableStringify } from '../contract/lib/matrix.mjs'
 
+import { compileResources, loadResourceInputs } from '../contract/lib/resources.mjs'
+import { requireRuntimeRoot } from './contract-runtime-root.mjs'
+
 const root = process.cwd()
 const check = process.argv.includes('--check')
 const matrix = generateMatrix(root)
@@ -14,6 +17,10 @@ const surface = execFileSync(
 )
 const outDir = path.join(root, 'contract/generated')
 const parsedSurface = JSON.parse(surface)
+const resources = compileResources(
+  loadResourceInputs(root, requireRuntimeRoot(root), parsedSurface, matrix)
+)
+if (resources.errors.length) throw new Error(resources.errors.join('\n'))
 const scopedRoutes = parsedSurface.routes
   .filter((route) => route.path.includes('{teamId}'))
   .map((route) => ({
@@ -51,6 +58,8 @@ const securityScope = `${JSON.stringify(
   2
 )}\n`
 const files = {
+  'resources.json': `${JSON.stringify(resources.index, null, 2)}\n`,
+  'resource-matrix.json': `${JSON.stringify(resources.cases, null, 2)}\n`,
   'security-scope.json': securityScope,
   'surface.json': surface,
   'plan.json': `${JSON.stringify(matrix, null, 2)}\n`,

@@ -12,6 +12,7 @@ import {
   validateBaselineShrinkOnly,
 } from '../contract/lib/surface.mjs'
 
+import { compileResources, loadResourceInputs } from '../contract/lib/resources.mjs'
 import { checkBasisDocs } from './lib/basis-docs.mjs'
 import { requireRuntimeRoot } from './contract-runtime-root.mjs'
 
@@ -52,11 +53,33 @@ if (!existsSync(generated) || readFileSync(generated, 'utf8') !== renderPlan(mat
 }
 const surfaceFile = path.join(root, 'contract/generated/surface.json')
 let surfaceSummary = null
+let resourceSummary = null
 if (!existsSync(surfaceFile)) {
   fail('contract/generated/surface.json is stale or missing; run pnpm contract:matrix:generate')
 } else {
   try {
     const surface = loadSurface(root)
+    const resources = compileResources(loadResourceInputs(root, runtimeRoot, surface, matrix))
+    errors.push(...resources.errors)
+    resourceSummary = {
+      resources: resources.index.resources.length,
+      referenceCases: resources.cases.length,
+      runtimeVariants: resources.index.resources.reduce((n, r) => n + r.runtime.length, 0),
+      runtimeSchemas: resources.index.resources.reduce(
+        (n, r) => n + r.runtimeSchemas.length + r.runtime.length,
+        0
+      ),
+    }
+    for (const [file, value] of [
+      ['resources.json', resources.index],
+      ['resource-matrix.json', resources.cases],
+    ]) {
+      if (
+        !existsSync(path.join(root, 'contract/generated', file)) ||
+        read(`contract/generated/${file}`) !== `${JSON.stringify(value, null, 2)}\n`
+      )
+        fail(`generated resource catalog is stale: ${file}`)
+    }
     const baseline = loadBaseline(root)
     const comparison = compareSurface(matrix, surface, baseline)
     errors.push(...comparison.errors)
@@ -367,6 +390,7 @@ const report = {
   cases: matrix.cases.length,
   planDigest: matrix.planDigest,
   surface: surfaceSummary,
+  resources: resourceSummary,
   metrics: metricsSummary,
   errors,
   warnings,

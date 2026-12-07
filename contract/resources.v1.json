@@ -1,0 +1,817 @@
+{
+  "schemaVersion": 1,
+  "resources": [
+    {
+      "id": "ai",
+      "owner": "ai",
+      "api": [],
+      "bindings": ["AI"],
+      "runtime": ["Ai"],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "analytics-engine",
+      "owner": "analytics-engine",
+      "api": [
+        "GET /api/v1/cells/{cellId}/analytics/ops",
+        "GET /api/v1/cells/{cellId}/analytics/ops/{opId}",
+        "POST /api/v1/cells/{cellId}/analytics/query"
+      ],
+      "bindings": ["ANALYTICS_ENGINE"],
+      "runtime": ["AnalyticsEngine"],
+      "inventory": ["analytics-engine"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "api-keys",
+      "owner": "api-keys",
+      "api": [
+        "DELETE /api/v1/api-keys/{id}",
+        "GET /api/v1/api-keys",
+        "PATCH /api/v1/api-keys/{id}",
+        "POST /api/v1/api-keys"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "assets",
+      "owner": "assets",
+      "api": [
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests/{digest}",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/assets/manifests/{digest}",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}"
+      ],
+      "bindings": ["ASSETS"],
+      "runtime": ["Assets"],
+      "inventory": ["assets"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "audit-events",
+      "owner": "audit-events",
+      "api": ["GET /api/v1/audit-events", "POST /api/v1/audit-events"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "backups",
+      "owner": "backups",
+      "api": [
+        "DELETE /api/v1/backup-destinations/{id}",
+        "DELETE /api/v1/backups/{id}",
+        "GET /api/v1/backup-destinations",
+        "GET /api/v1/backups",
+        "GET /api/v1/backups/{id}",
+        "GET /api/v1/backups/{id}/download",
+        "PATCH /api/v1/backup-destinations/{id}",
+        "POST /api/v1/backup-destinations",
+        "POST /api/v1/backups"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "browser",
+      "owner": "browser",
+      "api": [
+        "GET /api/v1/cells/{cellId}/browser-run",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runs/{opId}/artifact",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/quick-actions/{action}",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/browser-run/runner",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/browser-binding"
+      ],
+      "bindings": ["BROWSER"],
+      "runtime": ["Browser"],
+      "inventory": ["browser"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "cache",
+      "owner": "cache",
+      "api": [
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/cache/purges",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/cache/purge"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": ["cache"],
+      "runtimeSchemas": ["CacheDesired", "CacheKeyDesired"]
+    },
+    {
+      "id": "cells",
+      "owner": "cells",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}",
+        "DELETE /api/v1/cells/{cellId}/endpoint",
+        "GET /api/v1/cells",
+        "GET /api/v1/cells/{cellId}",
+        "GET /api/v1/cells/{cellId}/bundles/{digest}",
+        "GET /api/v1/cells/{cellId}/cell-ops",
+        "GET /api/v1/cells/{cellId}/hostnames/external",
+        "GET /api/v1/cells/{cellId}/logs",
+        "GET /api/v1/cells/{cellId}/ops/{id}",
+        "GET /api/v1/cells/{cellId}/publications",
+        "GET /api/v1/cells/{cellId}/publications/{revision}",
+        "GET /api/v1/cells/{cellId}/render-inputs",
+        "GET /api/v1/cells/{cellId}/services",
+        "POST /api/v1/cells",
+        "POST /api/v1/cells/{cellId}/cell-ops",
+        "POST /api/v1/cells/{cellId}/publish",
+        "POST /api/v1/cells/{cellId}/token",
+        "PUT /api/v1/cells/{cellId}/bundles/{digest}",
+        "PUT /api/v1/cells/{cellId}/endpoint",
+        "PUT /api/v1/cells/{cellId}/status"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": ["ComputeDesired"]
+    },
+    {
+      "id": "cli-auth",
+      "owner": "cli-auth",
+      "api": ["POST /api/v1/cli-auth/approve", "POST /api/v1/cli-auth/exchange"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "containers",
+      "owner": "containers",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}",
+        "GET /api/v1/cells/{cellId}/containers",
+        "GET /api/v1/cells/{cellId}/containers/{className}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes",
+        "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}"
+      ],
+      "bindings": [],
+      "runtime": ["ContainerService"],
+      "inventory": [],
+      "runtimeSchemas": [
+        "ContainerDeletionDesired",
+        "NetworkDesired",
+        "StandaloneContainerDesired",
+        "ContainerEnvDesired",
+        "ContainerPortDesired",
+        "ContainerRouteDesired",
+        "ContainerHealthCheckDesired",
+        "ContainerVolumeDesired",
+        "ContainerInstanceDesired",
+        "ContainerDesired",
+        "ContainerNamedImageDesired"
+      ]
+    },
+    {
+      "id": "cron",
+      "owner": "cron",
+      "api": [
+        "GET /api/v1/cron/preview",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/cron/run"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": ["cron"],
+      "runtimeSchemas": ["CronDesired"]
+    },
+    {
+      "id": "d1",
+      "owner": "d1",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+        "GET /api/v1/cells/{cellId}/d1-ops",
+        "GET /api/v1/cells/{cellId}/d1/databases",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations/status",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/ops",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/promotions",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/stats",
+        "GET /api/v1/cells/{cellId}/d1/databases/{databaseId}/workers",
+        "POST /api/v1/cells/{cellId}/d1-ops",
+        "POST /api/v1/cells/{cellId}/d1/databases",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/export",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/exports/{opId}/download-url",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/import-assets",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/migrations",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/promote",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/query",
+        "POST /api/v1/cells/{cellId}/d1/databases/{databaseId}/time-travel",
+        "PUT /api/v1/cells/{cellId}/d1/databases/{databaseId}/insights/settings"
+      ],
+      "bindings": ["D1"],
+      "runtime": ["D1"],
+      "inventory": ["d1"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "durable-objects",
+      "owner": "durable-objects",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/{className}",
+        "GET /api/v1/cells/{cellId}/do-alarms",
+        "GET /api/v1/cells/{cellId}/durable-object-classes",
+        "GET /api/v1/cells/{cellId}/durable-objects/{className}/instances",
+        "GET /api/v1/cells/{cellId}/durable-objects/{className}/stats",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-objects",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/durable-object-classes/migrations/preview"
+      ],
+      "bindings": ["DO"],
+      "runtime": ["DurableObject"],
+      "inventory": ["durable-objects"],
+      "runtimeSchemas": ["DeletionDesired", "DoClassDesired"]
+    },
+    {
+      "id": "edge-tokens",
+      "owner": "edge-tokens",
+      "api": [
+        "DELETE /api/v1/edge/tokens/{tokenHash}",
+        "GET /api/v1/edge/tokens",
+        "POST /api/v1/edge/tokens"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "enrollment",
+      "owner": "enrollment",
+      "api": ["GET /api/v1/enrollment-info"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "flagship",
+      "owner": "flagship",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/flagship/apps/{appId}"
+      ],
+      "bindings": ["FLAGSHIP"],
+      "runtime": ["Flagship"],
+      "inventory": ["flagship"],
+      "runtimeSchemas": ["FlagshipAppDesired"]
+    },
+    {
+      "id": "git-deploy",
+      "owner": "git-deploy",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+        "GET /api/v1/cells/{cellId}/git-deploy/bindings",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/logs/{attempt}/{stage}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}",
+        "GET /api/v1/git-deploy/available-installations",
+        "GET /api/v1/git-deploy/connections",
+        "GET /api/v1/git-deploy/connections/{connectionId}",
+        "GET /api/v1/git-deploy/installations",
+        "GET /api/v1/git-deploy/installations/{installationId}",
+        "GET /api/v1/git-deploy/installations/{installationId}/catalog",
+        "PATCH /api/v1/git-deploy/connections/{connectionId}",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/jobs/{jobId}/cancel",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/approve",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/previews/{previewId}/link",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy",
+        "POST /api/v1/git-deploy/connections",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/binding",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/build-environment",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/preview-settings",
+        "PUT /api/v1/git-deploy/installations/{installationId}"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "hyperdrive",
+      "owner": "hyperdrive",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}",
+        "GET /api/v1/cells/{cellId}/hyperdrive",
+        "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}",
+        "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/binding",
+        "GET /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/workers",
+        "POST /api/v1/cells/{cellId}/hyperdrive",
+        "PUT /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/connection",
+        "PUT /api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/credential"
+      ],
+      "bindings": ["HYPERDRIVE"],
+      "runtime": ["Hyperdrive"],
+      "inventory": ["hyperdrive"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "identity",
+      "owner": "identity",
+      "api": ["GET /api/v1/identity"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "images",
+      "owner": "images",
+      "api": [],
+      "bindings": ["IMAGES"],
+      "runtime": ["Images"],
+      "inventory": ["images"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "k2",
+      "owner": "k2",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/k2/streams/{streamId}",
+        "GET /api/v1/cells/{cellId}/k2/streams",
+        "GET /api/v1/cells/{cellId}/k2/streams/{streamId}",
+        "GET /api/v1/cells/{cellId}/k2/streams/{streamId}/binding",
+        "POST /api/v1/cells/{cellId}/k2/streams"
+      ],
+      "bindings": ["K2"],
+      "runtime": ["K2"],
+      "inventory": ["k2"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "kv",
+      "owner": "kv",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}",
+        "GET /api/v1/cells/{cellId}/kv/namespaces",
+        "GET /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops",
+        "POST /api/v1/cells/{cellId}/kv/namespaces",
+        "POST /api/v1/cells/{cellId}/kv/namespaces/{namespaceId}/ops"
+      ],
+      "bindings": ["KV"],
+      "runtime": ["Kv"],
+      "inventory": ["kv"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "maintenance",
+      "owner": "maintenance",
+      "api": ["POST /api/v1/maintenance/prune"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "members",
+      "owner": "members",
+      "api": [
+        "DELETE /api/v1/members/{login}",
+        "DELETE /api/v1/teams/{teamId}/members/{login}",
+        "GET /api/v1/members",
+        "POST /api/v1/members",
+        "POST /api/v1/members/{login}/rotate",
+        "PUT /api/v1/teams/{teamId}/members/{login}"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "metrics",
+      "owner": "metrics",
+      "api": [
+        "GET /api/v1/cells/{cellId}/metrics",
+        "GET /api/v1/metrics/alerts",
+        "GET /api/v1/metrics/host"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "notifications",
+      "owner": "notifications",
+      "api": [
+        "DELETE /api/v1/notifications/channels/{channelId}",
+        "DELETE /api/v1/teams/{teamId}/notifications/channels/{channelId}",
+        "GET /api/v1/notifications/channels",
+        "GET /api/v1/notifications/channels/{channelId}",
+        "GET /api/v1/notifications/channels/{channelId}/deliveries",
+        "GET /api/v1/notifications/event-types",
+        "GET /api/v1/teams/{teamId}/notifications/channels",
+        "GET /api/v1/teams/{teamId}/notifications/channels/{channelId}",
+        "GET /api/v1/teams/{teamId}/notifications/channels/{channelId}/deliveries",
+        "PATCH /api/v1/notifications/channels/{channelId}",
+        "PATCH /api/v1/teams/{teamId}/notifications/channels/{channelId}",
+        "POST /api/v1/notifications/channels",
+        "POST /api/v1/notifications/channels/{channelId}/rotate-secret",
+        "POST /api/v1/notifications/channels/{channelId}/test",
+        "POST /api/v1/teams/{teamId}/notifications/channels",
+        "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/rotate-secret",
+        "POST /api/v1/teams/{teamId}/notifications/channels/{channelId}/test"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "openapi",
+      "owner": "openapi",
+      "api": ["GET /api/v1/openapi.json"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "pg",
+      "owner": "pg",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/pg/{pgId}",
+        "GET /api/v1/cells/{cellId}/pg",
+        "GET /api/v1/cells/{cellId}/pg/{pgId}",
+        "GET /api/v1/cells/{cellId}/pg/{pgId}/binding",
+        "PATCH /api/v1/cells/{cellId}/pg/{pgId}",
+        "POST /api/v1/cells/{cellId}/pg",
+        "PUT /api/v1/cells/{cellId}/pg/{pgId}/credential"
+      ],
+      "bindings": ["PG"],
+      "runtime": ["Pg"],
+      "inventory": ["pg"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "projects",
+      "owner": "projects",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/projects/{project}",
+        "DELETE /api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+        "GET /api/v1/teams/{teamId}/projects",
+        "GET /api/v1/teams/{teamId}/projects/{project}",
+        "GET /api/v1/teams/{teamId}/projects/{project}/environments",
+        "GET /api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+        "GET /api/v1/teams/{teamId}/projects/{project}/environments/{env}/graph",
+        "PATCH /api/v1/teams/{teamId}/projects/{project}",
+        "PATCH /api/v1/teams/{teamId}/projects/{project}/environments/{env}",
+        "POST /api/v1/teams/{teamId}/projects",
+        "POST /api/v1/teams/{teamId}/projects/{project}/environments"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "queues",
+      "owner": "queues",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/queues/{queueId}",
+        "GET /api/v1/cells/{cellId}/queues",
+        "GET /api/v1/cells/{cellId}/queues/{queueId}/stats",
+        "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
+        "POST /api/v1/cells/{cellId}/queues",
+        "POST /api/v1/cells/{cellId}/queues/{queueId}/consumer/http",
+        "POST /api/v1/cells/{cellId}/queues/{queueId}/messages",
+        "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/ack",
+        "POST /api/v1/cells/{cellId}/queues/{queueId}/messages/pull"
+      ],
+      "bindings": ["QUEUE"],
+      "runtime": ["Queue"],
+      "inventory": ["queues"],
+      "runtimeSchemas": ["QueueConsumerDesired"]
+    },
+    {
+      "id": "r2",
+      "owner": "r2",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/r2/buckets/{bucketName}",
+        "DELETE /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains/{hostname}",
+        "GET /api/v1/cells/{cellId}/r2/buckets",
+        "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+        "GET /api/v1/cells/{cellId}/r2/buckets/{bucketName}/stats",
+        "POST /api/v1/cells/{cellId}/r2/backend-tests",
+        "POST /api/v1/cells/{cellId}/r2/buckets",
+        "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/domains",
+        "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/ops",
+        "POST /api/v1/cells/{cellId}/r2/buckets/{bucketName}/probe",
+        "PUT /api/v1/cells/{cellId}/r2/buckets/{bucketName}/public-access"
+      ],
+      "bindings": ["R2"],
+      "runtime": ["R2"],
+      "inventory": ["r2"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "ratelimit",
+      "owner": "ratelimit",
+      "api": [],
+      "bindings": ["RATELIMIT"],
+      "runtime": ["Ratelimit"],
+      "inventory": ["ratelimit"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "registry-credentials",
+      "owner": "registry-credentials",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}/registry-credentials/{ref}",
+        "GET /api/v1/teams/{teamId}/registry-credentials",
+        "GET /api/v1/teams/{teamId}/registry-credentials/{ref}",
+        "PATCH /api/v1/teams/{teamId}/registry-credentials/{ref}",
+        "POST /api/v1/teams/{teamId}/registry-credentials"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "secrets",
+      "owner": "secrets",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}"
+      ],
+      "bindings": ["SECRET"],
+      "runtime": ["Secret"],
+      "inventory": ["secrets"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "secrets-store",
+      "owner": "secrets-store",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/secrets-store",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}/references",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}"
+      ],
+      "bindings": ["SECRETS_STORE"],
+      "runtime": ["SecretsStore"],
+      "inventory": ["secrets-store"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "send-email",
+      "owner": "send-email",
+      "api": [],
+      "bindings": ["SEND_EMAIL"],
+      "runtime": ["SendEmail"],
+      "inventory": ["send-email"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "service-bindings",
+      "owner": "service-bindings",
+      "api": [],
+      "bindings": ["SERVICE"],
+      "runtime": ["Service"],
+      "inventory": ["service-bindings"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "tail-workers",
+      "owner": "tail-workers",
+      "api": [],
+      "bindings": [],
+      "runtime": [],
+      "inventory": ["tail-workers"],
+      "runtimeSchemas": ["TailConsumerDesired"]
+    },
+    {
+      "id": "teams",
+      "owner": "teams",
+      "api": [
+        "DELETE /api/v1/teams/{teamId}",
+        "GET /api/v1/teams",
+        "GET /api/v1/teams/{teamId}",
+        "PATCH /api/v1/teams/{teamId}",
+        "POST /api/v1/teams"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": ["TenantDesired"]
+    },
+    {
+      "id": "unsafe-eval",
+      "owner": "unsafe-eval",
+      "api": [],
+      "bindings": ["UNSAFE_EVAL"],
+      "runtime": ["UnsafeEval"],
+      "inventory": ["unsafe-eval"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "usage",
+      "owner": "usage",
+      "api": ["GET /api/v1/cells/{cellId}/usage", "GET /api/v1/teams/{teamId}/usage"],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "vars",
+      "owner": "vars",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/json-vars",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/vars/{key}"
+      ],
+      "bindings": ["VAR"],
+      "runtime": ["Var"],
+      "inventory": ["vars"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "vectorize",
+      "owner": "vectorize",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/vectorize/indexes/{indexId}",
+        "GET /api/v1/cells/{cellId}/vectorize/indexes",
+        "GET /api/v1/cells/{cellId}/vectorize/indexes/{indexId}/binding",
+        "POST /api/v1/cells/{cellId}/vectorize/indexes"
+      ],
+      "bindings": ["VECTORIZE"],
+      "runtime": ["Vectorize"],
+      "inventory": ["vectorize"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "version-metadata",
+      "owner": "version-metadata",
+      "api": [],
+      "bindings": [],
+      "runtime": ["VersionMetadata"],
+      "inventory": ["version-metadata"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "websockets",
+      "owner": "websockets",
+      "api": [],
+      "bindings": [],
+      "runtime": [],
+      "inventory": ["websockets"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "worker-loader",
+      "owner": "worker-loader",
+      "api": [],
+      "bindings": ["WORKER_LOADER"],
+      "runtime": ["WorkerLoader"],
+      "inventory": ["worker-loader"],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "workers",
+      "owner": "workers",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/dependencies",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deployment-state",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/metrics",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/source",
+        "GET /api/v1/cells/{cellId}/workers",
+        "GET /api/v1/identity/workers",
+        "GET /api/v1/worker-compatibility",
+        "PATCH /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy-source",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/versions/{versionId}/activate",
+        "POST /api/v1/cells/{cellId}/workers",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/default-hostname",
+        "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": [
+        "WorkerDesired",
+        "PreviewDesired",
+        "ObservabilityDesired",
+        "VersionDesired",
+        "BindingPermissions",
+        "RouteDesired",
+        "WorkerQuotas"
+      ]
+    },
+    {
+      "id": "workflows",
+      "owner": "workflows",
+      "api": [
+        "DELETE /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/instances",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops",
+        "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/stats",
+        "GET /api/v1/cells/{cellId}/workflows/{name}/instances",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/workflows/{workflowName}/ops"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": ["workflows"],
+      "runtimeSchemas": ["WorkflowDesired"]
+    }
+  ],
+  "testDefinitions": {
+    "control": {
+      "binding-examples": ["vectorize", "service-bindings", "teams"],
+      "d1-insights-typed": ["d1"],
+      "extended-binding-smokes": [
+        "analytics-engine",
+        "flagship",
+        "images",
+        "k2",
+        "pg",
+        "secrets",
+        "secrets-store",
+        "send-email",
+        "service-bindings",
+        "tail-workers",
+        "unsafe-eval",
+        "vectorize",
+        "websockets",
+        "worker-loader",
+        "workflows"
+      ],
+      "integrated-metrics": ["r2", "usage"],
+      "queue-delay": ["queues"],
+      "queue-message": ["queues"],
+      "queue-response": ["queues"]
+    },
+    "runtime": {
+      "runtime.ack.tailConsumers": ["cells", "workers"],
+      "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
+      "runtime.meter.sources": ["cells", "workers"],
+      "runtime-queue-delay": ["queues"]
+    }
+  }
+}

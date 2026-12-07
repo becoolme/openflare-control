@@ -35,7 +35,7 @@ jobs:
           path: openflare
           ref: ${{ steps.contract-quality.outputs.sha }}
       # Contract matrix generation/discovery, structural replay, and sensitivity controls.
-      - name: Contract matrix
+      - name: Contract matrix and resource catalog
         id: contract-matrix
         env:
           OPENFLARE_RUNTIME_DIR: openflare

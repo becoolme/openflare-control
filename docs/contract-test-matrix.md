@@ -1,5 +1,7 @@
 # Contract-driven test matrix execution
 
+统一资源关系与新增遗漏检查见 [统一资源目录](resource-catalog.md)。字段仍由现有 Schema 定义。
+
 第三批新增 10 类 binding 与全部统计字段验证义务，见 [完整实测覆盖](contract-test-matrix-complete.md)。本页保留对应阶段的结果。
 
 This repository contains the control-plane half of the matrix. The runtime half lives in
