@@ -16,6 +16,7 @@ import { verifyHyperdrive } from './verify-hyperdrive.mjs'
 import { verifyDurableObjects } from './verify-durable-objects.mjs'
 import { verifyWorkflows } from './verify-workflows.mjs'
 import { verifyCronWebSocket } from './verify-cron-websocket.mjs'
+import { verifyCronRun } from './verify-cron-run.mjs'
 import { verifyBackupDrill } from './verify-backup-drill.mjs'
 import { verifyD1Insights } from './verify-d1-insights.mjs'
 import { verifyD1Metrics } from './verify-d1-metrics.mjs'
@@ -677,6 +678,7 @@ await verifyR2({
   name: 'r2-' + suffix,
 })
 await verifyBackupDrill({ api, waitFor, composeArgs, plane: PLANE, adminToken: ADMIN })
+await verifyCronRun({ api, waitFor, ingress, cell: CELL, team, name: 'cr-' + suffix })
 // Vectorize restarts of-provider for its persistence proof; keep it last so
 // that backend restart cannot perturb any other verifier's in-flight state.
 await verifyVectorize({
@@ -690,5 +692,5 @@ await verifyVectorize({
 })
 
 console.log(
-  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + d1 query metrics exactness + d1 migrations ledger + d1 time travel + multi-cell routing + invocation metrics exactness + enroll-node chain + backup drill + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
+  'all-in-one e2e: plane + console auth + cell pull + ingress + cell-router + r2 + cache (MISS/HIT/purge/cross-version/off) + queue roundtrip + browser-run quick actions + hyperdrive sslmode matrix + durable objects storage/alarm durability + workflows restart durability/lifecycle + cron firing + websocket roundtrip + d1 query insights + d1 query metrics exactness + d1 migrations ledger + d1 time travel + multi-cell routing + invocation metrics exactness + enroll-node chain + backup drill + cron manual run exactness + vectorize exact-KNN/mutations/typed errors/provider-restart persistence/purge OK'
 )
