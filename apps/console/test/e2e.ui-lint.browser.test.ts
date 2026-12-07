@@ -1,0 +1,230 @@
+// @vitest-environment node
+/**
+ * UI lint crawl: boots the real console, seeds one of each resource, then
+ * walks every page reachable from the side nav (plus detail pages linked from
+ * tables), opens each create/edit dialog, and runs the generic UI lint
+ * (test/ui-lint) on every page and dialog: overflow, horizontal page scroll,
+ * clipped text, accidental scrollbars, stacked boxes with no gap, off-theme
+ * control colors, and text contrast (axe-core) — in both light and dark.
+ *
+ * Fails with a report of new findings. Fix the UI, mark the element with
+ * `data-lint-ignore="<rule>"`, or add an entry to test/ui-lint/allowlist.ts.
+ * Set UI_LINT_OUT=<dir> to also write report.txt and screenshots there.
+ */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chromium, type Browser, type Page } from 'playwright'
+import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { formatViolations, lintPage, violationKey, type Violation } from './ui-lint/index.js'
+
+const run =
+  Boolean(process.env.DATABASE_URL) && existsSync(join(process.cwd(), '.output/public/index.html'))
+const OUT = process.env.UI_LINT_OUT
+
+/** Buttons that open a create/edit dialog or inline form. Destructive or
+ * fire-and-forget actions (Delete, Deploy, Run…) are deliberately absent. */
+const OPENERS =
+  /^\s*(\+\s*)?(Create|New|Add|Attach|Upload|Import|Bind|Invite|Generate|Connect|Register|Edit|Rename|Configure|Set|Change|Schedule|Query|Copy to|Move|Write|Put|Assign|Paste|Endpoints|Public access|Bulk|Back up|Registry|Scan)\b/i
+const MAX_PAGES = 120
+
+describe.skipIf(!run)('ui lint crawl', () => {
+  let h: Harness
+  let browser: Browser
+  const sfx = Math.random().toString(16).slice(2, 8)
+  const cellId = `ul-${sfx}`
+  const team = `ult-${sfx}`
+  const base = `/api/v1/cells/${cellId}`
+  const found = new Map<string, Violation & { seen: number }>()
+  const errors: string[] = []
+
+  beforeAll(async () => {
+    h = await bootHarness()
+    browser = await chromium.launch()
+    await api(h.consolePort, 'POST', '/api/v1/cells', { cellId })
+    await api(h.consolePort, 'POST', '/api/v1/teams', { teamId: team, name: 'UI lint' })
+    await h.pool.query(
+      `update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id=$2`,
+      [
+        JSON.stringify({
+          d1: true,
+          browser: true,
+          containers: true,
+          standaloneContainers: true,
+          r2: true,
+          workflows: true,
+          storagePurge: true,
+        }),
+        cellId,
+      ]
+    )
+    const teamBase = `${base}/teams/${team}`
+    await api(h.consolePort, 'POST', base + '/kv/namespaces', { teamId: team, title: 'lint-kv' })
+    await api(h.consolePort, 'POST', base + '/d1/databases', { teamId: team, name: 'lint-d1' })
+    await api(h.consolePort, 'POST', `${base}/workers`, { teamId: team, name: 'lint-w' })
+    await api(h.consolePort, 'POST', `${teamBase}/workers/lint-w/deploy-source`, {
+      modules: [
+        {
+          name: 'main.js',
+          type: 'esModule',
+          text: 'export default{fetch(){return new Response("ok")}}',
+        },
+      ],
+    })
+    await api(h.consolePort, 'POST', `${base}/r2/buckets`, { teamId: team, bucketName: 'lint-b' })
+    await api(h.consolePort, 'POST', `${base}/queues`, { teamId: team, name: 'lint-q' })
+    await api(h.consolePort, 'POST', `${base}/hyperdrive`, {
+      teamId: team,
+      name: 'lint-h',
+      origin: 'postgres://db.internal:5432/shop',
+    })
+    if (OUT) mkdirSync(OUT, { recursive: true })
+  }, 120_000)
+
+  afterAll(async () => {
+    await browser?.close()
+    await h?.close?.()
+  })
+
+  const url = (path: string) => `http://127.0.0.1:${h.consolePort}${path}`
+
+  async function openPage(path: string) {
+    const ctx = await browser.newContext({
+      httpCredentials: { username: 'admin', password: PASSWORD },
+      viewport: { width: 1280, height: 860 },
+      colorScheme: 'light',
+    })
+    const page = await ctx.newPage()
+    await page.goto(url(path), { waitUntil: 'domcontentloaded' })
+    await page.getByRole('main').first().waitFor()
+    await settle(page)
+    return page
+  }
+
+  /** Wait for data to load and transitions to finish. */
+  async function settle(page: Page) {
+    await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => undefined)
+    await page.waitForTimeout(400)
+  }
+
+  /** Lint in the light theme, then flip the same page to dark and lint again. */
+  async function lintThemes(page: Page, opts: Parameters<typeof lintPage>[1]) {
+    const setTheme = (t: string) =>
+      page.evaluate((t) => {
+        document.documentElement.dataset.theme = t
+      }, t)
+    const light = await lintPage(page, opts)
+    await setTheme('dark')
+    const dark = await lintPage(page, { ...opts, where: `${opts.where} [dark]` })
+    await setTheme('light')
+    return [...light, ...dark]
+  }
+
+  async function record(page: Page, vs: Violation[], shot: string) {
+    let fresh = false
+    for (const v of vs) {
+      const k = violationKey(v)
+      const prev = found.get(k)
+      if (prev) prev.seen++
+      else {
+        found.set(k, { ...v, seen: 1 })
+        fresh = true
+      }
+    }
+    if (fresh && OUT) await page.screenshot({ path: join(OUT, `${shot.replace(/\W+/g, '_')}.png`) })
+  }
+
+  /** Internal links worth visiting from this page: nav, settings menu, and
+   * the first couple of links per table/list (detail pages). */
+  async function discover(page: Page): Promise<string[]> {
+    const settings = page.locator('nav [aria-haspopup="menu"]').first()
+    if (await settings.isVisible().catch(() => false)) {
+      await settings.click().catch(() => undefined)
+      await page.waitForTimeout(150)
+    }
+    const hrefs = await page.evaluate(() => {
+      const keep = (a: Element) => a.getAttribute('href') || ''
+      const nav = [
+        ...document.querySelectorAll('nav a[href^="/"], [role="menu"] a[href^="/"]'),
+      ].map(keep)
+      const main = document.querySelector('main')
+      const tables = main ? [...main.querySelectorAll('table, ul, ol, .list')] : []
+      const rows = tables.flatMap((t) =>
+        [...t.querySelectorAll('a[href^="/"]')].slice(0, 2).map(keep)
+      )
+      const other = main ? [...main.querySelectorAll(':scope a[href^="/"]')].map(keep) : []
+      return [...nav, ...rows, ...other]
+    })
+    await page.keyboard.press('Escape')
+    return hrefs.filter((href) => !/^\/(api|_nuxt|logout)\b/.test(href) && !/\.\w{2,4}$/.test(href))
+  }
+
+  async function lintRoute(path: string): Promise<string[]> {
+    const page = await openPage(path)
+    try {
+      await record(page, await lintThemes(page, { where: path }), path)
+      const buttons = page.locator('main button, main a.btn')
+      const tried = new Set<string>()
+      for (let i = 0; i < (await buttons.count()); i++) {
+        const b = buttons.nth(i)
+        if (!(await b.isVisible().catch(() => false)) || (await b.isDisabled().catch(() => true)))
+          continue
+        const name = ((await b.innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim()
+        if (!OPENERS.test(name) || tried.has(name)) continue
+        tried.add(name)
+        await b.click({ timeout: 3000 }).catch(() => undefined)
+        const dlg = page.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').last()
+        if (await dlg.isVisible({ timeout: 1500 }).catch(() => false)) {
+          await page.waitForTimeout(350)
+          await dlg.evaluate((el) => el.setAttribute('data-lint-root', ''))
+          const where = `${path} dialog "${name}"`
+          await record(page, await lintThemes(page, { where, root: '[data-lint-root]' }), where)
+          await page.keyboard.press('Escape')
+          await page.waitForTimeout(250)
+          if (await dlg.isVisible().catch(() => false)) {
+            await page.goto(url(path), { waitUntil: 'domcontentloaded' })
+            await settle(page)
+          }
+        } else if (new URL(page.url()).pathname !== path.split('?')[0]) {
+          await page.goto(url(path), { waitUntil: 'domcontentloaded' })
+          await settle(page)
+        } else {
+          // Inline form expanded in place.
+          await settle(page)
+          const where = `${path} after "${name}"`
+          await record(page, await lintThemes(page, { where, contrast: false }), where)
+        }
+      }
+      return await discover(page)
+    } finally {
+      await page.context().close()
+    }
+  }
+
+  it('finds no UI lint violations on any page or dialog', async () => {
+    const queue = ['/workers']
+    const visited = new Set<string>()
+    while (queue.length && visited.size < MAX_PAGES) {
+      const path = queue.shift()!
+      const key = path.split('#')[0]
+      if (visited.has(key)) continue
+      visited.add(key)
+      try {
+        for (const next of await lintRoute(key)) if (!visited.has(next)) queue.push(next)
+      } catch (e) {
+        errors.push(`${key}: ${String(e).split('\n')[0].slice(0, 160)}`)
+      }
+    }
+    const list = [...found.values()]
+    const report =
+      `UI lint: ${visited.size} pages, ${list.length} distinct findings\n` +
+      formatViolations(
+        list.map((v) => (v.seen > 1 ? { ...v, where: `${v.where} (+${v.seen - 1} more)` } : v))
+      ) +
+      (errors.length ? `\n\n[crawl errors]\n  ${errors.join('\n  ')}` : '')
+    if (OUT) writeFileSync(join(OUT, 'report.txt'), report)
+    console.log(report)
+    expect(visited.size).toBeGreaterThan(15)
+    expect(list, report).toEqual([])
+  }, 900_000)
+})
