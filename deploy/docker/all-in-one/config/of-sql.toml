@@ -15,3 +15,10 @@ bodyMaxBytes = 1048576
 backend = "fs"
 fs = { root = "/data/persistence" }
 allowSameDeviceDurability = true
+# Time Travel retention: without this the default (0) keeps only the
+# bounded two-snapshot follower window, so the console's Time Travel
+# surface could never restore anything older than the latest checkpoints —
+# a feature that exists in the UI but is effectively dead in the shipped
+# install. 7 days matches the runtime documentation example; GC keeps one
+# snapshot per checkpoint inside the window plus one baseline before it.
+timeTravelRetentionMs = 604800000
