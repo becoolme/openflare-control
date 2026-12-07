@@ -209,6 +209,17 @@ alter table plane_workers add column if not exists environment_name text;
 -- The legacy plane_workers_project_environment index is dropped by the
 -- projects block below (names are now unique per environment); never recreate it.
 alter table plane_workers alter column compatibility_date set default '2025-01-01';
+-- The vrt→of rename changed the runtime label inside `create table if not
+-- exists`, which never re-applies on an upgraded database: those keep the
+-- pre-rename column default, so every worker inserted after the upgrade was
+-- stamped 'VRT' — joining the pre-upgrade rows that already carried it. The
+-- cell projection selects runtime='OF', making all of them invisible to
+-- compute.desired. The label is purely descriptive (this plane operates
+-- exactly one worker runtime and no write path ever sets the column
+-- explicitly), so re-pinning the default and relabeling the legacy rows is
+-- lossless and converges on first boot after the upgrade.
+alter table plane_workers alter column runtime set default 'OF';
+update plane_workers set runtime='OF' where runtime='VRT';
 
 create table if not exists plane_worker_tokens (
   id uuid primary key default gen_random_uuid(),

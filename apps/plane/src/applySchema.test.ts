@@ -39,4 +39,62 @@ maybe('applySchema', () => {
     )
     expect(leaseIndex.rowCount).toBe(1)
   })
+
+  it('migrates the pre-rename runtime column default and rows on boot', async () => {
+    // Simulate a database created before the vrt→of rename: plane_workers
+    // already existed, so `create table if not exists` never re-applied and
+    // the column default stayed 'VRT'. Every worker row written before the
+    // upgrade — and every row written after it, since inserts rely on the
+    // default — carries the old label, which the runtime='OF' cell
+    // projection filters out of compute.desired entirely.
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const team = `mig-team-${suffix}`
+    const cell = `mig-cell-${suffix}`
+    const workerId = `${team}:w`
+    await pool.query(`alter table plane_workers alter column runtime set default 'VRT'`)
+    await pool.query(
+      'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+      [workerId, team, cell, 'w']
+    )
+    try {
+      const before = await pool.query('select runtime from plane_workers where id=$1', [workerId])
+      expect(before.rows[0]?.runtime).toBe('VRT')
+
+      // Boot re-applies the schema; the migration must re-pin the column
+      // default and relabel the legacy rows.
+      await applySchema(pool)
+
+      const defaultExpr = await pool.query(
+        `select pg_get_expr(a.adbin, a.adrelid) as expr
+           from pg_attrdef a
+           join pg_attribute at on at.attrelid = a.adrelid and at.attnum = a.adnum
+          where a.adrelid = 'plane_workers'::regclass and at.attname = 'runtime'`
+      )
+      expect(defaultExpr.rows[0]?.expr).toBe(`'OF'::text`)
+      const row = await pool.query('select runtime from plane_workers where id=$1', [workerId])
+      expect(row.rows[0]?.runtime).toBe('OF')
+
+      // Inserts never write the column explicitly, so the re-pinned default
+      // is what makes post-upgrade workers visible again.
+      const newWorkerId = `${team}:w2`
+      await pool.query(
+        'insert into plane_workers (id, team_id, cluster_id, name) values ($1,$2,$3,$4)',
+        [newWorkerId, team, cell, 'w2']
+      )
+      const inserted = await pool.query('select runtime from plane_workers where id=$1', [
+        newWorkerId,
+      ])
+      expect(inserted.rows[0]?.runtime).toBe('OF')
+
+      // The migration is idempotent: a second boot is a no-op.
+      await applySchema(pool)
+      const again = await pool.query('select runtime from plane_workers where id=$1', [workerId])
+      expect(again.rows[0]?.runtime).toBe('OF')
+    } finally {
+      // The test database is shared across files; never leak the pre-rename
+      // default or the rows into unrelated suites when assertions fail.
+      await pool.query(`alter table plane_workers alter column runtime set default 'OF'`)
+      await pool.query('delete from plane_workers where team_id=$1', [team])
+    }
+  })
 })
