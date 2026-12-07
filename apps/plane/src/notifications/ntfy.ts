@@ -10,7 +10,8 @@ import type { NotificationPayload } from './events.js'
  * delivery rewrites the topic URL accordingly. The topic name is the
  * credential; protected topics can carry credentials in the query string
  * (`?auth=<base64>` per the ntfy docs), which rides along to the publish
- * request and is sealed at rest like the rest of the URL.
+ * request's query string (unlike Telegram/Pushover, where credentials move
+ * into the body) and is sealed at rest like the rest of the URL.
  */
 export interface NtfyMessage {
   topic: string
@@ -36,7 +37,13 @@ export function maskNtfyUrl(raw: string): string {
 
 export function ntfyTopic(url: URL): string | null {
   const path = url.pathname.replace(/^\/+|\/+$/g, '')
-  return path !== '' && !path.includes('/') ? decodeURIComponent(path) : null
+  if (path === '' || path.includes('/')) return null
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    // Malformed percent-encoding is a bad topic URL (400), not a server error.
+    return null
+  }
 }
 
 /** Create/patch-time shape validation, on top of the generic webhook URL checks. */

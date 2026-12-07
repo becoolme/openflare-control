@@ -4,7 +4,7 @@
 
 ### Notification channels
 
-- **Telegram, ntfy, Pushover, Lark and Mattermost notification channels** join webhook/Slack/Discord/Gotify/email. Telegram uses the canonical Bot API `sendMessage` URL with `chat_id` in the query string, Pushover carries the application token and user key as query parameters, and ntfy publishes JSON at the server root with optional `?auth=` credentials for protected topics; in all three the credential parameters are lifted into the request body at delivery time so they never appear in a request line. Lark renders plain-text custom-bot messages and Mattermost renders Slack-shaped markdown. Every new kind is sealed at rest, masked in display, validated for shape at create/patch time, and covered by renderer unit tests plus end-to-end delivery tests.
+- **Telegram, ntfy, Pushover, Lark and Mattermost notification channels** join webhook/Slack/Discord/Gotify/email. Telegram uses the canonical Bot API `sendMessage` URL with `chat_id` in the query string, Pushover carries the application token and user key as query parameters, and ntfy publishes JSON at the server root with optional `?auth=` credentials for protected topics; Telegram and Pushover credential parameters are lifted into the request body at delivery time so they never appear in a request line, while ntfy's `?auth=` stays in the publish query string as the ntfy docs define it. Lark renders plain-text custom-bot messages and Mattermost renders Slack-shaped markdown. Every new kind is sealed at rest, masked in display, validated for shape at create/patch time, and covered by renderer unit tests plus end-to-end delivery tests.
 
 ## 2026-12-07 — 0.11.1: worker publication and standalone-container firewall hotfix
 

@@ -59,6 +59,7 @@ import {
 } from './notifications/pushover.js'
 import {
   assertTelegramUrl,
+  clipEscapedTelegramHtml,
   escapeTelegramHtml,
   maskTelegramUrl,
   prepareTelegramDelivery,
@@ -424,6 +425,25 @@ describe('telegram delivery', () => {
     expect(escapeTelegramHtml('&<>')).toBe('&amp;&lt;&gt;')
   })
 
+  it('clips long messages without cutting through tags or entities', () => {
+    const long = buildPayload({
+      type: 'deploy.failed',
+      teamId: 'acme',
+      title: 'Deploy failed',
+      summary: '<&>'.repeat(3000),
+      data: { log: 'x&'.repeat(3000) },
+    })
+    const parsed = JSON.parse(prepareTelegramDelivery(canonical, long).body)
+    expect(parsed.text.length).toBeLessThanOrEqual(4096)
+    expect(parsed.text).toMatch(/<\/pre>\n\n<code>[^<]*<\/code>$/)
+    expect(parsed.text.split('<pre>').length).toBe(2)
+    // every '&' starts a complete entity: nothing was cut mid-escape
+    expect(parsed.text).not.toMatch(/&(?!amp;|lt;|gt;)/)
+    expect(clipEscapedTelegramHtml('a&bc', 6)).toBe('a…')
+    expect(clipEscapedTelegramHtml('a&bc', 7)).toBe('a&amp;…')
+    expect(clipEscapedTelegramHtml('a&bc', 8)).toBe('a&amp;bc')
+  })
+
   it('masks the token in display', () => {
     expect(maskTelegramUrl(canonical)).toBe('https://api.telegram.org/bot…/sendMessage?…')
     expect(maskTelegramUrl('not a url')).toBe('***')
@@ -486,6 +506,8 @@ describe('ntfy delivery', () => {
     expect(() => assertNtfyUrl(new URL('https://ntfy.sh/mytopic?auth=abc'))).not.toThrow()
     expect(() => assertNtfyUrl(new URL('https://ntfy.sh/'))).toThrow(/topic/)
     expect(() => assertNtfyUrl(new URL('https://ntfy.sh/a/b'))).toThrow(/topic/)
+    // malformed percent-encoding is a 400-class shape error, not a URIError
+    expect(() => assertNtfyUrl(new URL('https://ntfy.sh/%E0%A4'))).toThrow(/topic/)
   })
 
   it('publishes json at the server root with the topic inside the body', () => {

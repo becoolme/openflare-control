@@ -293,7 +293,9 @@ the topic inside the body (`{"topic": …, "title": …, "message": …,
 Protected topics can carry credentials in the query string
 (`?auth=<base64-of-user:password-or-token>` per the ntfy authentication docs);
 the query rides along to the publish request and is sealed at rest like the
-rest of the URL. Priorities map `info` 2, `warning` 4, `error` 5; tags carry a
+rest of the URL. Unlike Telegram and Pushover credentials, `?auth=` therefore
+appears in the publish request line, so point protected topics at a server
+whose request logs you control. Priorities map `info` 2, `warning` 4, `error` 5; tags carry a
 severity emoji shortcode.
 
 ## Pushover delivery

@@ -18,9 +18,6 @@ export interface TelegramMessage {
   disable_web_page_preview: true
 }
 
-const clip = (value: string, max: number): string =>
-  value.length > max ? `${value.slice(0, Math.max(0, max - 1))}…` : value
-
 const oneLine = (value: string): string => value.replace(/\s+/g, ' ').trim()
 
 export function escapeTelegramHtml(value: string): string {
@@ -53,15 +50,31 @@ export function assertTelegramUrl(url: URL): void {
 const SEVERITY_ICON = { info: 'ℹ️', warning: '⚠️', error: '🚨' } as const
 
 /** Telegram hard-caps message text at 4096 characters. */
+const TELEGRAM_MAX_TEXT = 4096
+
+/**
+ * Escape `raw` and clip the result to `max` characters without ever cutting
+ * through an HTML entity or a surrogate pair. Clipping happens per part, before
+ * the parts are wrapped in tags, so a long message can never truncate a
+ * closing `</pre>`/`</code>` tag and turn into HTML Telegram rejects.
+ */
+export function clipEscapedTelegramHtml(raw: string, max: number): string {
+  const escaped = escapeTelegramHtml(raw)
+  if (escaped.length <= max) return escaped
+  let out = ''
+  for (const ch of raw) {
+    const piece = escapeTelegramHtml(ch)
+    if (out.length + piece.length > max - 1) break
+    out += piece
+  }
+  return `${out}…`
+}
+
 export function renderTelegramMessage(
   payload: NotificationPayload,
   chatId: string
 ): TelegramMessage {
-  const title = escapeTelegramHtml(clip(oneLine(payload.title) || payload.type, 200))
-  const summary = escapeTelegramHtml(payload.summary.trim() || 'No details supplied.')
-  const detail = Object.keys(payload.data).length
-    ? `\n\n<pre>${escapeTelegramHtml(clip(JSON.stringify(payload.data, null, 2), 2500))}</pre>`
-    : ''
+  const title = clipEscapedTelegramHtml(oneLine(payload.title) || payload.type, 200)
   const context = escapeTelegramHtml(
     [
       payload.type,
@@ -71,12 +84,22 @@ export function renderTelegramMessage(
       payload.id,
     ].join(' · ')
   )
+  const head = `${SEVERITY_ICON[payload.severity]} <b>OpenFlare: ${title}</b>\n\n`
+  const tail = `\n\n<code>${context}</code>`
+  const budget = Math.max(0, TELEGRAM_MAX_TEXT - head.length - tail.length)
+  const detail = Object.keys(payload.data).length
+    ? `\n\n<pre>${clipEscapedTelegramHtml(
+        JSON.stringify(payload.data, null, 2),
+        Math.min(2500, Math.floor(budget / 2))
+      )}</pre>`
+    : ''
+  const summary = clipEscapedTelegramHtml(
+    payload.summary.trim() || 'No details supplied.',
+    Math.max(0, budget - detail.length)
+  )
   return {
     chat_id: chatId,
-    text: clip(
-      `${SEVERITY_ICON[payload.severity]} <b>OpenFlare: ${title}</b>\n\n${summary}${detail}\n\n<code>${context}</code>`,
-      4096
-    ),
+    text: `${head}${summary}${detail}${tail}`,
     parse_mode: 'HTML',
     disable_web_page_preview: true,
   }
