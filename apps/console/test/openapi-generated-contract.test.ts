@@ -98,6 +98,15 @@ const consoleOnlyTypes = {
     'UpdateCheck',
   ],
   deployInput: ['DeploySourceInput'],
+  // Signed advisory feed view; the system advisories route publishes no
+  // component schemas.
+  advisories: [
+    'AdvisorySeverity',
+    'AdvisoryAnnounce',
+    'SystemAdvisory',
+    'AdvisoryFeedSummary',
+    'SystemAdvisories',
+  ],
 } as const
 
 const consoleOnlyTypeNames = Object.values(consoleOnlyTypes).flat()

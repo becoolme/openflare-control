@@ -133,6 +133,11 @@ export async function authorizeMemberRoute(
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
   // Alert list: the route filters to the member's own teams.
   if (read && url.pathname === '/api/v1/metrics/alerts') return
+  // User-defined alert rules: the routes authorize with full context — the
+  // target team is in the body on create and in the row on mutation, so a
+  // path-level check here could not see it. Members may attempt, the route
+  // decides (viewer reads own teams, deployer writes own teams).
+  if (/^\/api\/v1\/metrics\/alert-rules(?:\/[^/]+)?$/.test(url.pathname)) return
   // Team-scoped project surface: any grant reads, deployers write.
   const projectPath = url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
   if (projectPath) {
@@ -142,6 +147,14 @@ export async function authorizeMemberRoute(
   }
   // Event catalog is static and secret-free.
   if (read && url.pathname === '/api/v1/notifications/event-types') return
+  // Release advisories are platform-wide and carry no tenant data. Every
+  // authenticated member may read them and record their own acknowledgement.
+  if (
+    /^\/api\/v1\/system\/advisories(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/dismiss)?$/.test(
+      url.pathname
+    )
+  )
+    return
   // Team notification channels: any grant reads (masked URLs only), deployers
   // write. Global channels (/api/v1/notifications/channels) stay master/key only.
   const notificationPath = url.pathname.match(
