@@ -32,6 +32,26 @@ browser ──▶ console:8788
 - Static output is `apps/console/.output/public`; the Docker image copies it to
   `/app/public`.
 
+## API type contract
+
+`app/composables/useConsoleApi.ts` is the Console's only runtime API layer; it
+declares the request and response shapes pages consume. The Plane publishes
+`docs/openapi.json`, and `scripts/generate-console-openapi-types.mjs` generates
+`app/types/generated/plane-openapi.v1.ts` from it.
+
+The generated schema is the source of truth for resources that have a
+published component. `app/types/console-openapi-contract.ts` asserts the
+assignment between each generated schema and its Console type, and `nuxi
+typecheck` checks those assertions. `test/openapi-generated-contract.test.ts`
+requires every exported Console API type to be either schema-backed in that
+file or listed there as console-only. Add a contract entry when a published
+schema gains a Console consumer; keep console-only shapes explicit with the
+reason they have no schema.
+
+There is no generated operation client: the Console server proxies calls and
+`useConsoleApi.ts` owns the request paths and bodies, so
+`pnpm contract:console-types` regenerates only the schema types.
+
 ## Sign-in and sessions
 
 Browsers sign in on `/sign-in`:
@@ -154,9 +174,16 @@ passkeys, with a reason, on a page that is not a secure context, in a browser
 without WebAuthn, or when it is opened at another address than
 `CONSOLE_PUBLIC_ORIGIN`.
 
-Changing the console's domain later strands existing passkeys: they keep
-working only on the old origin. Sign in with the authenticator app or a
-recovery code, remove the old passkeys and add new ones.
+**Changing `CONSOLE_PUBLIC_ORIGIN` changes the relying party ID**, so every
+existing passkey stops working: browsers offer it only on the old origin. A
+user who has an authenticator app or a recovery code signs in with it, removes
+the old passkeys and adds new ones. A user whose only factor is a passkey and
+who has no recovery code left is locked out: the administrator resets a
+member (`DELETE /api/v1/members/{login}/mfa`), and the admin's own factor is
+cleared with the break-glass command in
+[operations.md](operations.md#admin-second-factor-break-glass). Before moving
+the console, make sure everyone has a recovery code or a second kind of
+factor.
 
 The plane keeps each passkey's public key, credential ID and signature
 counter, never anything secret. A counter that goes backwards (a sign of a
@@ -168,6 +195,44 @@ The administrator can reset a member who lost every factor
 (`DELETE /api/v1/members/{login}/mfa`, which removes the app, passkeys and
 recovery codes), which also ends that member's sessions. An administrator who lost the app and every recovery code uses the
 break-glass command in [operations.md](operations.md#admin-second-factor-break-glass).
+
+### Step-up: "Confirm it's you"
+
+With a factor enrolled, some management actions ask for it again before
+they run. When the plane answers `403 OF_STEP_UP_REQUIRED`, the console opens
+one shared **Confirm it's you** dialog naming the action (for example
+"Delete a worker") and offers a passkey first, then the authenticator app,
+then a recovery code. After a successful confirmation the console retries the
+request once; cancelling leaves the action undone and shows
+"Not confirmed: … was cancelled." Requests waiting behind the dialog are
+confirmed one at a time; a confirmation also lets waiting actions in the
+grace window through.
+
+The administrator chooses what asks, in Settings → **Step-up**:
+
+- **Preset**: Recommended (identity, credentials, secrets, destructive data
+  and installation changes), Strict (every change) or Off (only the
+  always-protected actions). A preset resets every action; changing one
+  action afterwards shows **Custom**.
+- **Per action**, grouped by category: **Off**, **Within grace** (a
+  confirmation in the last few minutes covers it) or **Every time** (each
+  request asks, and the confirmation covers that one request). Actions marked
+  **Always protected** (changing this policy, adding or removing a factor,
+  regenerating recovery codes, resetting a member's factor) cannot be Off.
+- **Grace minutes** (1–60, default 5).
+- **Require a second factor**: not required, for the admin, or for everyone.
+  A session that must enroll can only reach the security settings until it
+  adds a factor; the console sends it to Settings → Two-factor
+  authentication.
+- **Ask for the second factor at sign-in** (on by default). Turned off, sign-in
+  takes the password alone and protected actions still ask.
+- **Let member credentials run protected actions without a step-up.** A
+  member's `ofm_` credential used as a Bearer token cannot answer the dialog,
+  so protected actions refuse it unless this is on.
+
+Saving the policy is itself always protected, so the dialog asks first. The
+admin token, API keys, worker tokens and MCP clients are never asked: issuing
+each of them is protected instead.
 
 ### Legacy Basic auth (deprecated)
 
@@ -219,6 +284,7 @@ export PLANE_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export PLANE_SIGNING_SECRET="$(openssl rand -hex 32)"
 export PLANE_SECRETS_KEY="$(openssl rand -hex 32)"
 export CONSOLE_AUTH_PASSWORD="$(openssl rand -hex 16)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 docker compose up -d --build
 # UI:    http://127.0.0.1:8788  (sign in as admin with $CONSOLE_AUTH_PASSWORD)
 # Plane: http://127.0.0.1:8787

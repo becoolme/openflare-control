@@ -65,8 +65,10 @@ describe('audit utils', () => {
 
 describe('audit page', () => {
   const api = vi.fn()
+  const download = vi.fn()
   beforeEach(() => {
     api.mockReset()
+    download.mockReset()
     for (const [name, value] of Object.entries({
       computed,
       ref,
@@ -75,6 +77,7 @@ describe('audit page', () => {
       definePageMeta: () => undefined,
       consoleApi: api,
       useRoute: () => ({ query: {} }),
+      stepUpDownload: download,
     }))
       vi.stubGlobal(name, value)
   })
@@ -124,10 +127,30 @@ describe('audit page', () => {
     expect(api).toHaveBeenLastCalledWith(
       '/api/v1/audit-events?team=acme&action=api_key.*&limit=100'
     )
-    expect(page.find('[data-export="csv"]').attributes('href')).toBe(
-      '/api/v1/audit-events?team=acme&action=api_key.*&format=csv'
+    // Exports go through the step-up aware download, not a bare link.
+    expect(page.find('[data-export="csv"]').attributes('href')).toBeUndefined()
+    download.mockResolvedValue(undefined)
+    await page.find('[data-export="csv"]').trigger('click')
+    await flushPromises()
+    expect(download).toHaveBeenLastCalledWith(
+      '/api/v1/audit-events?team=acme&action=api_key.*&format=csv',
+      'audit-events.csv'
     )
-    expect(page.find('[data-export="json"]').attributes('href')).toContain('format=json')
+    await page.find('[data-export="json"]').trigger('click')
+    await flushPromises()
+    expect(download.mock.lastCall![0]).toContain('format=json')
+  })
+
+  it('shows an export that was refused or cancelled', async () => {
+    api.mockResolvedValue({ events: [], nextCursor: null })
+    download.mockRejectedValue(
+      new Error('Not confirmed: Read or export the audit log was cancelled.')
+    )
+    const page = mountPage()
+    await flushPromises()
+    await page.find('[data-export="csv"]').trigger('click')
+    await flushPromises()
+    expect(page.find('[role="alert"]').text()).toContain('was cancelled')
   })
 
   it('starts from review-link query parameters', async () => {

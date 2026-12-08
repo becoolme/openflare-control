@@ -75,7 +75,14 @@ console (**Audit log** in the side navigation) or through
   `unknown_challenge`, `unknown_credential`, `user_handle_mismatch`,
   `verification_failed` or `sign_count_regression`), `auth.second_factor.locked` (the
   account-wide attempt ceiling locked every address: `details.purpose`,
-  `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
+  `lockedForSeconds`, `strikes`). Step-up: `auth.step_up.succeeded`
+  (`details.method`, `stepUpAction`, `resource` and `mode`; `always` means a
+  single-use token was issued), `auth.step_up.failed` (as `auth.second_factor.failed`, with
+  `details.purpose` `step_up` and `stepUpAction`) and `auth.step_up.denied`
+  (a protected action refused with `OF_STEP_UP_REQUIRED`:
+  `details.stepUpAction`, `mode` and `reason`, one of `never_verified`,
+  `grace_expired`, `token_missing`, `token_invalid` or `member_credential`;
+  capped per minute like `auth.failed`). `auth.mfa.reset` records a member reset by
   the admin (with the sessions revoked and `mcpGrantsRevoked`) and the break-glass reset of the
   admin (`actor_kind=system`, `actor_id=break-glass`,
   `details.severity=high`). Every passkey event carries `details.method`

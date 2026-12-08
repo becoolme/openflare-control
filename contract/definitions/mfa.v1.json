@@ -17,7 +17,8 @@
       "evidence": [
         "apps/plane/src/mfa.e2e.test.ts",
         "apps/plane/src/mfa.unit.test.ts",
-        "apps/plane/src/passkeys.e2e.test.ts"
+        "apps/plane/src/passkeys.e2e.test.ts",
+        "apps/plane/src/stepUpEnforce.e2e.test.ts"
       ],
       "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
     },
@@ -136,7 +137,8 @@
       "evidence": [
         "apps/plane/src/mfa.e2e.test.ts",
         "apps/plane/src/mfa.unit.test.ts",
-        "apps/plane/src/passkeys.e2e.test.ts"
+        "apps/plane/src/passkeys.e2e.test.ts",
+        "apps/plane/src/stepUpEnforce.e2e.test.ts"
       ],
       "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
     },
@@ -220,7 +222,7 @@
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches; src/stepUpEnforce.e2e.test.ts covers purpose step_up with an action and resource (grace renewal, always-mode tokens) and the binding refusals."
     },
     {
       "operation": "auth.mfa.totp.start",
@@ -336,12 +338,12 @@
       "method": "POST",
       "path": "/api/v1/auth/verify/options",
       "io": "body",
-      "fields": ["purpose"],
+      "fields": ["action", "purpose", "resource"],
       "owner": "mfa",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches; src/stepUpEnforce.e2e.test.ts covers step-up challenges bound to an action and resource and the OF_STEP_UP_ACTION_INVALID refusals."
     }
   ],
   "responseCoverage": [
@@ -350,10 +352,14 @@
       "method": "POST",
       "path": "/api/v1/auth/verify",
       "fields": [
+        "<root>",
         "aal",
+        "action",
         "principal.kind",
         "principal.login",
+        "purpose",
         "recoveryCodesRemaining",
+        "resource",
         "session.aal",
         "session.createdAt",
         "session.current",
@@ -363,13 +369,16 @@
         "session.ip",
         "session.lastSeenAt",
         "session.userAgent",
+        "stepUpAt",
+        "stepUpToken",
+        "stepUpTokenExpiresAt",
         "token"
       ],
       "owner": "mfa",
       "basis": {
         "kind": "status-quo"
       },
-      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts); src/stepUpEnforce.e2e.test.ts asserts the step-up envelope (renewed step-up time, single-use token and expiry)."
     },
     {
       "operation": "auth.mfa.get",
@@ -599,6 +608,37 @@
           "outcome": "accept"
         },
         {
+          "label": "step-up-totp",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "step-up-passkey",
+          "value": {
+            "method": "passkey",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "public-key",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "accept"
+        },
+        {
           "label": "passkey-with-code",
           "value": {
             "method": "passkey",
@@ -644,6 +684,48 @@
             "method": "totp",
             "code": "123456",
             "extra": 1
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-unknown-purpose",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "elevate"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-malformed-action",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "Delete worker",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-resource-with-query",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app?force=1"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-relative-resource",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "workers/app"
           },
           "outcome": "reject"
         }

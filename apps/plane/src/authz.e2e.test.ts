@@ -9,12 +9,16 @@
  *  - team membership grants and cell render inputs (decrypted secrets) are
  *    master-only, even for `*` keys;
  *  - a member of team B can never act on team A's workers;
- *  - a worker token is pinned to its own worker and its granted operations.
+ *  - a worker token is pinned to its own worker and its granted operations;
+ *  - step-up: a protected action needs a recent (or, in `always` mode, an
+ *    action- and resource-bound) second-factor confirmation from a console
+ *    session, and a member credential cannot provide one.
  *
  * See docs/security/authorization-inventory.md for the full principal model.
  */
 import { readFile } from 'node:fs/promises'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { createHash } from 'node:crypto'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
@@ -22,10 +26,13 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
+import { base32Decode, hotp, totpStep } from './mfa/totp.js'
+import { clearSecondFactors } from './mfa/store.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const ADMIN = 'authz-admin-token-0123456789abcdef000'
+const PASSWORD = 'authz-console-password-0123456789abc'
 const CELL = 'authz-cell'
 const RESOURCE_NAMES = ['kv', 'edge', 'assets', 'domains', 'projects', 'backups', 'workers']
 
@@ -90,6 +97,7 @@ maybe('authorization negative matrix e2e', () => {
       store: createPlaneStore(pool),
       pool,
       adminToken: ADMIN,
+      consolePassword: PASSWORD,
       signing: resolvePlaneSigningKey('authz-signing-secret-test-0000000001'),
       secrets: createSecretsCipher('authz-secrets-key-test-00000000000001'),
       bundleStore: new NoBundles(),
@@ -192,6 +200,23 @@ maybe('authorization negative matrix e2e', () => {
         expect(JSON.stringify(res.body)).not.toContain('team-a-secret')
       }
       expect((await call('GET', path, admin)).status).toBe(200)
+    })
+
+    it('imported certificates (decrypted private keys) are master-only', async () => {
+      for (const path of [`/api/v1/cells/${CELL}/certificates`, '/api/v1/certificates']) {
+        for (const scopes of [['cells:read'], ['domains:read'], ['*']]) {
+          const res = await call('GET', path, await key(scopes))
+          expect(res.status, `${path} ${scopes.join(',')}`).toBe(403)
+        }
+        expect((await call('GET', path, admin)).status).toBe(200)
+      }
+      const imported = await call(
+        'POST',
+        '/api/v1/certificates/import?dryRun=1',
+        await key(['*']),
+        {}
+      )
+      expect(imported.status).toBe(403)
     })
 
     it('credential-issuing routes (cell, edge and worker tokens) are master-only', async () => {
@@ -362,6 +387,7 @@ maybe('authorization negative matrix e2e', () => {
         ['GET', '/api/v1/members'],
         ['PUT', '/api/v1/teams/authz-a/members/kv', { role: 'deployer' }],
         ['GET', `/api/v1/cells/${CELL}/render-inputs`],
+        ['GET', `/api/v1/cells/${CELL}/certificates`],
         ['GET', '/api/v1/api-keys'],
       ] as [string, string, unknown?][]) {
         const res = await call(method, path, viewerA, body)
@@ -534,6 +560,152 @@ maybe('authorization negative matrix e2e', () => {
         if (method === 'GET') expect([401, 403], `${method} ${path}`).not.toContain(res.status)
         else expect(res.status, `read key ${method} ${path}`).toBe(403)
       }
+    })
+  })
+
+  describe('step-up: protected actions need a second-factor confirmation', () => {
+    const stepUpRequired = (res: { status: number; body: any }, action: string) => {
+      expect(res.status, JSON.stringify(res.body)).toBe(403)
+      expect(res.body.error).toMatchObject({ code: 'OF_STEP_UP_REQUIRED', action })
+    }
+    const session = (token: string, stepUp?: string): Headers => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+      ...(stepUp ? { 'x-openflare-step-up': stepUp } : {}),
+    })
+    let token = ''
+    let secret = ''
+    const code = async () => {
+      await pool.query("update plane_mfa_totp set last_step=null where principal_kind='admin'")
+      return hotp(base32Decode(secret), totpStep(Date.now()))
+    }
+    const expireGrace = () =>
+      pool.query(
+        `update plane_console_sessions set step_up_at = now() - interval '1 hour' where id_hash=$1`,
+        [createHash('sha256').update(token).digest('hex')]
+      )
+
+    beforeAll(async () => {
+      await pool.query('delete from plane_step_up_policy where id = 1')
+      await clearSecondFactors(pool, 'admin', 'admin')
+      await pool.query("delete from plane_mfa_attempts where principal_kind='admin'")
+      const signedIn = await call(
+        'POST',
+        '/api/v1/auth/sign-in',
+        {
+          'content-type': 'application/json',
+        },
+        { login: 'admin', password: PASSWORD }
+      )
+      const started = await call(
+        'POST',
+        '/api/v1/auth/mfa/totp',
+        session(signedIn.body.data.token),
+        {
+          password: PASSWORD,
+        }
+      )
+      secret = started.body.data.secret
+      const confirmed = await call(
+        'POST',
+        '/api/v1/auth/mfa/totp/confirm',
+        session(signedIn.body.data.token),
+        { code: hotp(base32Decode(secret), totpStep(Date.now())) }
+      )
+      expect(confirmed.status).toBe(200)
+      token = confirmed.body.data.token
+    })
+
+    afterAll(async () => {
+      await pool.query('delete from plane_step_up_policy where id = 1')
+      await clearSecondFactors(pool, 'admin', 'admin')
+      await pool.query("delete from plane_mfa_attempts where principal_kind='admin'")
+    })
+
+    it('missing step-up and expired grace are refused', async () => {
+      await expireGrace()
+      stepUpRequired(
+        await call('POST', '/api/v1/api-keys', session(token), { label: 'x', scopes: ['*'] }),
+        'api_keys.create'
+      )
+      stepUpRequired(
+        await call('DELETE', worker('authz-a', 'app'), session(token)),
+        'workers.delete'
+      )
+      stepUpRequired(
+        await call('PUT', worker('authz-a', 'app') + '/secrets/TOKEN', session(token), {
+          value: 'x',
+        }),
+        'workers.secret.set'
+      )
+      stepUpRequired(await call('GET', '/api/v1/audit-events', session(token)), 'audit.read')
+      // Adding another factor counts too (the existing one must confirm it).
+      stepUpRequired(
+        await call('POST', '/api/v1/auth/mfa/totp', session(token), { password: PASSWORD }),
+        'auth.mfa.enroll'
+      )
+      expect(await workerExists('authz-a', 'app')).toBe(true)
+    })
+
+    it('a step-up token for another action or resource is refused', async () => {
+      const policy = await call('PUT', '/api/v1/auth/step-up/policy', admin, {
+        actions: { 'workers.delete': 'always', 'workers.secret.set': 'always' },
+      })
+      expect(policy.status).toBe(200)
+      const minted = await call('POST', '/api/v1/auth/verify', session(token), {
+        purpose: 'step_up',
+        method: 'totp',
+        code: await code(),
+        action: 'workers.secret.set',
+        resource: worker('authz-a', 'app') + '/secrets/OTHER',
+      })
+      expect(minted.status).toBe(200)
+      const stepUp = minted.body.data.stepUpToken as string
+      // Another action on the same worker.
+      stepUpRequired(
+        await call('DELETE', worker('authz-a', 'app'), session(token, stepUp)),
+        'workers.delete'
+      )
+      // The same action on another resource.
+      stepUpRequired(
+        await call('PUT', worker('authz-a', 'app') + '/secrets/TOKEN', session(token, stepUp), {
+          value: 'pwned',
+        }),
+        'workers.secret.set'
+      )
+      // A token is no substitute for the session it was minted for.
+      const other = await key(['*'])
+      const viaKey = await call('DELETE', worker('authz-a', 'kv'), {
+        ...other,
+        'x-openflare-step-up': stepUp,
+      })
+      expect(viaKey.body?.error?.code).not.toBe('OF_STEP_UP_REQUIRED')
+      expect(await workerExists('authz-a', 'app')).toBe(true)
+    })
+
+    it('a member credential cannot step up: protected actions are refused with no methods', async () => {
+      await pool.query(
+        'update plane_teams set allow_member_container_deploy=true where team_id=$1',
+        ['authz-b']
+      )
+      const res = await call('POST', '/api/v1/teams/authz-b/registry-credentials', deployerB, {
+        name: 'ghcr',
+        registry: 'ghcr.io',
+        username: 'bot',
+        password: 'registry-password',
+        repositoryPrefix: 'acme/',
+      })
+      stepUpRequired(res, 'registry_credentials.create')
+      expect(res.body.error.methods).toEqual([])
+      expect(
+        (await pool.query("select 1 from plane_registry_credentials where team_id='authz-b'"))
+          .rowCount
+      ).toBe(0)
+      await pool.query(
+        'update plane_teams set allow_member_container_deploy=false where team_id=$1',
+        ['authz-b']
+      )
     })
   })
 })

@@ -118,6 +118,7 @@ maybe('trusted-runner artifact deployment API', () => {
   })
 
   beforeEach(async () => {
+    await pool.query('delete from plane_git_commit_statuses')
     await pool.query('delete from plane_git_deployment_events')
     await pool.query('delete from plane_git_deployments')
     await pool.query('delete from plane_git_repositories')

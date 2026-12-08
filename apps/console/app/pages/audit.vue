@@ -61,6 +61,17 @@ function reset() {
 const exportHref = (format: 'csv' | 'json') =>
   '/api/v1/audit-events' + auditQuery(filters, { format })
 
+// Reading the audit log is a step-up action: a plain download link cannot
+// carry the confirmation, so the export goes through stepUpDownload.
+async function exportAudit(format: 'csv' | 'json') {
+  error.value = null
+  try {
+    await stepUpDownload(exportHref(format), `audit-events.${format}`)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
 const fmtTime = (value: string) => new Date(value).toLocaleString()
 const toggle = (id: string) => (expanded.value = expanded.value === id ? null : id)
 
@@ -80,8 +91,8 @@ onMounted(() => load())
         </p>
       </div>
       <div style="display: flex; gap: 8px">
-        <a class="btn btn-s btn-sm" data-export="csv" :href="exportHref('csv')" download>Export CSV</a>
-        <a class="btn btn-s btn-sm" data-export="json" :href="exportHref('json')" download>Export JSON</a>
+        <UiButton size="sm" data-export="csv" @click="exportAudit('csv')">Export CSV</UiButton>
+        <UiButton size="sm" data-export="json" @click="exportAudit('json')">Export JSON</UiButton>
       </div>
     </div>
 
