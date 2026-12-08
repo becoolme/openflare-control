@@ -55,6 +55,7 @@ try {
     'openflare-plane retention: ' +
       `logs=${report.logsDeleted} d1Ops=${report.d1OpsDeleted} cellOps=${report.cellOpsDeleted} ` +
       `expiredD1=${report.expiredD1OpsDeleted} expiredCell=${report.expiredCellOpsDeleted} ` +
+      `browserRunTokens=${report.browserRunTokensScrubbed} ` +
       `publications=${report.publicationsDeleted} audit=${report.auditEventsDeleted}` +
       (report.publicationsTruncated ? ' (publication budget reached, run again)' : '')
   )

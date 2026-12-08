@@ -41,6 +41,20 @@ test('failure payloads are concise and never contain registered secrets', () => 
   assert.equal(failure.step, 'build')
 })
 
+test('remove drops job secrets but never the static ones', () => {
+  const staticSecret = 'static-runner-token-0123456789'
+  const jobSecret = 'job-installation-token-0123456789'
+  const redactor = new Redactor([staticSecret])
+  redactor.add(jobSecret)
+  assert.equal(redactor.redact(jobSecret).includes(jobSecret), false)
+  redactor.remove(jobSecret)
+  assert.equal(redactor.redact(jobSecret).includes(jobSecret), true)
+  assert.equal(redactor.secrets.has(jobSecret), false)
+  redactor.remove(staticSecret)
+  assert.equal(redactor.redact(staticSecret).includes(staticSecret), false)
+  assert.equal(redactor.secrets.has(staticSecret), true)
+})
+
 test('registered multiline secrets are redacted in JSON-escaped form', () => {
   const pem = '-----BEGIN PRIVATE KEY-----\nabc123\n-----END PRIVATE KEY-----\n'
   const redactor = new Redactor([pem])

@@ -167,6 +167,11 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/cron/preview': reviewedAllowed,
   'GET /api/v1/metrics/host': reviewedAllowed,
   'GET /api/v1/metrics/alerts': reviewedAllowed,
+  // Alert rules are team-scoped thresholds; they hold no secrets and export no data.
+  'GET /api/v1/metrics/alert-rules': reviewedAllowed,
+  'POST /api/v1/metrics/alert-rules': reviewedAllowed,
+  'PATCH /api/v1/metrics/alert-rules/:ruleId': reviewedAllowed,
+  'DELETE /api/v1/metrics/alert-rules/:ruleId': reviewedAllowed,
   'POST /api/v1/maintenance/prune': reviewedAllowed,
   // Release advisories are public signed metadata; dismissal is per-actor UI state.
   'GET /api/v1/system/advisories': reviewedAllowed,
