@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { resolvesUnderPrivateNetworkPolicy, systemDnsLookup } from './egressGuard.mjs'
 import { conciseText, RunnerError } from './errors.mjs'
 import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from './job.mjs'
 
@@ -23,8 +24,12 @@ export function gitBaseEnvironment(homeDir, env = process.env) {
     GIT_CONFIG_SYSTEM: '/dev/null',
     // Defence in depth: every provider remote is https, so no other
     // transport (ext::, file://, ssh) may ever be reached, even via a
-    // redirect or a future code path.
+    // redirect or a future code path. Redirects themselves are disabled: a
+    // forge must not bounce the initial ref advertisement to another host.
     GIT_ALLOW_PROTOCOL: 'https',
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'http.followRedirects',
+    GIT_CONFIG_VALUE_0: 'false',
   }
   for (const key of [
     'HTTPS_PROXY',
@@ -135,6 +140,57 @@ function validAuthEnvironment(env) {
 }
 
 /**
+ * Read the counted `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` entries git will
+ * actually consume. A missing pair or unbounded count is invalid rather than
+ * silently re-indexed.
+ *
+ * @param {Record<string, string>} env
+ * @returns {[string, string][] | null}
+ */
+function gitConfigEntries(env) {
+  const countText = env.GIT_CONFIG_COUNT ?? '0'
+  if (!/^[0-9]{1,2}$/.test(countText)) return null
+  const count = Number(countText)
+  if (!Number.isSafeInteger(count) || count > 64) return null
+  /** @type {[string, string][]} */
+  const entries = []
+  for (let index = 0; index < count; index += 1) {
+    const key = env[`GIT_CONFIG_KEY_${index}`]
+    const value = env[`GIT_CONFIG_VALUE_${index}`]
+    if (typeof key !== 'string' || typeof value !== 'string') return null
+    entries.push([key, value])
+  }
+  return entries
+}
+
+/**
+ * Combine the base no-redirect config with the provider's auth config without
+ * letting same-numbered `GIT_CONFIG_*` variables overwrite each other. Auth
+ * stays at index zero where providers already put it; the base entries follow.
+ *
+ * @param {Record<string, string>} baseEnv
+ * @param {Record<string, string>} authEnv
+ * @returns {Record<string, string> | null}
+ */
+function mergeGitConfigEnvironment(baseEnv, authEnv) {
+  const baseEntries = gitConfigEntries(baseEnv)
+  const authEntries = gitConfigEntries(authEnv)
+  if (!baseEntries || !authEntries) return null
+  /** @type {Record<string, string>} */
+  const merged = {}
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (!/^GIT_CONFIG_(COUNT|KEY_[0-9]+|VALUE_[0-9]+)$/.test(key)) merged[key] = value
+  }
+  const entries = [...authEntries, ...baseEntries]
+  merged.GIT_CONFIG_COUNT = String(entries.length)
+  entries.forEach(([key, value], index) => {
+    merged[`GIT_CONFIG_KEY_${index}`] = key
+    merged[`GIT_CONFIG_VALUE_${index}`] = value
+  })
+  return merged
+}
+
+/**
  * GitHub's clone source: the public github.com remote plus the basic
  * `x-access-token` extraheader, which must never reach `.git/config`.
  *
@@ -155,7 +211,7 @@ export function gitHubCloneSource(owner, repo, installationToken) {
 /** Clone exact commits with shell-free git invocations. */
 export class GitCloner {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> }, gitBinary?: string, timeoutMs?: number, redactor?: { add(secret: unknown): void, redact(input: unknown): string }, readFileImpl?: (path: string) => Promise<string> }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> }, gitBinary?: string, timeoutMs?: number, redactor?: { add(secret: unknown): void, redact(input: unknown): string }, readFileImpl?: (path: string) => Promise<string>, dnsLookup?: import('./egressGuard.mjs').DnsLookup }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -163,6 +219,8 @@ export class GitCloner {
     this.timeoutMs = options.timeoutMs ?? 120_000
     this.redactor = options.redactor
     this.readFileImpl = options.readFileImpl ?? ((path) => readFile(path, 'utf8'))
+    this.dnsLookup =
+      options.dnsLookup ?? /** @type {import('./egressGuard.mjs').DnsLookup} */ (systemDnsLookup)
   }
 
   /**
@@ -260,8 +318,19 @@ export class GitCloner {
     for (const secret of [input.installationToken, ...source.secrets]) this.redactor?.add(secret)
     const remote = source.remote
     const baseEnv = gitBaseEnvironment(input.homeDir, input.hostEnv)
-    const authEnv = { ...baseEnv, ...source.authEnv }
+    const authEnv = mergeGitConfigEnvironment(baseEnv, source.authEnv)
+    if (!authEnv) throw invalid()
     const step = 'clone'
+    // Git cannot be pinned to a vetted answer, so resolution here is only a
+    // pre-check. Disabling redirects above keeps a passing remote from
+    // bouncing the initial smart-HTTP request somewhere unchecked.
+    if (!(await resolvesUnderPrivateNetworkPolicy(new URL(remote).hostname, this.dnsLookup))) {
+      throw new RunnerError(
+        'GIT_CLONE_HOST_BLOCKED',
+        'git remote host is blocked or does not resolve under the private-network egress policy',
+        { step }
+      )
+    }
 
     await this.runGit(
       'init',
