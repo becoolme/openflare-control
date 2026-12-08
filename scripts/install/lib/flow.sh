@@ -625,6 +625,7 @@ installer_main() {
   load_existing_cloudflare_tokens
   installer_prompt_missing_inputs
   validate_input_configuration
+  resolve_tls_bind_or_die
   assert_release_version_matches_existing_or_die
   containers_disable_guard_or_die
   preflight_platform_gate
