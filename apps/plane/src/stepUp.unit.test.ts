@@ -25,6 +25,13 @@ import {
   requiredStepUp,
   stepUpPolicyUpdateInput,
 } from './stepUp/policy.js'
+import {
+  INLINE_PROOF_ACTIONS,
+  STEP_UP_TOKEN,
+  StepUpRequiredError,
+  stepUpResourceMatches,
+  stepUpResourceTemplate,
+} from './stepUp/enforce.js'
 
 const app = createAdminApp({
   pool: {} as never,
@@ -414,6 +421,48 @@ describe('requiredStepUp', () => {
     const { actions: _drop, ...settings } = recommendedPolicy()
     expect(requiredStepUp('workers.delete', { ...settings, actions: {} })?.mode).toBe('grace')
     expect(requiredStepUp('workers.deploy', { ...settings, actions: {} })).toBeNull()
+  })
+})
+
+describe('step-up enforcement helpers', () => {
+  const W = '/api/v1/cells/c1/teams/t1/workers/app'
+  it('matches a resource against the route templates of its action only', () => {
+    expect(stepUpResourceMatches('workers.delete', W)).toBe(true)
+    expect(stepUpResourceTemplate(stepUpAction('workers.delete')!, W)).toBe(
+      '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
+    )
+    // A parameter matches exactly one segment.
+    expect(stepUpResourceMatches('workers.delete', `${W}/extra`)).toBe(false)
+    expect(stepUpResourceMatches('workers.delete', '/api/v1/cells/c1/teams/t1/workers/')).toBe(
+      false
+    )
+    // Another action's path, and unknown ids, never match.
+    expect(stepUpResourceMatches('workers.delete', `${W}/secrets/TOKEN`)).toBe(false)
+    expect(stepUpResourceMatches('workers.secret.set', `${W}/secrets/TOKEN`)).toBe(true)
+    expect(stepUpResourceMatches('no.such.action', W)).toBe(false)
+  })
+
+  it('exempts only the actions whose handlers check an inline proof', () => {
+    for (const id of INLINE_PROOF_ACTIONS) expect(stepUpAction(id), id).toBeDefined()
+    expect([...INLINE_PROOF_ACTIONS].sort()).toEqual([
+      'auth.mfa.remove',
+      'auth.recovery_codes.regenerate',
+    ])
+  })
+
+  it('carries the challenge fields on the 403', () => {
+    const err = new StepUpRequiredError('Confirm it', {
+      action: 'workers.delete',
+      label: 'Delete a worker',
+      methods: ['passkey', 'totp'],
+      mode: 'grace',
+      resource: W,
+    })
+    expect(err.status).toBe(403)
+    expect(err.errorCode).toBe('OF_STEP_UP_REQUIRED')
+    expect(err.responseFields.methods).toEqual(['passkey', 'totp'])
+    expect(STEP_UP_TOKEN.test('ofsu_' + 'a'.repeat(64))).toBe(true)
+    expect(STEP_UP_TOKEN.test('ofsu_' + 'a'.repeat(63))).toBe(false)
   })
 })
 

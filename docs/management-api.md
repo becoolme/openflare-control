@@ -241,6 +241,45 @@ unaffected. The admin token and API keys are
 not asked for a second factor. See
 [security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
 
+#### Step-up
+
+A verified console session can be asked to confirm its second factor again
+before a protected action. The policy chooses, per catalog action, `off`,
+`grace` (a confirmation within the last `graceMinutes`, 1–60, default 5,
+covers it) or `always` (each request needs its own confirmation).
+
+| Method | Path                           | Request or result                                                                                               |
+| ------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/step-up/actions` | the action catalog by category: `id`, `label`, `risk`, `recommended`, `alwaysProtected`                         |
+| GET    | `/api/v1/auth/step-up/policy`  | `{preset, requireEnrollment, signInRequired, graceMinutes, memberBearerAllowed, actions, updatedAt, updatedBy}` |
+| PUT    | `/api/v1/auth/step-up/policy`  | `{preset}` to reset every action, or a partial update of the fields above; always protected, audited            |
+
+The policy routes need the master token or the admin's console session
+(`403 OF_STEP_UP_MASTER_ONLY` otherwise); always-protected actions cannot be
+set to `off` (`400 OF_STEP_UP_ALWAYS_PROTECTED`). With no policy stored the
+`recommended` preset applies; it protects CLI login approval, API key
+creation and MCP consent among others.
+
+A request that needs a confirmation gets `403 OF_STEP_UP_REQUIRED` with
+`action`, `label`, `mode`, `resource` and `methods` (`passkey`, `totp`,
+`recovery`; empty when the credential cannot confirm, such as a member's
+`ofm_` credential unless `memberBearerAllowed`). Confirm with
+`POST /api/v1/auth/verify` and `{purpose: "step_up", action, resource}` plus
+a proof as above; a passkey answers a challenge from
+`POST /api/v1/auth/verify/options` asked with the same purpose, action and
+resource. The session keeps its token. For an `always` action the answer
+carries `stepUpToken` (`ofsu_…`): send it once as `x-openflare-step-up` on
+the retried request, within two minutes; it is bound to the session, the
+action and the request path. The console does all of this through its
+"Confirm it's you" dialog. The master token, API keys, worker tokens and MCP
+calls are not asked.
+
+With `requireEnrollment` (`admin` or `everyone`), a session whose principal
+has no factor can only manage its sessions and enroll one; anything else is
+`403 OF_ENROLLMENT_REQUIRED`, and `GET /api/v1/auth/session` reports
+`enrollmentRequired: true`. See
+[security/authorization-inventory.md](security/authorization-inventory.md#step-up).
+
 ### Operator API keys and scopes
 
 `GET/POST /api/v1/api-keys` and `PATCH/DELETE /api/v1/api-keys/{id}` manage

@@ -25,6 +25,7 @@ const crumbs = computed(() => route.meta.crumbs?.(route) ?? [])
         <slot />
       </main>
       <UiToasts />
+      <StepUpDialog />
     </div>
   </div>
 </template>

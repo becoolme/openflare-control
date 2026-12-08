@@ -69,6 +69,7 @@ import {
   volumeBackupDoneRef,
 } from './cellVolumeBackups.js'
 import { enqueueNotification } from './notifications/outbox.js'
+import { StepUpRequiredError } from './stepUp/enforce.js'
 
 const meterBatchSchema = z
   .object({
@@ -330,7 +331,11 @@ function errorResponse(c: Context, error: unknown): Response {
     return c.json(
       {
         data: null,
-        error: { code: error.errorCode ?? 'REQUEST_REJECTED', message: error.message },
+        error: {
+          code: error.errorCode ?? 'REQUEST_REJECTED',
+          message: error.message,
+          ...(error instanceof StepUpRequiredError ? error.responseFields : {}),
+        },
       },
       error.status as 400
     )

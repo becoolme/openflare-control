@@ -76,6 +76,13 @@ export const NOTIFICATION_EVENTS = {
     description:
       'A console principal hit the account-wide second-factor attempt ceiling; checks are locked on every address. Rotate its password.',
   },
+  'auth.second_factor.repeated_failures': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description:
+      'Repeated second-factor checks (sign-in or step-up) failed for a console principal from one address, which is now locked for a while.',
+  },
   'auth.mfa.removed': {
     scope: 'global',
     severity: 'warning',

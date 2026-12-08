@@ -407,11 +407,19 @@ maybe('passkeys as a second factor e2e', () => {
        select $1, unnest(array['auth.mfa.enrolled','auth.mfa.removed'])`,
       [channel]
     )
+    // These cases exercise the member credential itself; its MCP consent is a
+    // step-up-protected action, which a member credential may only perform
+    // when the policy allows member credentials (stepUp.e2e covers the refusal).
+    await pool.query(
+      `insert into plane_step_up_policy (id, member_bearer_allowed) values (1, true)
+       on conflict (id) do update set member_bearer_allowed = true`
+    )
   })
 
   afterAll(async () => {
     if (!pool) return
     await pool.query('delete from plane_notification_channels where channel_id=$1', [channel])
+    await pool.query('delete from plane_step_up_policy where id = 1')
     await pool.end()
   })
 
@@ -1117,6 +1125,134 @@ maybe('passkeys as a second factor e2e', () => {
     expect(reset.data).toMatchObject({ totpRemoved: false, passkeysRemoved: 1 })
     expect(await sessionWorks(current)).toBe(false)
     expect((await signIn(login, credential)).secondFactorRequired).toBe(false)
+  })
+
+  it('a step-up assertion is bound to the action and resource its challenge named', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('bound')
+    const key = new SoftAuthenticator()
+    const { token } = await register(
+      (await signIn(login, credential)).token,
+      credential,
+      key,
+      'Key'
+    )
+    const target = await newMember('bound-target')
+    const other = await newMember('bound-other')
+    const resource = `/api/v1/members/${target.login}`
+    const options = async (binding: Record<string, string>) => {
+      const res = await call('POST', '/api/v1/auth/verify/options', session(token), {
+        purpose: 'step_up',
+        ...binding,
+      })
+      expect(res.status, res.text).toBe(200)
+      return res.body.data.options
+    }
+    const verify = (binding: Record<string, string>, response: unknown) =>
+      call('POST', '/api/v1/auth/verify', session(token), {
+        purpose: 'step_up',
+        method: 'passkey',
+        response,
+        ...binding,
+      })
+    const bound = { action: 'members.revoke', resource }
+
+    // An assertion for one action or resource does not confirm another.
+    expect(
+      (
+        await verify(
+          { action: 'members.revoke', resource: `/api/v1/members/${other.login}` },
+          key.assert(await options(bound))
+        )
+      ).status
+    ).toBe(401)
+    expect(
+      (
+        await verify(
+          { action: 'members.credential.rotate', resource: `${resource}/rotate` },
+          key.assert(await options(bound))
+        )
+      ).status
+    ).toBe(401)
+    // The attempt buckets would lock the principal after a few of these.
+    const resetAttempts = () =>
+      pool.query("delete from plane_mfa_attempts where principal_kind='member' and login=$1", [
+        login,
+      ])
+    await resetAttempts()
+    // Nor does an unbound challenge confirm a bound step-up, or the reverse.
+    expect((await verify(bound, key.assert(await options({})))).status).toBe(401)
+    expect((await verify({}, key.assert(await options(bound)))).status).toBe(401)
+    await resetAttempts()
+    // A bound challenge is no inline proof (here: regenerating codes) either.
+    const regenerate = await call('POST', '/api/v1/auth/mfa/recovery-codes', session(token), {
+      method: 'passkey',
+      response: key.assert(await options(bound)),
+    })
+    expect(regenerate.status).toBe(401)
+
+    await resetAttempts()
+    const confirmed = await verify(bound, key.assert(await options(bound)))
+    expect(confirmed.status, confirmed.text).toBe(200)
+    expect(confirmed.body.data).toMatchObject({
+      purpose: 'step_up',
+      action: 'members.revoke',
+      resource,
+      stepUpAt: expect.any(String),
+    })
+    // `members.revoke` is in `grace` under Recommended: no token is minted.
+    expect(confirmed.body.data.stepUpToken).toBeUndefined()
+
+    const failed = (await audit('auth.step_up.failed', since, 'failed')).filter(
+      (e) => e.actor_id === login
+    )
+    expect(failed.length).toBeGreaterThanOrEqual(2)
+    expect(failed.map((e) => e.details.stepUpAction)).toContain('members.revoke')
+    const [succeeded] = (await audit('auth.step_up.succeeded', since)).filter(
+      (e) => e.actor_id === login
+    )
+    expect(succeeded.details).toMatchObject({
+      method: 'passkey',
+      stepUpAction: 'members.revoke',
+      resource,
+      mode: 'grace',
+    })
+    expect(JSON.stringify(failed) + JSON.stringify(succeeded)).not.toContain(credential)
+  })
+
+  it('adding a passkey next to an existing factor needs a recent step-up', async () => {
+    const { login, credential } = await newMember('l1')
+    const first = new SoftAuthenticator()
+    const { token } = await register(
+      (await signIn(login, credential)).token,
+      credential,
+      first,
+      'First'
+    )
+    await pool.query(
+      `update plane_console_sessions set step_up_at = now() - interval '1 hour'
+        where principal_kind='member' and login=$1`,
+      [login]
+    )
+    const refused = await call('POST', '/api/v1/auth/mfa/passkeys/options', session(token), {
+      password: credential,
+    })
+    expect(refused.status, refused.text).toBe(403)
+    expect(refused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'auth.mfa.enroll',
+      methods: ['passkey', 'recovery'],
+      mode: 'grace',
+      resource: '/api/v1/auth/mfa/passkeys/options',
+    })
+    const stepped = await call('POST', '/api/v1/auth/verify', session(token), {
+      purpose: 'step_up',
+      ...(await stepUpProof(token, first)),
+    })
+    expect(stepped.status, stepped.text).toBe(200)
+    expect(stepped.body.data.token).toBeUndefined()
+    // The step-up renewed this session in place: the same token works.
+    await register(token, credential, new SoftAuthenticator(), 'Second')
   })
 
   it('is unavailable, with the reason, when CONSOLE_PUBLIC_ORIGIN is unset', async () => {

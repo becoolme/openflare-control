@@ -142,8 +142,9 @@ create table if not exists plane_members (
 -- browser holds a random 32-byte token in an HttpOnly cookie; only its
 -- SHA-256 is stored, so a database read cannot replay a session. `aal` is
 -- the authenticator assurance level: 1 = password/credential only, 2 = a
--- second factor (reserved; nothing mints aal 2 yet). `step_up_at` is the
--- last fresh-authentication time for sensitive actions (reserved).
+-- second factor. `step_up_at` is the last fresh second-factor proof; actions
+-- in `grace` mode pass while it is within the policy's grace minutes
+-- (apps/plane/src/stepUp/enforce.ts).
 create table if not exists plane_console_sessions (
   id_hash text primary key,
   principal_kind text not null check (principal_kind in ('admin','member')),
@@ -230,6 +231,11 @@ create table if not exists plane_mfa_challenges (
 );
 create index if not exists plane_mfa_challenges_session
   on plane_mfa_challenges(session_id_hash, purpose);
+-- A step-up challenge also records the catalog action and resource path it
+-- was asked for; the response must name the same pair (null for the inline
+-- proofs of factor removal and recovery-code regeneration).
+alter table plane_mfa_challenges add column if not exists action text;
+alter table plane_mfa_challenges add column if not exists resource text;
 create index if not exists plane_mfa_challenges_principal
   on plane_mfa_challenges(principal_kind, login);
 -- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
@@ -2161,3 +2167,16 @@ create table if not exists plane_step_up_policy (
   updated_at timestamptz not null default now(),
   updated_by text
 );
+-- Single-use step-up tokens for actions in `always` mode. Only the SHA-256 is
+-- stored; each token is bound to one console session, catalog action and
+-- resource path, lives two minutes and is deleted when a request presents it.
+create table if not exists plane_step_up_tokens (
+  token_hash text primary key,
+  session_id_hash text not null,
+  action text not null,
+  resource text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists plane_step_up_tokens_expiry
+  on plane_step_up_tokens(expires_at);

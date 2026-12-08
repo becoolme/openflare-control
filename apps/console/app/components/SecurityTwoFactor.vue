@@ -34,7 +34,7 @@ type Gated =
   | { kind: 'remove-totp' }
   | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
-const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
+const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
 const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
@@ -290,7 +290,7 @@ const proofLabel: Record<ProofMethod, string> = {
 </script>
 
 <template>
-  <section v-if="!legacyBasicAuth" class="card pnl" data-test="security-two-factor">
+  <section v-if="!legacyBasicAuth" id="security" class="card pnl" data-test="security-two-factor">
     <header class="pnl-h"
       ><h3 class="pnl-t">Two-factor authentication</h3
       ><span class="pnl-sub">A passkey or an authenticator app code after your password</span
@@ -303,6 +303,14 @@ const proofLabel: Record<ProofMethod, string> = {
           >Regenerate recovery codes</UiButton
         ></div
       ></header
+    >
+    <UiBanner
+      v-if="enrollmentRequired && status && !anyFactor"
+      tone="warn"
+      icon="lock"
+      data-test="mfa-enrollment-required"
+      >Set up a passkey or an authenticator app to continue. The security policy requires a second
+      factor for this account; the rest of the console is unavailable until one is on.</UiBanner
     >
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>

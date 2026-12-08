@@ -36,6 +36,7 @@ import {
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
   ROTATING_PATHS,
+  VERIFY_PATH,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -433,7 +434,7 @@ async function signIn(req, res) {
   )
 }
 
-/** POST /api/v1/auth/verify (the second sign-in step), POST
+/** POST /api/v1/auth/verify (the second sign-in step, or a step-up), POST
  *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app) and POST
  *  /api/v1/auth/mfa/passkeys (registering a passkey). The plane checks the
  *  proof and replaces the session with a new one; the console swaps the
@@ -451,6 +452,10 @@ async function rotateSession(req, res, path) {
       error: { code: 'OF_REQUEST_TOO_LARGE', message: 'verification request is too large' },
     })
   }
+  // Enrolling a factor next to an existing one can itself need a step-up;
+  // an `always` confirmation comes back as a single-use token the page
+  // sends with the retried request.
+  const stepUp = req.headers['x-openflare-step-up']
   let upstream
   try {
     upstream = await fetch(planeUrl + path, {
@@ -459,6 +464,9 @@ async function rotateSession(req, res, path) {
         authorization: `Session ${token}`,
         'content-type': 'application/json',
         'x-openflare-console-request': '1',
+        ...(typeof stepUp === 'string' && /^ofsu_[0-9a-f]{64}$/.test(stepUp)
+          ? { 'x-openflare-step-up': stepUp }
+          : {}),
       },
       body,
       redirect: 'manual',
@@ -472,6 +480,18 @@ async function rotateSession(req, res, path) {
   const result = await readBoundedResponseJson(upstream, 64 * 1024, 'verify response').catch(
     () => null
   )
+  // A step-up (`purpose: "step_up"`) renews the existing session instead of
+  // replacing it: no session token comes back, only the confirmation and,
+  // for an action in `always` mode, a short-lived single-use step-up token
+  // the page sends with the retried request. The cookie stays as it is.
+  if (
+    upstream.status === 200 &&
+    path === VERIFY_PATH &&
+    result?.data?.purpose === 'step_up' &&
+    result.data.token === undefined
+  ) {
+    return sendJson(res, 200, { data: result.data })
+  }
   if (upstream.status !== 200 || !result?.data?.token) {
     const retryAfter = upstream.headers.get('retry-after')
     return sendJson(

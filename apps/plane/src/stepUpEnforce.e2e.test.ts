@@ -1,0 +1,710 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Step-up enforcement against a real Postgres: `grace` actions pass within
+ * the window after a second-factor proof and answer `OF_STEP_UP_REQUIRED`
+ * after it; `POST /auth/verify` with `purpose: "step_up"` renews the window
+ * in place and, for an `always` action, mints a single-use token bound to the
+ * session, the action and the resource; member credentials are refused with
+ * no methods unless the policy allows them (MCP consent included); sessions
+ * without a factor are not asked, and `require_enrollment` confines them to
+ * enrollment; `sign_in_required` off skips the sign-in factor but not
+ * step-up; and the audit and notification trail.
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+import { base32Decode, hotp, totpStep } from './mfa/totp.js'
+import { clearSecondFactors } from './mfa/store.js'
+import { MEMBER_CONSENT_NEEDS_STEP_UP } from './mcp/oauth.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'su-admin-token-0123456789abcdef01234'
+const PASSWORD = 'su-console-password-0123456789abcdef'
+const RESOURCE = 'http://localhost/mcp'
+const REDIRECT = 'http://127.0.0.1:39125/callback'
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+type Headers = Record<string, string>
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
+const s256 = (value: string) => createHash('sha256').update(value).digest('base64url')
+
+maybe('step-up enforcement e2e', () => {
+  let app: ReturnType<typeof createApp>
+  let pool: Pool
+  const suffix = Date.now().toString(36)
+  const team = `su-${suffix}`.slice(0, 40)
+  const channel = `su-e2e-${suffix}`
+  const admin: Headers = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
+  const session = (token: string, extra: Headers = {}): Headers => ({
+    authorization: `Session ${token}`,
+    'content-type': 'application/json',
+    'x-openflare-console-request': '1',
+    ...extra,
+  })
+  const bearer = (token: string): Headers => ({
+    authorization: `Bearer ${token}`,
+    'content-type': 'application/json',
+  })
+
+  async function call(method: string, path: string, headers: Headers, body?: unknown) {
+    const res = await app.request(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    let json: any = null
+    try {
+      json = JSON.parse(text)
+    } catch {
+      json = null
+    }
+    return { status: res.status, body: json, text }
+  }
+
+  async function ok(method: string, path: string, body?: unknown): Promise<any> {
+    const res = await call(method, path, admin, body)
+    expect(res.status, `${method} ${path}: ${res.text}`).toBeLessThan(300)
+    return res.body
+  }
+
+  async function signIn(login: string, password: string) {
+    const res = await call(
+      'POST',
+      '/api/v1/auth/sign-in',
+      { 'content-type': 'application/json' },
+      { login, password }
+    )
+    expect(res.status, res.text).toBe(201)
+    return res.body.data as {
+      token: string
+      aal: number
+      secondFactorRequired: boolean
+      enrollmentRequired: boolean
+    }
+  }
+
+  async function newMember(name: string) {
+    const login = `su-${name}-${suffix}`.slice(0, 60)
+    const created = await ok('POST', '/api/v1/members', { login, teamId: team, role: 'viewer' })
+    return { login, credential: created.data.credential as string }
+  }
+
+  async function freshCode(kind: 'admin' | 'member', login: string, secret: string) {
+    await pool.query(
+      'update plane_mfa_totp set last_step=null where principal_kind=$1 and login=$2',
+      [kind, login]
+    )
+    return hotp(base32Decode(secret), totpStep(Date.now()))
+  }
+
+  /** Enroll TOTP from `token`'s session; confirming rotates the session. */
+  async function enroll(token: string, password: string) {
+    const started = await call('POST', '/api/v1/auth/mfa/totp', session(token), { password })
+    expect(started.status, started.text).toBe(201)
+    const secret = started.body.data.secret as string
+    const confirmed = await call('POST', '/api/v1/auth/mfa/totp/confirm', session(token), {
+      code: hotp(base32Decode(secret), totpStep(Date.now())),
+    })
+    expect(confirmed.status, confirmed.text).toBe(200)
+    return { secret, token: confirmed.body.data.token as string }
+  }
+
+  /** A verified (aal 2) session for a principal that holds TOTP. */
+  async function verifiedSession(
+    kind: 'admin' | 'member',
+    login: string,
+    password: string,
+    secret: string
+  ) {
+    const pending = await signIn(login, password)
+    const res = await call('POST', '/api/v1/auth/verify', session(pending.token), {
+      method: 'totp',
+      code: await freshCode(kind, login, secret),
+    })
+    expect(res.status, res.text).toBe(200)
+    return res.body.data.token as string
+  }
+
+  /** The admin principal with TOTP freshly enrolled (any earlier factor
+   * cleared first), from a new session. */
+  async function adminWithTotp() {
+    await clearSecondFactors(pool, 'admin', 'admin')
+    await pool.query("delete from plane_mfa_attempts where principal_kind='admin'")
+    return enroll((await signIn('admin', PASSWORD)).token, PASSWORD)
+  }
+
+  /** A deployer of `team`, which lets members manage registry credentials:
+   * `registry_credentials.create` is a protected action members can reach. */
+  async function newDeployer(name: string) {
+    const login = `su-${name}-${suffix}`.slice(0, 60)
+    const created = await ok('POST', '/api/v1/members', { login, teamId: team, role: 'deployer' })
+    return { login, credential: created.data.credential as string }
+  }
+  const registryPath = () => `/api/v1/teams/${team}/registry-credentials`
+  const addRegistry = (headers: Headers) =>
+    call('POST', registryPath(), headers, {
+      name: `r${randomBytes(4).toString('hex')}`,
+      registry: 'ghcr.io',
+      username: 'bot',
+      password: 'registry-password',
+      repositoryPrefix: 'acme/',
+    })
+
+  async function setPolicy(update: Record<string, unknown>) {
+    const res = await call('PUT', '/api/v1/auth/step-up/policy', admin, update)
+    expect(res.status, res.text).toBe(200)
+  }
+
+  const expireGrace = (token: string) =>
+    pool.query(
+      `update plane_console_sessions set step_up_at = now() - interval '1 hour' where id_hash=$1`,
+      [sha256(token)]
+    )
+
+  const stepUp = async (
+    token: string,
+    kind: 'admin' | 'member',
+    login: string,
+    secret: string,
+    binding: Record<string, string> = {}
+  ) =>
+    call('POST', '/api/v1/auth/verify', session(token), {
+      purpose: 'step_up',
+      method: 'totp',
+      code: await freshCode(kind, login, secret),
+      ...binding,
+    })
+
+  async function audit(action: string, since: Date, outcome = 'success'): Promise<any[]> {
+    const { rows } = await pool.query(
+      `select action, outcome, actor_kind, actor_id, resource_kind, resource_id, details
+         from plane_audit_events
+        where action=$1 and outcome=$3 and occurred_at >= $2 order by id`,
+      [action, since, outcome]
+    )
+    return rows
+  }
+
+  const form = (path: string, fields: Record<string, string>) =>
+    app.request(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields).toString(),
+    })
+
+  /** Submit the MCP consent form with `credential`. */
+  async function consent(credential: string) {
+    const registered = await app.request('/oauth/register', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ client_name: 'Step-up test client', redirect_uris: [REDIRECT] }),
+    })
+    expect(registered.status).toBe(201)
+    const clientId = ((await registered.json()) as any).client_id as string
+    const res = await form('/oauth/authorize', {
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: REDIRECT,
+      scope: 'mcp',
+      resource: RESOURCE,
+      code_challenge: s256(`v${randomBytes(48).toString('hex')}`),
+      code_challenge_method: 'S256',
+      credential,
+    })
+    return { status: res.status, text: await res.text() }
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      consolePassword: PASSWORD,
+      signing: resolvePlaneSigningKey('su-signing-secret-test-0000000000001'),
+      secrets: createSecretsCipher('su-secrets-key-test-000000000000001'),
+      bundleStore: new NoBundles(),
+      metrics: testMetricsStore(),
+      mcp: {
+        enabled: true,
+        publicUrl: RESOURCE,
+        allowedOrigins: [],
+        accessTokenTtlS: 3600,
+        refreshTokenTtlS: 86400,
+        rateLimit: {
+          windowMs: 60_000,
+          registerPerWindow: 100_000,
+          authorizePerWindow: 100_000,
+          tokenPerWindow: 100_000,
+          revokePerWindow: 100_000,
+          mcpPerWindow: 100_000,
+        },
+      },
+    })
+    await ok('POST', '/api/v1/teams', { teamId: team, name: team })
+    await pool.query('update plane_teams set allow_member_container_deploy=true where team_id=$1', [
+      team,
+    ])
+    await pool.query(
+      `insert into plane_notification_channels (channel_id, kind, name, recipients)
+       values ($1, 'email', 'step-up e2e', array['ops@example.test'])`,
+      [channel]
+    )
+    await pool.query(
+      `insert into plane_notification_subscriptions (channel_id, event_type)
+       values ($1, 'auth.second_factor.repeated_failures')`,
+      [channel]
+    )
+    await pool.query('delete from plane_step_up_policy where id = 1')
+    await clearSecondFactors(pool, 'admin', 'admin')
+    await pool.query("delete from plane_mfa_attempts where principal_kind='admin'")
+  })
+
+  afterEach(async () => {
+    // Every case starts from Recommended (no stored policy).
+    await pool.query('delete from plane_step_up_policy where id = 1')
+  })
+
+  afterAll(async () => {
+    if (!pool) return
+    // Other suites sign the admin in with the password alone.
+    await clearSecondFactors(pool, 'admin', 'admin')
+    await pool.query("delete from plane_mfa_attempts where principal_kind='admin'")
+    await pool.query('delete from plane_notification_channels where channel_id=$1', [channel])
+    await pool.end()
+  })
+
+  it('Recommended: grace actions pass in the window, then ask; step-up renews it in place', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { secret, token } = await adminWithTotp()
+    const createKey = () =>
+      call('POST', '/api/v1/api-keys', session(token), { label: 'su', scopes: ['workers:read'] })
+
+    // Enrolling just proved a factor: inside the grace window.
+    expect((await createKey()).status).toBe(201)
+
+    await expireGrace(token)
+    const refused = await createKey()
+    expect(refused.status, refused.text).toBe(403)
+    expect(refused.body.error).toEqual({
+      code: 'OF_STEP_UP_REQUIRED',
+      message: "Confirm it's you to create an API key",
+      action: 'api_keys.create',
+      label: 'Create an API key',
+      methods: ['totp', 'recovery'],
+      mode: 'grace',
+      resource: '/api/v1/api-keys',
+    })
+    // The acceptance set: CLI login approval and the audit log are protected
+    // too; the check runs before the handler reads the body.
+    const cli = await call('POST', '/api/v1/cli-auth/approve', session(token), {})
+    expect(cli.status).toBe(403)
+    expect(cli.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'cli_auth.approve',
+    })
+    const log = await call('GET', '/api/v1/audit-events', session(token))
+    expect(log.body.error).toMatchObject({ code: 'OF_STEP_UP_REQUIRED', action: 'audit.read' })
+    // Routine actions are `off` under Recommended.
+    expect((await call('GET', '/api/v1/identity', session(token))).status).toBe(200)
+    expect(
+      (
+        await call('POST', '/api/v1/teams', session(token), {
+          teamId: `${team}-b`.slice(0, 40),
+          name: 'b',
+        })
+      ).status
+    ).toBe(201)
+
+    const stepped = await stepUp(token, 'admin', 'admin', secret)
+    expect(stepped.status, stepped.text).toBe(200)
+    expect(stepped.body.data).toEqual({
+      purpose: 'step_up',
+      aal: 2,
+      action: null,
+      resource: null,
+      stepUpAt: expect.any(String),
+    })
+    // Renewed in place: the same session token, no rotation.
+    expect((await createKey()).status).toBe(201)
+
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+      (e) => e.actor_id === 'master'
+    )
+    expect(denied.map((e) => e.details.stepUpAction)).toEqual(
+      expect.arrayContaining(['api_keys.create', 'cli_auth.approve', 'audit.read'])
+    )
+    expect(denied.find((e) => e.details.stepUpAction === 'api_keys.create').details).toMatchObject({
+      mode: 'grace',
+      reason: 'grace_expired',
+    })
+    const [succeeded] = (await audit('auth.step_up.succeeded', since)).filter(
+      (e) => e.actor_id === 'master'
+    )
+    expect(succeeded.details).toMatchObject({ method: 'totp' })
+    expect(JSON.stringify([...denied, succeeded])).not.toContain(token)
+  })
+
+  it('the grace window follows grace_minutes', async () => {
+    const { secret } = await adminWithTotp()
+    const token = await verifiedSession('admin', 'admin', PASSWORD, secret)
+    const read = () => call('GET', '/api/v1/audit-events', session(token))
+    const age = (seconds: number) =>
+      pool.query(
+        `update plane_console_sessions
+            set step_up_at = now() - make_interval(secs => $2::double precision)
+          where id_hash=$1`,
+        [sha256(token), seconds]
+      )
+    await age(90)
+    expect((await read()).status).toBe(200)
+    await setPolicy({ graceMinutes: 1 })
+    expect((await read()).body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'audit.read',
+      mode: 'grace',
+    })
+    await age(30)
+    expect((await read()).status).toBe(200)
+  })
+
+  it('always: a single-use token bound to the session, the action and the resource', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { secret, token } = await adminWithTotp()
+    await setPolicy({
+      actions: { 'members.revoke': 'always', 'members.credential.rotate': 'always' },
+    })
+    const [a, b, c] = [await newMember('a'), await newMember('b'), await newMember('c')]
+    const path = (m: { login: string }) => `/api/v1/members/${m.login}`
+    const revoke = (m: { login: string }, stepUpToken?: string, as = token) =>
+      call(
+        'DELETE',
+        path(m),
+        session(as, stepUpToken ? { 'x-openflare-step-up': stepUpToken } : {})
+      )
+    const mint = async (m: { login: string }, action = 'members.revoke', resource = path(m)) => {
+      const res = await stepUp(token, 'admin', 'admin', secret, { action, resource })
+      expect(res.status, res.text).toBe(200)
+      expect(res.body.data).toMatchObject({ purpose: 'step_up', action, resource })
+      expect(res.body.data.stepUpToken).toMatch(/^ofsu_[0-9a-f]{64}$/)
+      const ttl = Date.parse(res.body.data.stepUpTokenExpiresAt) - Date.now()
+      expect(ttl).toBeGreaterThan(100_000)
+      expect(ttl).toBeLessThanOrEqual(120_000)
+      return res.body.data.stepUpToken as string
+    }
+
+    // A fresh grace proof is not enough for an `always` action.
+    const missing = await revoke(a)
+    expect(missing.status).toBe(403)
+    expect(missing.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'members.revoke',
+      mode: 'always',
+      resource: path(a),
+    })
+
+    const forA = await mint(a)
+    // Not for another resource, another action, or another session; and a
+    // token spent on the wrong request is not consumed by it.
+    expect((await revoke(b, forA)).body.error.code).toBe('OF_STEP_UP_REQUIRED')
+    const rotate = await call(
+      'POST',
+      `${path(a)}/rotate`,
+      session(token, { 'x-openflare-step-up': forA })
+    )
+    expect(rotate.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'members.credential.rotate',
+    })
+    const other = await verifiedSession('admin', 'admin', PASSWORD, secret)
+    expect((await revoke(a, forA, other)).body.error.code).toBe('OF_STEP_UP_REQUIRED')
+    expect((await revoke(a, 'ofsu_' + '0'.repeat(64))).body.error.code).toBe('OF_STEP_UP_REQUIRED')
+
+    const done = await revoke(a, forA)
+    expect(done.status, done.text).toBeLessThan(300)
+    // Single use.
+    expect((await revoke(a, forA)).body.error.code).toBe('OF_STEP_UP_REQUIRED')
+    expect(
+      (await pool.query('select 1 from plane_step_up_tokens where token_hash=$1', [sha256(forA)]))
+        .rowCount
+    ).toBe(0)
+
+    // Expired after two minutes.
+    const forB = await mint(b)
+    await pool.query(
+      `update plane_step_up_tokens set expires_at = now() - interval '1 second' where token_hash=$1`,
+      [sha256(forB)]
+    )
+    expect((await revoke(b, forB)).body.error.code).toBe('OF_STEP_UP_REQUIRED')
+    expect((await revoke(b, await mint(b))).status).toBeLessThan(300)
+
+    // A `grace` action gets no token.
+    await setPolicy({ actions: { 'members.revoke': 'grace' } })
+    const graceStep = await stepUp(token, 'admin', 'admin', secret, {
+      action: 'members.revoke',
+      resource: path(c),
+    })
+    expect(graceStep.body.data.stepUpToken).toBeUndefined()
+    expect((await revoke(c)).status).toBeLessThan(300)
+
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+      (e) => e.details.stepUpAction === 'members.revoke'
+    )
+    expect(denied.map((e) => e.details.reason)).toEqual(
+      expect.arrayContaining(['token_missing', 'token_invalid'])
+    )
+    const succeeded = (await audit('auth.step_up.succeeded', since)).filter(
+      (e) => e.details.stepUpAction === 'members.revoke'
+    )
+    expect(succeeded.map((e) => e.details.mode)).toEqual(['always', 'always', 'always', 'grace'])
+    expect(JSON.stringify([...denied, ...succeeded])).not.toMatch(/ofsu_/)
+  })
+
+  it('verify refuses step-up bindings it cannot honour', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('binding')
+    const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
+    const target = `/api/v1/members/${login}`
+    const verify = (body: Record<string, unknown>) =>
+      call('POST', '/api/v1/auth/verify', session(token), {
+        method: 'totp',
+        code: '000000',
+        ...body,
+      })
+    for (const body of [
+      { purpose: 'step_up', action: 'members.revoke' },
+      { purpose: 'step_up', resource: target },
+      { purpose: 'step_up', action: 'nothing.at_all', resource: target },
+      { purpose: 'step_up', action: 'members.revoke', resource: '/api/v1/api-keys' },
+      { purpose: 'step_up', action: 'auth.mfa.remove', resource: '/api/v1/auth/mfa/totp' },
+      { purpose: 'sign_in', action: 'members.revoke', resource: target },
+    ]) {
+      const res = await verify(body)
+      expect(res.status, JSON.stringify(body)).toBe(400)
+      expect(res.body.error.code, JSON.stringify(body)).toBe('OF_STEP_UP_ACTION_INVALID')
+    }
+    // Malformed shapes are refused by the schema.
+    for (const body of [
+      { purpose: 'step_up', action: 'Members Revoke', resource: target },
+      { purpose: 'step_up', action: 'members.revoke', resource: 'https://evil.test/x' },
+      { purpose: 'step_up', extra: true },
+    ])
+      expect((await verify(body)).status, JSON.stringify(body)).toBe(400)
+    const options = await call('POST', '/api/v1/auth/verify/options', session(token), {
+      purpose: 'step_up',
+      action: 'members.revoke',
+      resource: '/api/v1/teams',
+    })
+    expect(options.body.error.code).toBe('OF_STEP_UP_ACTION_INVALID')
+
+    // None of those counted as a failed attempt; a wrong code does.
+    const wrong = await call('POST', '/api/v1/auth/verify', session(token), {
+      purpose: 'step_up',
+      method: 'totp',
+      code: (Number(await freshCode('member', login, secret)) + 1)
+        .toString()
+        .padStart(6, '0')
+        .slice(-6),
+      action: 'members.revoke',
+      resource: target,
+    })
+    expect(wrong.status).toBe(401)
+    const failed = (await audit('auth.step_up.failed', since, 'failed')).filter(
+      (e) => e.actor_id === login
+    )
+    expect(failed).toHaveLength(1)
+    expect(failed[0].details).toMatchObject({
+      method: 'totp',
+      purpose: 'step_up',
+      stepUpAction: 'members.revoke',
+    })
+
+    // A session without a factor has nothing to step up with.
+    const plain = await newMember('binding-plain')
+    const bare = await signIn(plain.login, plain.credential)
+    const nothing = await call('POST', '/api/v1/auth/verify', session(bare.token), {
+      purpose: 'step_up',
+      method: 'totp',
+      code: '123456',
+    })
+    expect(nothing.status).toBe(409)
+    expect(nothing.body.error.code).toBe('OF_SECOND_FACTOR_NOT_ENROLLED')
+  })
+
+  it('member credentials: refused with no methods unless the policy allows them', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newDeployer('bearer')
+    const createKey = () => addRegistry(bearer(credential))
+
+    const refused = await createKey()
+    expect(refused.status).toBe(403)
+    expect(refused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'registry_credentials.create',
+      methods: [],
+      mode: 'grace',
+      resource: registryPath(),
+    })
+    // The legacy Basic form of the credential is refused the same way.
+    const basic = await addRegistry({
+      authorization: `Basic ${Buffer.from(`${login}:${credential}`).toString('base64')}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    })
+    expect(basic.body.error).toMatchObject({ code: 'OF_STEP_UP_REQUIRED', methods: [] })
+    expect(refused.body.error.message).toMatch(/member credential cannot provide.*console/)
+    const mcp = await consent(credential)
+    expect(mcp.status).toBe(403)
+    expect(mcp.text).toContain(MEMBER_CONSENT_NEEDS_STEP_UP.slice(0, 40))
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+      (e) => e.actor_id === login
+    )
+    expect(denied.map((e) => e.details)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          stepUpAction: 'registry_credentials.create',
+          reason: 'member_credential',
+        }),
+        expect.objectContaining({
+          stepUpAction: 'mcp.consent.approve',
+          reason: 'member_credential',
+        }),
+      ])
+    )
+    expect(JSON.stringify(denied)).not.toContain(credential)
+
+    // Routine reads are unaffected.
+    expect((await call('GET', '/api/v1/identity', bearer(credential))).status).toBe(200)
+
+    await setPolicy({ memberBearerAllowed: true })
+    const allowed = await createKey()
+    expect(allowed.status, allowed.text).toBeLessThan(300)
+    expect((await consent(credential)).status).toBe(303)
+
+    // The Off preset leaves member credentials alone too.
+    await setPolicy({ preset: 'off', memberBearerAllowed: false })
+    expect((await createKey()).body?.error?.code).not.toBe('OF_STEP_UP_REQUIRED')
+    expect((await consent(credential)).status).toBe(303)
+  })
+
+  it('the admin token and API keys are not step-up principals', async () => {
+    await setPolicy({ preset: 'strict' })
+    const adminRead = await call('GET', '/api/v1/audit-events', admin)
+    expect(adminRead.status, adminRead.text).toBe(200)
+    const created = await ok('POST', '/api/v1/api-keys', { label: 'star', scopes: ['*'] })
+    const key = bearer(created.data.key.token)
+    const team2 = `${team}-k`.slice(0, 40)
+    expect((await call('POST', '/api/v1/teams', key, { teamId: team2, name: 'k' })).status).toBe(
+      201
+    )
+    // `*` API keys may consent to MCP clients without a factor.
+    expect((await consent(created.data.key.token)).status).toBe(303)
+  })
+
+  it('a session without a factor is not asked; require_enrollment confines it to enrollment', async () => {
+    const { login, credential } = await newDeployer('enroll')
+    const first = await signIn(login, credential)
+    expect(first.enrollmentRequired).toBe(false)
+    const unasked = await addRegistry(session(first.token))
+    expect(unasked.status, unasked.text).toBeLessThan(300)
+
+    // Admin only: a member is not confined.
+    await setPolicy({ requireEnrollment: 'admin' })
+    expect((await call('GET', '/api/v1/identity', session(first.token))).status).toBe(200)
+    expect(
+      (await call('GET', '/api/v1/auth/session', session(first.token))).body.data.enrollmentRequired
+    ).toBe(false)
+
+    await setPolicy({ requireEnrollment: 'everyone' })
+    const confined = await call('GET', '/api/v1/identity', session(first.token))
+    expect(confined.status).toBe(403)
+    expect(confined.body.error.code).toBe('OF_ENROLLMENT_REQUIRED')
+    const signedIn = await signIn(login, credential)
+    expect(signedIn.enrollmentRequired).toBe(true)
+    const current = await call('GET', '/api/v1/auth/session', session(signedIn.token))
+    expect(current.status).toBe(200)
+    expect(current.body.data.enrollmentRequired).toBe(true)
+    expect((await call('GET', '/api/v1/auth/mfa', session(signedIn.token))).status).toBe(200)
+    expect((await call('GET', '/api/v1/auth/sessions', session(signedIn.token))).status).toBe(200)
+    // Enrolling lifts it.
+    const { token } = await enroll(signedIn.token, credential)
+    expect((await call('GET', '/api/v1/identity', session(token))).status).toBe(200)
+    expect(
+      (await call('GET', '/api/v1/auth/session', session(token))).body.data.enrollmentRequired
+    ).toBe(false)
+  })
+
+  it('sign_in_required off: no factor at sign-in, but protected actions still ask', async () => {
+    const { login, credential } = await newDeployer('nosignin')
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
+    await setPolicy({ signInRequired: false })
+    const signedIn = await signIn(login, credential)
+    expect(signedIn.secondFactorRequired).toBe(false)
+    expect((await call('GET', '/api/v1/identity', session(signedIn.token))).status).toBe(200)
+    const since = new Date(Date.now() - 1000)
+    const refused = await addRegistry(session(signedIn.token))
+    expect(refused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'registry_credentials.create',
+      methods: ['totp', 'recovery'],
+    })
+    const stepped = await stepUp(signedIn.token, 'member', login, secret)
+    expect(stepped.status, stepped.text).toBe(200)
+    const added = await addRegistry(session(signedIn.token))
+    expect(added.status, added.text).toBeLessThan(300)
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+      (e) => e.actor_id === login
+    )
+    expect(denied.map((e) => e.details.reason)).toEqual(['never_verified'])
+  })
+
+  it('repeated failed step-up attempts lock the address and notify once', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('failures')
+    const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
+    const good = await freshCode('member', login, secret)
+    const bad = ((Number(good) + 500_000) % 1_000_000).toString().padStart(6, '0')
+    const statuses: number[] = []
+    for (let i = 0; i < 5; i++)
+      statuses.push(
+        (
+          await call('POST', '/api/v1/auth/verify', session(token), {
+            purpose: 'step_up',
+            method: 'totp',
+            code: bad,
+          })
+        ).status
+      )
+    // The fifth failure locks the address bucket.
+    expect(statuses).toEqual([401, 401, 401, 401, 429])
+    const { rows } = await pool.query(
+      `select payload from plane_notification_deliveries
+        where channel_id=$1 and event_type='auth.second_factor.repeated_failures' and created_at >= $2`,
+      [channel, since]
+    )
+    const mine = rows.filter((r) => JSON.stringify(r.payload).includes(login))
+    expect(mine).toHaveLength(1)
+    expect(JSON.stringify(mine)).not.toContain(bad)
+    await pool.query("delete from plane_mfa_attempts where principal_kind='member' and login=$1", [
+      login,
+    ])
+  })
+})

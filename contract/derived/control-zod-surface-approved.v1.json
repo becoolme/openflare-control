@@ -4133,6 +4133,13 @@
           }
         },
         {
+          "path": "enrollmentRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "principal.kind",
           "type": "enum",
           "optional": false,
@@ -12100,6 +12107,13 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "enrollmentRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "principal.kind",
           "type": "enum",
           "optional": false,
@@ -12263,6 +12277,43 @@
                   "minLength": 1,
                   "maxLength": 64
                 }
+              },
+              {
+                "path": "purpose",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["sign_in", "step_up"]
+                },
+                "values": ["sign_in", "step_up"]
+              },
+              {
+                "path": "action",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                }
+              },
+              {
+                "path": "resource",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^\\/[^\\s?#]*$"
+                }
               }
             ],
             [
@@ -12383,6 +12434,43 @@
                 "optional": true,
                 "nullable": false,
                 "defaulted": false
+              },
+              {
+                "path": "purpose",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["sign_in", "step_up"]
+                },
+                "values": ["sign_in", "step_up"]
+              },
+              {
+                "path": "action",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                }
+              },
+              {
+                "path": "resource",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^\\/[^\\s?#]*$"
+                }
               }
             ]
           ]
@@ -12391,118 +12479,203 @@
       "queryFields": [],
       "responseFields": [
         {
-          "path": "aal",
-          "type": "literal",
+          "path": "<root>",
+          "type": "union",
           "optional": false,
           "nullable": false,
           "defaulted": false,
-          "constraints": {
-            "literalValues": [2]
-          },
-          "values": [2]
-        },
-        {
-          "path": "principal.kind",
-          "type": "enum",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "values": ["admin", "member"]
-          },
-          "values": ["admin", "member"]
-        },
-        {
-          "path": "principal.login",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "recoveryCodesRemaining",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true
-          }
-        },
-        {
-          "path": "session.aal",
-          "type": "number",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true
-          }
-        },
-        {
-          "path": "session.createdAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.current",
-          "type": "boolean",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "session.expiresAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.id",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "session.idleExpiresAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.ip",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.lastSeenAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.userAgent",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "token",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
+          "branches": [
+            [
+              {
+                "path": "token",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "principal.kind",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["admin", "member"]
+                },
+                "values": ["admin", "member"]
+              },
+              {
+                "path": "principal.login",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "aal",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [2]
+                },
+                "values": [2]
+              },
+              {
+                "path": "session.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "session.current",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "session.aal",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              },
+              {
+                "path": "session.createdAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.lastSeenAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.expiresAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.idleExpiresAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.ip",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.userAgent",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "recoveryCodesRemaining",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              }
+            ],
+            [
+              {
+                "path": "purpose",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["step_up"]
+                },
+                "values": ["step_up"]
+              },
+              {
+                "path": "aal",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              },
+              {
+                "path": "action",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "resource",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "stepUpAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "stepUpToken",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^ofsu_[0-9a-f]{64}$"
+                }
+              },
+              {
+                "path": "stepUpTokenExpiresAt",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "recoveryCodesRemaining",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              }
+            ]
+          ]
         }
       ]
     },
@@ -12510,6 +12683,19 @@
       "key": "POST /api/v1/auth/verify/options",
       "typed": true,
       "bodyFields": [
+        {
+          "path": "action",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 120,
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+          }
+        },
         {
           "path": "purpose",
           "type": "enum",
@@ -12520,6 +12706,19 @@
             "values": ["sign_in", "step_up"]
           },
           "values": ["sign_in", "step_up"]
+        },
+        {
+          "path": "resource",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 2048,
+            "stringFormat": "regex",
+            "pattern": "^\\/[^\\s?#]*$"
+          }
         }
       ],
       "queryFields": [],

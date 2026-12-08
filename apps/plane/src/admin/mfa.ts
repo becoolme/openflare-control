@@ -34,6 +34,7 @@ import {
 import {
   MAX_PASSKEYS_PER_PRINCIPAL,
   PASSKEY_NICKNAME_MAX,
+  type ChallengeBinding,
   type ChallengePurpose,
   type RelyingParty,
   authenticationOptions,
@@ -56,6 +57,14 @@ import {
   reserveAttempt,
 } from '../mfa/attempts.js'
 import { generateTotpSecret, otpauthUri, verifyTotp } from '../mfa/totp.js'
+import { stepUpAction } from '../stepUp/catalog.js'
+import {
+  INLINE_PROOF_ACTIONS,
+  loadStepUpPolicy,
+  mintStepUpToken,
+  stepUpResourceMatches,
+} from '../stepUp/enforce.js'
+import { requiredStepUp } from '../stepUp/policy.js'
 import { revokeMemberCredentialGrants } from '../mcp/principal.js'
 import {
   RECOVERY_CODE_HMAC_DOMAIN,
@@ -172,9 +181,41 @@ export const passkeyRegisterInput = z
   .object({ response: passkeyAttestationInput, nickname: passkeyNickname })
   .strict()
 export const passkeyRenameInput = z.object({ nickname: passkeyNickname }).strict()
+/** A step-up names the catalog action it confirms and the resource path of
+ * the request it is for (`OF_STEP_UP_REQUIRED` returns both). */
+const stepUpActionId = z
+  .string()
+  .min(1)
+  .max(120)
+  .regex(/^[a-z0-9_]+(\.[a-z0-9_]+)+$/)
+const stepUpResource = z
+  .string()
+  .min(1)
+  .max(2048)
+  .regex(/^\/[^\s?#]*$/)
 /** `sign_in`: the pending session's second step. `step_up`: a factor proof
- * from a verified session (removing a factor, regenerating recovery codes). */
-export const verifyOptionsInput = z.object({ purpose: z.enum(['sign_in', 'step_up']) }).strict()
+ * from a verified session: with `action` and `resource`, confirming one
+ * protected action; without, the inline proof of removing a factor or
+ * regenerating recovery codes. */
+export const verifyOptionsInput = z
+  .object({
+    purpose: z.enum(['sign_in', 'step_up']),
+    action: stepUpActionId.optional(),
+    resource: stepUpResource.optional(),
+  })
+  .strict()
+const verifyFields = {
+  /** Absent: `sign_in`. */
+  purpose: z.enum(['sign_in', 'step_up']).optional(),
+  action: stepUpActionId.optional(),
+  resource: stepUpResource.optional(),
+}
+/** `POST /api/v1/auth/verify`: a second-factor proof, and for a step-up the
+ * action and resource it confirms. */
+export const verifyInput = z.union([
+  secondFactorCodeInput.extend(verifyFields),
+  secondFactorPasskeyInput.extend(verifyFields),
+])
 const confirmInput = totpConfirmInput
 const enrollInput = totpEnrollInput
 const loginParam = z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/)
@@ -184,7 +225,48 @@ const WEBAUTHN_BODY_LIMIT = 16 * 1024
 
 type ProofInput = z.infer<typeof secondFactorInput>
 type ProofMethod = ProofInput['method']
-type AttemptPurpose = 'sign_in' | 'enroll' | 'remove' | 'regenerate'
+type AttemptPurpose = 'sign_in' | 'enroll' | 'remove' | 'regenerate' | 'step_up'
+
+/** The step-up binding of a verify or verify/options body: null for
+ * `sign_in` and for an unbound (inline-proof) `step_up`. `action` and
+ * `resource` come together, and the resource must be a path the action's
+ * routes serve. */
+function stepUpBinding(body: {
+  purpose?: 'sign_in' | 'step_up'
+  action?: string
+  resource?: string
+}): ChallengeBinding | null {
+  if (body.purpose !== 'step_up') {
+    if (body.action !== undefined || body.resource !== undefined)
+      throw new OfControlError(
+        400,
+        'Invalid request: action and resource apply to purpose step_up only',
+        'OF_STEP_UP_ACTION_INVALID'
+      )
+    return null
+  }
+  if (body.action === undefined && body.resource === undefined) return null
+  if (body.action === undefined || body.resource === undefined)
+    throw new OfControlError(
+      400,
+      'Invalid request: a step-up names both action and resource',
+      'OF_STEP_UP_ACTION_INVALID'
+    )
+  const action = stepUpAction(body.action)
+  if (!action || action.routes.length === 0 || INLINE_PROOF_ACTIONS.has(action.id))
+    throw new OfControlError(
+      400,
+      `Invalid request: unknown step-up action ${body.action}`,
+      'OF_STEP_UP_ACTION_INVALID'
+    )
+  if (!stepUpResourceMatches(action.id, body.resource))
+    throw new OfControlError(
+      400,
+      `Invalid request: ${body.resource} is not a resource of ${action.id}`,
+      'OF_STEP_UP_ACTION_INVALID'
+    )
+  return { action: action.id, resource: body.resource }
+}
 
 /** Attempt-limiter key: the principal and the client address its session
  * was opened from (recorded at sign-in from the trusted relay); a session
@@ -340,6 +422,7 @@ async function notify(
       | 'auth.mfa.removed'
       | 'auth.recovery_code.used'
       | 'auth.second_factor.locked'
+      | 'auth.second_factor.repeated_failures'
     principal: SessionPrincipal
     title: string
     summary: string
@@ -388,13 +471,14 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     c: Context,
     principal: SessionPrincipal,
     key: AttemptKey,
-    action: 'auth.second_factor.failed' | 'auth.reauth.failed',
+    action: 'auth.second_factor.failed' | 'auth.reauth.failed' | 'auth.step_up.failed',
     details: {
       method: ProofMethod | 'password'
       purpose: AttemptPurpose
       reason?: string
       passkeyId?: string
       nickname?: string
+      stepUpAction?: string
     }
   ): Promise<number> {
     const { lockedForSeconds: locked, principalLock } = await recordAttemptFailure(deps.pool, key)
@@ -438,6 +522,19 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
           'Someone may hold the password: rotate it.',
         data: { lockedForSeconds: principalLock.seconds, strikes: principalLock.strikes },
       }).catch(logAuditError)
+    } else if (locked) {
+      // The fast per-address lock: repeated failures from one place. Each
+      // lock starts from exactly one failure, so this fires once per lock.
+      await notify(deps, {
+        type: 'auth.second_factor.repeated_failures',
+        principal,
+        title: 'Repeated failed second-factor attempts',
+        summary:
+          `Several second-factor checks failed in a row for ${principalLabel(principal)}; ` +
+          `checks from that address are locked for ${locked} seconds. ` +
+          'If this was not you, someone may hold the password: rotate it.',
+        data: { purpose: details.purpose, lockedForSeconds: locked },
+      }).catch(logAuditError)
     }
     return locked
   }
@@ -462,7 +559,8 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     c: Context,
     session: ConsoleSession,
     input: ProofInput,
-    purpose: 'sign_in' | 'remove' | 'regenerate'
+    purpose: 'sign_in' | 'remove' | 'regenerate' | 'step_up',
+    binding: ChallengeBinding | null = null
   ): Promise<CheckResult> {
     const principal: SessionPrincipal = { kind: session.kind, login: session.login }
     // A passkey proof needs the relying party before anything is counted.
@@ -477,7 +575,13 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     if (input.method === 'passkey') {
       const challengePurpose: ChallengePurpose = purpose === 'sign_in' ? 'sign_in' : 'step_up'
       const challenge = claimedChallenge(input.response)
-      const live = await consumeChallenge(deps.pool, challenge, session.idHash, challengePurpose)
+      const live = await consumeChallenge(
+        deps.pool,
+        challenge,
+        session.idHash,
+        challengePurpose,
+        binding
+      )
       const [row] = live
         ? await rows(
             deps,
@@ -590,11 +694,18 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       return { ok: true, method: input.method, ...(passkey ? { passkey } : {}) }
     }
 
-    const locked = await recordFailure(c, principal, key, 'auth.second_factor.failed', {
-      method: input.method,
-      purpose,
-      ...failure,
-    })
+    const locked = await recordFailure(
+      c,
+      principal,
+      key,
+      binding ? 'auth.step_up.failed' : 'auth.second_factor.failed',
+      {
+        method: input.method,
+        purpose,
+        ...failure,
+        ...(binding ? { stepUpAction: binding.action } : {}),
+      }
+    )
     if (locked) return { ok: false, response: rateLimited(c, locked) }
     if (input.method === 'passkey')
       throw new OfControlError(
@@ -1250,12 +1361,100 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  /**
+   * `POST /api/v1/auth/verify` with `purpose: "step_up"`: a fresh factor proof
+   * from a verified session. It renews `step_up_at` (what `grace` actions
+   * check) without rotating the session; for an action in `always` mode it
+   * also returns a single-use token bound to this session, action and
+   * resource. Without a binding it only renews `step_up_at`.
+   */
+  async function stepUp(
+    c: Context,
+    session: ConsoleSession,
+    proof: ProofInput,
+    binding: ChallengeBinding | null
+  ): Promise<Response> {
+    const principal: SessionPrincipal = { kind: session.kind, login: session.login }
+    if (session.pending)
+      throw new OfControlError(
+        403,
+        'Verify the second factor to continue',
+        'OF_SECOND_FACTOR_REQUIRED'
+      )
+    if (!session.hasFactor)
+      throw new OfControlError(
+        409,
+        'No second factor is enrolled to confirm with',
+        'OF_SECOND_FACTOR_NOT_ENROLLED'
+      )
+    const check = await checkCode(c, session, proof, 'step_up', binding)
+    if (!check.ok) return check.response
+    const policy = c.get('stepUpPolicy') ?? (await loadStepUpPolicy(deps.pool))
+    const mode = binding ? (requiredStepUp(binding.action, policy)?.mode ?? null) : null
+    const result = await withTransaction(deps, async (db) => {
+      const [row] = (
+        await db.query(
+          `update plane_console_sessions set step_up_at=now()
+            where id_hash=$1 and revoked_at is null
+              and expires_at > now() and idle_expires_at > now()
+            returning step_up_at`,
+          [session.idHash]
+        )
+      ).rows
+      if (!row) throw new OfControlError(401, 'Session expired or revoked', 'OF_SESSION_INVALID')
+      const minted =
+        binding && mode === 'always'
+          ? await mintStepUpToken(db, { sessionIdHash: session.idHash, ...binding })
+          : null
+      await insertAuditEvent(db, {
+        actorKind: auditActorOf(principal).kind,
+        actorId: auditActorOf(principal).id,
+        action: 'auth.step_up.succeeded',
+        resourceKind: 'auth.session',
+        resourceId: publicId(session.idHash),
+        outcome: 'success',
+        requestId: requestIdOf(c),
+        sourceIp: requestIp(c),
+        details: {
+          method: check.method,
+          ...(check.passkey
+            ? { passkeyId: check.passkey.id, nickname: check.passkey.nickname }
+            : {}),
+          ...(binding
+            ? { stepUpAction: binding.action, resource: binding.resource, mode: mode ?? 'off' }
+            : {}),
+          session: publicId(session.idHash),
+        },
+      })
+      return { stepUpAt: iso(row.step_up_at), minted }
+    })
+    return c.json({
+      data: {
+        purpose: 'step_up' as const,
+        aal: session.aal,
+        action: binding?.action ?? null,
+        resource: binding?.resource ?? null,
+        stepUpAt: result.stepUpAt,
+        ...(result.minted
+          ? {
+              stepUpToken: result.minted.token,
+              stepUpTokenExpiresAt: result.minted.expiresAt,
+            }
+          : {}),
+        ...(check.recoveryCodesRemaining !== undefined
+          ? { recoveryCodesRemaining: check.recoveryCodesRemaining }
+          : {}),
+      },
+    })
+  }
+
   app.post('/api/v1/auth/verify/options', async (c) => {
     const session = c.get('consoleSession')
     if (!session)
       throw new OfControlError(400, 'Verification needs a console session', 'OF_SESSION_REQUIRED')
     const principal: SessionPrincipal = { kind: session.kind, login: session.login }
     const body = parse(verifyOptionsInput, await readJson(c, 4 * 1024))
+    const binding = stepUpBinding(body)
     if (body.purpose === 'sign_in' && !session.pending)
       throw new OfControlError(
         409,
@@ -1279,6 +1478,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       kind: principal.kind,
       login: principal.login,
       purpose: body.purpose,
+      binding,
     })
     return c.json({ data: { options, expiresAt: iso(expiresAt) } })
   })
@@ -1290,14 +1490,21 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     if (!session)
       throw new OfControlError(400, 'Verification needs a console session', 'OF_SESSION_REQUIRED')
     const principal: SessionPrincipal = { kind: session.kind, login: session.login }
-    const body = parse(secondFactorInput, await readJson(c, WEBAUTHN_BODY_LIMIT))
+    const {
+      purpose = 'sign_in',
+      action,
+      resource,
+      ...proof
+    } = parse(verifyInput, await readJson(c, WEBAUTHN_BODY_LIMIT))
+    const binding = stepUpBinding({ purpose, action, resource })
+    if (purpose === 'step_up') return stepUp(c, session, proof as ProofInput, binding)
     if (!session.pending)
       throw new OfControlError(
         409,
         'This session needs no second-factor verification',
         'OF_SECOND_FACTOR_NOT_PENDING'
       )
-    const check = await checkCode(c, session, body, 'sign_in')
+    const check = await checkCode(c, session, proof as ProofInput, 'sign_in')
     if (!check.ok) return check.response
 
     // Rotate: the verified session gets a new token; the password-only one

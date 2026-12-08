@@ -554,6 +554,7 @@ onBeforeUnmount(stopPolling)
 
     <TeamMembers />
     <SecurityTwoFactor />
+    <SecurityStepUp />
     <SecuritySessions />
     <UiBanner v-if="loadError" tone="err" icon="warn">{{ loadError }}</UiBanner>
     <UiBanner v-else-if="status && !status.support.supported" tone="warn" icon="lock">
