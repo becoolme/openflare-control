@@ -8,7 +8,7 @@
  * server-side token; arbitrary shell, image or compose input is not accepted.
  */
 import { readFileSync } from 'node:fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
@@ -23,6 +23,7 @@ import { evaluateSelfRefresh } from './lib/selfRefresh.mjs'
 import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/semver.mjs'
 import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
 import { upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
+import { createLastCheckWriter, readLastCheckFile } from './lib/lastCheck.mjs'
 import { performUpdate } from './lib/update.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
@@ -72,6 +73,8 @@ const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
 const lastCheckFile = join(stateDir, 'last-check.json')
+const readLastCheck = () => readLastCheckFile(lastCheckFile)
+const writeLastCheck = createLastCheckWriter(lastCheckFile)
 
 /** The self-refresh handoff is deliberately not waited on by the job that
  *  launches it, so the truth about it is evaluated from durable evidence:
@@ -132,14 +135,6 @@ async function readJsonBody(req, limit = 16 * 1024) {
   }
 }
 
-async function readLastCheck() {
-  try {
-    return JSON.parse(await readFile(lastCheckFile, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
 /** Only checks produced by the digest-evidence-gated discovery algorithm may
  *  become offers. In particular, a last-check.json written by an older updater
  *  during the mutable-tag-only window must disappear after the updater is
@@ -148,15 +143,6 @@ function usableLastCheck(storedCheck, channel) {
   if (storedCheck?.evidenceGate !== RELEASE_EVIDENCE_GATE) return null
   if ((storedCheck?.channel ?? 'stable') !== channel) return null
   return storedCheck
-}
-
-async function writeLastCheck(check) {
-  const tmp = `${lastCheckFile}.${process.pid}.tmp`
-  const stored = { ...check, checkedAt: new Date().toISOString() }
-  delete stored.tagsByImage
-  await writeFile(tmp, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600 })
-  await rename(tmp, lastCheckFile)
-  return stored
 }
 
 async function updateChannelState() {
@@ -604,6 +590,15 @@ const server = createServer(async (req, res) => {
             channel: channelState.channel,
             allowUnsignedReleaseAssets: sigstore.allowUnsignedReleaseAssets,
           })
+        } catch (error) {
+          const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
+          fail(res, 502, code, error instanceof Error ? error.message : String(error))
+          return
+        }
+        // last-check.json is an offer cache, not update state. A failed local
+        // write must not refuse an update that the registry query just allowed,
+        // and must not be reported as a registry outage.
+        try {
           await writeLastCheck({
             ...queried,
             releaseNotes:
@@ -613,9 +608,10 @@ const server = createServer(async (req, res) => {
                 : null,
           })
         } catch (error) {
-          const code = error instanceof UpdateCheckError ? error.code : 'REGISTRY_UNAVAILABLE'
-          fail(res, 502, code, error instanceof Error ? error.message : String(error))
-          return
+          console.error(
+            '[openflare-updater] failed to persist last check (non-fatal):',
+            error instanceof Error ? error.message : error
+          )
         }
         const admission = evaluateTargetAdmission({
           target,
