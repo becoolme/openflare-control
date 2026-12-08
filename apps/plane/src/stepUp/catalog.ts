@@ -104,6 +104,16 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
     reason:
       "Revokes the caller's other sessions. Like a single revocation it only removes access and must work without a second factor.",
   },
+  {
+    route: 'POST /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Hides a release advisory notice for the calling principal only. Dismissal is per actor, changes no shared state and never hides the advisory from anyone else.',
+  },
+  {
+    route: 'DELETE /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Restores a release advisory notice the calling principal dismissed. Like dismissal it is scoped to the caller and only makes a notice visible again.',
+  },
 ]
 
 /** Reads that are themselves sensitive and must carry an action id. */
@@ -896,6 +906,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/notifications/channels/:channelId/test'],
     ],
     ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
+    [
+      'metrics.alert_rule.create',
+      'low',
+      'Create a metric alert rule',
+      ['POST /api/v1/metrics/alert-rules'],
+    ],
+    [
+      'metrics.alert_rule.update',
+      'low',
+      'Change or disable a metric alert rule',
+      ['PATCH /api/v1/metrics/alert-rules/:ruleId'],
+    ],
+    [
+      'metrics.alert_rule.delete',
+      'low',
+      'Delete a metric alert rule',
+      ['DELETE /api/v1/metrics/alert-rules/:ruleId'],
+    ],
   ],
 }
 

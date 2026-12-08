@@ -605,7 +605,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     c: Context,
     cause: string,
     fn: (client: PoolClient, row: Row, revision: number | null) => Promise<T>,
-    opts: { allocateRevisionFirst?: boolean } = {}
+    opts: { allocateRevisionFirst?: boolean; lockKeys?: readonly string[] } = {}
   ): Promise<{ result: T; revision: number | null }> {
     const {
       cellId: cell,
@@ -619,23 +619,28 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       [team, cell, name]
     )
     if (!pre) throw notFound()
-    return mutateCellAndPublish(
-      deps,
-      {
-        cellId: cell,
-        cause,
-        target: opts.allocateRevisionFirst
-          ? { requestTeamId: team }
-          : { workerId: s(pre.container_id), requestTeamId: team },
-        beforeCellLock: containerLock(team, cell, name),
-        allocateRevisionFirst: opts.allocateRevisionFirst,
-      },
-      async (client, _tx, revision) => {
-        await assertCapability(client, cell)
-        const row = await loadContainer(client, team, cell, name, true)
-        return fn(client, row, revision)
-      }
-    )
+    const run = (lockClient?: PoolClient) =>
+      mutateCellAndPublish(
+        deps,
+        {
+          cellId: cell,
+          cause,
+          target: opts.allocateRevisionFirst
+            ? { requestTeamId: team }
+            : { workerId: s(pre.container_id), requestTeamId: team },
+          beforeCellLock: containerLock(team, cell, name),
+          allocateRevisionFirst: opts.allocateRevisionFirst,
+          client: lockClient,
+        },
+        async (client, _tx, revision) => {
+          await assertCapability(client, cell)
+          const row = await loadContainer(client, team, cell, name, true)
+          return fn(client, row, revision)
+        }
+      )
+    if (opts.lockKeys?.length)
+      return withAdvisoryLocks(deps, opts.lockKeys, (client) => run(client))
+    return run()
   }
 
   /** New deployment from a spec transform; validates against current secrets. */
@@ -1781,7 +1786,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         })
         return id
       },
-      { allocateRevisionFirst: true }
+      { allocateRevisionFirst: true, lockKeys: [projectLockKey(team)] }
     )
     // The metrics store is not transactional with Postgres: drop the series
     // once the delete has committed, and never fail a committed delete on it.
