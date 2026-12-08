@@ -594,6 +594,11 @@ partial streams are withheld. Each stage stores up to 4 MiB after redaction.
 `PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
 events or build tails. Failed log delivery leaves those channels available.
 
+`GET /jobs/{id}` also returns `commitStatuses` (one row per forge status target
+with its delivery `status`, attempts and last error) and
+`commitStatusSummary` counts, so a provider outage that is still retrying is
+visible next to the deployment events.
+
 Changed-file routing for monorepos records `SKIPPED` jobs in this history. See
 `docs/git-monorepo-routing.md` for `rootDirectory`, `watchPaths`, root build
 inputs, the compare-API fallback and the `[redeploy-all]` commit tag.

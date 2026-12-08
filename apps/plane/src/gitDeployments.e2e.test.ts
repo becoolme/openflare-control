@@ -121,6 +121,7 @@ maybe('GitHub git-deploy plane foundation', () => {
     // The runner claim API is intentionally global FIFO. Keep every scenario
     // deterministic while leaving all non-git plane fixtures untouched.
     await pool.query('delete from plane_git_webhook_deliveries')
+    await pool.query('delete from plane_git_commit_statuses')
     await pool.query('delete from plane_git_deployment_events')
     await pool.query('delete from plane_git_deployments')
     await pool.query('delete from plane_git_repositories')
