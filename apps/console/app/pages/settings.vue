@@ -41,6 +41,7 @@ const confirmOpen = ref(false)
 const successOpen = ref(false)
 const confirmText = ref('')
 const toasts = useToasts()
+const { data: advisoryFeed, active: activeAdvisories, refresh: refreshAdvisories } = useAdvisories()
 
 /* GitHub App installations are control-plane-global. Management stays here;
  * worker settings links to this card when repository binding has nothing to select. */
@@ -170,6 +171,23 @@ const gitInstallationFormDisplayError = computed(
 const currentVersion = computed(() => status.value?.currentVersion ?? 'unknown')
 const latestVersion = computed(() => status.value?.latestVersion ?? null)
 const updateAvailable = computed(() => Boolean(status.value?.updateAvailable))
+const upgradeAdvisories = computed(() => {
+  if (!status.value?.advisories?.length) return activeAdvisories.value
+  const dismissed = new Set(
+    (advisoryFeed.value?.advisories ?? [])
+      .filter((advisory) => advisory.dismissed)
+      .map((advisory) => advisory.id)
+  )
+  return status.value.advisories.filter((advisory) => !dismissed.has(advisory.id))
+})
+const advisoryFeedUnavailable = computed(() => {
+  const updater = status.value?.advisoryFeed?.status
+  const plane = advisoryFeed.value?.status
+  if (updater === 'ok' || plane === 'ok') return false
+  return updater === 'unavailable' || plane === 'unavailable'
+})
+const advisoryFixedNow = (fixedIn: string | null) =>
+  Boolean(fixedIn && latestVersion.value && fixedIn.replace(/^v/, '') === latestVersion.value.replace(/^v/, ''))
 const upgradeReleaseNotes = computed(() => {
   const notes = status.value?.releaseNotes
   if (!notes || notes.state !== 'ok' || notes.targetVersion !== latestVersion.value) return []
@@ -526,6 +544,7 @@ function reloadConsole() {
 
 onMounted(async () => {
   void refreshGitInstallations()
+  void refreshAdvisories()
   await refreshStatus()
   useUpdateAvailable().latest.value = status.value?.updateAvailable ? status.value.latestVersion : null
   // Backend check on page entry, but do not toast interrupt the operator if
@@ -609,6 +628,36 @@ onBeforeUnmount(stopPolling)
         <UiButton v-if="updateAvailable" variant="primary" :disabled="!canUpgrade" @click="openConfirm">
           <UiIcon name="arrup" />Upgrade to {{ latestVersion }}
         </UiButton>
+      </div>
+
+      <div v-if="upgradeAdvisories.length" class="upgrade-advisories" data-upgrade-advisories>
+        <div
+          v-for="advisory in upgradeAdvisories"
+          :key="advisory.id"
+          class="upgrade-advisory"
+        >
+          <UiBadge
+            :tone="advisory.severity === 'critical' || advisory.severity === 'high' ? 'err' : advisory.severity === 'medium' ? 'warn' : 'info'"
+            dot
+          >
+            {{ advisory.severity }}
+          </UiBadge>
+          <div class="upgrade-advisory-body">
+            <b>{{ advisory.title }}</b>
+            <span class="muted"> {{ advisory.summary }}</span>
+            <div v-if="advisory.fixedIn" class="upgrade-advisory-fixed">
+              Fixed in
+              <span class="mono" :class="{ 'fixed-target': advisoryFixedNow(advisory.fixedIn) }">
+                {{ advisory.fixedIn }}
+              </span>
+              <span v-if="advisoryFixedNow(advisory.fixedIn)">— this upgrade resolves it</span>
+            </div>
+          </div>
+          <a v-if="advisory.url" :href="advisory.url" target="_blank" rel="noopener noreferrer">Details</a>
+        </div>
+      </div>
+      <div v-else-if="advisoryFeedUnavailable" class="muted upgrade-advisory-unavailable" data-advisory-unavailable>
+        Advisory feed unavailable — upgrade guidance cannot be shown right now.
       </div>
 
       <div style="border-top: 1px solid var(--b1); padding-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 14px">
@@ -1025,5 +1074,35 @@ onBeforeUnmount(stopPolling)
   background: color-mix(in srgb, var(--ok) 15%, transparent);
   color: var(--ok, #3fb950);
   border: 1px solid var(--ok, #3fb950);
+}
+.upgrade-advisories {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+}
+.upgrade-advisory {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.upgrade-advisory-body {
+  min-width: 0;
+  flex: 1;
+}
+.upgrade-advisory-fixed {
+  margin-top: 2px;
+}
+.upgrade-advisory-fixed .fixed-target {
+  font-weight: 700;
+  color: var(--ok, #2f9e63);
+}
+.upgrade-advisory-unavailable {
+  border-top: 1px solid var(--b1);
+  padding-top: 12px;
+  font-size: 12.5px;
 }
 </style>

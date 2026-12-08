@@ -20,6 +20,8 @@ export function validString(field) {
   if (pattern === '^[1-9][0-9]{0,18}$') return '1'
   if (pattern === '^\\d+$') return '1000'
   if (pattern === '^[0-9]{1,3}$') return '10'
+  if (pattern === '^[a-z][a-z0-9_]{0,31}$') return 'team_id'
+  if (pattern === '^[a-z][a-z0-9_]{0,63}$') return 'memory_bytes'
   if (pattern === '^[0-9]{1,3}(\\.[0-9]{1,3})?$') return '8.4'
   if (pattern === '^\\d{4}-\\d{2}-\\d{2}$') return '2025-01-01'
   if (pattern.includes('T(?:') || pattern.includes('T(?:')) return '2025-01-01T00:00:00Z'
@@ -133,7 +135,13 @@ export function expectationForDerived(field, input) {
       : { outcome: 'accept', presence: 'absent' }
   }
   if (input.kind === 'null') {
-    return field.nullable || field.path.includes('*')
+    // Record values whose surface extraction punts to union/unknown cannot
+    // prove nullability either way, so they keep the historical accept
+    // expectation (vars/details genuinely accept null as an unset marker).
+    // A cleanly extracted concrete type is trusted — a non-nullable string
+    // record value must reject null.
+    return field.nullable ||
+      (field.path.includes('*') && (field.type === 'union' || field.type === 'unknown'))
       ? { outcome: 'accept', presence: 'keep-null' }
       : { outcome: 'reject', reason: 'null-not-nullable' }
   }
@@ -352,7 +360,7 @@ function addOperationCase(cases, operation, source, field, base, input) {
 
 function parseFieldPath(fieldPath) {
   return fieldPath.split('.').map((part) => ({
-    key: part === '*' ? 'contractKey' : part.replace(/\[\]$/, ''),
+    key: part === '*' ? 'contractkey' : part.replace(/\[\]$/, ''),
     arrayItem: part.endsWith('[]'),
   }))
 }

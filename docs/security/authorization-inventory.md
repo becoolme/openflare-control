@@ -443,6 +443,53 @@ path-masked because the URL itself is the credential. Delivery egress goes throu
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
 
+## Metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/:ruleId` have no API-key resource segment, so no
+API key (not even `*`) reaches them. The master principal (the master token
+or an admin console session, resolved by the `/api/v1/*` middleware and read
+with `isMaster`) manages every rule, including platform-global rules
+(`teamId: null`), which no member can create, read or change.
+
+Members (console session or `ofm_` credential) pass `authorizeMemberRoute`
+for these paths because the team is only known inside the handler: in the
+body on create, in the stored row on update and delete. The handler then
+checks the member's `plane_team_members` row for that team: any grant lists
+the team's rules, `deployer` creates, updates and deletes them. A rule of
+another team, or a global rule, answers `404` on update and delete so its
+existence does not leak. Team rules are limited to the `container` and
+`tenant` buckets, and the team label is forced into `match` server-side, so a
+team rule can only ever evaluate that team's series.
+
+Creating a rule is capped at 50 rules per team (global rules count as one
+scope; `409 OF_ALERT_RULE_LIMIT`). The mutations are step-up actions
+`metrics.alert_rule.create`, `metrics.alert_rule.update` and
+`metrics.alert_rule.delete` (operations category, `off` under Recommended),
+and are audited as `alert_rule.create`, `alert_rule.update` and
+`alert_rule.delete`. Pinned by `metricAlerts.e2e.test.ts`.
+
+## Container exec
+
+`/api/v1/cells/:cellId/teams/:teamId/containers/:name/exec` (start, list) and
+`.../exec/:execId` (status and output) sit under the `containers` API-key
+resource like every other container route: starting an operation needs
+`containers:write`, listing and reading need `containers:read` or
+`containers:write`. Members reach them through the container allow-list in
+`authorizeMember`: any grant reads, and a `deployer` starts operations only
+when the team allows member container deploys. Worker tokens are not on the
+allow-list.
+
+Only fixed read-only templates run (`readFile`, `listDirectory`,
+`postgresDump`); there is no shell and no arbitrary argv, and paths under
+`/proc`, `/sys`, `/dev` and `/run/secrets` are refused. The output can still
+be sensitive application data, up to a whole database dump, so the list
+response never carries it: only `GET .../exec/:execId` returns the output.
+Starting an operation and reading its output are the `containers.exec`
+step-up action (sensitive reads, Recommended `grace`). Every start is audited
+as `container.exec` with the command template. Pinned by
+`containerExec.e2e.test.ts` and `stepUp.unit.test.ts`.
+
 ## Adding a route
 
 - Put the resource name as a literal segment in the template, e.g.
