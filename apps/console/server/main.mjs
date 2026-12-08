@@ -58,6 +58,16 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
 const generated = resolve(here, '../.output/public')
 const publicDir = process.env.CONSOLE_PUBLIC_DIR ?? (existsSync(built) ? built : generated)
+/** Applied to every response (SPA shell, static assets and proxied plane
+ *  API) so another origin cannot frame the console for UI redress and the
+ *  browser never sniffs a static file into an active content type. The
+ *  console has no cross-origin embedding requirement. */
+const SECURITY_HEADERS = {
+  'x-frame-options': 'DENY',
+  'content-security-policy': "frame-ancestors 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+}
 const port = Number(process.env.PORT ?? 8788)
 const planeUrl = (process.env.PLANE_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
 const secret = (name) => {
@@ -621,6 +631,9 @@ async function handleSessionRequest(req, res, url) {
 }
 
 const server = createServer(async (req, res) => {
+  // Set once here so every response path (sendJson, sendFile, redirects and
+  // both proxy instances) carries the same hardening headers.
+  for (const [name, value] of Object.entries(SECURITY_HEADERS)) res.setHeader(name, value)
   try {
     const url = req.url ?? '/'
     if (url === '/console-healthz') {
