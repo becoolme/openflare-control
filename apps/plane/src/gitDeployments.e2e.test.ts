@@ -68,6 +68,7 @@ maybe('GitHub git-deploy plane foundation', () => {
   let app: ReturnType<typeof createApp>
   let legacyRunnerAuthApp: ReturnType<typeof createApp>
   let noWebhookSecretApp: ReturnType<typeof createApp>
+  let noCompareApp: ReturnType<typeof createApp>
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
   const runnerJson = {
@@ -97,6 +98,19 @@ maybe('GitHub git-deploy plane foundation', () => {
       gitRunnerToken: '',
     })
     noWebhookSecretApp = createApp({ ...deps, gitRunnerToken: RUNNER_TOKEN })
+    // Compare-API fallback is deliberately unavailable here so a truncated or
+    // forced push exercises the conservative deploy-everything path without a
+    // network call.
+    noCompareApp = createApp({
+      ...deps,
+      githubWebhookSecret: WEBHOOK_SECRET,
+      gitRunnerToken: RUNNER_TOKEN,
+      gitCompare: {
+        readSecretReference: () => {
+          throw new Error('no private key in this test')
+        },
+      },
+    })
   })
 
   afterAll(async () => {
@@ -145,6 +159,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       branch?: string
       rootDirectory?: string
       repo?: string
+      watchPaths?: string[]
     } = {}
   ): Promise<Fixture> {
     const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
@@ -177,6 +192,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       repositoryName: repo,
       branch,
       rootDirectory,
+      ...(overrides.watchPaths ? { watchPaths: overrides.watchPaths } : {}),
       installCommand,
       buildCommand,
     })
@@ -207,6 +223,10 @@ maybe('GitHub git-deploy plane foundation', () => {
       before?: string | null
       repo?: string
       owner?: string
+      commits?: unknown[]
+      forced?: boolean
+      size?: number
+      headMessage?: string
     } = {}
   ): Record<string, unknown> {
     const branch = options.branch ?? fixture.branch
@@ -216,6 +236,9 @@ maybe('GitHub git-deploy plane foundation', () => {
       ref: options.ref ?? `refs/heads/${branch}`,
       before: options.before === undefined ? commitSha() : options.before,
       after: sha,
+      ...(options.commits ? { commits: options.commits } : {}),
+      ...(options.forced === undefined ? {} : { forced: options.forced }),
+      ...(options.size === undefined ? {} : { size: options.size }),
       repository: {
         name: repo,
         full_name: `${owner}/${repo}`,
@@ -223,7 +246,10 @@ maybe('GitHub git-deploy plane foundation', () => {
       },
       installation: { id: Number(fixture.installationId) },
       sender: { login: 'octocat' },
-      head_commit: { id: sha },
+      head_commit: {
+        id: sha,
+        ...(options.headMessage === undefined ? {} : { message: options.headMessage }),
+      },
     }
   }
 
@@ -415,6 +441,209 @@ maybe('GitHub git-deploy plane foundation', () => {
     expect(next.body.data.supersededDeploymentIds.sort()).toEqual(
       [...a.body.data.deploymentIds].sort()
     )
+  })
+
+  it('routes changed files to their services and records audited skips', async () => {
+    const apiFixture = await createFixture({ rootDirectory: 'apps/api' })
+    const webName = 'web-' + randomUUID().slice(0, 8)
+    const webId = await insertWorker(apiFixture.cell, apiFixture.team, webName)
+    const webBinding = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: webName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'apps/web',
+      }
+    )
+    expect(webBinding.status).toBe(201)
+    const sharedName = 'shared-' + randomUUID().slice(0, 8)
+    const sharedId = await insertWorker(apiFixture.cell, apiFixture.team, sharedName)
+    const sharedBinding = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: sharedName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'packages/shared',
+        watchPaths: ['docs/**'],
+      }
+    )
+    expect(sharedBinding.status).toBe(201)
+    expect(sharedBinding.body.data.binding.watchPaths).toEqual(['docs/**'])
+    const invalidWatch = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: sharedName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'packages/shared',
+        watchPaths: ['../outside/**'],
+      }
+    )
+    expect(invalidWatch.status).toBe(400)
+    const duplicateWatch = await api(
+      'PUT',
+      scopedPath({ ...apiFixture, worker: sharedName }) + '/binding',
+      {
+        installationId: apiFixture.installationId,
+        repositoryOwner: apiFixture.owner,
+        repositoryName: apiFixture.repo,
+        branch: apiFixture.branch,
+        rootDirectory: 'packages/shared',
+        watchPaths: ['docs/**', 'docs/**'],
+      }
+    )
+    expect(duplicateWatch.status).toBe(400)
+
+    const webSha = commitSha()
+    const webPush = await webhook(
+      payloadFor(apiFixture, webSha, {
+        commits: [{ id: webSha, added: ['apps/web/src/new.ts'], modified: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(webPush.body.data.outcome).toBe('ENQUEUED')
+    expect(webPush.body.data.deploymentIds).toHaveLength(3)
+    const apiRows = await jobsFor(apiFixture.workerId)
+    const webRows = await jobsFor(webId)
+    const sharedRows = await jobsFor(sharedId)
+    expect(apiRows.at(-1)).toMatchObject({
+      commit_sha: webSha,
+      status: 'SKIPPED',
+      root_directory: 'apps/api',
+    })
+    expect(webRows.at(-1)).toMatchObject({
+      commit_sha: webSha,
+      status: 'QUEUED',
+      root_directory: 'apps/web',
+    })
+    expect(sharedRows.at(-1)).toMatchObject({ commit_sha: webSha, status: 'SKIPPED' })
+    expect(apiRows.at(-1)?.metadata).toMatchObject({
+      routing: {
+        decision: 'subset',
+        reason: 'changed-files',
+        rule: 'no-relevant-changes',
+        rootDirectory: 'apps/api',
+      },
+    })
+    const skipEvent = await pool.query(
+      'select message from plane_git_deployment_events where deployment_id=$1',
+      [apiRows.at(-1)?.deployment_id]
+    )
+    expect(skipEvent.rows[0]?.message).toBe('skipped: no relevant changes')
+
+    const docsSha = commitSha()
+    const docsPush = await webhook(
+      payloadFor(apiFixture, docsSha, {
+        commits: [{ id: docsSha, modified: ['docs/guide.md'], added: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(docsPush.body.data.outcome).toBe('ENQUEUED')
+    expect((await jobsFor(apiFixture.workerId)).at(-1)).toMatchObject({
+      commit_sha: docsSha,
+      status: 'SKIPPED',
+    })
+    expect((await jobsFor(webId)).at(-1)).toMatchObject({
+      commit_sha: docsSha,
+      status: 'SKIPPED',
+    })
+    expect((await jobsFor(sharedId)).at(-1)).toMatchObject({
+      commit_sha: docsSha,
+      status: 'QUEUED',
+    })
+    expect((await jobsFor(sharedId)).at(-1)?.metadata).toMatchObject({
+      routing: { rule: 'watch:docs/**', matchedFile: 'docs/guide.md' },
+    })
+
+    const readmeSha = commitSha()
+    const readmePush = await webhook(
+      payloadFor(apiFixture, readmeSha, {
+        commits: [{ id: readmeSha, modified: ['README.md'], added: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(readmePush.body.data.outcome).toBe('SKIPPED')
+    expect(readmePush.body.data.deploymentIds).toHaveLength(3)
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: readmeSha,
+        status: 'SKIPPED',
+      })
+    }
+
+    const lockSha = commitSha()
+    const lockPush = await webhook(
+      payloadFor(apiFixture, lockSha, {
+        commits: [{ id: lockSha, modified: ['pnpm-lock.yaml'], added: [], removed: [] }],
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(lockPush.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: lockSha,
+        status: 'QUEUED',
+      })
+      expect((await jobsFor(workerId)).at(-1)?.metadata).toMatchObject({
+        routing: { reason: 'root-build-input', rule: 'global:pnpm-lock.yaml' },
+      })
+    }
+
+    const tagSha = commitSha()
+    const tagPush = await webhook(
+      payloadFor(apiFixture, tagSha, {
+        commits: [{ id: tagSha, modified: ['README.md'], added: [], removed: [] }],
+        headMessage: 'chore: [redeploy-all]',
+      }),
+      { delivery: randomUUID() }
+    )
+    expect(tagPush.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: tagSha,
+        status: 'QUEUED',
+      })
+    }
+
+    const truncatedSha = commitSha()
+    const truncated = await webhook(
+      payloadFor(apiFixture, truncatedSha, {
+        commits: [{ id: truncatedSha, modified: ['apps/web/a.ts'], added: [], removed: [] }],
+        size: 4,
+      }),
+      { delivery: randomUUID(), target: noCompareApp }
+    )
+    expect(truncated.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: truncatedSha,
+        status: 'QUEUED',
+      })
+    }
+
+    const forcedSha = commitSha()
+    const forced = await webhook(
+      payloadFor(apiFixture, forcedSha, {
+        commits: [{ id: forcedSha, modified: ['apps/web/a.ts'], added: [], removed: [] }],
+        forced: true,
+      }),
+      { delivery: randomUUID(), target: noCompareApp }
+    )
+    expect(forced.body.data.outcome).toBe('ENQUEUED')
+    for (const workerId of [apiFixture.workerId, webId, sharedId]) {
+      expect((await jobsFor(workerId)).at(-1)).toMatchObject({
+        commit_sha: forcedSha,
+        status: 'QUEUED',
+      })
+    }
   })
 
   async function receiptOutcome(deliveryId: string): Promise<string | null> {

@@ -175,6 +175,8 @@ export interface AppDeps {
   assetStore?: import('./assetStore.js').AssetStore
   /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
   githubWebhookSecret?: string
+  /** Compare-API fallback settings for changed-file routing (tests inject fetch). */
+  gitCompare?: import('./gitPushChangedFiles.js').PushCompareDeps
   /** Scoped backup-runner credential for /api/internal/backup. */
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
@@ -692,6 +694,7 @@ export function createApp(deps: AppDeps): Hono {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
     previews,
+    ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
   // all-in-one Traefik template exposes these exact POST paths on the same
@@ -702,6 +705,7 @@ export function createApp(deps: AppDeps): Hono {
         pool: deps.pool,
         secrets: deps.secrets,
         previews,
+        ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
       })
     }
   }
