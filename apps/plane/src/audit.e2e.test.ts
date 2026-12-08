@@ -275,10 +275,14 @@ maybe('audit log e2e', () => {
     })
     expect(res.status).toBe(200)
     leaked.push(res.body.data.credential)
-    expect(res.headers.get('x-request-id')).toBe(`req-${suffix}`)
-    expect((await events('request_id=$1', [`req-${suffix}`]))[0]).toMatchObject({
+    const requestId = res.headers.get('x-request-id')
+    expect(requestId).toMatch(/^[0-9a-f]{24}$/)
+    expect(requestId).not.toBe(`req-${suffix}`)
+    expect((await events('request_id=$1', [requestId]))[0]).toMatchObject({
       action: 'member.rotate',
+      details: expect.objectContaining({ parentRequestId: `req-${suffix}` }),
     })
+    expect(await events('request_id=$1', [`req-${suffix}`])).toEqual([])
   })
 
   it('never stores a known secret value', async () => {

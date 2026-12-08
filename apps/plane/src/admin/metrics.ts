@@ -67,6 +67,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
         'mem_available_bytes',
         'disk_total_bytes',
         'disk_free_bytes',
+        'plane_error_export_overflow_total',
       ],
       ...(q.node ? { match: { node: q.node } } : {}),
       from,
@@ -86,6 +87,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
         ratioSeries('mem_used_ratio', s, find(memAvailable, s), (t, a) => 1 - a / t)
       ),
       ...pick('load1'),
+      ...pick('plane_error_export_overflow_total'),
       ...pick('disk_total_bytes').map((s) =>
         ratioSeries('disk_used_ratio', s, find(diskFree, s), (t, f) => 1 - f / t)
       ),

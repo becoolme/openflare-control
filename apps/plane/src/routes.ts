@@ -69,6 +69,13 @@ import {
   volumeBackupDoneRef,
 } from './cellVolumeBackups.js'
 import { enqueueNotification } from './notifications/outbox.js'
+import {
+  errorIdentityMiddleware,
+  reportError,
+  requestContextFromHono,
+  requestObservabilityMiddleware,
+  type ErrorExportQueue,
+} from './observability.js'
 
 const meterBatchSchema = z
   .object({
@@ -137,6 +144,7 @@ export interface AppDeps {
   pool: Pool
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  errorExporter?: ErrorExportQueue
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
   adminToken?: string
@@ -325,20 +333,26 @@ function parsePromotionResult(
   return { epoch, lsn, writerAddr }
 }
 
-function errorResponse(c: Context, error: unknown): Response {
+function errorResponse(c: Context, error: unknown, exporter?: ErrorExportQueue): Response {
+  const report = reportError(error, { exporter, context: requestContextFromHono(c) })
   if (error instanceof OfControlError) {
     return c.json(
       {
         data: null,
         error: { code: error.errorCode ?? 'REQUEST_REJECTED', message: error.message },
+        errorId: report.errorId,
       },
       error.status as 400
     )
   }
-  // Unknown failures are a server fault: log the name/message (never the
-  // request body or headers) and keep the response opaque.
-  console.error('[openflare-plane] unhandled request error:', error)
-  return c.json({ data: null, error: { code: 'INTERNAL_ERROR', message: 'internal error' } }, 500)
+  return c.json(
+    {
+      data: null,
+      error: { code: 'INTERNAL_ERROR', message: 'internal error' },
+      errorId: report.errorId,
+    },
+    500
+  )
 }
 
 async function readJson(c: Context, maxBytes: number): Promise<unknown> {
@@ -353,16 +367,23 @@ async function readJson(c: Context, maxBytes: number): Promise<unknown> {
 export function createApp(deps: AppDeps): Hono {
   const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
   const adminApp = createAdminApp({ ...deps, gitRunnerToken })
+  const respondError = (c: Context, error: unknown): Response =>
+    errorResponse(c, error, deps.errorExporter)
   // The public application has the typed-error boundary. MCP execute gets its
   // own tiny boundary because it calls the management app in-process instead
   // of passing through the public router first.
   const managementExecutor = new Hono()
-  managementExecutor.onError((error, c) => errorResponse(c, error))
+  managementExecutor.use('*', requestObservabilityMiddleware())
+  managementExecutor.use('*', errorIdentityMiddleware({ exporter: deps.errorExporter }))
+  managementExecutor.onError((error, c) => respondError(c, error))
+  managementExecutor.notFound((c) => respondError(c, new OfControlError(404, 'Not found')))
   managementExecutor.route('/', adminApp)
   const app = new Hono()
+  app.use('*', requestObservabilityMiddleware())
+  app.use('*', errorIdentityMiddleware({ exporter: deps.errorExporter }))
   // Every typed rejection (auth, schema, store) keeps its status instead of
-  // turning into a 500 in Hono's default handler.
-  app.onError((error, c) => errorResponse(c, error))
+  app.onError((error, c) => respondError(c, error))
+  app.notFound((c) => respondError(c, new OfControlError(404, 'Not found')))
   app.use('/api/internal/clusters/:clusterId/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     await next()
@@ -766,7 +787,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.body(JSON.stringify(envelope), 200, headers)
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -808,7 +829,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -825,7 +846,7 @@ export function createApp(deps: AppDeps): Hono {
       c.header('Cache-Control', 'no-store')
       return c.json(mount)
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -835,7 +856,7 @@ export function createApp(deps: AppDeps): Hono {
       const inputs = await collectRenderInputs(deps.pool, cellId, deps.secrets)
       return c.body(JSON.stringify(inputs), 200, { 'Content-Type': 'application/json' })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -895,7 +916,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.body(bytes, 200, { 'Content-Type': 'application/octet-stream' })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -932,7 +953,7 @@ export function createApp(deps: AppDeps): Hono {
       if (!bytes) throw new OfControlError(404, 'Not found')
       return c.body(new Uint8Array(bytes).buffer, 200, { 'Content-Type': 'application/json' })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -986,7 +1007,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       throw new OfControlError(404, 'Not found')
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1016,7 +1037,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1090,7 +1111,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.json({ data: { acked, malformed, published } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1119,7 +1140,7 @@ export function createApp(deps: AppDeps): Hono {
       )
       return c.json({ data: { accepted: true } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1194,7 +1215,7 @@ export function createApp(deps: AppDeps): Hono {
       })
       return c.json({ data: result })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1202,7 +1223,7 @@ export function createApp(deps: AppDeps): Hono {
     app,
     deps,
     (c) => auth(c, deps),
-    (c, error) => errorResponse(c, error)
+    (c, error) => respondError(c, error)
   )
 
   app.get('/api/internal/clusters/:clusterId/of/cell-ops', async (c) => {
@@ -1240,7 +1261,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1351,7 +1372,7 @@ export function createApp(deps: AppDeps): Hono {
       )
       return c.json({ data: { opId, sha256: digest, bytes: uploaded.bytes } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1497,7 +1518,7 @@ export function createApp(deps: AppDeps): Hono {
         data: { opId, artifactId: uploaded.artifactId, sha256: digest, bytes: uploaded.bytes },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1543,7 +1564,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1833,7 +1854,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.json({ data: { acked, malformed } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1893,7 +1914,7 @@ export function createApp(deps: AppDeps): Hono {
         : 0
       return c.json({ data: { accepted, dropped: records.length - accepted } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1928,7 +1949,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1948,7 +1969,7 @@ export function createApp(deps: AppDeps): Hono {
       )
       return c.json({ data: result })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -2008,7 +2029,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 

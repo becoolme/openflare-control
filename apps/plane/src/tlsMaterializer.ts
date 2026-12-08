@@ -29,6 +29,7 @@ import {
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readBoundedResponseJson } from './httpResponse.js'
+import { logPlaneEvent, reportError, runWithJobContext } from './observability.js'
 
 const MARKER = '# openflare-managed: custom-tls'
 
@@ -53,10 +54,7 @@ function recordConvergenceFailure(marker: string | undefined, message: string): 
   try {
     writeFileSync(marker, `${new Date().toISOString()} convergence failed: ${message}\n`)
   } catch (error) {
-    console.error(
-      'tls-materializer: could not write failure marker:',
-      error instanceof Error ? error.message : error
-    )
+    reportError(error, { context: { jobName: 'tls-materializer' } })
   }
 }
 
@@ -191,24 +189,21 @@ export async function materializeOnce(
   try {
     hostnames = await fetchExternalHostnames(config)
   } catch (error) {
-    console.error(
-      'tls-materializer: poll failed — keeping previous routes:',
-      error instanceof Error ? error.message : error
-    )
+    reportError(error, { context: { jobName: 'tls-materializer' } })
     return null
   }
 
   try {
     const { written, removed } = converge(hostnames, config.dynamicDir)
     if (written || removed)
-      console.log(
-        `tls-materializer: converged ${hostnames.length} hostnames (+${written} -${removed})`
-      )
+      logPlaneEvent('info', 'tls materializer converged', {
+        details: { hostnames: hostnames.length, written, removed },
+      })
     clearConvergenceFailure(config.failureMarker)
     return { written, removed }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    console.error('tls-materializer: convergence failed:', message)
+    reportError(error, { context: { jobName: 'tls-materializer' } })
     recordConvergenceFailure(config.failureMarker, message)
     return null
   }
@@ -236,11 +231,12 @@ function start(): void {
   const config = { planeUrl, token, cellId, dynamicDir, failureMarker }
 
   mkdirSync(dynamicDir, { recursive: true })
-  console.log(
-    `tls-materializer: polling ${planeUrl} cell=${cellId} every ${pollMs}ms -> ${dynamicDir}`
-  )
-  void materializeOnce(config)
-  setInterval(() => void materializeOnce(config), pollMs)
+  logPlaneEvent('info', 'tls materializer polling', {
+    details: { planeUrl, cellId, pollMs, dynamicDir },
+  })
+  const tick = () => runWithJobContext('tls-materializer', () => materializeOnce(config))
+  void tick()
+  setInterval(() => void tick(), pollMs)
 }
 
 if (isDirectRun()) start()

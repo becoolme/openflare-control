@@ -3,6 +3,7 @@ import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.j
 import { expireGitDeploymentLeases } from './gitDeployments.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
+import { runWithJobContext } from './observability.js'
 
 /**
  * B5 job sweeper: every plane-tracked job reaches a visible terminal state
@@ -104,51 +105,56 @@ export function startJobSweeper(opts: {
    * same tick (independently guarded — a failure there never blocks the
    * job sweep). */
   volumeBackups?: VolumeBackupDeps
+  reportError?: (error: unknown) => void
 }): JobSweeper {
   let running = false
   let stopped = false
-  const tick = async (): Promise<void> => {
-    if (running || stopped) return
-    running = true
-    try {
-      const r = await sweepStuckJobs(opts.pool)
-      const touched =
-        r.git.requeuedDeploymentIds.length +
-        r.git.failedDeploymentIds.length +
-        r.git.canceledDeploymentIds.length +
-        r.backups.failedJobIds.length +
-        r.publications.expired +
-        r.publications.superseded +
-        r.notifications.reclaimed +
-        r.notifications.expired
-      if (touched > 0) {
-        opts.log(
-          `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
-            `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
-            `backups failed=${r.backups.failedJobIds.length}; ` +
-            `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
-            `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}`
-        )
-      }
-    } catch (err) {
-      opts.log(`job sweep failed: ${err instanceof Error ? err.message : String(err)}`)
-    }
-    try {
-      if (opts.volumeBackups) {
-        const v = await runVolumeBackupTick(opts.volumeBackups)
-        if (v.expired + v.released + v.scheduled + v.refused + v.pruned > 0) {
+  const tick = (): Promise<void> =>
+    runWithJobContext('job-sweeper', async (): Promise<void> => {
+      if (running || stopped) return
+      running = true
+      try {
+        const r = await sweepStuckJobs(opts.pool)
+        const touched =
+          r.git.requeuedDeploymentIds.length +
+          r.git.failedDeploymentIds.length +
+          r.git.canceledDeploymentIds.length +
+          r.backups.failedJobIds.length +
+          r.publications.expired +
+          r.publications.superseded +
+          r.notifications.reclaimed +
+          r.notifications.expired
+        if (touched > 0) {
           opts.log(
-            `volume backups: expired=${v.expired} released=${v.released} ` +
-              `scheduled=${v.scheduled} refused=${v.refused} pruned=${v.pruned}`
+            `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
+              `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
+              `backups failed=${r.backups.failedJobIds.length}; ` +
+              `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
+              `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}`
           )
         }
+      } catch (err) {
+        if (opts.reportError) opts.reportError(err)
+        else opts.log(`job sweep failed: ${err instanceof Error ? err.message : String(err)}`)
       }
-    } catch (err) {
-      opts.log(`volume backup tick failed: ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      running = false
-    }
-  }
+      try {
+        if (opts.volumeBackups) {
+          const v = await runVolumeBackupTick(opts.volumeBackups)
+          if (v.expired + v.released + v.scheduled + v.refused + v.pruned > 0) {
+            opts.log(
+              `volume backups: expired=${v.expired} released=${v.released} ` +
+                `scheduled=${v.scheduled} refused=${v.refused} pruned=${v.pruned}`
+            )
+          }
+        }
+      } catch (err) {
+        if (opts.reportError) opts.reportError(err)
+        else
+          opts.log(`volume backup tick failed: ${err instanceof Error ? err.message : String(err)}`)
+      } finally {
+        running = false
+      }
+    })
   const firstSweep = tick()
   const timer =
     opts.intervalMs > 0

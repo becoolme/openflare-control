@@ -262,6 +262,7 @@ export type Error = {
     code: string
     message: string
   }
+  errorId: string
 }
 
 export type GitConnection = {

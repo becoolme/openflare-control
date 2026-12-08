@@ -503,12 +503,16 @@ export interface OpInfo {
 }
 
 export class ConsoleApiError extends Error {
+  readonly serverMessage: string
+
   constructor(
     readonly status: number,
     message: string,
-    readonly code?: string
+    readonly code?: string,
+    readonly errorId?: string
   ) {
-    super(message)
+    super(errorId ? `${message} (errorId: ${errorId})` : message)
+    this.serverMessage = message
   }
 }
 
@@ -529,7 +533,7 @@ export async function consoleApi<T>(
   } catch (error) {
     const e = error as {
       statusCode?: number
-      data?: { error?: { message?: string; code?: string } }
+      data?: { error?: { message?: string; code?: string; errorId?: string }; errorId?: string }
     }
     // The console session ended (signed out elsewhere, revoked, expired):
     // go back to the sign-in page instead of rendering a broken view.
@@ -541,7 +545,8 @@ export async function consoleApi<T>(
     throw new ConsoleApiError(
       e.statusCode ?? 0,
       e.data?.error?.message ?? 'request failed',
-      e.data?.error?.code
+      e.data?.error?.code,
+      e.data?.errorId ?? e.data?.error?.errorId
     )
   }
 }
