@@ -127,7 +127,8 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 - 每 N 小时，或每天 UTC 某个整点；
 - **停止容器**：数据库在复制期间仍在写，归档可能不一致；停止容器能得到一致副本，代价是短暂停机。postgres/redis 模板默认开启，其它默认关闭；
-- 保留份数 + 保留天数（0 = 不按天数），任一命中即删除 S3 对象，**最新一份成功备份永远不删**；没有策略的卷上的手动备份不会被自动清理；
+- **部署前备份**：可选「每次部署前」或「仅镜像主版本变化时」先备份，部署请求会等待备份完成（默认超时 15 分钟，`PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS`）；备份失败、被拒绝或超时会**阻止部署**，已完成的备份记录在该部署的 history 里；
+- 保留份数 + 保留天数（0 = 不按天数），任一命中即删除 S3 对象，**最新一份成功备份永远不删**，**受保护的备份永远不会被保留策略删除**；保护/取消保护都会写审计日志；
 - 目的地：指定一个，或使用第一个启用的目的地。
 
 **对象布局**：`<prefix>/volumes/<teamId>/<volumeId>/<时间>-<backupId>.tar.zst.age`。卷被删除后其备份仍保留并标注「Volume deleted」，直到保留策略清理。
@@ -136,30 +137,41 @@ restore.sh 在全新机器上执行线性流程：解包 → 恢复安装器状�
 
 **API**（master token 或带 `backups:read` / `backups:write` 的 API key）：
 
-| 方法与路径                                      | 作用                             |
-| ----------------------------------------------- | -------------------------------- |
-| `GET /api/v1/backups/volumes`                   | 卷列表、策略、最近备份与就绪状态 |
-| `PUT /api/v1/backups/volumes/policies`          | 批量设置策略                     |
-| `DELETE /api/v1/backups/volumes/policies`       | 批量删除策略（已有备份保留）     |
-| `POST /api/v1/backups/volumes/:volumeId/run`    | 立即备份                         |
-| `GET /api/v1/backups/volumes/:volumeId/history` | 历史（含 1 小时有效的下载链接）  |
+| 方法与路径                                                           | 作用                              |
+| -------------------------------------------------------------------- | --------------------------------- |
+| `GET /api/v1/backups/volumes`                                        | 卷列表、策略、最近备份与就绪状态  |
+| `PUT /api/v1/backups/volumes/policies`                               | 批量设置策略（含部署前备份）      |
+| `DELETE /api/v1/backups/volumes/policies`                            | 批量删除策略（已有备份保留）      |
+| `POST /api/v1/backups/volumes/:volumeId/run`                         | 立即备份                          |
+| `GET /api/v1/backups/volumes/:volumeId/history`                      | 历史（含 1 小时有效的下载链接）   |
+| `PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection` | 保护/取消保护一个成功备份（审计） |
 
 ### 恢复一个卷
 
-历史抽屉为每个成功备份给出可复制的命令（带下载链接与 sha256）。在**拥有该卷的 cell 主机**上，先在 console 停止容器，然后：
+恢复分两步，第一步不会改动线上卷。历史抽屉为每个成功备份给出两条可复制的命令（带下载链接与 sha256）。在**拥有该卷的 cell 主机**上执行：
 
 ```bash
+# 1. prepare：校验 sha256 → 解密 → 解包到临时卷 → 校验载荷
 sudo ./scripts/restore-volume.sh '<下载链接或本地 .tar.zst.age 文件>' \
   --sha256 <备份的 sha256> \
   --identity /path/to/openflare-backup.agekey \
-  --volume-id vol_…        # 按 openflare.volume 标签找到 Docker 卷；或用 --docker-volume NAME
+  --volume-id vol_… \
+  --prepare --plan-out restore-plan-<backupId>.json
+
+# 2. 在 console 停止容器，然后 apply（必须显式 --confirm）
+sudo ./scripts/restore-volume.sh --apply --plan restore-plan-<backupId>.json --confirm
 ```
 
-脚本先校验 sha256（不匹配即拒绝，任何字节都不会被解密），再 `age -d | zstd -d | tar -x` 到一个挂载目标卷的一次性 alpine 容器。卷正在被运行中的容器使用时拒绝；卷非空时拒绝，除非加 `--replace`（先清空再恢复）。主机没有 `age`/`zstd` 时在 alpine 容器里安装（需要访问 alpine 镜像源）。`--verify-only` 只做校验。恢复完成后在 console 启动容器。
+prepare 先校验 sha256（不匹配即拒绝，任何字节都不会被解密），再把 `age -d | zstd -d | tar -x` 写入一个新的、带 `openflare.restore.of=<目标>` 标签的临时 Docker 卷，并检查归档非空；如果检测到 `PG_VERSION`/`global/`，会按 PostgreSQL 数据目录校验。目标卷此时完全未被写入。
+
+apply 要求计划文件、`--confirm`、目标卷存在且没有运行中的容器，并对同一目标卷加进程锁（同一时间只能有一个 apply）。它先把当前内容复制到带 `openflare.prerestore.expires` 标签的自动恢复前备份卷（默认保留 7 天，可用 `--grace-days` 调整），再清空目标、把临时卷内容换入；复制失败会自动回滚到恢复前备份。成功后删除临时卷，并在输出中给出恢复前备份卷名。下次 prepare/apply 会自动清理过期的恢复前备份卷。
+
+主机没有 `age`/`zstd` 时在 alpine 容器里安装（需要访问 alpine 镜像源）。`--verify-only` 只做校验，不需要 Docker。恢复完成后在 console 启动容器。
 
 ## 关键边界
 
-- **保留裁剪同时删除文件、异地副本和行**——备份历史 exactly 等于现存恢复点集合
+- **保留裁剪同时删除文件、异地副本和行**——备份历史 exactly 等于现存恢复点集合；受保护的恢复点除外
+- 没有策略的卷上的手动备份不会被自动清理
 - admin 删除备份行不删文件（plane 只读挂载是设计），孤儿文件由保留策略最终清理
 - 失败行不自动裁剪（元数据体积小且是重要审计信息）
 - 归档内部含全部密钥（`state/.env`）——未开启 age 加密时**备份文件本身即是最高机密**，保护等级应等同于生产数据库；开启后机密性转移到离线 identity，丢失 identity 即丢失全部加密备份

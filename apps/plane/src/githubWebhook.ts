@@ -6,6 +6,7 @@ import { readBody } from './admin/context.js'
 import { envSecret } from './envSecret.js'
 import { processGitWebhook, type GitWebhookPreviewHandler } from './gitDeployments.js'
 import { getGitProvider, type GitProvider, type GitWebhookEvent } from './gitProviders/index.js'
+import { resolvePushChangedFiles, type PushCompareDeps } from './gitPushChangedFiles.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
 export { isValidGitHubSignature } from './gitProviders/github.js'
@@ -23,6 +24,8 @@ export interface GitHubWebhookDeps {
   pool: Pool
   webhookSecret?: string
   previews?: GitWebhookPreviewDeps
+  /** Compare-API fallback for truncated or forced push payloads. */
+  compare?: PushCompareDeps
 }
 
 export interface GitProviderWebhookDeps {
@@ -40,6 +43,8 @@ export interface GitProviderWebhookDeps {
    */
   scopeEvent?: (c: Context, event: GitWebhookEvent) => GitWebhookEvent
   previews?: GitWebhookPreviewDeps
+  /** Compare-API fallback for truncated or forced push payloads. */
+  compare?: PushCompareDeps
 }
 
 /** Resolve the optional integration secret through the plane's file-first convention. */
@@ -79,7 +84,11 @@ export function registerGitProviderWebhook(
       )
     }
     const parsed = { ...provider.parseWebhookEvent(delivery), provider: provider.id }
-    const event = deps.scopeEvent ? deps.scopeEvent(c, parsed) : parsed
+    const scoped = deps.scopeEvent ? deps.scopeEvent(c, parsed) : parsed
+    // Compare-API fallback happens before the receipt transaction: an outbound
+    // HTTP call must not hold database row locks. A failure clears the set, so
+    // the conservative route deploys every service.
+    const event = await resolvePushChangedFiles(deps.pool, scoped, deps.compare ?? {})
     const result = await processGitWebhook(
       deps.pool,
       event,
@@ -93,6 +102,7 @@ export function registerGitProviderWebhook(
     const accepted =
       result.outcome === 'ENQUEUED' ||
       result.outcome === 'DEDUPLICATED' ||
+      result.outcome === 'SKIPPED' ||
       result.outcome === 'PREVIEW_ENQUEUED' ||
       result.outcome === 'PREVIEW_DEDUPLICATED' ||
       result.outcome === 'PREVIEW_CLOSED'
@@ -118,6 +128,7 @@ export function registerGitHubWebhook(app: Hono, deps: GitHubWebhookDeps): void 
     pool: deps.pool,
     resolveSecret: () => deps.webhookSecret,
     ...(deps.previews ? { previews: deps.previews } : {}),
+    ...(deps.compare ? { compare: deps.compare } : {}),
   })
 }
 
@@ -127,6 +138,8 @@ export interface GitConnectionWebhookDeps {
   pool: Pool
   secrets: SecretsCipher
   previews?: GitWebhookPreviewDeps
+  /** Compare-API fallback for truncated or forced push payloads. */
+  compare?: PushCompareDeps
 }
 
 /**
@@ -162,6 +175,7 @@ export function registerGitConnectionWebhook(
   registerGitProviderWebhook(app, provider, {
     pool: deps.pool,
     ...(deps.previews ? { previews: deps.previews } : {}),
+    compare: { ...(deps.compare ?? {}), secrets: deps.secrets },
     resolveSecret: async (c) => {
       const result = await deps.pool.query(
         `select webhook_secret from plane_git_connections

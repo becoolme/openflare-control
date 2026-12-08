@@ -32,6 +32,9 @@ export const SECOND_FACTOR_REQUIRED_CODE = 'OF_SECOND_FACTOR_REQUIRED'
 
 const principal = ref<ConsolePrincipal | null>(null)
 const legacyBasicAuth = ref(false)
+/** The step-up policy requires this principal to set up a second factor
+ *  first; until then only the security settings work. */
+const enrollmentRequired = ref(false)
 const loaded = ref(false)
 let loading: Promise<void> | null = null
 
@@ -68,8 +71,13 @@ async function load() {
     if (!legacyBasicAuth.value) {
       const res = await fetch('/api/v1/auth/session', { credentials: 'same-origin' })
       const session = await readJson<{
-        data?: { principal?: ConsolePrincipal; secondFactorRequired?: boolean }
+        data?: {
+          principal?: ConsolePrincipal
+          secondFactorRequired?: boolean
+          enrollmentRequired?: boolean
+        }
       }>(res)
+      enrollmentRequired.value = res.ok && session?.data?.enrollmentRequired === true
       principal.value =
         res.ok && !session?.data?.secondFactorRequired ? (session?.data?.principal ?? null) : null
     }
@@ -101,5 +109,5 @@ export function useConsoleAuth() {
     }
   }
 
-  return { principal, legacyBasicAuth, loaded, refresh, signOut }
+  return { principal, legacyBasicAuth, enrollmentRequired, loaded, refresh, signOut }
 }

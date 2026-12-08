@@ -13,7 +13,8 @@ export async function enqueueOfSqlDrop(
   deps: AdminDeps,
   cell: string,
   resource: { kind: OfSqlDropKind; id: string; tenantId: string },
-  client?: PoolClient
+  client?: PoolClient,
+  beforeInsert?: () => Promise<void>
 ): Promise<{ opId: string; seq: number }> {
   const runner = client ?? deps
   const [capabilityRow] = await rows(
@@ -34,6 +35,7 @@ export async function enqueueOfSqlDrop(
     [cell, resource.id, resource.kind]
   )
   if (pending) return { opId: String(pending.id), seq: Number(pending.seq) }
+  if (beforeInsert) await beforeInsert()
   const opId = randomUUID()
   const inserted = await rows(
     runner,
