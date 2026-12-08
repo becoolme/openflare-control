@@ -3,8 +3,17 @@
  * on the same origin. The admin token stays server-side; the browser never
  * receives it.
  *
- *   PLANE_URL=http://plane:8787 PLANE_ADMIN_TOKEN=... \
- *   CONSOLE_AUTH_PASSWORD=... node server/main.mjs
+ *   PLANE_URL=http://plane:8787 PLANE_ADMIN_TOKEN=... node server/main.mjs
+ *
+ * Browsers sign in on /sign-in. The plane verifies the password and issues a
+ * session; the console keeps the session token in an HttpOnly cookie and
+ * forwards it as `Authorization: Session <token>`, so a session request only
+ * ever carries the signed-in principal's own permissions. The admin password
+ * (CONSOLE_AUTH_PASSWORD) is read by the plane, not here.
+ *
+ * CONSOLE_LEGACY_BASIC_AUTH=true keeps the deprecated HTTP Basic gate
+ * (admin:CONSOLE_AUTH_PASSWORD, with the admin token injected for every
+ * request) for one release.
  *
  * M9: `<NAME>_FILE` takes precedence over `<NAME>` (Docker Compose secrets),
  * keeping the values out of the container environment.
@@ -18,6 +27,26 @@ import { createProxy } from './proxy.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
+import {
+  AUTH_STATE_PATH,
+  CLIENT_IP_HEADER,
+  SESSION_PATH,
+  SIGN_IN_PATH,
+  SIGN_OUT_PATH,
+  canonicalPath,
+  clearSessionCookies,
+  clientIp,
+  cookieMode,
+  memberPage,
+  publicStatic,
+  readSessionToken,
+  readSmallBody,
+  requestIsSecure,
+  sendJson,
+  sessionCookie,
+  sessionRequired,
+  signInLocation,
+} from './session.mjs'
 
 // Mirrors the plane's CLI_AUTH_EXCHANGE_PATH (apps/plane/src/admin/cliAuth.ts).
 const CLI_AUTH_EXCHANGE_PATH = '/api/v1/cli-auth/exchange'
@@ -52,17 +81,26 @@ const optionalSecret = (name) => {
 }
 const updaterUrl = (process.env.OPENFLARE_UPDATER_URL ?? '').replace(/\/$/, '')
 const updaterToken = optionalSecret('OPENFLARE_UPDATER_TOKEN')
-// The proxy injects the admin credential for ANY caller, so the console is a
-// full management gateway — it must never serve an unauthenticated request.
-// HTTP Basic is enough for an ops console: the browser holds the prompt and
-// every static asset + proxied call is covered. /console-healthz stays open
-// for liveness probes.
-const authPassword = secret('CONSOLE_AUTH_PASSWORD')
-if (!authPassword) throw new Error('CONSOLE_AUTH_PASSWORD is required')
-if (authPassword.length < 16) {
-  throw new Error('CONSOLE_AUTH_PASSWORD must be at least 16 characters')
+const flag = (name) => /^(1|true|yes|on)$/i.test(process.env[name] ?? '')
+// Deprecated: the pre-session HTTP Basic gate. The admin proxy injects the
+// admin credential for ANY caller that passes it, so it must never serve an
+// unauthenticated request. /console-healthz stays open for liveness probes.
+const legacyBasicAuth = flag('CONSOLE_LEGACY_BASIC_AUTH')
+// Honor X-Forwarded-Proto / X-Forwarded-For from the reverse proxy in front
+// of the console (TLS edge). Leave unset when browsers reach it directly.
+const trustProxy = flag('CONSOLE_TRUST_PROXY')
+let expectedAuth = null
+if (legacyBasicAuth) {
+  const authPassword = secret('CONSOLE_AUTH_PASSWORD')
+  if (!authPassword) throw new Error('CONSOLE_AUTH_PASSWORD is required')
+  if (authPassword.length < 16) {
+    throw new Error('CONSOLE_AUTH_PASSWORD must be at least 16 characters')
+  }
+  expectedAuth = Buffer.from(`Basic ${Buffer.from(`admin:${authPassword}`).toString('base64')}`)
+  console.warn(
+    '[openflare-console] CONSOLE_LEGACY_BASIC_AUTH is deprecated and will be removed; unset it to sign in with console sessions'
+  )
 }
-const expectedAuth = Buffer.from(`Basic ${Buffer.from(`admin:${authPassword}`).toString('base64')}`)
 const wantsAuth = (req) => {
   const got = Buffer.from(req.headers.authorization ?? '')
   return got.length !== expectedAuth.length || !timingSafeEqual(got, expectedAuth)
@@ -182,11 +220,280 @@ const runPreUpgradeBackup = async () => {
   return { ok: false, error: 'pre-upgrade backup timed out after 8 minutes' }
 }
 
+async function serveUpdate(req, res, update) {
+  // The update target itself still requires exact release confirmation
+  // server-side; the custom header keeps the proxied mutation non-ambient.
+  if (update.mutation && !hasConsoleRequestHeader(req)) {
+    sendCsrfRequired(res)
+    return
+  }
+  if (!updateProxy) {
+    res.writeHead(503, { 'content-type': 'application/json' }).end(
+      JSON.stringify({
+        error: {
+          code: 'UPDATE_UNAVAILABLE',
+          message:
+            'in-panel update is not configured; enable the update compose profile and OPENFLARE_UPDATER_TOKEN',
+        },
+      })
+    )
+    return
+  }
+  if (update.upstream === '/v1/update') {
+    const backup = await runPreUpgradeBackup()
+    if (!backup.ok) {
+      res.writeHead(409, { 'content-type': 'application/json' }).end(
+        JSON.stringify({
+          error: {
+            code: 'PRE_UPGRADE_BACKUP_FAILED',
+            message: `${backup.error} — the update was NOT started. Resolve the backup failure first, or update through the updater API directly accepting the risk.`,
+          },
+        })
+      )
+      return
+    }
+  }
+  await updateProxy(req, res, update.upstream)
+}
+
+function serveSpa(req, res, url) {
+  const file = safePath(url)
+  if (file && sendFile(req, res, file)) return
+  // SPA fallback (Nuxt generate emits 200.html for client routes).
+  if (sendFile(req, res, join(publicDir, '200.html'), 200)) return
+  if (sendFile(req, res, join(publicDir, 'index.html'), 200)) return
+  res.writeHead(404, { 'content-type': 'text/plain' }).end('not found')
+}
+
+/** The session's principal, asked of the plane: `{ principal }`, or
+ *  `{ status }` when the session is not usable. */
+async function sessionPrincipal(token) {
+  try {
+    const response = await fetch(planeUrl + SESSION_PATH, {
+      headers: { authorization: `Session ${token}` },
+      redirect: 'manual',
+    })
+    if (!response.ok) {
+      await response.body?.cancel()
+      return { status: response.status }
+    }
+    const body = await readBoundedResponseJson(response, 64 * 1024, 'session response')
+    const principal = body?.data?.principal
+    return principal ? { principal } : { status: 502 }
+  } catch {
+    return { status: 502 }
+  }
+}
+
+/** POST /api/v1/auth/sign-in: the plane checks the credentials (the console
+ *  relays the browser's address so the plane can rate-limit it); the token
+ *  goes into the cookie and never into the response body. */
+let warnedUntrustedTls = false
+async function signIn(req, res) {
+  if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+  const mode = cookieMode(req, trustProxy)
+  if (mode === 'secure' && !requestIsSecure(req, trustProxy) && !warnedUntrustedTls) {
+    warnedUntrustedTls = true
+    console.warn(
+      '[openflare-console] sign-in arrived from an https: origin over plain HTTP; set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates TLS'
+    )
+  }
+  if (!mode) {
+    return sendJson(res, 400, {
+      data: null,
+      error: {
+        code: 'OF_CONSOLE_INSECURE_ORIGIN',
+        message:
+          'Console sign-in needs HTTPS. Serve the console behind TLS (set CONSOLE_TRUST_PROXY=true when a reverse proxy terminates it) or open it on localhost.',
+      },
+    })
+  }
+  const body = await readSmallBody(req, 8 * 1024)
+  if (!body) {
+    return sendJson(res, 413, {
+      data: null,
+      error: { code: 'OF_REQUEST_TOO_LARGE', message: 'sign-in request is too large' },
+    })
+  }
+  let upstream
+  try {
+    upstream = await fetch(planeUrl + SIGN_IN_PATH, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${adminToken}`,
+        'content-type': 'application/json',
+        [CLIENT_IP_HEADER]: clientIp(req, trustProxy),
+        'user-agent': String(req.headers['user-agent'] ?? '').slice(0, 256),
+      },
+      body,
+      redirect: 'manual',
+    })
+  } catch {
+    return sendJson(res, 502, {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+  }
+  const result = await readBoundedResponseJson(upstream, 64 * 1024, 'sign-in response').catch(
+    () => null
+  )
+  if (upstream.status !== 201 || !result?.data?.token) {
+    const retryAfter = upstream.headers.get('retry-after')
+    return sendJson(
+      res,
+      upstream.status === 201 ? 502 : upstream.status,
+      result ?? { data: null, error: { code: 'OF_SIGN_IN_FAILED', message: 'sign-in failed' } },
+      retryAfter ? { 'retry-after': retryAfter } : {}
+    )
+  }
+  const { token, principal, session } = result.data
+  // Signing in again from the same browser ends the session it replaces.
+  const previous = readSessionToken(req.headers.cookie, mode)
+  if (previous) {
+    await fetch(planeUrl + SIGN_OUT_PATH, {
+      method: 'POST',
+      headers: { authorization: `Session ${previous}`, 'x-openflare-console-request': '1' },
+      redirect: 'manual',
+    })
+      .then((r) => r.body?.cancel())
+      .catch(() => {})
+  }
+  const maxAge = (Date.parse(session?.expiresAt ?? '') - Date.now()) / 1000
+  sendJson(
+    res,
+    201,
+    { data: { principal, session } },
+    {
+      // A secure sign-in also retires a leftover plain-HTTP development cookie.
+      'set-cookie': [
+        sessionCookie(mode, token, Number.isFinite(maxAge) ? maxAge : 0),
+        ...(mode === 'secure' ? clearSessionCookies('local') : []),
+      ],
+    }
+  )
+}
+
+/** POST /api/v1/auth/sign-out: end the session on the plane, then always
+ *  drop the cookie, even when the plane already forgot the session. */
+async function signOut(req, res) {
+  if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+  const mode = cookieMode(req, trustProxy)
+  const token = readSessionToken(req.headers.cookie, mode)
+  if (token) {
+    await fetch(planeUrl + SIGN_OUT_PATH, {
+      method: 'POST',
+      headers: { authorization: `Session ${token}`, 'x-openflare-console-request': '1' },
+      redirect: 'manual',
+    })
+      .then((r) => r.body?.cancel())
+      .catch(() => {})
+  }
+  sendJson(
+    res,
+    200,
+    { data: { signedOut: true } },
+    { 'set-cookie': clearSessionCookies(mode ?? 'local') }
+  )
+}
+
+async function handleSessionRequest(req, res, url) {
+  const method = (req.method ?? 'GET').toUpperCase()
+  const path = new URL(url, 'http://console.local').pathname
+  // Compare the path the plane will route, not the raw one: the plane
+  // decodes `/api/v1/auth/sign%2Din` to sign-in, and a proxied sign-in would
+  // hand the session token to the page in the response body.
+  const canonical = canonicalPath(path)
+  if (canonical === null) {
+    return sendJson(res, 400, {
+      data: null,
+      error: { code: 'OF_BAD_PATH', message: 'malformed request path' },
+    })
+  }
+  if (canonical === SIGN_IN_PATH || canonical === SIGN_OUT_PATH) {
+    if (method !== 'POST') {
+      return sendJson(
+        res,
+        405,
+        { data: null, error: { code: 'OF_METHOD_NOT_ALLOWED', message: 'use POST' } },
+        { allow: 'POST' }
+      )
+    }
+    return canonical === SIGN_IN_PATH ? signIn(req, res) : signOut(req, res)
+  }
+  const mode = cookieMode(req, trustProxy)
+  const token = readSessionToken(req.headers.cookie, mode)
+  const expired = () => clearSessionCookies(mode ?? 'local')
+
+  const update = updateTarget(url, method)
+  const target = update ? null : proxyTarget(url)
+  if (update || target) {
+    if (!token) return sessionRequired(res)
+    if (mutationMethod(req) && !hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+    if (update) {
+      // The updater acts with the admin token: an admin session only.
+      const who = await sessionPrincipal(token)
+      if (!who.principal) {
+        if (who.status === 401) return sessionRequired(res, expired())
+        return sendJson(res, 503, {
+          data: null,
+          error: { code: 'PLANE_UNAVAILABLE', message: 'session check failed' },
+        })
+      }
+      if (who.principal.kind !== 'admin') {
+        return sendJson(res, 403, {
+          data: null,
+          error: { code: 'OF_FORBIDDEN', message: 'updates need an admin session' },
+        })
+      }
+      return serveUpdate(req, res, update)
+    }
+    req.headers.authorization = `Session ${token}`
+    return scopedProxy(req, res, target)
+  }
+
+  // Anything else under /api/ is not a console page: never answer it with
+  // the SPA shell (or a redirect a script would silently follow).
+  if (path.startsWith('/api/')) {
+    if (!token) return sessionRequired(res)
+    return sendJson(res, 404, {
+      data: null,
+      error: { code: 'OF_NOT_FOUND', message: 'not a console API route' },
+    })
+  }
+  if (publicStatic(path)) return serveSpa(req, res, url)
+  if (method !== 'GET' && method !== 'HEAD') {
+    if (!token) return sessionRequired(res)
+    res.writeHead(405, { 'content-type': 'text/plain' }).end('method not allowed')
+    return
+  }
+  const redirect = (location, cookies) =>
+    res
+      .writeHead(302, {
+        location,
+        'cache-control': 'no-store',
+        ...(cookies ? { 'set-cookie': cookies } : {}),
+      })
+      .end()
+  if (!token) return redirect(signInLocation(url))
+  const who = await sessionPrincipal(token)
+  if (!who.principal) {
+    if (who.status === 401) return redirect(signInLocation(url), expired())
+    res.writeHead(503, { 'content-type': 'text/plain' }).end('identity service unavailable')
+    return
+  }
+  if (who.principal.kind !== 'admin' && !memberPage(path)) return redirect('/workspace')
+  serveSpa(req, res, url)
+}
+
 const server = createServer(async (req, res) => {
   try {
     const url = req.url ?? '/'
     if (url === '/console-healthz') {
       res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}')
+      return
+    }
+    if (url.split('?')[0] === AUTH_STATE_PATH) {
+      sendJson(res, 200, { data: { legacyBasicAuth } })
       return
     }
     // `of login --browser --url <console>` reaches the plane through this
@@ -207,13 +514,21 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH].includes(
+      canonicalPath(new URL(url, 'http://console.local').pathname)
+    )
     const bearerTarget =
+      !authRoute &&
       /^Bearer (of[wm]_[0-9a-f]{64}|ofk_[0-9a-f]{48})$/.test(authorization) &&
       authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)
         : null
     if (bearerTarget) {
       await scopedProxy(req, res, bearerTarget)
+      return
+    }
+    if (!legacyBasicAuth) {
+      await handleSessionRequest(req, res, url)
       return
     }
     if (wantsAuth(req)) {
@@ -270,39 +585,7 @@ const server = createServer(async (req, res) => {
     }
     const update = updateTarget(url, req.method ?? 'GET')
     if (update) {
-      // The update target itself still requires exact release confirmation
-      // server-side; the custom header keeps the proxied mutation non-ambient.
-      if (update.mutation && !hasConsoleRequestHeader(req)) {
-        sendCsrfRequired(res)
-        return
-      }
-      if (!updateProxy) {
-        res.writeHead(503, { 'content-type': 'application/json' }).end(
-          JSON.stringify({
-            error: {
-              code: 'UPDATE_UNAVAILABLE',
-              message:
-                'in-panel update is not configured; enable the update compose profile and OPENFLARE_UPDATER_TOKEN',
-            },
-          })
-        )
-        return
-      }
-      if (update.upstream === '/v1/update') {
-        const backup = await runPreUpgradeBackup()
-        if (!backup.ok) {
-          res.writeHead(409, { 'content-type': 'application/json' }).end(
-            JSON.stringify({
-              error: {
-                code: 'PRE_UPGRADE_BACKUP_FAILED',
-                message: `${backup.error} — the update was NOT started. Resolve the backup failure first, or update through the updater API directly accepting the risk.`,
-              },
-            })
-          )
-          return
-        }
-      }
-      await updateProxy(req, res, update.upstream)
+      await serveUpdate(req, res, update)
       return
     }
     const target = proxyTarget(url)
@@ -314,12 +597,7 @@ const server = createServer(async (req, res) => {
       await proxy(req, res, target)
       return
     }
-    const file = safePath(url)
-    if (file && sendFile(req, res, file)) return
-    // SPA fallback (Nuxt generate emits 200.html for client routes).
-    if (sendFile(req, res, join(publicDir, '200.html'), 200)) return
-    if (sendFile(req, res, join(publicDir, 'index.html'), 200)) return
-    res.writeHead(404, { 'content-type': 'text/plain' }).end('not found')
+    serveSpa(req, res, url)
   } catch (error) {
     console.error('[openflare-console]', error)
     if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' }).end('internal error')
@@ -329,5 +607,7 @@ const server = createServer(async (req, res) => {
 
 server.listen(port, () => {
   const bound = server.address()?.port ?? port
-  console.log(`openflare-console listening on :${bound} (plane ${planeUrl})`)
+  console.log(
+    `openflare-console listening on :${bound} (plane ${planeUrl}, ${legacyBasicAuth ? 'legacy basic auth' : 'session sign-in'})`
+  )
 })

@@ -1,8 +1,10 @@
 /**
  * Console data access. All requests are same-origin and go through the console
- * server, which injects the management token (the browser never holds it).
+ * server, which forwards them to the plane with the browser's session (the
+ * session token lives in an HttpOnly cookie; the page never holds it).
  */
 import type { WorkerHostname } from '~/utils/hostnames'
+import { SESSION_ENDED_CODES, redirectToSignIn } from '~/composables/useConsoleAuth'
 import type { ContainerDeclaration } from '~/utils/containers'
 
 export interface CellInfo {
@@ -507,8 +509,9 @@ export class ConsoleApiError extends Error {
 }
 
 /** Unwrap `{data}` and turn the plane's typed envelope into an Error.
- *  Mutations carry a console-only custom header: the proxy injects ambient
- *  management credentials, and the server uses this header as its CSRF proof. */
+ *  Mutations carry a console-only custom header: the browser sends its
+ *  session cookie automatically, so the server and the plane use this header
+ *  as the CSRF proof. */
 export async function consoleApi<T>(
   path: string,
   options: Record<string, unknown> = {}
@@ -524,6 +527,10 @@ export async function consoleApi<T>(
       statusCode?: number
       data?: { error?: { message?: string; code?: string } }
     }
+    // The console session ended (signed out elsewhere, revoked, expired):
+    // go back to the sign-in page instead of rendering a broken view.
+    if (e.statusCode === 401 && SESSION_ENDED_CODES.has(e.data?.error?.code ?? ''))
+      redirectToSignIn()
     throw new ConsoleApiError(
       e.statusCode ?? 0,
       e.data?.error?.message ?? 'request failed',

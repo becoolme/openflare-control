@@ -61,7 +61,8 @@ export interface StepUpAction {
   routes: readonly string[]
 }
 
-/** Routes that mutate but have no interactive principal to step up. */
+/** Mutating routes with no interactive principal to step up, or that only
+ * remove the caller's own access. */
 export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: string }> = [
   {
     route: 'POST /api/v1/cli-auth/exchange',
@@ -72,6 +73,26 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
     route: 'POST /api/v1/audit-events',
     reason:
       'The console server reports its own audit events (update lifecycle) with the master token; there is no operator action to confirm.',
+  },
+  {
+    route: 'POST /api/v1/auth/sign-in',
+    reason:
+      'Establishes the session that step-up later raises; it runs before any principal exists, and the second factor at sign-in is the `sign_in` policy, not a step-up action.',
+  },
+  {
+    route: 'POST /api/v1/auth/sign-out',
+    reason:
+      "Ends the caller's own session. It only removes access, so confirming it would add friction without protecting anything.",
+  },
+  {
+    route: 'DELETE /api/v1/auth/sessions/:id',
+    reason:
+      "Revokes one of the caller's own sessions. Revoking must stay possible without a second factor so a stolen session can be cut off at once.",
+  },
+  {
+    route: 'POST /api/v1/auth/sessions/revoke-others',
+    reason:
+      "Revokes the caller's other sessions. Like a single revocation it only removes access and must work without a second factor.",
   },
 ]
 

@@ -13,7 +13,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -32,7 +32,8 @@ import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'console-e2e-admin-token'
-const AUTH = 'Basic ' + Buffer.from(`admin:console-e2e-password`).toString('base64')
+const PASSWORD = 'console-e2e-password'
+const BASIC = 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64')
 
 class MemoryBundles {
   readonly objects = new Map<string, Uint8Array>()
@@ -61,6 +62,9 @@ maybe('console backend e2e (real plane + real console server)', () => {
   let planePort = 0
   let consoleProc: ChildProcess
   let consolePort = 0
+  /** Admin session cookie for the default (session-mode) console. */
+  let SESSION = ''
+  const extraConsoles: ChildProcess[] = []
   const suffix = Math.random().toString(16).slice(2, 8)
   const cell = `ce2e-${suffix}`
   const team = `ce2e-team-${suffix}`
@@ -82,6 +86,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       pool,
       bundleStore: new MemoryBundles() as never,
       adminToken: TOKEN,
+      consolePassword: PASSWORD,
       secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
       signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
       metrics: testMetricsStore(),
@@ -114,44 +119,85 @@ maybe('console backend e2e (real plane + real console server)', () => {
     await new Promise<void>((r) => planeServer.listen(0, '127.0.0.1', r))
     planePort = (planeServer.address() as { port: number }).port
 
-    consoleProc = spawn(process.execPath, [join(process.cwd(), 'server/main.mjs')], {
+    ;({ proc: consoleProc, port: consolePort } = await startConsole())
+    SESSION = await signIn(consolePort)
+  }, 30_000)
+
+  /** Spawn the real console server against the plane; `env` adds options. */
+  async function startConsole(env: Record<string, string> = {}) {
+    const proc = spawn(process.execPath, [join(process.cwd(), 'server/main.mjs')], {
       env: {
         ...process.env,
         PORT: '0',
         PLANE_URL: `http://127.0.0.1:${planePort}`,
         PLANE_ADMIN_TOKEN: TOKEN,
         CONSOLE_AUTH_USER: 'admin',
-        CONSOLE_AUTH_PASSWORD: 'console-e2e-password',
+        CONSOLE_AUTH_PASSWORD: PASSWORD,
+        CONSOLE_LEGACY_BASIC_AUTH: '',
+        CONSOLE_TRUST_PROXY: '',
+        ...env,
       },
       stdio: 'pipe',
     })
-    consoleProc.stderr?.on('data', (d) =>
-      console.error('[console stderr]', String(d).slice(0, 300))
-    )
-    consolePort = await new Promise<number>((resolvePort, reject) => {
+    proc.stderr?.on('data', (d) => console.error('[console stderr]', String(d).slice(0, 300)))
+    const port = await new Promise<number>((resolvePort, reject) => {
       let buf = ''
-      consoleProc.stdout?.on('data', (d) => {
+      proc.stdout?.on('data', (d) => {
         buf += String(d)
         const m = buf.match(/listening on :(\d+)/)
         if (m) resolvePort(Number(m[1]))
       })
-      consoleProc.on('exit', (code) => reject(new Error(`console exited early: ${code}`)))
+      proc.on('exit', (code) => reject(new Error(`console exited early: ${code}`)))
       setTimeout(() => reject(new Error('console did not announce a port')), 8_000)
     })
     // wait for the console to accept connections
     const deadline = Date.now() + 10_000
     for (;;) {
       try {
-        await fetch(`http://127.0.0.1:${consolePort}/console-healthz`)
+        await fetch(`http://127.0.0.1:${port}/console-healthz`)
         break
       } catch {
         if (Date.now() > deadline) throw new Error('console server did not start')
         await new Promise((r) => setTimeout(r, 200))
       }
     }
-  }, 30_000)
+    return { proc, port }
+  }
+
+  /** POST the console sign-in endpoint and return the `name=value` cookie. */
+  async function signIn(port: number, login = 'admin', password = PASSWORD) {
+    const res = await fetch(`http://127.0.0.1:${port}/api/v1/auth/sign-in`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
+      body: JSON.stringify({ login, password }),
+    })
+    if (res.status !== 201) throw new Error(`sign-in failed: ${res.status} ${await res.text()}`)
+    return res.headers.getSetCookie()[0]!.split(';')[0]!
+  }
+
+  /** Raw HTTP so the test controls Host and forwarding headers. */
+  function rawRequest(
+    port: number,
+    method: string,
+    path: string,
+    headers: Record<string, string>,
+    body?: string
+  ) {
+    return new Promise<{ status: number; headers: Record<string, unknown>; text: string }>(
+      (resolve, reject) => {
+        const req = httpRequest({ host: '127.0.0.1', port, method, path, headers }, (res) => {
+          let text = ''
+          res.on('data', (d) => (text += String(d)))
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text }))
+        })
+        req.on('error', reject)
+        req.end(body)
+      }
+    )
+  }
 
   afterAll(async () => {
+    for (const proc of extraConsoles) proc.kill()
     consoleProc?.kill()
     planeServer?.close()
     await pool?.end()
@@ -169,7 +215,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
       method,
       headers: {
-        authorization: AUTH,
+        cookie: SESSION,
         ...(mutation ? { 'x-openflare-console-request': '1' } : {}),
         ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
       },
@@ -190,6 +236,311 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect(res.status).toBe(401)
   })
 
+  const json = { 'content-type': 'application/json' }
+  const csrf = { 'x-openflare-console-request': '1' }
+
+  it('signs in with an HttpOnly session cookie and never exposes the token', async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    const post = (headers: Record<string, string>, body: unknown) =>
+      fetch(`${base}/api/v1/auth/sign-in`, {
+        method: 'POST',
+        headers: { ...json, ...headers },
+        body: JSON.stringify(body),
+      })
+    // The sign-in POST carries the console CSRF proof like every mutation.
+    const noCsrf = await post({}, { login: 'admin', password: PASSWORD })
+    expect(noCsrf.status).toBe(403)
+    expect(noCsrf.headers.getSetCookie()).toEqual([])
+    const wrong = await post(csrf, { login: 'admin', password: 'not-the-console-password' })
+    expect(wrong.status).toBe(401)
+    expect(wrong.headers.getSetCookie()).toEqual([])
+
+    const ok = await post(
+      { ...csrf, 'user-agent': 'backend-e2e' },
+      { login: 'admin', password: PASSWORD }
+    )
+    expect(ok.status).toBe(201)
+    const [cookie] = ok.headers.getSetCookie()
+    // Plain-HTTP loopback: the development cookie, never `Secure`.
+    expect(cookie).toMatch(
+      /^of_session=ofs_[0-9a-f]{64}; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict$/
+    )
+    const token = cookie!.split(';')[0]!.slice('of_session='.length)
+    const text = await ok.text()
+    expect(text).not.toContain(token)
+    expect(JSON.parse(text).data.principal).toEqual({ kind: 'admin', login: 'admin' })
+
+    const sessionCookie = cookie!.split(';')[0]!
+    const who = await fetch(`${base}/api/v1/auth/session`, { headers: { cookie: sessionCookie } })
+    expect(who.status).toBe(200)
+    expect((await who.json()).data.principal.kind).toBe('admin')
+    // A session-cookie request reaches admin routes as the master principal.
+    expect(
+      (await fetch(`${base}/api/v1/members`, { headers: { cookie: sessionCookie } })).status
+    ).toBe(200)
+    // The session is listed with what the console relayed about the browser.
+    const listed = await fetch(`${base}/api/v1/auth/sessions`, {
+      headers: { cookie: sessionCookie },
+    })
+    const mine = (
+      (await listed.json()).data as Array<{ current: boolean; ip: string; userAgent: string }>
+    ).find((s) => s.current)
+    expect(mine).toMatchObject({ ip: '127.0.0.1', userAgent: 'backend-e2e' })
+
+    // Off loopback without TLS the console refuses to mint a cleartext cookie.
+    const remote = await rawRequest(
+      consolePort,
+      'POST',
+      '/api/v1/auth/sign-in',
+      { ...json, ...csrf, host: 'console.example.net' },
+      JSON.stringify({ login: 'admin', password: PASSWORD })
+    )
+    expect(remote.status).toBe(400)
+    expect(JSON.parse(remote.text).error.code).toBe('OF_CONSOLE_INSECURE_ORIGIN')
+    expect(remote.headers['set-cookie']).toBeUndefined()
+  })
+
+  it('gates pages and APIs on the session: redirects, Basic refused, sign-out takes effect', async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    const nav = (path: string, headers: Record<string, string> = {}) =>
+      fetch(base + path, { headers, redirect: 'manual' })
+
+    // A signed-out navigation lands on the sign-in page and keeps its target.
+    const page = await nav('/workers?team=a')
+    expect(page.status).toBe(302)
+    expect(page.headers.get('location')).toBe('/sign-in?next=%2Fworkers%3Fteam%3Da')
+    expect((await nav('/sign-in')).status).not.toBe(302)
+    // Unknown API paths never fall through to the SPA shell.
+    expect((await nav('/api/not-a-route')).status).toBe(401)
+    expect((await nav('/api/not-a-route', { cookie: SESSION })).status).toBe(404)
+    expect((await fetch(`${base}/settings`, { method: 'POST', body: '{}' })).status).toBe(401)
+
+    // Browser Basic auth is gone in session mode, admin password or not.
+    expect((await nav('/api/v1/cells', { authorization: BASIC })).status).toBe(401)
+    expect((await nav('/', { authorization: BASIC })).status).toBe(302)
+    // The admin token is never accepted (nor forwarded) as a console credential.
+    expect((await nav('/api/v1/cells', { authorization: `Bearer ${TOKEN}` })).status).toBe(401)
+
+    const cookie = await signIn(consolePort)
+    expect((await nav('/api/v1/cells', { cookie })).status).toBe(200)
+    expect((await nav('/api/update/status', { cookie })).status).not.toBe(401)
+
+    // Sign-out needs the CSRF proof, clears the cookie and ends the session
+    // on the plane: the very next request with the old cookie is refused.
+    const noProof = await fetch(`${base}/api/v1/auth/sign-out`, {
+      method: 'POST',
+      headers: { cookie },
+    })
+    expect(noProof.status).toBe(403)
+    expect((await nav('/api/v1/cells', { cookie })).status).toBe(200)
+    const out = await fetch(`${base}/api/v1/auth/sign-out`, {
+      method: 'POST',
+      headers: { cookie, ...csrf },
+    })
+    expect(out.status).toBe(200)
+    expect(out.headers.getSetCookie().join('\n')).toMatch(/^of_session=; Path=\/; Max-Age=0/m)
+    const after = await nav('/api/v1/cells', { cookie })
+    expect(after.status).toBe(401)
+    expect((await after.json()).error.code).toBe('OF_SESSION_INVALID')
+    // A stale cookie on a navigation is cleared and sent to sign in.
+    const stale = await nav('/workers', { cookie })
+    expect(stale.status).toBe(302)
+    expect(stale.headers.get('location')).toBe('/sign-in?next=%2Fworkers')
+    expect(stale.headers.getSetCookie().join('\n')).toMatch(/of_session=; Path=\/; Max-Age=0/)
+
+    // Revoking a session from another one takes effect on its next request.
+    const victim = await signIn(consolePort)
+    const sessions = (await (await nav('/api/v1/auth/sessions', { cookie: victim })).json())
+      .data as Array<{ id: string; current: boolean }>
+    const victimId = sessions.find((s) => s.current)!.id
+    const revoke = await fetch(`${base}/api/v1/auth/sessions/${victimId}`, {
+      method: 'DELETE',
+      headers: { cookie: SESSION, ...csrf },
+    })
+    expect(revoke.status).toBe(200)
+    expect((await nav('/api/v1/cells', { cookie: victim })).status).toBe(401)
+    expect((await nav('/api/v1/cells', { cookie: SESSION })).status).toBe(200)
+  })
+
+  it('confines a member session to member permissions and the workspace page', async () => {
+    const team = `ce2e-member-${suffix}`
+    expect((await api('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
+    const login = `member-${suffix}`
+    const created = await api('POST', '/api/v1/members', { login, teamId: team, role: 'viewer' })
+    expect(created.status).toBe(201)
+    const credential = (created.body.data as unknown as { credential: string }).credential
+    const cookie = await signIn(consolePort, login, credential)
+    const base = `http://127.0.0.1:${consolePort}`
+    const get = (path: string) => fetch(base + path, { headers: { cookie }, redirect: 'manual' })
+
+    const who = await get('/api/v1/auth/session')
+    expect((await who.json()).data.principal).toEqual({ kind: 'member', login })
+    expect((await get('/api/v1/identity')).status).toBe(200)
+    expect((await get('/api/v1/members')).status).toBe(403)
+    expect((await get('/api/update/status')).status).toBe(403)
+    const page = await get('/settings')
+    expect(page.status).toBe(302)
+    expect(page.headers.get('location')).toBe('/workspace')
+    expect((await get('/workspace')).status).not.toBe(302)
+  })
+
+  it('behind a trusted TLS proxy: __Host- cookie, relayed client address, per-address limits', async () => {
+    const proxied = await startConsole({ CONSOLE_TRUST_PROXY: 'true' })
+    extraConsoles.push(proxied.proc)
+    const signInVia = (xff: string, login: string, password: string) =>
+      rawRequest(
+        proxied.port,
+        'POST',
+        '/api/v1/auth/sign-in',
+        {
+          ...json,
+          ...csrf,
+          host: 'console.example.net',
+          'x-forwarded-proto': 'https',
+          'x-forwarded-for': xff,
+        },
+        JSON.stringify({ login, password })
+      )
+
+    const ok = await signInVia('198.51.100.7', 'admin', PASSWORD)
+    expect(ok.status).toBe(201)
+    const cookies = ok.headers['set-cookie'] as string[]
+    expect(cookies[0]).toMatch(
+      /^__Host-of_session=ofs_[0-9a-f]{64}; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict; Secure$/
+    )
+    // The plain development cookie is retired by a secure sign-in.
+    expect(cookies).toContain('of_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict')
+    const cookie = cookies[0]!.split(';')[0]!
+    const listed = await rawRequest(proxied.port, 'GET', '/api/v1/auth/sessions', {
+      cookie,
+      host: 'console.example.net',
+      'x-forwarded-proto': 'https',
+    })
+    expect(listed.status).toBe(200)
+    const current = (JSON.parse(listed.text).data as Array<{ current: boolean; ip: string }>).find(
+      (s) => s.current
+    )
+    // The last X-Forwarded-For hop (the one the trusted proxy appended).
+    expect(current?.ip).toBe('198.51.100.7')
+
+    // Repeated failures from one address are throttled on the plane; another
+    // address (and the real admin login) is unaffected.
+    const attacker = '203.0.113.9'
+    const statuses: number[] = []
+    let retryAfter: unknown
+    for (let i = 0; i < 6; i++) {
+      const res = await signInVia(`10.0.0.1, ${attacker}`, `ghost-${suffix}-${i}`, 'x'.repeat(20))
+      statuses.push(res.status)
+      if (res.status === 429) retryAfter = res.headers['retry-after']
+    }
+    expect(statuses.slice(0, 4)).toEqual([401, 401, 401, 401])
+    expect(statuses.at(-1)).toBe(429)
+    expect(Number(retryAfter)).toBeGreaterThan(0)
+    // Even the right password is refused from the locked address...
+    expect((await signInVia(attacker, 'admin', PASSWORD)).status).toBe(429)
+    // ...while another address still signs in.
+    expect((await signInVia('198.51.100.8', 'admin', PASSWORD)).status).toBe(201)
+  })
+
+  it('handles every spelling of the sign-in path itself: the token never reaches a body', async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    // A throwaway session: an encoded sign-in path used to be proxied to the
+    // plane as `Authorization: Session …`, which answered with the new token
+    // in a JS-readable body.
+    let cookie = await signIn(consolePort)
+    for (const path of [
+      '/api/v1/auth/sign%2Din',
+      '/api/v1/auth/sign%2din',
+      '/api/v1/auth/%73ign-in',
+      '/api/v1//auth/sign-in/',
+    ]) {
+      const res = await fetch(base + path, {
+        method: 'POST',
+        headers: { ...json, ...csrf, cookie },
+        body: JSON.stringify({ login: 'admin', password: PASSWORD }),
+      })
+      expect(res.status, path).toBe(201)
+      const text = await res.text()
+      expect(text, path).not.toMatch(/ofs_[0-9a-f]{64}/)
+      const [set] = res.headers.getSetCookie()
+      expect(set, path).toMatch(/^of_session=ofs_[0-9a-f]{64};/)
+      cookie = set!.split(';')[0]!
+    }
+    const get = await fetch(`${base}/api/v1/auth/sign%2Din`, { headers: { cookie } })
+    expect(get.status).toBe(405)
+    expect(await get.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+  })
+
+  it('reads only the __Host- cookie over HTTPS and does not trust a loopback Host alone', async () => {
+    const local = await signIn(consolePort)
+    const localToken = local.slice('of_session='.length)
+    const proxied = await startConsole({ CONSOLE_TRUST_PROXY: 'true' })
+    extraConsoles.push(proxied.proc)
+    const https = { host: 'console.example.net', 'x-forwarded-proto': 'https' }
+    // A plain `of_session` (tossable from a sibling subdomain) is ignored in
+    // secure mode, even when it holds a live session.
+    const tossed = await rawRequest(proxied.port, 'GET', '/api/v1/auth/session', {
+      ...https,
+      cookie: local,
+    })
+    expect(tossed.status).toBe(401)
+    expect(JSON.parse(tossed.text).error.code).toBe('OF_SESSION_REQUIRED')
+    const real = await rawRequest(proxied.port, 'GET', '/api/v1/auth/session', {
+      ...https,
+      cookie: `__Host-of_session=${localToken}`,
+    })
+    expect(real.status).toBe(200)
+
+    // A TLS proxy without CONSOLE_TRUST_PROXY that forwards `Host: localhost`:
+    // the browser's https Origin still gets the Secure cookie.
+    const body = JSON.stringify({ login: 'admin', password: PASSWORD })
+    const viaTls = await rawRequest(
+      consolePort,
+      'POST',
+      '/api/v1/auth/sign-in',
+      { ...json, ...csrf, host: 'localhost:8788', origin: 'https://console.example.net' },
+      body
+    )
+    expect(viaTls.status).toBe(201)
+    const secureCookie = (viaTls.headers['set-cookie'] as string[])[0]!
+    expect(secureCookie).toMatch(/^__Host-of_session=ofs_[0-9a-f]{64}; .*; Secure$/)
+    const after = await rawRequest(consolePort, 'GET', '/api/v1/auth/session', {
+      host: 'localhost:8788',
+      cookie: secureCookie.split(';')[0]!,
+    })
+    expect(after.status).toBe(200)
+    // The same proxy in front of a plain-HTTP remote origin is refused.
+    const viaHttp = await rawRequest(
+      consolePort,
+      'POST',
+      '/api/v1/auth/sign-in',
+      { ...json, ...csrf, host: 'localhost:8788', origin: 'http://console.example.net' },
+      body
+    )
+    expect(viaHttp.status).toBe(400)
+    expect(JSON.parse(viaHttp.text).error.code).toBe('OF_CONSOLE_INSECURE_ORIGIN')
+    expect(viaHttp.headers['set-cookie']).toBeUndefined()
+  })
+
+  it('keeps the deprecated Basic-auth mode available behind CONSOLE_LEGACY_BASIC_AUTH', async () => {
+    const legacy = await startConsole({ CONSOLE_LEGACY_BASIC_AUTH: 'true' })
+    extraConsoles.push(legacy.proc)
+    const base = `http://127.0.0.1:${legacy.port}`
+    const state = await fetch(`${base}/console-auth/state`)
+    expect((await state.json()).data).toEqual({ legacyBasicAuth: true })
+    expect(
+      (await fetch(`http://127.0.0.1:${consolePort}/console-auth/state`).then((r) => r.json())).data
+    ).toEqual({
+      legacyBasicAuth: false,
+    })
+    const anonymous = await fetch(`${base}/api/v1/cells`)
+    expect(anonymous.status).toBe(401)
+    expect(anonymous.headers.get('www-authenticate')).toBe('Basic realm="openflare-console"')
+    expect(
+      (await fetch(`${base}/api/v1/cells`, { headers: { authorization: BASIC } })).status
+    ).toBe(200)
+  })
+
   it('serves `of login --browser --url <console>`: healthz, PKCE exchange, ofk_ bearer', async () => {
     const base = `http://127.0.0.1:${consolePort}`
     // CLI preflight: open, and never handed the admin credential.
@@ -203,13 +554,13 @@ maybe('console backend e2e (real plane + real console server)', () => {
       (await fetch(`${base}/api/v1/cli-auth/approve`, { method: 'POST', body: '{}' })).status
     ).toBe(401)
 
-    // Approve as the console admin would (the console injects the master token).
+    // Approve as the signed-in console admin would.
     const verifier = 'w'.repeat(64)
     const challenge = createHash('sha256').update(verifier).digest('base64url')
     const approve = await fetch(`${base}/api/v1/cli-auth/approve`, {
       method: 'POST',
       headers: {
-        authorization: AUTH,
+        cookie: SESSION,
         'x-openflare-console-request': '1',
         'content-type': 'application/json',
       },
@@ -222,7 +573,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
     const exchange = (body: unknown) =>
       fetch(`${base}/api/v1/cli-auth/exchange`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: AUTH },
+        headers: { 'content-type': 'application/json', cookie: SESSION, authorization: BASIC },
         body: JSON.stringify(body),
       })
     const ex = await exchange({ code, verifier })
@@ -248,7 +599,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
         method,
         headers: {
-          authorization: AUTH,
+          cookie: SESSION,
           ...(csrf ? { 'x-openflare-console-request': '1' } : {}),
           ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
         },

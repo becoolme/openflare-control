@@ -166,6 +166,13 @@ export async function pruneRetention(
   d1TransferArtifacts?: D1TransferArtifactStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
+  // Dead console sessions carry no audit value of their own (sign-in,
+  // sign-out and revocation are audit events); keep them 30 days so the
+  // sessions list can still explain a recent forced sign-out.
+  await pool.query(
+    `delete from plane_console_sessions
+      where coalesce(revoked_at, least(expires_at, idle_expires_at)) < now() - interval '30 days'`
+  )
   await pruneD1QueryInsights(pool)
   // OAuth rows are useful audit state after expiry/revocation, but the sealed
   // delegated management credential is not. Clear it independently of the

@@ -5,6 +5,7 @@ import type {
   AuditEvent,
   BackupSettings,
   BackupableVolume,
+  ConsoleSession,
   Container,
   ContainerDeployment,
   ContainerInput,
@@ -308,6 +309,105 @@ export class PlaneOpenApiClient {
         recorded: true
       }
     }>('POST', `/api/v1/audit-events`, {}, args.body)
+  }
+
+  async getAuthSession(_args: Record<string, never>): Promise<{
+    data: {
+      principal: {
+        kind: 'admin' | 'member'
+        login: string
+      }
+      aal: number
+      session: ConsoleSession | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        principal: {
+          kind: 'admin' | 'member'
+          login: string
+        }
+        aal: number
+        session: ConsoleSession | null
+      }
+    }>('GET', `/api/v1/auth/session`, {}, undefined)
+  }
+
+  async getAuthSessions(_args: Record<string, never>): Promise<{
+    data: Array<ConsoleSession>
+  }> {
+    return this.request<{
+      data: Array<ConsoleSession>
+    }>('GET', `/api/v1/auth/sessions`, {}, undefined)
+  }
+
+  async postAuthSessionsRevokeOthers(_args: Record<string, never>): Promise<{
+    data: {
+      revoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        revoked: number
+      }
+    }>('POST', `/api/v1/auth/sessions/revoke-others`, {}, undefined)
+  }
+
+  async deleteAuthSessionsById(args: {
+    path: {
+      id: string
+    }
+  }): Promise<{
+    data: {
+      id: string
+      revoked: true
+    }
+  }> {
+    return this.request<{
+      data: {
+        id: string
+        revoked: true
+      }
+    }>('DELETE', `/api/v1/auth/sessions/${encodeURIComponent(args.path['id'])}`, {}, undefined)
+  }
+
+  async postAuthSignIn(args: {
+    body: {
+      login: string
+      password: string
+    }
+  }): Promise<{
+    data: {
+      token: string
+      principal: {
+        kind: 'admin' | 'member'
+        login: string
+      }
+      session: ConsoleSession
+    }
+  }> {
+    return this.request<{
+      data: {
+        token: string
+        principal: {
+          kind: 'admin' | 'member'
+          login: string
+        }
+        session: ConsoleSession
+      }
+    }>('POST', `/api/v1/auth/sign-in`, {}, args.body)
+  }
+
+  async postAuthSignOut(_args: Record<string, never>): Promise<{
+    data: {
+      signedOut: true
+    }
+  }> {
+    return this.request<{
+      data: {
+        signedOut: true
+      }
+    }>('POST', `/api/v1/auth/sign-out`, {}, undefined)
   }
 
   async getAuthStepUpActions(_args: Record<string, never>): Promise<{
@@ -6025,4 +6125,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 309 as const
+export const generatedOpenApiOperationCount = 315 as const

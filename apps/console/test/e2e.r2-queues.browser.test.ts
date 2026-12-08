@@ -12,7 +12,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 import { startFakeCell, type CellOp, type FakeCell, type OpReply } from './fakeCell.js'
 
 const run = !!process.env.DATABASE_URL && existsSync('.output/public/index.html')
@@ -156,8 +156,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
   })
 
   async function openPage(path: string, opts: { clipboard?: boolean } = {}): Promise<Page> {
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
+    const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: `http://127.0.0.1:${h.consolePort}`,
       acceptDownloads: true,
     })

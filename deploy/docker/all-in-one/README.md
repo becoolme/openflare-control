@@ -319,7 +319,17 @@ API (`/api/v1`) is never exposed publicly: use the loopback `PLANE_BIND`
   `PLANE_SECRETS_KEY`, `CONSOLE_AUTH_PASSWORD`) are mounted as **files** via
   Compose `secrets` (`<NAME>_FILE`), never as container environment, so they
   are absent from `docker inspect` / `/proc/1/environ`. A missing env still
-  fails closed in the app at startup.
+  fails closed in the app at startup. The plane also reads
+  `CONSOLE_AUTH_PASSWORD`: it verifies the administrator's console sign-in.
+- **Console sign-in**: browsers sign in on `/sign-in` (`admin` with
+  `CONSOLE_AUTH_PASSWORD`, or a member login and credential) and get a
+  revocable session in an HttpOnly, `SameSite=Strict` cookie. Behind the tls
+  profile's Traefik edge the cookie is `__Host-of_session` and `Secure`
+  (`CONSOLE_TRUST_PROXY` defaults to `true` here; set it to `false` if you
+  publish the console port another way). On the loopback dev port it is a
+  plain `of_session` cookie. `CONSOLE_LEGACY_BASIC_AUTH=true` restores the
+  deprecated HTTP Basic gate for one transition period. See
+  [docs/console.md](../../../docs/console.md#sign-in-and-sessions).
 
 ## vs standalone (`openflare/deploy/standalone`)
 

@@ -46,6 +46,13 @@ console (**Audit log** in the side navigation) or through
 - **Sensitive reads**: backup downloads, and member logins: a successful
   `GET /api/v1/identity` that carries `x-openflare-audit-login: 1` is recorded
   as `member.login`.
+- **Console sign-in**: `auth.sign_in` (with the session's public id),
+  `auth.sign_in_failed` (`details.reason`: `invalid_credentials` or
+  `admin_sign_in_disabled`, plus `lockedForSeconds` when the attempt tripped
+  the rate limit; the actor is named only when the login exists),
+  `auth.sign_out` and `auth.session.revoked` (one session, or
+  `revoke-others` with the count). The recorded address is the browser's, as
+  relayed by the console.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
   `git_runner`.
 - **Audit exports** as `audit.export`, with the filters used.
@@ -128,5 +135,6 @@ address.
   `api_key.update` (label, scopes, expiry).
 - The plane has no backup restore endpoint, so restores are not audited.
 - The console proxy forwards client `X-Forwarded-For` unchanged and does not
-  yet report its own Basic-auth login failures or in-panel update triggers
-  (`console.login.failed`, `update.*`); the reporting endpoint exists.
+  yet report in-panel update triggers (`update.*`), nor failed logins in the
+  deprecated `CONSOLE_LEGACY_BASIC_AUTH` mode (`console.login.failed`); the
+  reporting endpoint exists. Session sign-ins are recorded by the plane.

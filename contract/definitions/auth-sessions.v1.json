@@ -1,0 +1,222 @@
+{
+  "schemaVersion": 1,
+  "id": "auth-sessions",
+  "version": 1,
+  "owner": "auth-sessions",
+  "operations": [
+    {
+      "id": "auth.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/sign-in",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sign-out",
+      "method": "POST",
+      "path": "/api/v1/auth/sign-out",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.session.get",
+      "method": "GET",
+      "path": "/api/v1/auth/session",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sessions.list",
+      "method": "GET",
+      "path": "/api/v1/auth/sessions",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sessions.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/auth/sessions/{id}",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "auth.sessions.revoke-others",
+      "method": "POST",
+      "path": "/api/v1/auth/sessions/revoke-others",
+      "source": "admin/authSessions.ts#registerAuthSessions",
+      "input": [],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/authSessions.e2e.test.ts",
+        "apps/plane/src/authSessions.test.ts"
+      ],
+      "description": "Console sign-in sessions (sign-in, sign-out, current session, list/revoke). Validated by the production zod schemas in admin/authSessions.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "auth.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/sign-in",
+      "io": "body",
+      "fields": ["login", "password"],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/authSessions.ts (registered in the OpenAPI registry); src/authSessions.e2e.test.ts covers accepted credentials, wrong passwords, unknown fields and the rate limit."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "auth.sign-in",
+      "method": "POST",
+      "path": "/api/v1/auth/sign-in",
+      "fields": [
+        "principal.kind",
+        "principal.login",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent",
+        "token"
+      ],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+    },
+    {
+      "operation": "auth.sign-out",
+      "method": "POST",
+      "path": "/api/v1/auth/sign-out",
+      "fields": ["signedOut"],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+    },
+    {
+      "operation": "auth.session.get",
+      "method": "GET",
+      "path": "/api/v1/auth/session",
+      "fields": [
+        "aal",
+        "principal.kind",
+        "principal.login",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent"
+      ],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+    },
+    {
+      "operation": "auth.sessions.list",
+      "method": "GET",
+      "path": "/api/v1/auth/sessions",
+      "fields": [
+        "[].aal",
+        "[].createdAt",
+        "[].current",
+        "[].expiresAt",
+        "[].id",
+        "[].idleExpiresAt",
+        "[].ip",
+        "[].lastSeenAt",
+        "[].userAgent"
+      ],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+    },
+    {
+      "operation": "auth.sessions.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/auth/sessions/{id}",
+      "fields": ["id", "revoked"],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+    },
+    {
+      "operation": "auth.sessions.revoke-others",
+      "method": "POST",
+      "path": "/api/v1/auth/sessions/revoke-others",
+      "fields": ["revoked"],
+      "owner": "auth-sessions",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/authSessions.e2e.test.ts asserts the returned envelopes (token, principal, session metadata, revocation counts)."
+    }
+  ]
+}

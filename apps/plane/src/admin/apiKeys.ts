@@ -3,7 +3,7 @@ import type { Context, Hono } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
+import { type AdminDeps, isMaster, parse, readJson, rows, type Row } from './context.js'
 import { auditHint } from '../audit.js'
 
 declare module 'hono' {
@@ -577,13 +577,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
   // authenticated — and is then refused, because key management may not be
   // exercised by anything but the master credential.
   app.use('/api/v1/api-keys*', async (c, next) => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    const a = createHash('sha256').update(token).digest()
-    const b = createHash('sha256')
-      .update(deps.adminToken ?? '')
-      .digest()
-    if (!deps.adminToken || a.length !== b.length || !a.equals(b)) {
+    if (!isMaster(c)) {
       throw new OfControlError(
         403,
         'API key management requires the master admin token',

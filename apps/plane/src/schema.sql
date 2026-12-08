@@ -138,6 +138,34 @@ create table if not exists plane_members (
   credential_hash text unique not null,
   revoked_at timestamptz
 );
+-- Console sign-in sessions (docs/security/authorization-inventory.md). The
+-- browser holds a random 32-byte token in an HttpOnly cookie; only its
+-- SHA-256 is stored, so a database read cannot replay a session. `aal` is
+-- the authenticator assurance level: 1 = password/credential only, 2 = a
+-- second factor (reserved; nothing mints aal 2 yet). `step_up_at` is the
+-- last fresh-authentication time for sensitive actions (reserved).
+create table if not exists plane_console_sessions (
+  id_hash text primary key,
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  aal smallint not null default 1 check (aal in (1,2)),
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  step_up_at timestamptz,
+  expires_at timestamptz not null,
+  idle_expires_at timestamptz not null,
+  ip text,
+  user_agent text,
+  revoked_at timestamptz
+);
+-- The credential the session was opened with: a member's credential hash, or
+-- an HMAC of the console password for the admin. A session whose fingerprint
+-- no longer matches (or is null) is dead.
+alter table plane_console_sessions add column if not exists credential_fingerprint text;
+create index if not exists plane_console_sessions_principal
+  on plane_console_sessions(principal_kind, login, created_at desc);
+create index if not exists plane_console_sessions_expiry
+  on plane_console_sessions(expires_at);
 create table if not exists plane_team_members (
   team_id text not null references plane_teams(team_id) on delete cascade,
   login text not null references plane_members(login),

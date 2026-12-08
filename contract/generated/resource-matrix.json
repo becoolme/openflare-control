@@ -30,6 +30,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.auth-sessions.references",
+    "layer": "resource-catalog",
+    "resource": "auth-sessions",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.backups.references",
     "layer": "resource-catalog",
     "resource": "backups",
