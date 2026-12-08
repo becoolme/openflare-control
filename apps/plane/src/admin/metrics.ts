@@ -2,7 +2,7 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
-import { type AdminDeps, isMaster, parse } from './context.js'
+import { type AdminDeps, isMaster, parse, readJson } from './context.js'
 import { teamRole } from './members.js'
 import { pgAlertStateStore } from '../metrics/alerts.js'
 import { recordAudit } from '../audit.js'
@@ -176,7 +176,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
 
   app.post('/api/v1/metrics/alert-rules', async (c) => {
     const a = actor(c)
-    const input = parse(alertRuleInput, await c.req.json().catch(() => ({})))
+    const input = parse(alertRuleInput, await readJson(c))
     if (input.teamId == null) {
       if (!a.admin)
         throw new OfControlError(
@@ -211,7 +211,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
 
   app.patch('/api/v1/metrics/alert-rules/:ruleId', async (c) => {
     await loadWritable(c, true)
-    const patch = parse(alertRulePatch, await c.req.json().catch(() => ({})))
+    const patch = parse(alertRulePatch, await readJson(c))
     const rule = await patchAlertRule(deps.pool, c.req.param('ruleId')!, patch)
     await writeAlertRuleAudit(deps, c, 'alert_rule.update', rule)
     return c.json({ data: { rule } })
