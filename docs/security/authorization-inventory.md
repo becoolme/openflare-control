@@ -111,10 +111,25 @@ OF_SECOND_FACTOR_INVALID`.
 OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   client address the session signed in from, IPv6 grouped by /64), five
   attempts in five minutes, then a lockout from one minute doubling to one
-  hour; and per principal across all addresses, 50 in an hour, then 15
-  minutes doubling to one hour. Someone holding only the password, signing
-  in from another address, cannot lock the owner's address out. A right code
-  clears the address bucket.
+  hour (a session with no recorded address gets a bucket of its own); and
+  per principal across all addresses, 50 in an hour, then 15 minutes
+  doubling to one day. Failures at one address do not lock out another. The
+  account-wide ceiling does: someone holding only the password can, from
+  many addresses, lock the owner out everywhere. Each time it locks, the
+  plane records `auth.second_factor.locked` and sends the
+  `auth.second_factor.locked` notification (once per lock); the owner should
+  rotate the password. The account-wide strikes survive window resets and
+  are cleared only by a successful second-factor check or a reset of the
+  principal's factor (member reset, break-glass, or removal). A right code
+  also clears the address bucket.
+- The address is the one the session signed in from: the browser address
+  the console relays, read from the last `X-Forwarded-For` hop only when
+  `CONSOLE_TRUST_PROXY=true` (and, for direct calls to the plane, the first
+  hop only when `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`). Like sign-in throttling, the
+  per-address buckets are only as good as that address: enable these
+  settings only behind a proxy that overwrites `X-Forwarded-For`, or a
+  client can pick a fresh address per attempt and be bounded by the
+  account-wide ceiling alone.
 - Removing the factor (`DELETE /api/v1/auth/mfa/totp`) and regenerating
   recovery codes (`POST /api/v1/auth/mfa/recovery-codes`) need a current TOTP
   or recovery code in the body, on top of the step-up policy. Removing the

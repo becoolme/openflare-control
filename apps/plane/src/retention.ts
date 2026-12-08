@@ -178,10 +178,12 @@ export async function pruneRetention(
   await pool.query(
     `delete from plane_mfa_totp where confirmed_at is null and created_at < now() - interval '1 day'`
   )
-  // Attempt counters only matter while a window or lock is open.
+  // Attempt counters only matter while a window or lock is open, except the
+  // principal-wide strikes, which stay until a successful check or a reset.
   await pool.query(
     `delete from plane_mfa_attempts
-      where coalesce(locked_until, last_failure_at) < now() - interval '1 day'`
+      where coalesce(locked_until, last_failure_at) < now() - interval '1 day'
+        and (bucket <> '*' or strikes = 0)`
   )
   await pruneD1QueryInsights(pool)
   // OAuth rows are useful audit state after expiry/revocation, but the sealed

@@ -196,7 +196,9 @@ session still needs verifying; until then every other route answers
 member, its `ofm_` credential); a wrong one is `401 OF_REAUTH_FAILED`. Wrong
 codes get `401 OF_SECOND_FACTOR_INVALID`. Attempts are counted before they are
 checked, per principal and client address (five in five minutes) and per
-principal overall (50 in an hour); past either, `429
+principal across all addresses (50 in an hour, then a lock from 15 minutes
+doubling to a day, which locks every address and sends the
+`auth.second_factor.locked` notification); past either, `429
 OF_SECOND_FACTOR_RATE_LIMITED` with `Retry-After`. A member's or a Basic-authenticated admin's legacy Basic
 credential stops working once that principal has a factor
 (`401 OF_BASIC_AUTH_DISABLED`). The second factor applies to console sessions

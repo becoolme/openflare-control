@@ -82,9 +82,10 @@ Origin. An HTTPS console only ever reads `__Host-of_session`; a plain
 
 Behind a TLS reverse proxy, set `CONSOLE_TRUST_PROXY=true` so the console
 reads `X-Forwarded-Proto` (to issue the Secure cookie) and the last
-`X-Forwarded-For` hop (for the session's address and the rate limit). Only
-set it when the proxy overwrites those headers and the console port is not
-reachable around it. The all-in-one compose file sets it for its Traefik
+`X-Forwarded-For` hop (for the session's address, the sign-in rate limit and
+the per-address second-factor limit). Only set it when the proxy overwrites
+those headers and the console port is not reachable around it; otherwise a
+client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
 edge.
 
 ### Two-factor authentication
@@ -109,8 +110,12 @@ works once. Until that step succeeds the session can only finish or cancel
 the sign-in: pages redirect back to `/sign-in` and API calls get
 `403 OF_SECOND_FACTOR_REQUIRED`. A successful verification replaces the
 session cookie with a new one. Failed codes are limited per client address
-and per account (`429` with `Retry-After`), so failures from somewhere else do
-not lock you out.
+(`429` with `Retry-After`): failures at another address do not lock yours.
+There is also an account-wide ceiling (50 failures an hour across all
+addresses, then a lock from 15 minutes up to a day) that does lock every
+address, yours included. When it trips, the plane sends the
+`auth.second_factor.locked` notification: someone has the password, so
+change it (for a member, rotate the member credential).
 
 The second factor protects console sign-in only. Member credentials used as
 API Bearer tokens, API keys and the MCP OAuth authorize page are not asked for

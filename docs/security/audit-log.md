@@ -62,7 +62,9 @@ console (**Audit log** in the side navigation) or through
   session's public id and the one it `replaced`) and
   `auth.second_factor.failed` (`details.method`, `details.purpose`:
   `sign_in`, `enroll`, `remove` or `regenerate`, plus `lockedForSeconds` when
-  the attempt tripped the limit). `auth.mfa.reset` records a member reset by
+  the attempt tripped the limit), `auth.second_factor.locked` (the
+  account-wide attempt ceiling locked every address: `details.purpose`,
+  `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
   the admin (with the sessions revoked) and the break-glass reset of the
   admin (`actor_kind=system`, `actor_id=break-glass`,
   `details.severity=high`). Codes, secrets and `otpauth://` URIs are never

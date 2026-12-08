@@ -1165,8 +1165,9 @@ export const contracts: Record<string, OperationContract> = {
       'or an unused recovery code. On success the pending session is revoked and a new aal 2 ' +
       'session with the same absolute expiry is returned with a new token, once. Every attempt is ' +
       'counted before it is checked, per principal and client address (five in five minutes) and ' +
-      'per principal (fifty an hour); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with ' +
-      'Retry-After. Audited as ' +
+      'per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a ' +
+      'day, audited as `auth.second_factor.locked` and notified); past either, 429 ' +
+      'OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as ' +
       '`auth.second_factor.succeeded` / `.failed`; codes are never recorded.',
     body: secondFactorCodeInput,
     response: z.looseObject({

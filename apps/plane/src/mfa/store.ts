@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from 'pg'
+import { clearAttempts } from './attempts.js'
 
 /**
  * Second-factor rows, keyed by `(principal_kind, login)`; the operator is
@@ -42,6 +43,8 @@ export async function clearSecondFactors(
       returning used_at`,
     [kind, login]
   )
+  // Attempt counters, locks and strikes go with the factor.
+  await clearAttempts(db, kind, login)
   return {
     totp: totp.rows.some((row) => row.confirmed_at != null),
     recoveryCodes: codes.rows.filter((row) => row.used_at == null).length,

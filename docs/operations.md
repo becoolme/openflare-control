@@ -67,6 +67,15 @@ creates records or changes Cloudflare proxy/SSL settings.
 
 ## Transport security (TLS)
 
+> **Trusted proxies and client addresses.** Sign-in throttling and the
+> per-address second-factor attempt limits key on the client address. The
+> console takes it from the last `X-Forwarded-For` hop when
+> `CONSOLE_TRUST_PROXY=true`; the plane takes the first hop when
+> `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`. Enable these only behind
+> a proxy that overwrites `X-Forwarded-For` and cannot be bypassed;
+> otherwise a client picks its own address for every attempt and only the
+> per-login and account-wide ceilings still hold.
+
 The plane and console speak plain HTTP. Everything on the wire is sensitive:
 bearer tokens authenticate the plane's cell and management APIs, the console's
 sign-in password and session cookie gate its proxied management surface, and the cell

@@ -182,7 +182,7 @@ maybe('TOTP second factor e2e', () => {
     await pool.query(
       `insert into plane_notification_subscriptions (channel_id, event_type)
        select $1, unnest(array['auth.mfa.enrolled','auth.mfa.removed','auth.recovery_code.used',
-                               'auth.mfa.break_glass'])`,
+                               'auth.mfa.break_glass','auth.second_factor.locked'])`,
       [channel]
     )
     await clearSecondFactors(pool, 'admin', 'admin')
@@ -544,12 +544,145 @@ maybe('TOTP second factor e2e', () => {
       code: await freshCode('member', login, secret),
     })
     expect(right.status).toBe(429)
-    const sibling = await signIn(login, credential)
-    const fromSibling = await call('POST', '/api/v1/auth/verify', session(sibling.token, true), {
+    // Another session from the same address shares the lock.
+    const nearby = await signInFrom(login, credential, '198.51.100.99')
+    for (let i = 0; i < 5; i++)
+      await call('POST', '/api/v1/auth/verify', session(nearby.token, true), {
+        method: 'totp',
+        code: '000000',
+      })
+    const sameAddress = await signInFrom(login, credential, '198.51.100.99')
+    const fromSameAddress = await call(
+      'POST',
+      '/api/v1/auth/verify',
+      session(sameAddress.token, true),
+      { method: 'totp', code: await freshCode('member', login, secret) }
+    )
+    expect(fromSameAddress.status).toBe(429)
+  })
+
+  it('sessions with no recorded address do not share a bucket', async () => {
+    const { login, credential } = await newMember('no-address')
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
+    // Neither session carries a client address (no relayed header).
+    const first = await signIn(login, credential)
+    for (let i = 0; i < 5; i++)
+      await call('POST', '/api/v1/auth/verify', session(first.token, true), {
+        method: 'totp',
+        code: '000000',
+      })
+    const locked = await call('POST', '/api/v1/auth/verify', session(first.token, true), {
       method: 'totp',
       code: await freshCode('member', login, secret),
     })
-    expect(fromSibling.status).toBe(429)
+    expect(locked.status).toBe(429)
+    const { rows } = await pool.query(
+      `select bucket from plane_mfa_attempts where principal_kind='member' and login=$1
+        order by bucket`,
+      [login]
+    )
+    expect(rows.map((r) => r.bucket)).toEqual(['*', `session:${sha256(first.token).slice(0, 16)}`])
+    const second = await signIn(login, credential)
+    const verified = await call('POST', '/api/v1/auth/verify', session(second.token, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(verified.status, verified.text).toBe(200)
+  })
+
+  it('notifies once per account-wide lock, and escalates it up to a day', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('ceiling')
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
+    const ceiling = (sql: string) =>
+      pool.query(
+        `update plane_mfa_attempts set ${sql}
+          where principal_kind='member' and login=$1 and bucket='*'`,
+        [login]
+      )
+    const principalRow = async () =>
+      (
+        await pool.query(
+          `select failures, strikes, locked_until from plane_mfa_attempts
+            where principal_kind='member' and login=$1 and bucket='*'`,
+          [login]
+        )
+      ).rows[0]
+    let n = 0
+    const wrong = async () => {
+      const s = await signInFrom(login, credential, `192.0.2.${++n}`)
+      return call('POST', '/api/v1/auth/verify', session(s.token, true), {
+        method: 'totp',
+        code: '000000',
+      })
+    }
+
+    // One step short of the ceiling: the next wrong code locks every address.
+    expect((await wrong()).status).toBe(401)
+    await ceiling('failures=49')
+    const tripped = await wrong()
+    expect(tripped.status).toBe(429)
+    expect(Number(tripped.headers.get('retry-after'))).toBe(900)
+    // Refused attempts while locked do not notify again.
+    for (let i = 0; i < 3; i++) expect((await wrong()).status).toBe(429)
+    const owner = await signInFrom(login, credential, '203.0.113.50')
+    expect(
+      (
+        await call('POST', '/api/v1/auth/verify', session(owner.token, true), {
+          method: 'totp',
+          code: await freshCode('member', login, secret),
+        })
+      ).status
+    ).toBe(429)
+    const lockedRows = () =>
+      audit('auth.second_factor.locked', since, 'failed').then((rows) =>
+        rows.filter((e) => e.actor_id === login)
+      )
+    const notices = async () =>
+      (await deliveries('auth.second_factor.locked', since)).filter((d) =>
+        JSON.stringify(d).includes(login)
+      )
+    expect(await lockedRows()).toHaveLength(1)
+    expect((await lockedRows())[0].details).toMatchObject({
+      purpose: 'sign_in',
+      lockedForSeconds: 900,
+      strikes: 1,
+    })
+    expect(await notices()).toHaveLength(1)
+    expect(JSON.stringify(await notices())).not.toMatch(/000000/)
+
+    // The lock ends and the window resets long after the last failure:
+    // strikes are kept, so the next lock is longer.
+    await ceiling(
+      `locked_until=now() - interval '1 second', window_started_at=now() - interval '2 hours',
+       last_failure_at=now() - interval '2 hours'`
+    )
+    expect((await wrong()).status).toBe(401)
+    expect(await principalRow()).toMatchObject({ failures: 1, strikes: 1 })
+    await ceiling('failures=49')
+    const second = await wrong()
+    expect(Number(second.headers.get('retry-after'))).toBe(1800)
+    // Capped at a day.
+    await ceiling(`locked_until=null, failures=49, strikes=10`)
+    const capped = await wrong()
+    expect(Number(capped.headers.get('retry-after'))).toBe(86400)
+    expect(await lockedRows()).toHaveLength(3)
+    expect(await notices()).toHaveLength(3)
+
+    // Only a successful check clears the strikes.
+    await ceiling(`locked_until=null, failures=0`)
+    const fresh = await signInFrom(login, credential, '203.0.113.51')
+    const verified = await call('POST', '/api/v1/auth/verify', session(fresh.token, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(verified.status, verified.text).toBe(200)
+    expect(await principalRow()).toMatchObject({ strikes: 0 })
+
+    // A reset of the member's factor forgets every counter.
+    await ceiling('strikes=4')
+    expect((await call('DELETE', `/api/v1/members/${login}/mfa`, admin)).status).toBe(200)
+    expect(await principalRow()).toBeUndefined()
   })
 
   it('counts concurrent attempts before evaluating them', async () => {

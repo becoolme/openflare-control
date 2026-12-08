@@ -1866,7 +1866,7 @@
       "post": {
         "operationId": "post_auth_verify",
         "summary": "Verify the second factor of a pending session",
-        "description": "Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once) or an unused recovery code. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Every attempt is counted before it is checked, per principal and client address (five in five minutes) and per principal (fifty an hour); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as `auth.second_factor.succeeded` / `.failed`; codes are never recorded.",
+        "description": "Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once) or an unused recovery code. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Every attempt is counted before it is checked, per principal and client address (five in five minutes) and per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a day, audited as `auth.second_factor.locked` and notified); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as `auth.second_factor.succeeded` / `.failed`; codes are never recorded.",
         "tags": [
           "management"
         ],
@@ -20411,7 +20411,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20447,7 +20447,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20483,7 +20483,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20519,7 +20519,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20555,7 +20555,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20591,7 +20591,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20627,7 +20627,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20663,7 +20663,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20699,7 +20699,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20740,7 +20740,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21056,7 +21056,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 13,
+                    "maxItems": 14,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -22029,7 +22029,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22065,7 +22065,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22101,7 +22101,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22137,7 +22137,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22173,7 +22173,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22209,7 +22209,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22245,7 +22245,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22281,7 +22281,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22317,7 +22317,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22358,7 +22358,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 13,
+                        "maxItems": 14,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22698,7 +22698,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 13,
+                    "maxItems": 14,
                     "type": "array",
                     "items": {
                       "type": "string",

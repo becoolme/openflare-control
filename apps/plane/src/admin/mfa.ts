@@ -87,12 +87,14 @@ type CodeMethod = z.infer<typeof codeInput>['method']
 type AttemptPurpose = 'sign_in' | 'enroll' | 'remove' | 'regenerate'
 
 /** Attempt-limiter key: the principal and the client address its session
- * was opened from (recorded at sign-in from the trusted relay). */
+ * was opened from (recorded at sign-in from the trusted relay); a session
+ * with no recorded address is keyed by its own public id. */
 function attemptKey(session: ConsoleSession): AttemptKey {
   return {
     kind: session.kind,
     login: session.login,
     address: session.ip ? limiterAddress(session.ip) : null,
+    sessionId: publicId(session.idHash),
   }
 }
 
@@ -181,7 +183,11 @@ async function withTransaction<T>(
 async function notify(
   deps: AdminDeps,
   event: {
-    type: 'auth.mfa.enrolled' | 'auth.mfa.removed' | 'auth.recovery_code.used'
+    type:
+      | 'auth.mfa.enrolled'
+      | 'auth.mfa.removed'
+      | 'auth.recovery_code.used'
+      | 'auth.second_factor.locked'
     principal: SessionPrincipal
     title: string
     summary: string
@@ -233,7 +239,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     action: 'auth.second_factor.failed' | 'auth.reauth.failed',
     details: { method: CodeMethod | 'password'; purpose: AttemptPurpose }
   ): Promise<number> {
-    const locked = await recordAttemptFailure(deps.pool, key)
+    const { lockedForSeconds: locked, principalLock } = await recordAttemptFailure(deps.pool, key)
     c.set('auditHandled', true)
     await insertAuditEvent(deps.pool, {
       actorKind: auditActorOf(principal).kind,
@@ -246,6 +252,35 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       sourceIp: requestIp(c),
       details: { ...details, ...(locked ? { lockedForSeconds: locked } : {}) },
     }).catch(logAuditError)
+    if (principalLock) {
+      // The account-wide ceiling locked every address, the owner's too.
+      // Exactly one failure starts each lock, so this fires once per lock.
+      await insertAuditEvent(deps.pool, {
+        actorKind: auditActorOf(principal).kind,
+        actorId: auditActorOf(principal).id,
+        action: 'auth.second_factor.locked',
+        resourceKind: 'auth.mfa',
+        resourceId: principal.login,
+        outcome: 'failed',
+        requestId: requestIdOf(c),
+        sourceIp: requestIp(c),
+        details: {
+          purpose: details.purpose,
+          lockedForSeconds: principalLock.seconds,
+          strikes: principalLock.strikes,
+        },
+      }).catch(logAuditError)
+      await notify(deps, {
+        type: 'auth.second_factor.locked',
+        principal,
+        title: 'Second-factor attempts locked',
+        summary:
+          `Too many failed second-factor attempts for ${principalLabel(principal)} ` +
+          `across all addresses; checks are locked for ${principalLock.seconds} seconds. ` +
+          'Someone may hold the password: rotate it.',
+        data: { lockedForSeconds: principalLock.seconds, strikes: principalLock.strikes },
+      }).catch(logAuditError)
+    }
     return locked
   }
 

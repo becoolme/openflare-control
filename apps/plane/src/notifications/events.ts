@@ -69,6 +69,13 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description: 'A console principal enrolled an authenticator app as its second factor.',
   },
+  'auth.second_factor.locked': {
+    scope: 'global',
+    severity: 'error',
+    emitted: true,
+    description:
+      'A console principal hit the account-wide second-factor attempt ceiling; checks are locked on every address. Rotate its password.',
+  },
   'auth.mfa.removed': {
     scope: 'global',
     severity: 'warning',
