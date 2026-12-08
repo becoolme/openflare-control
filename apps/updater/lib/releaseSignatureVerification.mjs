@@ -23,6 +23,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { releaseImageDigestsUrl } from './releaseImageDigests.mjs'
+import { readBoundedResponseBody, readBoundedResponseText } from './httpResponse.mjs'
 import {
   cosignDownloadUrl,
   cosignExpectedSha256,
@@ -41,6 +42,7 @@ export class ReleaseSignatureError extends Error {
 const COSIGN_DOWNLOAD_TIMEOUT_MS = 300_000
 const COSIGN_VERIFY_TIMEOUT_MS = 60_000
 const COSIGN_MAX_BYTES = 512 * 1024 * 1024
+const SIGSTORE_BUNDLE_MAX_BYTES = 256 * 1024
 const BUNDLE_MEDIA_TYPES = new Set([
   'application/vnd.dev.sigstore.bundle.v0.3+json',
   'application/vnd.dev.sigstore.bundle+json',
@@ -56,7 +58,7 @@ export function validateSigstoreBundleShape(bundleText, { label = 'release evide
       `${label} sigstore bundle is missing or empty`
     )
   }
-  if (bundleText.length > 256 * 1024) {
+  if (bundleText.length > SIGSTORE_BUNDLE_MAX_BYTES) {
     throw new ReleaseSignatureError(
       'SIGNATURE_BUNDLE_MALFORMED',
       `${label} sigstore bundle exceeds the 256 KiB parser bound`
@@ -144,7 +146,16 @@ export async function acquireCosignBinary({
         `unable to download the pinned cosign verifier (${effectiveUrl}): HTTP ${response?.status ?? 'no response'}`
       )
     }
-    const buffer = Buffer.from(await response.arrayBuffer())
+    let buffer
+    try {
+      buffer = await readBoundedResponseBody(response, COSIGN_MAX_BYTES, 'cosign download')
+    } catch (error) {
+      throw new ReleaseSignatureError(
+        'COSIGN_UNAVAILABLE',
+        `unable to read the pinned cosign verifier (${effectiveUrl}): ${error instanceof Error ? error.message : String(error)}`,
+        error
+      )
+    }
     if (buffer.length === 0 || buffer.length > COSIGN_MAX_BYTES) {
       throw new ReleaseSignatureError(
         'COSIGN_UNAVAILABLE',
@@ -310,7 +321,20 @@ export async function fetchReleaseSignatureBundle(tag, { fetchImpl = fetch, temp
       `unable to download release signature evidence for ${tag}: HTTP ${response?.status ?? 'no response'}`
     )
   }
-  const text = await response.text()
+  let text
+  try {
+    text = await readBoundedResponseText(
+      response,
+      SIGSTORE_BUNDLE_MAX_BYTES,
+      'release image digest evidence sigstore bundle'
+    )
+  } catch (error) {
+    throw new ReleaseSignatureError(
+      'SIGNATURE_BUNDLE_MALFORMED',
+      `unable to read release image digest evidence sigstore bundle: ${error instanceof Error ? error.message : String(error)}`,
+      error
+    )
+  }
   validateSigstoreBundleShape(text, { label: 'release image digest evidence' })
   return { url, text }
 }
