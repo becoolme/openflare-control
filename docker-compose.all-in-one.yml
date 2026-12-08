@@ -72,6 +72,9 @@ services:
       # exclusions. The installer writes this exact comma-separated set;
       # the default mirrors plane's secure built-in list for dev compose.
       PLANE_RESERVED_WORKER_LABELS: ${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
+      # Imported acme.json certificates stop being served this many days before
+      # expiry, handing renewal to the normal ACME resolver.
+      PLANE_CERT_RENEWAL_TAKEOVER_DAYS: ${PLANE_CERT_RENEWAL_TAKEOVER_DAYS:-7}
       # M9: secrets arrive as files (compose secrets), never container env.
       # DATABASE_URL embeds the postgres password, so it is never interpolated
       # here: the installer writes the assembled URL mode 0600 under the
@@ -855,6 +858,9 @@ services:
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       OF_CELL_ID: ${OF_CELL_ID:-local}
       TRAEFIK_DYNAMIC_DIR: /dynamic-out
+      # Traefik sees the same host directory at /dynamic; certificate file
+      # references in the rendered dynamic config must use that path.
+      TRAEFIK_DYNAMIC_CONTAINER_DIR: /dynamic
       TLS_MATERIALIZER_FAILURE_FILE: /tmp/openflare-tls-materializer.failed
     secrets:
       - plane_admin_token

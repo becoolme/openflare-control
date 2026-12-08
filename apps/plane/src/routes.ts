@@ -202,6 +202,8 @@ export interface AppDeps {
     pendingWindowMs: number
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
   /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
   mcp?: Partial<McpOauthConfig>
 }

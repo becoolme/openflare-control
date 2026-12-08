@@ -84,6 +84,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.domains-tls.references",
+    "layer": "resource-catalog",
+    "resource": "domains-tls",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.durable-objects.references",
     "layer": "resource-catalog",
     "resource": "durable-objects",

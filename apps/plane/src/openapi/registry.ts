@@ -15,6 +15,7 @@ import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/cata
 import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
+import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
@@ -101,6 +102,60 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const ListedCertificate = named(
+  'ListedCertificate',
+  z.looseObject({
+    fingerprint: z.string(),
+    resolver: z.string(),
+    hostnames: z.array(z.string()),
+    matchedHostnames: z.array(z.string()),
+    notBefore: z.string(),
+    notAfter: z.string(),
+    source: z.string(),
+    importedAt: z.string(),
+    updatedAt: z.string(),
+    renewalDue: z.boolean(),
+  }),
+  'Metadata for an imported certificate. Key bytes are never returned.'
+)
+
+export const AcmeImportReport = named(
+  'AcmeImportReport',
+  z.looseObject({
+    dryRun: z.boolean(),
+    renewalTakeoverDays: z.number().int(),
+    configuredHostnames: z.array(z.string()),
+    imported: z.array(
+      z.looseObject({
+        fingerprint: z.string(),
+        resolver: z.string(),
+        hostnames: z.array(z.string()),
+        matchedHostnames: z.array(z.string()),
+        notBefore: z.string(),
+        notAfter: z.string(),
+        renewalDue: z.boolean(),
+      })
+    ),
+    skipped: z.array(
+      z.looseObject({
+        code: z.string(),
+        message: z.string(),
+        resolver: z.string().nullable(),
+        declaredHostnames: z.array(z.string()),
+      })
+    ),
+    invalid: z.array(
+      z.looseObject({
+        code: z.string(),
+        message: z.string(),
+        resolver: z.string().nullable(),
+        declaredHostnames: z.array(z.string()),
+      })
+    ),
+  }),
+  'Result of an acme.json import; `imported` lists what was stored, or what a dry run would store.'
 )
 
 export const ConsoleSession = named(
@@ -1693,5 +1748,25 @@ export const contracts: Record<string, OperationContract> = {
       deployment: ContainerDeployment,
       revision,
     }),
+  },
+  // ------------------------------------------------------- certificates
+  'GET /api/v1/certificates': {
+    summary: 'List certificates imported from a Traefik acme.json store',
+    description:
+      'Metadata only: certificate and private-key bytes are never returned by this operation.',
+    response: z.looseObject({
+      certificates: z.array(ListedCertificate),
+      renewalTakeoverDays: z.number().int(),
+    }),
+  },
+  'POST /api/v1/certificates/import': {
+    summary: 'Import certificates from a Traefik acme.json document',
+    description:
+      'The request body is the acme.json document itself, not a JSON wrapper. Add ' +
+      '`?dryRun=1` to validate and list what would be imported without writing. ' +
+      '`hostname` may be repeated (or `hostnames` supplied as a comma-separated list) ' +
+      'to declare hostnames that are being configured but have no stored row yet.',
+    query: importAcmeJsonQuery,
+    response: AcmeImportReport,
   },
 }

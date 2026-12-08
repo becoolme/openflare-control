@@ -159,6 +159,17 @@ public registrar propagation, a public CA's external vantage point, or Docker
 NAT/hairpin behavior; those remain operator-visible vantage-point caveats of
 the single-plane probe.
 
+### Importing an existing Traefik ACME store
+
+A migration can import certificates from an existing Traefik `acme.json`
+instead of re-issuing every name. The installer exposes
+`--import-acme-json PATH` and `--import-acme-json-dry-run`, and the management
+API serves `POST /api/v1/certificates/import`. Imported private keys are sealed
+at rest, the `tls-materializer` loads the certificates into Traefik's file
+provider, and the normal ACME resolvers take over renewal a few days before
+expiry. See [acme-json-import.md](acme-json-import.md) for the exact matching,
+reporting and takeover rules.
+
 ## Secrets at rest
 
 `PLANE_SECRETS_KEY` (at least 32 characters) roots the AES-256-GCM cipher for

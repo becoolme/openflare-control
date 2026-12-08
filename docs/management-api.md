@@ -734,6 +734,19 @@ Values written before encryption are re-sealed on their first read. The port
 still keeps values out of `desired` and out of secret-name reads; only
 `render-inputs` reveals them.
 
+**Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
+Traefik `acme.json` document as the raw request body, with optional
+`?dryRun=1` and repeated `hostname=` (or one comma-separated `hostnames=`)
+parameters for names that are being configured but have no stored row yet.
+Valid entries that cover a configured hostname are stored; the response
+separates `imported`, `skipped` and `invalid` entries with safe reasons, and
+never echoes key material. `GET /api/v1/certificates` lists metadata only.
+Both routes are master-token-only. Imported private keys are sealed with
+`PLANE_SECRETS_KEY`; the `tls-materializer` loads the certificates into
+Traefik's file provider and removes them when they enter the renewal takeover
+window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
+renew before expiry. See [acme-json-import.md](acme-json-import.md).
+
 ### Bundles
 
 | Method | Path                                    | Purpose                                                                                                                                                                                           |

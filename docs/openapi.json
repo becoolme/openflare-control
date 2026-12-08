@@ -20329,6 +20329,134 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/certificates": {
+      "get": {
+        "operationId": "get_certificates",
+        "summary": "List certificates imported from a Traefik acme.json store",
+        "description": "Metadata only: certificate and private-key bytes are never returned by this operation.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "certificates": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ListedCertificate"
+                          }
+                        },
+                        "renewalTakeoverDays": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "certificates",
+                        "renewalTakeoverDays"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/certificates/import": {
+      "post": {
+        "operationId": "post_certificates_import",
+        "summary": "Import certificates from a Traefik acme.json document",
+        "description": "The request body is the acme.json document itself, not a JSON wrapper. Add `?dryRun=1` to validate and list what would be imported without writing. `hostname` may be repeated (or `hostnames` supplied as a comma-separated list) to declare hostnames that are being configured but have no stored row yet.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0",
+                "1",
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "hostnames",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 16384
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/AcmeImportReport"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
     "/api/v1/cron/preview": {
       "get": {
         "operationId": "get_cron_preview",
@@ -25325,6 +25453,142 @@
       }
     },
     "schemas": {
+      "AcmeImportReport": {
+        "type": "object",
+        "properties": {
+          "dryRun": {
+            "type": "boolean"
+          },
+          "renewalTakeoverDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "configuredHostnames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "imported": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fingerprint": {
+                  "type": "string"
+                },
+                "resolver": {
+                  "type": "string"
+                },
+                "hostnames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "matchedHostnames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "notBefore": {
+                  "type": "string"
+                },
+                "notAfter": {
+                  "type": "string"
+                },
+                "renewalDue": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "fingerprint",
+                "resolver",
+                "hostnames",
+                "matchedHostnames",
+                "notBefore",
+                "notAfter",
+                "renewalDue"
+              ]
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "resolver": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "declaredHostnames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "resolver",
+                "declaredHostnames"
+              ]
+            }
+          },
+          "invalid": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "resolver": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "declaredHostnames": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "resolver",
+                "declaredHostnames"
+              ]
+            }
+          }
+        },
+        "required": [
+          "dryRun",
+          "renewalTakeoverDays",
+          "configuredHostnames",
+          "imported",
+          "skipped",
+          "invalid"
+        ],
+        "description": "Result of an acme.json import; `imported` lists what was stored, or what a dry run would store."
+      },
       "ApiKey": {
         "type": "object",
         "properties": {
@@ -26889,6 +27153,60 @@
           "title",
           "created_at"
         ]
+      },
+      "ListedCertificate": {
+        "type": "object",
+        "properties": {
+          "fingerprint": {
+            "type": "string"
+          },
+          "resolver": {
+            "type": "string"
+          },
+          "hostnames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "matchedHostnames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notBefore": {
+            "type": "string"
+          },
+          "notAfter": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "importedAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "renewalDue": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fingerprint",
+          "resolver",
+          "hostnames",
+          "matchedHostnames",
+          "notBefore",
+          "notAfter",
+          "source",
+          "importedAt",
+          "updatedAt",
+          "renewalDue"
+        ],
+        "description": "Metadata for an imported certificate. Key bytes are never returned."
       },
       "NotificationChannel": {
         "type": "object",
