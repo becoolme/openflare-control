@@ -1,0 +1,287 @@
+import type { Hono } from 'hono'
+import type { Pool } from 'pg'
+import { z } from 'zod'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { OfControlError } from 'openflare-control'
+import {
+  BACKUP_HEARTBEAT_LEASE_MS,
+  BACKUP_LEGACY_LEASE_MS,
+  expireStaleBackupJobs,
+} from '../backupLeases.js'
+import { enqueueBackupJob } from '../backupEnqueue.js'
+import { mapBackupSettings } from '../admin/volumeBackups.js'
+import { enqueueNotification } from '../notifications/outbox.js'
+import type { SecretsCipher } from '../secretsCipher.js'
+import { MAX_BODY, readJson } from '../requestJson.js'
+
+export interface BackupRouteDeps {
+  pool: Pool
+  backupToken?: string
+  secrets: SecretsCipher
+}
+
+const backupJobCreateSchema = z
+  .object({ kind: z.enum(['manual', 'scheduled', 'pre-upgrade']).optional() })
+  .strict()
+const backupArtifactFile = z.string().regex(/^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz(?:\.age)?$/)
+const backupUploadReport = z
+  .object({
+    destinationId: z.string().min(1).max(40),
+    name: z.string().min(1).max(80),
+    status: z.enum(['done', 'failed']),
+    key: z.string().max(500).optional(),
+    error: z.string().max(1000).optional(),
+  })
+  .strict()
+const backupJobCompleteSchema = z
+  .object({
+    outcome: z.enum(['done', 'failed']),
+    artifact: z
+      .object({ file: backupArtifactFile, bytes: z.number().int().min(1), sha256: z.string() })
+      .strict()
+      .optional(),
+    error: z.string().max(4000).optional(),
+    // Per-destination offsite copy results. The artifact itself decides
+    // done/failed; uploads are best-effort copies honestly reported per
+    // destination so one flaky target neither blocks nor hides the others.
+    uploads: z.array(backupUploadReport).max(50).optional(),
+  })
+  .strict()
+
+const backupJobClaimSchema = z
+  .object({
+    // B5: a runner that heartbeats asks for the short lease; a legacy runner
+    // (empty body) keeps the long compatibility lease.
+    heartbeat: z.boolean().optional(),
+  })
+  .strict()
+
+const URL_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#@]*(?:@[^\s/?#@]*)*@/gi
+
+/** Mask URL userinfo and every exact occurrence of the given secrets. */
+function scrubBackupError(text: string, secrets: readonly string[]): string {
+  let out = text.replace(URL_USERINFO, '$1***@')
+  // Longest first, so a secret containing another one is masked whole.
+  for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
+    if (secret.length >= 4) out = out.split(secret).join('***')
+  }
+  return out
+}
+
+export function registerInternalBackupRoutes(app: Hono, deps: BackupRouteDeps): void {
+  // Backup-runner channel. One scoped bearer credential (shared-secret
+  // provisioning like the git-runner token) because exactly one consumer
+  // exists; the runner pulls work instead of the plane dialing out, same
+  // as every other internal integration. Execution is serialized by
+  // construction: claim takes the oldest pending row atomically and every
+  // enqueue path refuses while any job is active.
+  app.use('/api/internal/backup/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store')
+    const header = c.req.header('authorization') ?? ''
+    const got = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    const expectedToken = deps.backupToken ?? ''
+    const a = Buffer.from(createHash('sha256').update(got).digest('hex'))
+    const b = Buffer.from(createHash('sha256').update(expectedToken).digest('hex'))
+    if (got.length === 0 || expectedToken.length === 0 || !timingSafeEqual(a, b)) {
+      throw new OfControlError(401, 'Invalid backup token', 'OF_BACKUP_UNAUTHORIZED')
+    }
+    await next()
+  })
+
+  app.post('/api/internal/backup/jobs', async (c) => {
+    const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
+    if (!body.success) throw new OfControlError(400, 'Invalid backup job request')
+    // The insert is the single-flight check: race with the operator surface is
+    // decided by the one-active unique index, not by a separate read.
+    const job = await enqueueBackupJob(deps.pool, {
+      kind: body.data.kind ?? 'scheduled',
+      busyMessage: 'A backup job is already active',
+    })
+    return c.json({ data: { id: job.id } }, 201)
+  })
+
+  app.post('/api/internal/backup/jobs/claim', async (c) => {
+    // Single-statement atomic claim: the subselect locks one pending row
+    // (skip locked so concurrent runners never block), the update flips it
+    // to running in the same statement, with a runner lease (B5).
+    const body = backupJobClaimSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
+    if (!body.success) throw new OfControlError(400, 'Invalid backup claim request')
+    await expireStaleBackupJobs(deps.pool)
+    const leaseMs = body.data.heartbeat ? BACKUP_HEARTBEAT_LEASE_MS : BACKUP_LEGACY_LEASE_MS
+    const claimed = await deps.pool.query(
+      `update plane_backup_jobs set status='running', started_at=now(), heartbeat_at=now(),
+              lease_expires_at=now() + make_interval(secs => $1::double precision / 1000)
+        where id = (
+          select id from plane_backup_jobs where status='pending'
+          order by requested_at limit 1 for update skip locked
+        )
+        returning id, kind, lease_expires_at`,
+      [leaseMs]
+    )
+    const job = claimed.rows[0] as { id: string; kind: string; lease_expires_at: Date } | undefined
+    return c.json({
+      data: {
+        job: job
+          ? {
+              id: job.id,
+              kind: job.kind,
+              leaseExpiresAt: new Date(job.lease_expires_at).toISOString(),
+              heartbeatIntervalMs: Math.floor(BACKUP_HEARTBEAT_LEASE_MS / 5),
+            }
+          : null,
+      },
+    })
+  })
+
+  // B5: extend the lease of a running job. 404 once the job is no longer
+  // running (reaped after a missed lease, or already completed) — the runner
+  // treats that as "this job is no longer yours".
+  app.post('/api/internal/backup/jobs/:id/heartbeat', async (c) => {
+    const beat = await deps.pool.query(
+      `update plane_backup_jobs set heartbeat_at=now(),
+              lease_expires_at=now() + make_interval(secs => $2::double precision / 1000)
+        where id=$1 and status='running' and lease_expires_at > now()
+        returning lease_expires_at`,
+      [c.req.param('id'), BACKUP_HEARTBEAT_LEASE_MS]
+    )
+    const row = beat.rows[0] as { lease_expires_at: Date } | undefined
+    if (!row) {
+      await expireStaleBackupJobs(deps.pool)
+      throw new OfControlError(
+        404,
+        'Backup job not found or not running',
+        'OF_BACKUP_JOB_NOT_RUNNING'
+      )
+    }
+    return c.json({ data: { leaseExpiresAt: new Date(row.lease_expires_at).toISOString() } })
+  })
+
+  // Operator-set schedule/retention. The plane value is authoritative; a
+  // null field means "use the runner's env default", so an untouched
+  // install keeps its env-configured behaviour.
+  app.get('/api/internal/backup/settings', async (c) => {
+    const { rows: found } = await deps.pool.query('select * from plane_backup_settings where id=1')
+    const { updatedAt: _updatedAt, ...settings } = mapBackupSettings(found[0])
+    return c.json({ data: { settings } })
+  })
+
+  // The runner pulls its upload targets fresh at execution time — that is
+  // what makes destination changes dynamic: no runner restart, no env vars,
+  // and a destination deleted mid-flight simply stops receiving new copies.
+  // Plaintext secrets are deliberate here: this channel is the same trust
+  // domain as database access itself, and the scoped backup token already
+  // reads the entire control plane over pg_dump.
+  app.get('/api/internal/backup/destinations', async (c) => {
+    const list = await deps.pool.query(
+      'select * from plane_backup_destinations where enabled = true order by created_at asc limit 50'
+    )
+    return c.json({
+      data: {
+        destinations: list.rows.map((r) => ({
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          endpoint: r.endpoint,
+          bucket: r.bucket,
+          accessKey: r.access_key,
+          secretKey: deps.secrets.decrypt(String(r.secret_key)),
+          region: r.region,
+          prefix: r.prefix,
+        })),
+      },
+    })
+  })
+
+  app.post('/api/internal/backup/jobs/:id/complete', async (c) => {
+    const parsed = backupJobCompleteSchema.safeParse(await readJson(c, MAX_BODY))
+    if (!parsed.success) throw new OfControlError(400, 'Invalid backup completion report')
+    const report = parsed.data
+    if (report.outcome === 'done' && !report.artifact) {
+      throw new OfControlError(400, 'A done report requires artifact metadata')
+    }
+    if (report.artifact && !/^[0-9a-f]{64}$/.test(report.artifact.sha256)) {
+      throw new OfControlError(400, 'artifact sha256 must be 64 lowercase hex chars')
+    }
+    // Runner error text can quote a request URL or a credential back (an
+    // undici URL error echoes userinfo verbatim). Backup history is an
+    // operator read surface, so the destination keys never land in it.
+    const keyRows = await deps.pool.query(
+      'select access_key, secret_key from plane_backup_destinations'
+    )
+    const secrets = keyRows.rows.flatMap((r) => {
+      const values = [String(r.access_key ?? '')]
+      try {
+        values.push(deps.secrets.decrypt(String(r.secret_key)))
+      } catch {
+        // An undecryptable row cannot have reached the runner either.
+      }
+      return values
+    })
+    const scrub = (text: string) => scrubBackupError(text, secrets)
+    const uploads = (report.uploads ?? []).map((u) =>
+      u.error === undefined ? u : { ...u, error: scrub(u.error) }
+    )
+    // Fence: a report from a runner whose lease already lapsed is refused
+    // even if no sweep has reaped the row yet — reap it first.
+    await expireStaleBackupJobs(deps.pool)
+    const updated = await deps.pool.query(
+      `update plane_backup_jobs set status=$2, finished_at=now(),
+         artifact_file=$3, artifact_bytes=$4, artifact_sha256=$5, error=$6, uploads=$7
+        where id=$1 and status='running'`,
+      [
+        c.req.param('id'),
+        report.outcome === 'done' ? 'done' : 'failed',
+        report.artifact?.file ?? null,
+        report.artifact?.bytes ?? null,
+        report.artifact?.sha256 ?? null,
+        report.error === undefined ? null : scrub(report.error),
+        JSON.stringify(uploads),
+      ]
+    )
+    if ((updated.rowCount ?? 0) === 0) {
+      throw new OfControlError(
+        404,
+        'Backup job not found or not running',
+        'OF_BACKUP_JOB_NOT_RUNNING'
+      )
+    }
+    const failedUploads = uploads.filter((u) => u.error !== undefined)
+    if (report.outcome !== 'done' || failedUploads.length > 0) {
+      const jobId = c.req.param('id')
+      const error = report.error === undefined ? null : scrub(report.error)
+      await enqueueNotification(deps.pool, {
+        type: 'backup.failed',
+        teamId: null,
+        title:
+          report.outcome === 'done'
+            ? `Backup ${jobId} completed but ${failedUploads.length} upload(s) failed`
+            : `Backup ${jobId} failed`,
+        summary:
+          error ||
+          failedUploads.map((u) => `${u.name}: ${u.error}`).join('; ') ||
+          'The backup runner reported a failure without an error message.',
+        data: {
+          jobId,
+          outcome: report.outcome,
+          error,
+          failedUploads: failedUploads.slice(0, 10),
+        },
+        // Destination credentials are scrubbed again by the outbox redactor.
+        secrets,
+        dedupeKey: `backup:${jobId}`,
+      })
+    }
+    return c.json({ data: { completed: true } })
+  })
+
+  // Retention pruning: the runner unlinks artifact files itself (it owns
+  // the directory write access) and drops the matching rows here — backup
+  // history is exactly the extant restore-point set plus unpruned failures.
+  app.delete('/api/internal/backup/jobs/:id', async (c) => {
+    const deleted = await deps.pool.query(
+      "delete from plane_backup_jobs where id=$1 and status in ('done','failed')",
+      [c.req.param('id')]
+    )
+    return c.json({ data: { deleted: (deleted.rowCount ?? 0) > 0 } })
+  })
+}
