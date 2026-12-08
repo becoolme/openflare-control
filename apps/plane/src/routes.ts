@@ -325,7 +325,13 @@ function parsePromotionResult(
   return { epoch, lsn, writerAddr }
 }
 
-function errorResponse(c: Context, error: unknown): Response {
+function isForeignKeyViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23503'
+  )
+}
+
+export function errorResponse(c: Context, error: unknown): Response {
   if (error instanceof OfControlError) {
     return c.json(
       {
@@ -333,6 +339,23 @@ function errorResponse(c: Context, error: unknown): Response {
         error: { code: error.errorCode ?? 'REQUEST_REJECTED', message: error.message },
       },
       error.status as 400
+    )
+  }
+  if (isForeignKeyViolation(error)) {
+    const pg = error as { constraint?: unknown; table?: unknown }
+    console.warn('[openflare-plane] foreign key conflict:', {
+      constraint: typeof pg.constraint === 'string' ? pg.constraint : null,
+      table: typeof pg.table === 'string' ? pg.table : null,
+    })
+    return c.json(
+      {
+        data: null,
+        error: {
+          code: 'OF_RESOURCE_REFERENCED',
+          message: 'Resource is still referenced; delete dependent resources first or retry',
+        },
+      },
+      409
     )
   }
   // Unknown failures are a server fault: log the name/message (never the
