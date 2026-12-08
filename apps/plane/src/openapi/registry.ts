@@ -20,6 +20,7 @@ import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
+import { composeDeployInput, composeImportInput } from '../admin/standaloneContainers.js'
 import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
@@ -1870,6 +1871,68 @@ export const contracts: Record<string, OperationContract> = {
         })
       ),
       publicTcp: z.boolean(),
+    }),
+  },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/import`]: {
+    summary: 'Fold a compose file and preview per-service changes',
+    description:
+      'Parses and normalizes compose into standalone container services. Blocking issues are returned instead of dropping unsupported keys. The response includes an HMAC revision of the exact compose text; deploying requires that revision.',
+    body: composeImportInput,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          action: z.enum(['create', 'conflict']),
+          changes: z.array(
+            z.looseObject({ field: z.string(), from: z.unknown(), to: z.unknown() })
+          ),
+          service: z.looseObject({}),
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(
+        z.looseObject({
+          severity: z.enum(['error', 'warning']),
+          code: z.string(),
+          service: z.string().optional(),
+          path: z.string(),
+          message: z.string(),
+        })
+      ),
+      canDeploy: z.boolean(),
+    }),
+  },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
+    summary: 'Deploy a reviewed compose file',
+    description:
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create.',
+    body: composeDeployInput,
+    status: 201,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          container: Container,
+          deployment: ContainerDeployment,
+          revision,
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(z.looseObject({ severity: z.enum(['error', 'warning']), code: z.string() })),
     }),
   },
   [`POST ${C}`]: {

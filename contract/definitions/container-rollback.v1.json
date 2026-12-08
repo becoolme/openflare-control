@@ -220,6 +220,23 @@
         "kind": "status-quo"
       },
       "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "fields": [
+        "services[].container.rollbackRetention",
+        "services[].deployment.envKeys[]",
+        "services[].deployment.freezeState",
+        "services[].deployment.imageDigest",
+        "services[].deployment.sourceCommit"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Compose deploy returns each service's Container and ContainerDeployment schemas, which carry the rollback retention and frozen deployment fields."
     }
   ]
 }

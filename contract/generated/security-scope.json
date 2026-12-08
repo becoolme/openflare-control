@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 146,
+  "scopedTeamRouteCount": 148,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -789,6 +789,22 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/cache/purge",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/import",
       "scopes": [
         "cellId",
         "teamId"
