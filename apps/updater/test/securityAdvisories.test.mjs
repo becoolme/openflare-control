@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import { advisoryFeedSigningBytes } from 'openflare-advisory-feed'
+import {
+  AdvisoryFeedStore,
+  advisoryConfigFromEnv,
+  normalizeAdvisoryFeedUrl,
+} from '../lib/securityAdvisories.mjs'
+
+const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+const publicDer = publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+const otherDer = generateKeyPairSync('ed25519')
+  .publicKey.export({ format: 'der', type: 'spki' })
+  .toString('base64')
+const KEY_ID = 'updater-test-key'
+const NOW = Date.parse('2026-12-07T12:00:00Z')
+let dir
+
+before(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'openflare-advisories-'))
+})
+
+after(async () => {
+  await rm(dir, { recursive: true, force: true })
+})
+
+function advisory(overrides = {}) {
+  return {
+    id: 'OF-2026-0001',
+    title: 'Upgrade required',
+    summary: 'A remote issue affects this release.',
+    severity: 'high',
+    announce: 'banner',
+    affects: '>=0.9.0 <0.11.2',
+    ...overrides,
+  }
+}
+
+function feed(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    revision: 3,
+    issuedAt: new Date(NOW - 60_000).toISOString(),
+    expiresAt: new Date(NOW + 24 * 60 * 60 * 1000).toISOString(),
+    advisories: [advisory()],
+    ...overrides,
+  }
+}
+
+function signed(payload, key = privateKey) {
+  const unsigned = { schemaVersion: 1, algorithm: 'ed25519', keyId: KEY_ID, payload }
+  return {
+    ...unsigned,
+    signature: sign(null, advisoryFeedSigningBytes(unsigned), key).toString('base64url'),
+  }
+}
+
+function config(overrides = {}) {
+  return {
+    enabled: true,
+    feedUrl: 'https://advisories.example.test/feed.json',
+    trustedKeys: { [KEY_ID]: publicDer },
+    digests: [],
+    refreshMs: 6 * 60 * 60 * 1000,
+    ...overrides,
+  }
+}
+
+function responseFor(envelope) {
+  return async () =>
+    new Response(JSON.stringify(envelope), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+}
+
+function storeFor(name, envelope, options = {}) {
+  return new AdvisoryFeedStore(join(dir, `${name}.json`), config(options.config), {
+    fetchImpl: responseFor(envelope),
+    now: () => NOW,
+  })
+}
+
+test('feed URLs must be credential-free https', () => {
+  assert.equal(
+    normalizeAdvisoryFeedUrl('https://example.test/feed.json'),
+    'https://example.test/feed.json'
+  )
+  assert.throws(() => normalizeAdvisoryFeedUrl('http://example.test/feed.json'), /https/)
+  assert.throws(
+    () => normalizeAdvisoryFeedUrl('https://user:pass@example.test/feed.json'),
+    /credentials/
+  )
+})
+
+test('environment configuration carries trusted keys and installed digests', () => {
+  const digest = `sha256:${'a'.repeat(64)}`
+  const configValue = advisoryConfigFromEnv({
+    OPENFLARE_ADVISORY_PUBLIC_KEYS: JSON.stringify({ [KEY_ID]: publicDer }),
+    OPENFLARE_IMAGE_DIGESTS: JSON.stringify({ plane: digest }),
+    OPENFLARE_ADVISORY_REFRESH_MS: '3600000',
+  })
+  assert.deepEqual(configValue.trustedKeys, { [KEY_ID]: publicDer })
+  assert.deepEqual(configValue.digests, [digest])
+  assert.equal(configValue.refreshMs, 3600000)
+  assert.throws(
+    () => advisoryConfigFromEnv({ OPENFLARE_ADVISORY_FEED_URL: 'http://example.test/feed.json' }),
+    /https/
+  )
+})
+
+test('caches a verified feed and evaluates it against the installed version', async () => {
+  const store = storeFor('ok', signed(feed()))
+  await store.refresh()
+  const state = await store.current({ version: 'v0.10.4' })
+  assert.equal(state.status, 'ok')
+  assert.equal(state.feed.revision, 3)
+  assert.deepEqual(
+    state.advisories.map((item) => item.id),
+    ['OF-2026-0001']
+  )
+  assert.equal((await store.current({ version: '0.11.2' })).advisories.length, 0)
+})
+
+test('rejects a revision rollback and keeps the stored floor', async () => {
+  const store = storeFor('rollback', signed(feed({ revision: 5 })))
+  await store.refresh()
+  const rollback = storeFor('rollback', signed(feed({ revision: 4 })))
+  await assert.rejects(rollback.refresh(), (error) => error.code === 'ADVISORY_FEED_ROLLBACK')
+  const state = await rollback.current({ version: '0.10.4' })
+  assert.equal(state.feed.revision, 5)
+})
+
+test('accepts the same document at the floor revision but rejects a different one', async () => {
+  const store = storeFor('equal-revision', signed(feed({ revision: 6 })))
+  await store.refresh()
+  await storeFor('equal-revision', signed(feed({ revision: 6 }))).refresh()
+  const swapped = storeFor(
+    'equal-revision',
+    signed(feed({ revision: 6, advisories: [advisory({ severity: 'low' })] }))
+  )
+  await assert.rejects(swapped.refresh(), (error) => error.code === 'ADVISORY_FEED_ROLLBACK')
+  const state = await swapped.current({ version: '0.10.4' })
+  assert.equal(state.status, 'ok')
+  assert.equal(state.advisories[0].severity, 'high')
+})
+
+test('warns when an unreadable state file resets the revision floor', async (t) => {
+  const warnings = []
+  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')))
+  const stateFile = join(dir, 'corrupt.json')
+  await writeFile(stateFile, '{not json')
+  const store = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: responseFor(signed(feed())),
+    now: () => NOW,
+  })
+  assert.equal(await store.readState(), null)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /not valid JSON; the revision floor is reset/)
+})
+
+test('rejects feeds signed by an untrusted key and reports a neutral status', async () => {
+  const store = new AdvisoryFeedStore(join(dir, 'wrong-key.json'), config(), {
+    fetchImpl: responseFor(signed(feed())),
+    now: () => NOW,
+  })
+  await assert.rejects(
+    new AdvisoryFeedStore(
+      join(dir, 'wrong-key-2.json'),
+      config({ trustedKeys: { [KEY_ID]: otherDer } }),
+      {
+        fetchImpl: responseFor(signed(feed())),
+        now: () => NOW,
+      }
+    ).refresh(),
+    (error) => error.code === 'ADVISORY_FEED_BAD_SIGNATURE'
+  )
+  const state = await store.current({ version: '0.10.4' })
+  assert.equal(state.status, 'unavailable')
+  assert.match(state.error, /unavailable|not been fetched/)
+  assert.deepEqual(state.advisories, [])
+})
+
+test('reports an expired stored feed as unavailable without deleting the revision floor', async () => {
+  let clock = NOW - 3 * 24 * 60 * 60 * 1000
+  const store = new AdvisoryFeedStore(join(dir, 'expired.json'), config(), {
+    fetchImpl: responseFor(
+      signed(
+        feed({
+          revision: 9,
+          issuedAt: new Date(NOW - 4 * 24 * 60 * 60 * 1000).toISOString(),
+          expiresAt: new Date(NOW - 24 * 60 * 60 * 1000).toISOString(),
+        })
+      )
+    ),
+    now: () => clock,
+  })
+  await store.refresh()
+  clock = NOW
+  const state = await store.current({ version: '0.10.4' })
+  assert.equal(state.status, 'unavailable')
+  assert.equal(state.advisories.length, 0)
+  const rollback = new AdvisoryFeedStore(join(dir, 'expired.json'), config(), {
+    fetchImpl: responseFor(signed(feed({ revision: 8 }))),
+    now: () => NOW,
+  })
+  await assert.rejects(rollback.refresh(), (error) => error.code === 'ADVISORY_FEED_ROLLBACK')
+})

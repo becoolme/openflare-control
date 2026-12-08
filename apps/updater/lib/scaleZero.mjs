@@ -14,6 +14,7 @@ import {
 } from './dockerCompose.mjs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
 import { execText } from './proc.mjs'
+import { createEnvSecretRedactor } from './redaction.mjs'
 
 export class ScaleZeroError extends Error {
   constructor(step, message) {
@@ -71,6 +72,10 @@ export async function performScaleZeroSwitch(job, store, options) {
   } = options
 
   const log = (line) => store.appendLog(job, line)
+  // A compose or reconcile failure can echo a credential from the deployment
+  // env file, so both the log line and the stored error are scrubbed exactly
+  // as the update job does.
+  const redactSecrets = createEnvSecretRedactor(envFile)
   let step = 'inspect'
   await store.transition(job, 'RUNNING', step)
 
@@ -174,7 +179,7 @@ export async function performScaleZeroSwitch(job, store, options) {
     })
     await log(`done: scale-to-zero is now ${targetEnabled ? 'enabled' : 'disabled'}`)
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = redactSecrets(error instanceof Error ? error.message : String(error))
     await log(`error: ${message}`)
     await store.transition(job, 'FAILED', step, { error: message })
   }

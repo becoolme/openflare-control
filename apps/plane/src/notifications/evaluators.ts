@@ -60,6 +60,7 @@ export interface AlertTransition {
   state: 'firing' | 'resolved'
   startedAt: number
   detail: Record<string, unknown>
+  teamId?: string | null
 }
 
 /**
@@ -69,6 +70,25 @@ export interface AlertTransition {
  */
 export function alertNotifier(pool: Pick<Pool, 'query'>) {
   return async (event: AlertTransition): Promise<void> => {
+    if (event.rule.startsWith('user:')) {
+      const firing = event.state === 'firing'
+      const ruleName =
+        typeof event.detail.ruleName === 'string' ? event.detail.ruleName : 'Alert rule'
+      const value = typeof event.detail.value === 'number' ? event.detail.value : undefined
+      const comparison = event.detail.comparison === 'lt' ? '<' : '>'
+      const threshold = typeof event.detail.threshold === 'number' ? event.detail.threshold : '?'
+      await enqueueNotification(pool, {
+        type: firing ? 'alert.firing' : 'alert.resolved',
+        teamId: event.teamId ?? null,
+        title: firing ? `${ruleName} is firing` : `${ruleName} resolved`,
+        summary: firing
+          ? `${ruleName}: ${event.subject} reads ${value ?? '?'} (${comparison} ${threshold}).`
+          : `${ruleName}: ${event.subject} is back within its threshold.`,
+        data: { ...event.detail, subject: event.subject },
+        dedupeKey: `${firing ? 'alert.firing' : 'alert.resolved'}:${event.rule}:${event.subject}:${event.startedAt}`,
+      })
+      return
+    }
     if (event.rule !== 'cell_silent') return
     const cell = typeof event.detail.cell === 'string' ? event.detail.cell : event.subject
     const firing = event.state === 'firing'

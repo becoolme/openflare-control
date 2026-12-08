@@ -1689,7 +1689,8 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 - 新增 required env 时 preflight fail closed；
 - reconcile 成功后升级继续；
 - reconcile 失败触发 rollback；
-- updater-drill 覆盖该场景。
+- updater-drill 覆盖该场景；
+- 真实上一版本（N-1/N-2）带数据升级到候选版本，数据、凭据、密钥、绑定、审计与回滚点全部存活（`scripts/e2e-upgrade.mjs`，见 [upgrades.md](upgrades.md#previous-release-upgrade-e2e)）。
 
 ## 20. 负路径设计
 
