@@ -1,0 +1,42 @@
+{
+  "name": "openflare-app-build",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pure framework detection, versioned Dockerfile templates and build strategy resolution for OpenFlare apps",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:docker": "pnpm run build && node scripts/docker-e2e.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/becoolme/openflare-control.git",
+    "directory": "packages/app-build"
+  },
+  "bugs": {
+    "url": "https://github.com/becoolme/openflare-control/issues"
+  },
+  "homepage": "https://github.com/becoolme/openflare-control#readme"
+}
