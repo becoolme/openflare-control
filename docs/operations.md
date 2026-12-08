@@ -246,7 +246,9 @@ run. Publication pruning deletes terminal rows beyond the newest N per cell and
 never touches `PENDING`/`PARTIAL` rows (the cell may still resolve them).
 Reducing a window intentionally deletes older metrics/history; the API returns
 counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
-deadline-passed ops that can never be dispatched) so the action is observable.
+deadline-passed ops that can never be dispatched;
+`browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
+removed before deletion) so the action is observable.
 
 ## Cutting a release
 
@@ -284,6 +286,11 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
    signature. See [image-pinning.md](image-pinning.md) for the enforcement
    model, third-party digest inventory and pin-update procedure.
+   `release-assets` also publishes `upgrade-fixture.json` for the
+   previous-release upgrade e2e. After the workflow completes, the
+   **Upgrade e2e** workflow must pass for the new tag (two previous stable
+   releases upgrading to it) before the release is considered accepted; see
+   [upgrades.md](upgrades.md#previous-release-upgrade-e2e).
 
 3. `--verify` anonymously checks that every image carries the tag, then checks
    the installer asset contract on the release: all installer assets present, published

@@ -634,6 +634,44 @@ export interface UpdateReleaseNotes {
   error: string | null
 }
 
+export type AdvisorySeverity = 'info' | 'low' | 'medium' | 'high' | 'critical'
+export type AdvisoryAnnounce = 'none' | 'banner' | 'modal'
+
+/** One release advisory as evaluated by the plane for this installation. */
+export interface SystemAdvisory {
+  id: string
+  title: string
+  summary: string
+  severity: AdvisorySeverity
+  announce: AdvisoryAnnounce
+  affects: string
+  digests: string[]
+  fixedIn: string | null
+  remediation: string | null
+  url: string | null
+  publishedAt: string | null
+  matchedBy: 'version' | 'digest' | 'version+digest'
+  dismissed: boolean
+}
+
+export interface AdvisoryFeedSummary {
+  status: 'ok' | 'unavailable'
+  error: string | null
+  feed: {
+    revision: number
+    issuedAt: string
+    expiresAt: string
+    fetchedAt: string
+    keyId: string
+  } | null
+}
+
+export interface SystemAdvisories extends AdvisoryFeedSummary {
+  installedVersion: string | null
+  installedDigests: string[]
+  advisories: SystemAdvisory[]
+}
+
 export interface UpdateStatus {
   enabled: boolean
   mode: string
@@ -644,6 +682,8 @@ export interface UpdateStatus {
   latestVersion: string | null
   updateAvailable: boolean
   releaseNotes?: UpdateReleaseNotes | null
+  advisoryFeed?: AdvisoryFeedSummary | null
+  advisories?: SystemAdvisory[]
   incompleteVersion: string | null
   checkedAt: string | null
   support: { supported: boolean; reason: string | null }
@@ -671,9 +711,29 @@ export interface UpdateCheck {
   latestVersion: string | null
   updateAvailable: boolean
   releaseNotes?: UpdateReleaseNotes | null
+  advisoryFeed?: AdvisoryFeedSummary | null
+  advisories?: SystemAdvisory[]
   incompleteVersion: string | null
   evidenceGate?: string
   checkedAt?: string
+}
+
+export function apiSystemAdvisories() {
+  return consoleApi<SystemAdvisories>('/api/v1/system/advisories')
+}
+
+export function apiDismissAdvisory(advisoryId: string) {
+  return consoleApi<{ advisoryId: string; dismissed: boolean }>(
+    `/api/v1/system/advisories/${encodeURIComponent(advisoryId)}/dismiss`,
+    { method: 'POST' }
+  )
+}
+
+export function apiRestoreAdvisory(advisoryId: string) {
+  return consoleApi<{ advisoryId: string; dismissed: boolean }>(
+    `/api/v1/system/advisories/${encodeURIComponent(advisoryId)}/dismiss`,
+    { method: 'DELETE' }
+  )
 }
 
 export function apiUpdateStatus() {

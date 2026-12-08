@@ -91,6 +91,40 @@ test('performScaleZeroSwitch persists intent, reconciles and recreates the cell 
   )
 })
 
+test('scale-to-zero failure redacts env-file secret values from the log and stored error', async () => {
+  const secret = 'scale-zero-secret-value-0123456789'
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
+  const envFile = join(dir, '.env')
+  await writeFile(
+    envFile,
+    `OPENFLARE_SCALE_TO_ZERO=1\nOPENFLARE_API_TOKEN=${secret}\nCOMPOSE_PROFILES=tls,update\n`
+  )
+  const fx = fixtures()
+  const baseExec = fx.execTextImpl
+  fx.execTextImpl = async (cmd, args, opts) => {
+    if (cmd === 'node' && args.some((a) => a.endsWith('all-in-one-reconcile.mjs'))) {
+      throw new Error(`reconcile exited 1: interpolation failed for ${secret}`)
+    }
+    return baseExec(cmd, args, opts)
+  }
+
+  await performScaleZeroSwitch(fx.job, fx.store, {
+    repoDir: '/openflare',
+    composeFile: 'docker-compose.all-in-one.yml',
+    envFile,
+    configRoot: join(dir, 'config'),
+    targetEnabled: false,
+    execTextImpl: fx.execTextImpl,
+  })
+
+  assert.equal(fx.job.status, 'FAILED')
+  assert.equal(fx.job.step, 'reconcile')
+  assert.equal(fx.job.error.includes(secret), false)
+  assert.match(fx.job.error ?? '', /\[redacted\]/)
+  assert.ok(fx.job.log.some((line) => /error: .*\[redacted\]/.test(line)))
+  assert.ok(fx.job.log.every((line) => !line.includes(secret)))
+})
+
 test('performScaleZeroSwitch is a no-op when the effective state already matches', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-scale-zero-'))
   const envFile = join(dir, '.env')

@@ -163,7 +163,8 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
       await expect
         .poll(() => panel.getByRole('status').textContent())
         .toContain('Two-factor authentication is off')
-      expect(await panel.locator('[data-test="passkey-item"]').count()).toBe(0)
+      // The status message can render before the refreshed list does.
+      await expect.poll(() => panel.locator('[data-test="passkey-item"]').count()).toBe(0)
       await expect
         .poll(() => panel.locator('[data-test="mfa-status"]').textContent())
         .toContain('Off')
