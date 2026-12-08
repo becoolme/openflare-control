@@ -117,6 +117,14 @@ share a process-wide budget of 300 per minute, like credential failures, and a
 suppressed count is logged when the budget is exceeded; dispatched requests
 are always recorded.
 
+The MCP `access-request` tool writes one `mcp.access_request` row attributed to
+the MCP client, with `resource_kind=mcp_access_request` and a generated request
+id as `resource_id`. Its details carry the delegated principal, the optional
+operation id, scope, team, resource and the agent-supplied reason, all through
+the normal redaction and size bounds. The tool never changes permissions and
+returns only the request id and a review link to the audit log. Credential-shaped
+request text is refused before the audit row is written.
+
 The console reports events that never reach the plane through
 `POST /api/v1/audit-events`, restricted to `console.*` and `update.*`
 actions so it cannot forge plane history.
