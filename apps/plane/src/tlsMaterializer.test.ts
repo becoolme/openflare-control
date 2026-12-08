@@ -42,12 +42,28 @@ function hostnamesResponse(hostnames: string[], nextCursor: string | null = null
   })
 }
 
+function certificatesResponse(certificates: unknown[]): Response {
+  return new Response(JSON.stringify({ data: { certificates } }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+/**
+ * Queue hostname-page responses; the certificate inventory is answered with
+ * an empty list unless the test installed its own URL-aware stub. Polling
+ * fails fast on an unexpected URL instead of returning `undefined`.
+ */
 function stubFetch(...results: Array<Response | Error>) {
-  const fetchMock = vi.fn<typeof fetch>()
-  for (const result of results) {
-    if (result instanceof Error) fetchMock.mockRejectedValueOnce(result)
-    else fetchMock.mockResolvedValueOnce(result)
-  }
+  const queue = [...results]
+  const fetchMock = vi.fn<typeof fetch>(async (input) => {
+    const url = String(input)
+    if (url.endsWith('/certificates')) return certificatesResponse([])
+    const next = queue.shift()
+    if (next instanceof Error) throw next
+    if (!next) throw new Error(`unexpected fetch: ${url}`)
+    return next
+  })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
@@ -110,7 +126,7 @@ http:
 
     await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 2, removed: 0 })
 
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain('cursor=a.example.com')
     expect(existsSync(routePath(dir, 'a.example.com'))).toBe(true)
     expect(existsSync(routePath(dir, 'b.example.com'))).toBe(true)
@@ -233,5 +249,151 @@ http:
     expect(readFileSync(route, 'utf8')).toBe(correct)
     expect(readFileSync(inodeWitness, 'utf8')).toBe(corrupted)
     expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([])
+  })
+
+  it('renders imported certificates with Traefik-container paths and private file modes', async () => {
+    const dir = tempDir()
+    const certificate = {
+      fingerprint: 'a'.repeat(64),
+      hostnames: ['example.com', 'www.example.com'],
+      certificatePem: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n',
+      privateKeyPem: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+      notBefore: new Date(Date.now() - 86_400_000).toISOString(),
+      notAfter: new Date(Date.now() + 86_400_000).toISOString(),
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input)
+        if (url.includes('/hostnames/external')) return hostnamesResponse([])
+        if (url.endsWith('/certificates')) return certificatesResponse([certificate])
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+    )
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 3, removed: 0 })
+
+    const stem = `openflare-imported-cert-${'a'.repeat(64)}`
+    expect(readFileSync(join(dir, `${stem}.crt`), 'utf8')).toBe(certificate.certificatePem)
+    expect(readFileSync(join(dir, `${stem}.key`), 'utf8')).toBe(certificate.privateKeyPem)
+    expect(statSync(join(dir, `${stem}.key`)).mode & 0o777).toBe(0o600)
+    const document = readFileSync(join(dir, 'openflare-imported-certificates.yml'), 'utf8')
+    expect(document).toContain(`certFile: '/dynamic/${stem}.crt'`)
+    expect(document).toContain(`keyFile: '/dynamic/${stem}.key'`)
+    expect(document).toMatch(/^# digest: [0-9a-f]{64}$/m)
+  })
+
+  it('removes imported certificate files when the plane stops serving them', async () => {
+    const dir = tempDir()
+    const certificate = {
+      fingerprint: 'b'.repeat(64),
+      hostnames: ['example.com'],
+      certificatePem: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n',
+      privateKeyPem: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+      notBefore: new Date(Date.now() - 86_400_000).toISOString(),
+      notAfter: new Date(Date.now() + 86_400_000).toISOString(),
+    }
+    let serve = true
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input)
+        if (url.includes('/hostnames/external')) return hostnamesResponse([])
+        if (url.endsWith('/certificates')) return certificatesResponse(serve ? [certificate] : [])
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+    )
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 3, removed: 0 })
+    expect(existsSync(join(dir, 'openflare-imported-certificates.yml'))).toBe(true)
+
+    serve = false
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 0, removed: 3 })
+    expect(existsSync(join(dir, `openflare-imported-cert-${'b'.repeat(64)}.crt`))).toBe(false)
+    expect(existsSync(join(dir, 'openflare-imported-certificates.yml'))).toBe(false)
+  })
+
+  it('never loads an imported certificate that is already outside its validity window', async () => {
+    const dir = tempDir()
+    const certificate = {
+      fingerprint: 'c'.repeat(64),
+      hostnames: ['example.com'],
+      certificatePem: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n',
+      privateKeyPem: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+      notBefore: new Date(Date.now() - 172_800_000).toISOString(),
+      notAfter: new Date(Date.now() - 86_400_000).toISOString(),
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input)
+        if (url.includes('/hostnames/external')) return hostnamesResponse([])
+        if (url.endsWith('/certificates')) return certificatesResponse([certificate])
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+    )
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 0, removed: 0 })
+    expect(existsSync(join(dir, `openflare-imported-cert-${'c'.repeat(64)}.crt`))).toBe(false)
+  })
+
+  it('preserves an operator-authored certificate document', async () => {
+    const dir = tempDir()
+    const operatorDocument = join(dir, 'openflare-imported-certificates.yml')
+    writeFileSync(operatorDocument, 'tls:\n  certificates: []\n')
+    const certificate = {
+      fingerprint: 'd'.repeat(64),
+      hostnames: ['example.com'],
+      certificatePem: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n',
+      privateKeyPem: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+      notBefore: new Date(Date.now() - 86_400_000).toISOString(),
+      notAfter: new Date(Date.now() + 86_400_000).toISOString(),
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input)
+        if (url.includes('/hostnames/external')) return hostnamesResponse([])
+        if (url.endsWith('/certificates')) return certificatesResponse([certificate])
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+    )
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 0, removed: 0 })
+    expect(readFileSync(operatorDocument, 'utf8')).toBe('tls:\n  certificates: []\n')
+    expect(existsSync(join(dir, `openflare-imported-cert-${'d'.repeat(64)}.crt`))).toBe(false)
+  })
+
+  it('keeps previous imported certificates when their poll fails', async () => {
+    const dir = tempDir()
+    const certificate = {
+      fingerprint: 'e'.repeat(64),
+      hostnames: ['example.com'],
+      certificatePem: '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n',
+      privateKeyPem: '-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n',
+      notBefore: new Date(Date.now() - 86_400_000).toISOString(),
+      notAfter: new Date(Date.now() + 86_400_000).toISOString(),
+    }
+    let certificateStatus = 200
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input)
+        if (url.includes('/hostnames/external')) return hostnamesResponse([])
+        if (url.endsWith('/certificates')) {
+          if (certificateStatus !== 200)
+            return new Response('unavailable', { status: certificateStatus })
+          return certificatesResponse([certificate])
+        }
+        throw new Error(`unexpected fetch: ${url}`)
+      })
+    )
+
+    await expect(materializeOnce(config(dir))).resolves.toEqual({ written: 3, removed: 0 })
+    const before = snapshot(dir)
+    certificateStatus = 503
+
+    await expect(materializeOnce(config(dir))).resolves.toBeNull()
+    expect(snapshot(dir)).toEqual(before)
   })
 })

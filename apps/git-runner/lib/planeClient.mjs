@@ -250,6 +250,45 @@ export class PlaneClient {
   }
 
   /**
+   * Claim the oldest due commit-status delivery. GitHub deliveries carry the
+   * installation id; GitLab/Gitea deliveries carry a decrypted connection.
+   *
+   * @param {string} runnerId
+   * @param {readonly string[]} [providers]
+   * @returns {Promise<Record<string, unknown> | null>}
+   */
+  async claimCommitStatus(runnerId, providers) {
+    /** @type {Record<string, string>} */
+    const headers = {}
+    if (providers && providers.length > 0) {
+      headers['x-openflare-git-providers'] = providers.join(',')
+    }
+    const payload = await this.requestRaw(
+      'POST',
+      '/api/internal/git-deploy/commit-statuses/claim',
+      { json: { runnerId }, headers },
+      'commit-status'
+    )
+    const data = this.dataObject(payload, 'commit-status')
+    return data.delivery ? /** @type {Record<string, unknown>} */ (data.delivery) : null
+  }
+
+  /**
+   * @param {string} statusId
+   * @param {string} runnerId
+   * @param {{ delivered: boolean, error?: string | null, statusCode?: number | null, permanent?: boolean }} result
+   */
+  async finishCommitStatus(statusId, runnerId, result) {
+    const payload = await this.request(
+      'POST',
+      `/api/internal/git-deploy/commit-statuses/${encodeURIComponent(statusId)}/result`,
+      { runnerId, ...result },
+      'commit-status'
+    )
+    return this.dataObject(payload, 'commit-status')
+  }
+
+  /**
    * @param {string} jobId
    * @param {string} runnerId
    * @param {'BUILDING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state

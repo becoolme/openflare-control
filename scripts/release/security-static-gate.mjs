@@ -70,6 +70,27 @@ const requiredTokens = [
     tokens: ['isPreviewFetchRef(input.fetchRef)', 'GIT_COMMIT_MISMATCH'],
   },
   {
+    file: 'apps/git-runner/lib/egressGuard.mjs',
+    why: 'self-hosted forge egress validates every DNS answer and pins status connections under the private-network policy',
+    tokens: [
+      'export function createPrivateNetworkPinnedLookup',
+      'export async function resolvesUnderPrivateNetworkPolicy',
+      'export function privateNetworkOrPublicIp',
+      '(a === 169 && b === 254)',
+      "literal === '169.254.169.254' || literal === '100.100.100.200'",
+    ],
+  },
+  {
+    file: 'apps/git-runner/lib/providers/forge.mjs',
+    why: 'forge commit statuses use the pinned connect-time lookup and never follow redirects',
+    tokens: [
+      'createPrivateNetworkPinnedLookup',
+      'resolvesUnderPrivateNetworkPolicy',
+      'agent: false',
+      'lookup: input.lookup',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/apiKeys.ts',
     why: 'API keys are scoped by matched route template and cannot mint themselves',
     tokens: [
@@ -328,6 +349,9 @@ const requiredTokens = [
       "GIT_ALLOW_PROTOCOL: 'https'",
       "GIT_TERMINAL_PROMPT: '0'",
       "GIT_CONFIG_GLOBAL: '/dev/null'",
+      "'http.followRedirects'",
+      'GIT_CLONE_HOST_BLOCKED',
+      'resolvesUnderPrivateNetworkPolicy',
       'maxOutputBytes: 128 * 1024',
     ],
   },

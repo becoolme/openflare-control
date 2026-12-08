@@ -83,6 +83,7 @@ import {
   requestObservabilityMiddleware,
   type ErrorExportQueue,
 } from './observability.js'
+import { StepUpRequiredError } from './stepUp/enforce.js'
 
 const meterBatchSchema = z
   .object({
@@ -190,12 +191,17 @@ export interface AppDeps {
   assetStore?: import('./assetStore.js').AssetStore
   /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
   githubWebhookSecret?: string
+  /** Compare-API fallback settings for changed-file routing (tests inject fetch). */
+  gitCompare?: import('./gitPushChangedFiles.js').PushCompareDeps
   /** Scoped backup-runner credential for /api/internal/backup. */
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
   /** age recipients container volume archives are sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** How long a deploy waits for its pre-deploy volume backups before
+      failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
+  preDeployBackupTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
@@ -219,6 +225,8 @@ export interface AppDeps {
     pendingWindowMs: number
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
   /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
   mcp?: Partial<McpOauthConfig>
 }
@@ -354,7 +362,11 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
     return c.json(
       {
         data: null,
-        error: { code: error.errorCode ?? 'REQUEST_REJECTED', message: error.message },
+        error: {
+          code: error.errorCode ?? 'REQUEST_REJECTED',
+          message: error.message,
+          ...(error instanceof StepUpRequiredError ? error.responseFields : {}),
+        },
         errorId: report.errorId,
       },
       error.status as 400
@@ -729,6 +741,7 @@ export function createApp(deps: AppDeps): Hono {
     handler: createPreviewHandler({
       ...(previewDomain ? { previewDomain } : {}),
       ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
+      ...(deps.consolePublicOrigin ? { consoleBaseUrl: deps.consolePublicOrigin } : {}),
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>
@@ -738,6 +751,7 @@ export function createApp(deps: AppDeps): Hono {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
     previews,
+    ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
   // all-in-one Traefik template exposes these exact POST paths on the same
@@ -748,6 +762,7 @@ export function createApp(deps: AppDeps): Hono {
         pool: deps.pool,
         secrets: deps.secrets,
         previews,
+        ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
       })
     }
   }

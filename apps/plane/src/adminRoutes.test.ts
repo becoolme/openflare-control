@@ -1226,6 +1226,7 @@ maybe('management API edges', () => {
       kind: 'EXECUTE',
       payload: { sql: 'select 1' },
     })
+    await pool.query(`update plane_d1_ops set status='DONE' where database_id=$1`, [databaseId])
     await pool.query('update plane_cells set capabilities=$2 where cluster_id=$1', [
       cell,
       JSON.stringify({ d1: true, d1CellOps: true }),

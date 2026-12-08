@@ -12,7 +12,7 @@
  *    says so — a halfway import is never "mostly applied".
  *  - cells without the d1Transfer capability fail closed server-side (409);
  *    the UI surfaces that instead of pretending the feature exists. */
-import { consoleApi, waitForOp } from '~/composables/useConsoleApi'
+import { consoleApi, stepUpFetch, waitForOp } from '~/composables/useConsoleApi'
 
 const props = defineProps<{
   cell: string
@@ -176,7 +176,7 @@ async function runImport() {
     const bytes = new Uint8Array(await importFile.value.arrayBuffer())
     // Upload the artifact bytes first — the op payload carries only the
     // digest-checked reference, never the script itself.
-    const uploadRes = await fetch(`${base.value}/import-assets`, {
+    const uploadRes = await stepUpFetch(`${base.value}/import-assets`, {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
       body: bytes,
@@ -292,7 +292,7 @@ async function runCsvImport() {
     const params = new URLSearchParams({ table: csvTable.value })
     const nullValue = csvNullValue.value
     if (nullValue !== null) params.set('nullValue', nullValue)
-    const uploadRes = await fetch(`${base.value}/import-assets/csv?${params.toString()}`, {
+    const uploadRes = await stepUpFetch(`${base.value}/import-assets/csv?${params.toString()}`, {
       method: 'POST',
       headers: { 'content-type': 'text/csv; charset=utf-8' },
       body: bytes,
