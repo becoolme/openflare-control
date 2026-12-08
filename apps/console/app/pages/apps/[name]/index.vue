@@ -21,6 +21,7 @@ const domainTone = (status: string | undefined) => (status === 'VERIFIED' || sta
 // The runtime report trails a spec change by a few seconds; poll while the
 // cell has not converged so the page settles without a manual refresh.
 let timer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
 const converged = computed(() => {
   const r = runtime.value
   const ctr = c.value
@@ -32,11 +33,21 @@ watch(
   converged,
   (ok) => {
     clearTimeout(timer)
-    if (!ok) timer = setTimeout(function tick() { void refresh().finally(() => { if (!converged.value) timer = setTimeout(tick, 5000) }) }, 5000)
+    if (ok || disposed) return
+    timer = setTimeout(function tick() {
+      void refresh().finally(() => {
+        // An in-flight refresh at unmount must not reschedule the chain.
+        if (disposed || converged.value) return
+        timer = setTimeout(tick, 5000)
+      })
+    }, 5000)
   },
   { immediate: true }
 )
-onBeforeUnmount(() => clearTimeout(timer))
+onBeforeUnmount(() => {
+  disposed = true
+  clearTimeout(timer)
+})
 </script>
 
 <template>
