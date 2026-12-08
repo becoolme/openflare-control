@@ -192,6 +192,8 @@ export interface AppDeps {
   d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
+  advisories?: import('./advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to

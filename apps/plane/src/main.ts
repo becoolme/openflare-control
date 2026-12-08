@@ -13,6 +13,7 @@ import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
+import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
@@ -381,6 +382,7 @@ const certExpiryWarnDays = intEnv(
   1,
   90
 )
+const advisories = new AdvisoryService(pool, advisoryConfigFromEnv())
 const app = createApp({
   metrics,
   // Preserve an explicit empty string as invalid input instead of silently
@@ -429,6 +431,7 @@ const app = createApp({
     intervalMs: tlsProbeSettings.intervalMs,
   },
   mcp: parseMcpConfig(),
+  advisories,
 })
 
 console.log(`openflare-plane listening on :${port}`)
@@ -439,6 +442,7 @@ console.log(
     `sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })
+advisories.start()
 
 // Rollup and retention for the sqlite metrics store. The first round runs from
 // a timer after boot, and every round yields to the event loop between steps.
@@ -651,6 +655,7 @@ const shutdown = async (signal: string): Promise<void> => {
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
   jobSweeper.stop()
+  advisories.stop()
   await metricsRunner.stop()
   await notificationLoop?.stop()
   await pool.end()

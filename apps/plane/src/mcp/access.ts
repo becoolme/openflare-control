@@ -168,6 +168,10 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/metrics/host': reviewedAllowed,
   'GET /api/v1/metrics/alerts': reviewedAllowed,
   'POST /api/v1/maintenance/prune': reviewedAllowed,
+  // Release advisories are public signed metadata; dismissal is per-actor UI state.
+  'GET /api/v1/system/advisories': reviewedAllowed,
+  'POST /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
+  'DELETE /api/v1/system/advisories/:id/dismiss': reviewedAllowed,
 
   // Credential-looking operations reviewed as write-only secret configuration.
   // They neither mint a control-plane credential nor return secret material.

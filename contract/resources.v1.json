@@ -686,6 +686,19 @@
       "runtimeSchemas": []
     },
     {
+      "id": "system-advisories",
+      "owner": "system-advisories",
+      "api": [
+        "DELETE /api/v1/system/advisories/{id}/dismiss",
+        "GET /api/v1/system/advisories",
+        "POST /api/v1/system/advisories/{id}/dismiss"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "tail-workers",
       "owner": "tail-workers",
       "api": [],
@@ -880,7 +893,8 @@
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],
-      "mfa": ["mfa"]
+      "mfa": ["mfa"],
+      "system-advisories": ["system-advisories"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
