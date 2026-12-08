@@ -77,6 +77,11 @@ const TAGS_PAGE_SIZE = 100
 // registry that keeps producing pages past it is treated as broken rather
 // than trusted.
 const MAX_TAG_PAGES = 50
+// One deadline covers the token exchange plus the whole pagination walk for a
+// repository. Holding the update-start mutex across unbounded registry I/O
+// otherwise turns a stalled or slow-dripping GHCR connection into a long
+// mutating-endpoint outage.
+export const GHCR_TAGS_TIMEOUT_MS = 15_000
 
 function headerValue(headers, name) {
   if (!headers) return null
@@ -93,12 +98,46 @@ export function paginationNextLink(header) {
 
 export async function listGhcrTags(
   repository,
-  { fetchImpl = fetch, maxPages = MAX_TAG_PAGES } = {}
+  { fetchImpl = fetch, maxPages = MAX_TAG_PAGES, timeoutMs = GHCR_TAGS_TIMEOUT_MS } = {}
 ) {
+  const controller = new AbortController()
+  const signal = controller.signal
+  const deadline = Date.now() + timeoutMs
+  const timeoutError = (what) =>
+    new UpdateCheckError(
+      'REGISTRY_TIMEOUT',
+      `${what}: timed out after ${timeoutMs}ms`,
+      signal.reason
+    )
+  const requestJson = async (url, init, what) => {
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw timeoutError(what)
+    const timer = setTimeout(() => controller.abort(), remainingMs)
+    const operation = (async () => {
+      const response = await fetchImpl(url, { ...init, signal })
+      return { body: await readJson(response, what), response }
+    })()
+    let onAbort
+    const timeout = new Promise((_, reject) => {
+      onAbort = () => reject(timeoutError(what))
+    })
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      return await Promise.race([operation, timeout])
+    } finally {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+    }
+  }
+
   const scope = `repository:${repository}:pull`
   const tokenUrl = `https://ghcr.io/token?${new URLSearchParams({ scope }).toString()}`
-  const tokenRes = await fetchImpl(tokenUrl, { headers: { accept: 'application/json' } })
-  const tokenBody = await readJson(tokenRes, `ghcr token for ${repository}`)
+  const { body: tokenBody } = await requestJson(
+    tokenUrl,
+    { headers: { accept: 'application/json' } },
+    `ghcr token for ${repository}`
+  )
   if (typeof tokenBody.token !== 'string' || tokenBody.token.length === 0) {
     throw new UpdateCheckError('REGISTRY_RESPONSE', `ghcr token for ${repository}: missing token`)
   }
@@ -120,8 +159,11 @@ export async function listGhcrTags(
       )
     }
     visitedPages.add(pageUrl)
-    const tagsRes = await fetchImpl(pageUrl, { headers: authHeaders })
-    const tagsBody = await readJson(tagsRes, `ghcr tags for ${repository}`)
+    const { body: tagsBody, response: tagsRes } = await requestJson(
+      pageUrl,
+      { headers: authHeaders },
+      `ghcr tags for ${repository}`
+    )
     if (!Array.isArray(tagsBody.tags)) {
       throw new UpdateCheckError('REGISTRY_RESPONSE', `ghcr tags for ${repository}: missing tags`)
     }
