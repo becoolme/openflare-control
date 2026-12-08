@@ -25,6 +25,10 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const target = join(root, '.env')
 const force = process.argv.includes('--force')
 const upgradeEnv = process.argv.includes('--upgrade-env')
+// The example tag in the generated .env must point at a release this compose
+// file supports (the file-secret plane mechanism), so derive it from the
+// current release instead of carrying a stale historical example.
+const releaseTag = `v${JSON.parse(readFileSync(join(root, 'packages', 'control', 'package.json'), 'utf8')).version}`
 
 // The plane's database credential is a file-backed compose secret: assemble
 // database_url from the same POSTGRES_PASSWORD the postgres service uses.
@@ -144,7 +148,7 @@ const lines = [
   '',
   '# --- image set (pin a release tag; see release-images workflow) ---',
   '# OPENFLARE_REGISTRY=ghcr.io/becoolme',
-  '# OPENFLARE_IMAGE_TAG=v0.7.4',
+  `# OPENFLARE_IMAGE_TAG=${releaseTag}`,
   '',
   '# --- optional ingress/TLS overrides ---',
   '# OF_BIND=127.0.0.1        # tenant ingress bind (port 8080)',

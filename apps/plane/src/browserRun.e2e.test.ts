@@ -55,6 +55,7 @@ maybe('browser-run management API', () => {
   let store: ReturnType<typeof createPlaneStore>
   let app: ReturnType<typeof createApp>
   let artifactStore: MemoryBrowserRunArtifactStore
+  const secrets = createSecretsCipher('browser-run-secrets-key-0001')
   const suffix = Math.random().toString(16).slice(2, 10)
   const cell = `br-${suffix}`
   const team = `team-${suffix}`
@@ -75,7 +76,7 @@ maybe('browser-run management API', () => {
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       signing: resolvePlaneSigningKey('browser-run-signing-secret-0123456789abcdef'),
-      secrets: createSecretsCipher('browser-run-secrets-key-0001'),
+      secrets,
       browserRunArtifactStore: artifactStore,
     })
     await pool.query(
@@ -228,6 +229,17 @@ maybe('browser-run management API', () => {
         )
       ).status
     ).toBe(403)
+    const tooLate = await call(
+      'POST',
+      `${base}/teams/${team}/browser-run/quick-actions/content`,
+      {
+        input: { html: '<h1>Hello</h1>' },
+        expiresAt: Math.floor(Date.now() / 1000) + 3600,
+      },
+      scoped
+    )
+    expect(tooLate.status).toBe(400)
+    expect(tooLate.body.error.message).toContain('expiresAt')
     const started = await call(
       'POST',
       `${base}/teams/${team}/browser-run/quick-actions/content`,
@@ -249,7 +261,27 @@ maybe('browser-run management API', () => {
       action: 'content',
       input: { html: '<h1>Hello</h1>' },
     })
-    expect(String(op.payload.token).length).toBeGreaterThanOrEqual(32)
+    const [runnerSecret] = await pool
+      .query('select value from plane_secrets where worker_id=$1 and key=$2', [
+        `${team}:${runner}`,
+        'BROWSER_RUN_TOKEN',
+      ])
+      .then((r) => r.rows)
+    const runnerToken = secrets.decrypt(String(runnerSecret.value))
+    expect(op.payload.token).toMatch(/^enc:v1:/)
+    expect(op.payload.token).not.toBe(runnerToken)
+    expect(JSON.stringify(op.payload)).not.toContain(runnerToken)
+
+    // The loopback cell executor still receives the plaintext token, but only
+    // from the authenticated pull response, never from the stored row.
+    const delivered = await app.request(`/api/internal/clusters/${cell}/of/cell-ops`, {
+      headers: json,
+    })
+    expect(delivered.status).toBe(200)
+    const deliveredOp = (await delivered.json()).data.ops.find(
+      (item: any) => item.id === started.body.data.opId
+    )
+    expect(deliveredOp.payload.token).toBe(runnerToken)
 
     const ack = await app.request(`/api/internal/clusters/${cell}/of/cell-ops/ack`, {
       method: 'POST',
@@ -289,6 +321,53 @@ maybe('browser-run management API', () => {
       result: { contentType: 'text/html', encoding: 'utf8' },
     })
     expect(JSON.stringify(runs.body.data.runs[0])).not.toContain('<h1>Hello</h1>')
+  })
+
+  it('scrubs a sealed runner token from an expired pending op on the next retention pass', async () => {
+    const [runnerSecret] = await pool
+      .query('select value from plane_secrets where worker_id=$1 and key=$2', [
+        `${team}:${runner}`,
+        'BROWSER_RUN_TOKEN',
+      ])
+      .then((r) => r.rows)
+    const runnerToken = secrets.decrypt(String(runnerSecret.value))
+    const opId = `expired-${suffix}`
+    await pool.query(
+      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+       values ($1,$2,$3,$4,'BROWSER_RUN',$5, now() - interval '1 minute')`,
+      [
+        opId,
+        cell,
+        `${team}:${runner}`,
+        'br-expired.browser-run.internal',
+        {
+          host: 'br-expired.browser-run.internal',
+          action: 'content',
+          input: { html: '<h1>stale</h1>' },
+          token: secrets.encrypt(runnerToken),
+        },
+      ]
+    )
+
+    // opsRetentionDays=0 disables row deletion, so the scrub must be
+    // independent of the configured terminal-op window.
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {
+      opsRetentionDays: 0,
+      logRetentionDays: 0,
+    })
+    expect(pruned.status, JSON.stringify(pruned.body)).toBe(200)
+    expect(pruned.body.data.browserRunTokensScrubbed).toBeGreaterThanOrEqual(1)
+
+    const [stored] = await pool
+      .query('select payload from plane_cell_ops where id=$1', [opId])
+      .then((r) => r.rows)
+    expect(stored).toBeDefined()
+    expect(stored.payload.token).toBeUndefined()
+    expect(JSON.stringify(stored.payload)).not.toContain(runnerToken)
+    expect(stored.payload).toMatchObject({
+      action: 'content',
+      host: 'br-expired.browser-run.internal',
+    })
   })
 
   it('stores large outputs as digest-checked artifacts and serves only authorized references', async () => {

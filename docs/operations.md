@@ -82,9 +82,15 @@ creates records or changes Cloudflare proxy/SSL settings.
 > passkeys registered under it work only there. Unset, passkeys are
 > unavailable and the console says so (the authenticator app still works);
 > anything other than a bare `https://` origin with a domain name (or
-> `http://localhost` for development) stops the plane at startup. Moving the
-> console to another domain strands existing passkeys: users sign in with the
-> authenticator app or a recovery code and register new ones. See
+> `http://localhost` for development) stops the plane at startup.
+>
+> **Changing `CONSOLE_PUBLIC_ORIGIN` changes the relying party ID**, and every
+> passkey registered under the old one stops working. Users who also have the
+> authenticator app or a recovery code sign in with it and register new
+> passkeys. Users whose only factor is a passkey and who have no recovery
+> code left are locked out: a member needs the admin to reset its second
+> factor, and the admin needs the break-glass reset. Before moving the
+> console, make sure everyone with a passkey still holds recovery codes. See
 > [console.md](console.md#passkeys-and-console_public_origin).
 
 The plane and console speak plain HTTP. Everything on the wire is sensitive:
@@ -158,6 +164,17 @@ than leave a silent success. The harness deliberately does **not** cover
 public registrar propagation, a public CA's external vantage point, or Docker
 NAT/hairpin behavior; those remain operator-visible vantage-point caveats of
 the single-plane probe.
+
+### Importing an existing Traefik ACME store
+
+A migration can import certificates from an existing Traefik `acme.json`
+instead of re-issuing every name. The installer exposes
+`--import-acme-json PATH` and `--import-acme-json-dry-run`, and the management
+API serves `POST /api/v1/certificates/import`. Imported private keys are sealed
+at rest, the `tls-materializer` loads the certificates into Traefik's file
+provider, and the normal ACME resolvers take over renewal a few days before
+expiry. See [acme-json-import.md](acme-json-import.md) for the exact matching,
+reporting and takeover rules.
 
 ## Secrets at rest
 
@@ -246,7 +263,9 @@ run. Publication pruning deletes terminal rows beyond the newest N per cell and
 never touches `PENDING`/`PARTIAL` rows (the cell may still resolve them).
 Reducing a window intentionally deletes older metrics/history; the API returns
 counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
-deadline-passed ops that can never be dispatched) so the action is observable.
+deadline-passed ops that can never be dispatched;
+`browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
+removed before deletion) so the action is observable.
 
 ## Cutting a release
 

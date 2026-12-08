@@ -256,7 +256,9 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
  * (`/teams/:t/members/:login`), the cell render inputs, which carry
  * decrypted tenant secrets, the audit log, and every credential-issuing
  * surface: the cell pull token (`/cells/:c/token`), edge-router tokens
- * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`).
+ * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`),
+ * plus imported TLS certificates, whose cell endpoint returns decrypted
+ * private keys to the materializer.
  * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
@@ -265,6 +267,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'token',
   'tokens',
   'api-tokens',
+  'certificates',
 ])
 
 /** A parameter or wildcard position in a route template. Never compared

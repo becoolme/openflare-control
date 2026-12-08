@@ -8,6 +8,8 @@ import { z } from 'zod'
 import { readBody, readJson, sha256 } from '../admin/context.js'
 import { FailureBudget, insertAuditEvent } from '../audit.js'
 import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
+import { loadStepUpPolicy } from '../stepUp/enforce.js'
+import { requiredStepUp } from '../stepUp/policy.js'
 import {
   createPinnedLookup,
   resolvesGloballyRoutable,
@@ -22,6 +24,11 @@ import {
   type McpPrincipal,
   type McpPrincipalDeps,
 } from './principal.js'
+
+/** Refusal on the consent page for a member credential while the step-up
+ * policy protects `mcp.consent.approve`. */
+export const MEMBER_CONSENT_NEEDS_STEP_UP =
+  'Approving an MCP client needs a second-factor confirmation, which a pasted member credential cannot provide. Ask an administrator to approve it with the admin token or an API key, or to allow member credentials in the step-up policy.'
 
 export type McpDnsLookup = OutboundDnsLookup
 
@@ -1122,6 +1129,51 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
         ),
         403
       )
+    }
+    // Approving an MCP client is the step-up action `mcp.consent.approve`.
+    // This page takes a pasted credential, not a console session, so there is
+    // no second factor to confirm with: a member credential is refused while
+    // the policy protects the action, unless member credentials are allowed
+    // to skip step-up. The admin token and API keys are not step-up
+    // principals (issuing them is itself protected).
+    if (principal.type === 'member') {
+      const policy = await loadStepUpPolicy(deps.pool)
+      const required = requiredStepUp('mcp.consent.approve', policy)
+      if (required && !policy.memberBearerAllowed) {
+        if (refusalBudget.take())
+          await insertAuditEvent(deps.pool, {
+            actorKind: 'member',
+            actorId: principal.id,
+            action: 'auth.step_up.denied',
+            resourceKind: 'auth',
+            resourceId: principal.id,
+            outcome: 'denied',
+            sourceIp: clientIp(c, config),
+            details: {
+              stepUpAction: 'mcp.consent.approve',
+              mode: required.mode,
+              reason: 'member_credential',
+              route: '/oauth/authorize',
+              clientId,
+            },
+          }).catch((error: unknown) =>
+            console.error(
+              '[openflare-plane] audit write failed:',
+              error instanceof Error ? error.message : error
+            )
+          )
+        c.header('cache-control', 'no-store')
+        return c.html(
+          authorizationPage(
+            authParams,
+            client.clientName,
+            urls.resource,
+            redirectUri,
+            MEMBER_CONSENT_NEEDS_STEP_UP
+          ),
+          403
+        )
+      }
     }
 
     const code = `mcp_code_${base64url(randomBytes(32))}`
