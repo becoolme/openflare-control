@@ -67,7 +67,7 @@ function planeMock(options = {}) {
   }
 }
 
-/** @param {{ statusThrows?: boolean }} [options] */
+/** @param {{ statusThrows?: boolean, token?: () => string }} [options] */
 function githubMock(options = {}) {
   /** @type {Record<string, unknown>[]} */
   const calls = []
@@ -76,7 +76,7 @@ function githubMock(options = {}) {
     /** @param {string} installationId */
     async createInstallationToken(installationId) {
       calls.push({ type: 'token', installationId })
-      return { token: testInstallationToken, expiresAt: null }
+      return { token: options.token?.() ?? testInstallationToken, expiresAt: null }
     },
     /** @param {Record<string, unknown>} input */
     async createCommitStatus(input) {
@@ -299,6 +299,50 @@ test('build failure propagates with runner ownership, concise error, redaction, 
   assert.equal(fixture.workspace.state.cleaned, 1)
 })
 
+test('per-job installation tokens redact that job and are dropped when the job ends', async () => {
+  /** @type {string[]} */
+  const tokens = []
+  const github = githubMock({
+    token: () => {
+      const token = `job-token-${tokens.length + 1}-0123456789abcdef`
+      tokens.push(token)
+      return token
+    },
+  })
+  const fixture = serviceFixture({
+    plane: planeMock({ claim: testJob() }),
+    github,
+    onBuild() {
+      // The first job fails with its own freshly minted token in the message.
+      if (tokens.length === 1) {
+        throw new RunnerError('BUILD_FAILED', `build failed with ${tokens[0]}`, { step: 'build' })
+      }
+    },
+  })
+
+  const first = await fixture.service.runOnce()
+  assert.equal(first.outcome, 'failed')
+  const firstToken = tokens[0]
+  const failure = fixture.plane.calls.find((call) => call.type === 'fail')
+  const failureBody = /** @type {Record<string, unknown>} */ (failure?.failure)
+  assert.equal(JSON.stringify(failureBody).includes(firstToken), false)
+  assert.equal(
+    fixture.logger.entries.every((entry) => !entry.message.includes(firstToken)),
+    true
+  )
+  assert.equal(fixture.redactor.secrets.has(firstToken), false)
+  assert.deepEqual([...fixture.redactor.secrets], [testToken])
+
+  for (let index = 0; index < 2; index += 1) {
+    const result = await fixture.service.runOnce()
+    assert.equal(result.outcome, 'succeeded')
+    const token = tokens[tokens.length - 1]
+    assert.equal(fixture.redactor.secrets.has(token), false)
+    assert.deepEqual([...fixture.redactor.secrets], [testToken])
+  }
+  assert.equal(tokens.length, 3)
+})
+
 test('clone failure happens before BUILDING and is still reported as terminal failure', async () => {
   const plane = planeMock({ claim: testJob() })
   const fixture = serviceFixture({
@@ -485,7 +529,15 @@ const fakeForgeJob = () =>
 test('runner dispatches credentials, clone source and commit status through the job provider', async () => {
   const forge = fakeForgeProvider()
   const plane = planeMock({ claim: fakeForgeJob() })
-  const fixture = serviceFixture({ plane, providers: new GitProviderRegistry([forge]) })
+  /** @type {string | null} */
+  let redactedDuringJob = null
+  const fixture = serviceFixture({
+    plane,
+    providers: new GitProviderRegistry([forge]),
+    onBuild() {
+      redactedDuringJob = fixture.redactor.redact(`x basic:${forge.token} y`)
+    },
+  })
   const result = await fixture.service.runOnce()
   assert.equal(result.outcome, 'succeeded')
   // GitHub is never consulted for a non-GitHub job.
@@ -497,7 +549,9 @@ test('runner dispatches credentials, clone source and commit status through the 
   assert.equal(fixture.cloneCalls[0]?.installationToken, forge.token)
   const source = /** @type {Record<string, unknown>} */ (fixture.cloneCalls[0]?.source)
   assert.equal(source.remote, 'https://git.example.test/group/sub/app.git')
-  assert.equal(fixture.redactor.redact(`x basic:${forge.token} y`).includes(forge.token), false)
+  assert.equal(String(redactedDuringJob).includes(forge.token), false)
+  // The job credential is dropped again when the job ends.
+  assert.equal(fixture.redactor.secrets.has(forge.token), false)
 })
 
 test('runner fails a job whose provider is not registered without contacting any forge', async () => {

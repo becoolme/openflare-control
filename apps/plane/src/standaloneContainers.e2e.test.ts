@@ -1058,6 +1058,63 @@ maybe('standalone containers e2e', () => {
     expect(purge.status).toBe(200)
   })
 
+  it('keeps the not-empty guards while a container is live', async () => {
+    const created = await call(
+      'POST',
+      base,
+      createBody('busy-env', { project: 'busy-env-project' })
+    )
+    expect(created.status).toBe(201)
+
+    const envDelete = await call(
+      'DELETE',
+      `/api/v1/teams/${team}/projects/busy-env-project/environments/production`
+    )
+    expect(envDelete.status).toBe(409)
+    expect(envDelete.body.error.code).toBe('OF_ENVIRONMENT_NOT_EMPTY')
+    const projectDelete = await call('DELETE', `/api/v1/teams/${team}/projects/busy-env-project`)
+    expect(projectDelete.status).toBe(409)
+    expect(projectDelete.body.error.code).toBe('OF_PROJECT_NOT_EMPTY')
+
+    expect((await call('DELETE', `${base}/busy-env?purgeVolumes=1`)).status).toBe(200)
+    expect(
+      (
+        await call(
+          'DELETE',
+          `/api/v1/teams/${team}/projects/busy-env-project/environments/production`
+        )
+      ).status
+    ).toBe(200)
+    expect((await call('DELETE', `/api/v1/teams/${team}/projects/busy-env-project`)).status).toBe(
+      200
+    )
+  })
+
+  it('serializes container deletion with environment deletion', async () => {
+    const created = await call(
+      'POST',
+      base,
+      createBody('race-env', { project: 'race-env-project' })
+    )
+    expect(created.status).toBe(201)
+
+    const envPath = `/api/v1/teams/${team}/projects/race-env-project/environments/production`
+    const [containerDelete, envDelete] = await Promise.all([
+      call('DELETE', `${base}/race-env?purgeVolumes=1`),
+      call('DELETE', envPath),
+    ])
+    expect(containerDelete.status).toBe(200)
+    if (envDelete.status === 409) {
+      expect(envDelete.body.error.code).toBe('OF_ENVIRONMENT_NOT_EMPTY')
+      expect((await call('DELETE', envPath)).status).toBe(200)
+    } else {
+      expect(envDelete.status).toBe(200)
+    }
+    expect((await call('DELETE', `/api/v1/teams/${team}/projects/race-env-project`)).status).toBe(
+      200
+    )
+  })
+
   it('deletes empty projects and environments after their containers are soft-deleted', async () => {
     for (const [name, project] of [
       ['gone-env', 'gone-env-project'],

@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { staticScopeRequirement } from '../admin/apiKeys.js'
 import { operationId, summaryFor, tagsFor } from '../mcp/catalog.js'
+import { OPENAPI_EXCLUDED_EXTENSION, mcpOperationDecision } from '../mcp/access.js'
 import { components, contracts, type OperationContract } from './registry.js'
 
 /**
@@ -160,6 +161,7 @@ function scopeExtensions(method: string, path: string): Json {
 
 function operation(method: string, path: string, defs: Record<string, Json>): Json {
   const contract = contracts[`${method} ${path}`]
+  const mcpDecision = mcpOperationDecision(method, path)
   const scope = scopeExtensions(method, path) as { check: string; scopes: string[] }
   const isPublic = contract?.public === true
   const masterOnly = !isPublic && scope.check === 'master-only'
@@ -205,6 +207,7 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
     'x-openflare-scope-check': scope.check,
     ...(masterOnly ? { 'x-openflare-master-only': true } : {}),
     'x-openflare-typed': Boolean(contract),
+    ...(mcpDecision ? { 'x-mcp': mcpDecision.available } : {}),
   }
 }
 
@@ -217,15 +220,21 @@ export interface OpenApiDocument extends Json {
   paths: Record<string, Record<string, Json>>
 }
 
-export function buildOpenApiDocument(app: Hono): OpenApiDocument {
+export function buildOpenApiDocument(
+  app: Hono,
+  options: { includeExcluded?: boolean } = {}
+): OpenApiDocument {
   const defs: Record<string, Json> = {}
   const paths: Record<string, Record<string, Json>> = {}
   const tags = new Set<string>()
   const routes = managementRoutes(app)
-    .filter((r) => !isExcluded(r.method, r.path))
+    .filter((r) => options.includeExcluded === true || !isExcluded(r.method, r.path))
     .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
   for (const { method, path } of routes) {
     const op = operation(method, path, defs)
+    // Only the runtime (`includeExcluded`) document carries excluded routes;
+    // MCP treats them as denied unless they hold an explicit `x-mcp: true`.
+    if (isExcluded(method, path)) op[OPENAPI_EXCLUDED_EXTENSION] = true
     for (const tag of op.tags as string[]) tags.add(tag)
     ;(paths[openApiPath(path)] ??= {})[method.toLowerCase()] = op
   }
