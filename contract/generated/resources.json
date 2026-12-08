@@ -6312,6 +6312,11 @@
               "coveredBy": "metrics.worker.actual-use-window-series"
             },
             {
+              "path": "points[].subrequests",
+              "status": "legacy-gap",
+              "coveredBy": null
+            },
+            {
               "path": "source",
               "status": "covered-observation",
               "coveredBy": "metrics.worker.errors-and-bytes"
@@ -6328,6 +6333,7 @@
             }
           ],
           "scenarios": [
+            "metrics.binding.subrequest-accounting",
             "metrics.worker.actual-use-window-series",
             "metrics.worker.errors-and-bytes"
           ]

@@ -398,13 +398,16 @@ jobs:
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-ctr-config
       OF_CELL_ID: aio-ctr-e2e
-      # Same order the installer/updater use: base, containers overlay, then
-      # the source-build override (it only adds build sections).
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
+      # Same order the installer/updater use: base, containers and standalone
+      # overlays, then the source-build override (it only adds build sections).
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.standalone-containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
       COMPOSE_PROFILES: containers
       OPENFLARE_ENABLE_CONTAINERS: '1'
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
       OF_CONTAINER_RUNTIME: runsc
+      OF_STANDALONE_RUNTIME: runsc
+      OPENFLARE_CONTAINER_AGENT_IMAGE: openflare-container-agent:local
       OF_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
       # gVisor release channel; integrity is checked against its .sha512.
       GVISOR_RELEASE: latest
