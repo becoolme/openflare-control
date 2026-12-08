@@ -118,6 +118,10 @@ export const OF_CONTROL_ONLY_LIMITS: readonly OfControlOnlyLimit[] = [
       'runtime JSON-binding limit follows the pending jsonBindings bit (becoolme/openflare#345)',
   },
   {
+    control: 'OF_MAX_JSON_BINDING_DEPTH',
+    reason: 'plane intake nesting bound for JSON vars; the pinned runtime has no matching limit',
+  },
+  {
     control: 'OF_MAX_WORKER_ENV_ENTRIES',
     reason: 'request-side var/secret count; the runtime sees resolved bindings, not this budget',
   },
@@ -143,6 +147,10 @@ export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapabilit
   {
     name: 'ai',
     issue: 'becoolme/openflare#348',
+  },
+  {
+    name: 'containerExec',
+    issue: 'becoolme/openflare#353',
   },
   {
     name: 'jsonBindings',
