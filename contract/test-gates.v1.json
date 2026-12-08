@@ -105,6 +105,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/advisories.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to persist the accepted feed revision and per-administrator acknowledgements; the unit-only lane must not pretend this ran"
+    },
+    {
       "file": "apps/plane/src/analyticsQuery.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -202,6 +208,12 @@
     },
     {
       "file": "apps/plane/src/cliSmoke.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/containerExec.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"

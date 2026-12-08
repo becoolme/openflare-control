@@ -252,6 +252,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.system-advisories.references",
+    "layer": "resource-catalog",
+    "resource": "system-advisories",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.tail-workers.references",
     "layer": "resource-catalog",
     "resource": "tail-workers",

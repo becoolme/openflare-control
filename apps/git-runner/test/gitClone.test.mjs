@@ -6,6 +6,8 @@ import { stageCapture } from '../lib/stageLogs.mjs'
 import { Redactor } from '../lib/redaction.mjs'
 import { testCommitSha, testInstallationToken } from './helpers.mjs'
 
+const publicDnsLookup = async () => [{ address: '93.184.216.34', family: 4 }]
+
 /** @param {{ revParse?: string, failAt?: string, abortAt?: string, stderr?: string }} [options] */
 function fakeGitRunner(options = {}) {
   /** @type {{ command: string, args: readonly string[], options: Record<string, unknown> }[]} */
@@ -65,6 +67,7 @@ async function cloneWith(runner, redactor = new Redactor(), recordOutput) {
     redactor,
     readFileImpl: async () =>
       '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://github.com/octo-org/worker-repo.git\n',
+    dnsLookup: publicDnsLookup,
   })
   await cloner.cloneExactCommit({
     recordOutput,
@@ -113,13 +116,15 @@ test('clone uses exact-sha fetch, shell-free argv, ephemeral auth env, and no cr
   )
 
   const env = /** @type {Record<string, string>} */ (fetchCall.options.env)
-  assert.equal(env.GIT_CONFIG_COUNT, '1')
+  assert.equal(env.GIT_CONFIG_COUNT, '2')
   assert.equal(env.GIT_CONFIG_KEY_0, 'http.https://github.com/.extraheader')
   assert.equal(
     env.GIT_CONFIG_VALUE_0,
     `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${testInstallationToken}`).toString('base64')}`,
     'git smart-HTTP requires basic auth with the x-access-token username (live-verified; bearer is silently rejected)'
   )
+  assert.equal(env.GIT_CONFIG_KEY_1, 'http.followRedirects')
+  assert.equal(env.GIT_CONFIG_VALUE_1, 'false')
   assert.equal(env.GIT_TERMINAL_PROMPT, '0')
   assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null')
   assert.equal(env.GIT_CONFIG_SYSTEM, '/dev/null')
@@ -129,7 +134,13 @@ test('clone uses exact-sha fetch, shell-free argv, ephemeral auth env, and no cr
 
   const initCall = runner.calls[0]
   const initEnv = /** @type {Record<string, string>} */ (initCall?.options.env)
-  assert.equal(initEnv.GIT_CONFIG_VALUE_0, undefined, 'auth config is limited to the fetch child')
+  assert.equal(initEnv.GIT_CONFIG_KEY_0, 'http.followRedirects')
+  assert.equal(initEnv.GIT_CONFIG_VALUE_0, 'false')
+  assert.equal(
+    Object.values(initEnv).some((value) => value.includes('extraheader')),
+    false,
+    'auth config is limited to the fetch child'
+  )
 })
 
 test('git base environment is a whitelist and cannot inherit runner secrets', () => {
@@ -149,6 +160,8 @@ test('git base environment is a whitelist and cannot inherit runner secrets', ()
   assert.equal(env.GITHUB_APP_PRIVATE_KEY, undefined)
   assert.equal(env.AWS_SECRET_ACCESS_KEY, undefined)
   assert.equal(env.GIT_ALLOW_PROTOCOL, 'https')
+  assert.equal(env.GIT_CONFIG_KEY_0, 'http.followRedirects')
+  assert.equal(env.GIT_CONFIG_VALUE_0, 'false')
 })
 
 test('repository coordinates that could act as git options or other transports are rejected', () => {
@@ -171,6 +184,40 @@ test('credentialed proxy configuration fails closed instead of being inherited',
       }),
     /credentialed proxy/
   )
+})
+
+test('clone refuses a forge hostname resolving to loopback or metadata before git runs', async () => {
+  for (const address of ['127.0.0.1', '169.254.169.254']) {
+    const runner = fakeGitRunner()
+    const cloner = new GitCloner({
+      processRunner: runner,
+      readFileImpl: async () => '[core]\n',
+      dnsLookup: async () => [{ address, family: 4 }],
+    })
+    await assert.rejects(
+      cloner.cloneExactCommit({
+        owner: 'group/sub',
+        repo: 'app',
+        commitSha: testCommitSha,
+        destination: '/tmp/job/repo',
+        homeDir: '/tmp/job/home',
+        installationToken: testInstallationToken,
+        source: {
+          remote: 'https://git.example.test/group/sub/app.git',
+          authEnv: {
+            GIT_CONFIG_COUNT: '1',
+            GIT_CONFIG_KEY_0: 'http.https://git.example.test/.extraheader',
+            GIT_CONFIG_VALUE_0: 'AUTHORIZATION: basic Zm9yZ2U6dG9rZW4=',
+          },
+          secrets: ['forge-token'],
+          forbiddenConfigMarkers: [],
+        },
+      }),
+      (error) =>
+        error instanceof Error && 'code' in error && error.code === 'GIT_CLONE_HOST_BLOCKED'
+    )
+    assert.equal(runner.calls.length, 0, address)
+  }
 })
 
 test('clone failure propagates a typed error with token-bearing process output redacted', async () => {
@@ -215,6 +262,7 @@ test('credential material or extraheader persisted in .git/config fails closed',
   const cloner = new GitCloner({
     processRunner: runner,
     readFileImpl: async () => '[http]\n\textraheader = AUTHORIZATION: bearer persisted\n',
+    dnsLookup: publicDnsLookup,
   })
   try {
     await cloner.cloneExactCommit({
@@ -263,6 +311,7 @@ async function cloneRef(runner, fetchRef) {
     timeoutMs: 1000,
     redactor: new Redactor(),
     readFileImpl: async () => '[core]\n\trepositoryformatversion = 0\n',
+    dnsLookup: publicDnsLookup,
   })
   await cloner.cloneExactCommit({
     owner: 'octo-org',

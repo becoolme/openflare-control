@@ -28,6 +28,26 @@ export type AcmeImportReport = {
   }>
 }
 
+export type AlertRule = {
+  ruleId: string
+  teamId: string | null
+  name: string
+  bucket: 'host' | 'cell' | 'container' | 'worker' | 'tenant' | 'resource'
+  metric: string
+  denominatorMetric: string | null
+  match: {
+    [key: string]: string
+  }
+  groupBy: Array<string>
+  comparison: 'gt' | 'lt'
+  threshold: number
+  forMs: number
+  rate: boolean
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
 export type ApiKey = {
   id: string
   label: string
@@ -141,6 +161,68 @@ export type ContainerDeployment = {
   createdAt: string | null
   active: boolean
   spec: Record<string, unknown>
+}
+
+export type ContainerExec = {
+  execId: string
+  opId: string
+  containerId: string
+  containerName: string
+  command: Record<string, unknown>
+  replica: number | null
+  timeoutMs: number
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'EXPIRED'
+  error: string | null
+  createdBy: string | null
+  createdAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
+  result: {
+    instance: string
+    exitCode: number
+    stdoutBase64: string
+    stderrBase64: string
+    stdoutBytes: number
+    stderrBytes: number
+    stdoutTruncated: boolean
+    stderrTruncated: boolean
+    durationMs: number
+  } | null
+}
+
+export type ContainerExecInput = {
+  command:
+    | {
+        type: 'readFile'
+        path: string
+      }
+    | {
+        type: 'listDirectory'
+        path: string
+      }
+    | {
+        type: 'postgresDump'
+        database: string
+        user?: string
+      }
+  replica?: number
+  timeoutMs?: number
+}
+
+export type ContainerExecSummary = {
+  execId: string
+  opId: string
+  containerId: string
+  containerName: string
+  command: Record<string, unknown>
+  replica: number | null
+  timeoutMs: number
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'EXPIRED'
+  error: string | null
+  createdBy: string | null
+  createdAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
 }
 
 export type ContainerInput = {

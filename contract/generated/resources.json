@@ -970,6 +970,16 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec/{execId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
           "schema": null,
           "typed": false
@@ -1028,6 +1038,11 @@
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
@@ -1125,6 +1140,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "container-exec",
+          "source": "contract/definitions/container-exec.v1.json"
+        },
         {
           "repo": "control",
           "id": "container-public-tcp-typed",
@@ -3085,9 +3105,19 @@
       "owner": "metrics",
       "api": [
         {
+          "key": "DELETE /api/v1/metrics/alert-rules/{ruleId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/metrics",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "GET /api/v1/metrics/alert-rules",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "GET /api/v1/metrics/alerts",
@@ -3098,6 +3128,16 @@
           "key": "GET /api/v1/metrics/host",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "PATCH /api/v1/metrics/alert-rules/{ruleId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/metrics/alert-rules",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -3355,9 +3395,111 @@
           ]
         }
       ],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "metrics-alert-rules",
+          "source": "contract/definitions/metrics-alert-rules.v1.json"
+        }
+      ],
       "bindingScenarios": [],
-      "parserCases": []
+      "parserCases": [
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.invalid-choice",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.wrong-type",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.enabled.null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.enabled.omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.enabled.wrong-type",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.forMs.above-max",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.forMs.below-min",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.forMs.max",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.forMs.min",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.forMs.null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.forMs.omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.forMs.wrong-type",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.groupBy[].null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.groupBy[].omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.groupBy[].pattern-negative",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.groupBy[].wrong-type",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.match.*.above-max-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.match.*.below-min-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.match.*.max-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.match.*.min-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.match.*.null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.match.*.omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.match.*.wrong-type",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.name.above-max-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.name.below-min-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.name.max-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.name.min-length",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.name.null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.name.omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.name.wrong-type",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.rate.null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.rate.omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.rate.wrong-type",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.threshold.null",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.threshold.omit",
+        "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.threshold.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.bucket.invalid-choice",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.bucket.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.bucket.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.bucket.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.comparison.invalid-choice",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.comparison.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.comparison.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.comparison.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.denominatorMetric.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.denominatorMetric.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.denominatorMetric.pattern-negative",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.denominatorMetric.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.enabled.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.enabled.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.enabled.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.forMs.above-max",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.forMs.below-min",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.forMs.max",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.forMs.min",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.forMs.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.forMs.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.forMs.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.groupBy[].null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.groupBy[].omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.groupBy[].pattern-negative",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.groupBy[].wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.match.*.above-max-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.match.*.below-min-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.match.*.max-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.match.*.min-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.match.*.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.match.*.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.match.*.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.metric.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.metric.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.metric.pattern-negative",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.metric.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.name.above-max-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.name.below-min-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.name.max-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.name.min-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.name.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.name.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.name.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.rate.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.rate.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.rate.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.teamId.above-max-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.teamId.below-min-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.teamId.max-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.teamId.min-length",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.teamId.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.teamId.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.teamId.wrong-type",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.threshold.null",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.threshold.omit",
+        "derived.operation.POST_api_v1_metrics_alert_rules.body.threshold.wrong-type"
+      ]
     },
     {
       "id": "mfa",
@@ -5260,6 +5402,42 @@
         "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.omit",
         "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.wrong-type"
       ]
+    },
+    {
+      "id": "system-advisories",
+      "owner": "system-advisories",
+      "api": [
+        {
+          "key": "DELETE /api/v1/system/advisories/{id}/dismiss",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/system/advisories",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/advisories/{id}/dismiss",
+          "schema": null,
+          "typed": false
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "system-advisories",
+          "source": "contract/definitions/system-advisories.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": []
     },
     {
       "id": "tail-workers",

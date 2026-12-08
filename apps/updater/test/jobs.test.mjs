@@ -35,6 +35,31 @@ test('job store persists and summarizes jobs', async () => {
   }
 })
 
+test('concurrent saves of the same job leave valid JSON and no staging files', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-jobs-'))
+  try {
+    const store = new JobStore(dir)
+    await store.init()
+    const job = await store.create('v1.2.3')
+    const variants = Array.from({ length: 8 }, (_, index) => ({
+      ...job,
+      step: `step-${index}`,
+      log: [`line ${index}`],
+    }))
+    await Promise.all(variants.map((variant) => store.save(variant)))
+
+    const loaded = await store.get(job.id)
+    assert.equal(loaded.id, job.id, 'the file is valid JSON for the same job')
+    assert.ok(variants.some((variant) => variant.step === loaded.step))
+    assert.deepEqual(loaded.log, [`line ${Number(loaded.step.slice('step-'.length))}`])
+
+    const leftovers = (await readdir(store.jobsDir)).filter((name) => name.endsWith('.tmp'))
+    assert.deepEqual(leftovers, [], 'no staging files are left behind')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('init marks interrupted jobs instead of silently resuming them', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'openflare-updater-jobs-'))
   try {
