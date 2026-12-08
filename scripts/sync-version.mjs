@@ -36,7 +36,8 @@ for (const file of [...composeFiles, ...testFiles, ...versionFiles]) {
     if (!before.match(re)) drifted.push(`${file}: no ${tag} pins found`)
     continue
   }
-  const count = 1
+  const pinned = versionFiles.includes(file) ? `${version}'` : tag
+  const count = (before.match(re) || []).filter((m) => !m.endsWith(pinned)).length
   if (CHECK) drifted.push(`${file}: ${count} pin(s) out of sync with ${tag}`)
   else {
     writeFileSync(file, after)
