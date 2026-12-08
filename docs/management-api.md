@@ -1121,6 +1121,14 @@ Because SQL generation expands input data, a CSV below the input cap can still
 produce an over-cap artifact; that typed failure (`OF_D1_CSV_SQL_TOO_LARGE`)
 means chunk the input rather than bypassing the cap.
 
+### Mediated standalone-container exec
+
+`POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec` starts a mediated read-only exec operation; `GET .../exec` lists the 50 most recent operations without their output and `GET .../exec/{execId}` returns one operation's status and output. The request body is a fixed command template (`{"type":"readFile","path":"/..."}`, `{"type":"listDirectory","path":"/..."}` or `{"type":"postgresDump","database":"...","user":"..."}`), optional `replica` (0–7) and optional `timeoutMs` (1–120 seconds). There is intentionally no shell string or arbitrary argv. Cells opt in with `[standalone] exec = true`; cell-init rendering is a runtime-pin follow-up because old runners reject unknown config keys.
+
+The plane authorizes the normal containers resource (`containers:write` for creation, read scopes for status; team deployers only when member container deploys are enabled), requires the cell `containerExec` capability, enforces per-container/per-cell active-operation limits, writes a generic `CONTAINER_EXEC` cell op, and audits `container.exec`. Results are plane-mediated only: stdout/stderr are base64, capped at 512 KiB/64 KiB, and carry exact byte counts plus truncation flags. A non-zero `exitCode` is still `DONE` because it is truthful command output; mediation/transport failures are `FAILED`, and undelivered operations become `EXPIRED` at the op deadline.
+
+Paths are absolute normalized paths and reject traversal, shell metacharacters, `/proc`, `/sys`, `/dev` and `/run/secrets`. Output can contain sensitive application data (including database contents for `postgresDump`), just like container logs; scope API keys accordingly. Starting an operation and reading its output are the `containers.exec` step-up action. An operation row, including its output, is deleted together with its cell op when op retention prunes it.
+
 ### Operations
 
 | Method   | Path                                         | Purpose                                                                                                                            |
