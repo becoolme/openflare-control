@@ -562,8 +562,8 @@ test('release-images.yml publishes the installer asset contract after the images
   )
   assert.match(
     rcPublish.run,
-    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json --clobber/,
-    'rc digest evidence must upload both the record and its sigstore bundle'
+    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json --clobber/,
+    'rc digest evidence must upload the record, its sigstore bundle and the upgrade fixture'
   )
   assert.doesNotMatch(
     rcPublish.run,
@@ -602,13 +602,13 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(assetSteps, /install\.sh\.sigstore\.json/, 'installer bundle asset missing')
   assert.match(
     stablePublish.run,
-    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json --clobber/,
+    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json --clobber/,
     'stable upload must include both sigstore bundles alongside their evidence assets'
   )
   assert.match(rcPublish.run, /image-digests\.txt\.sigstore\.json/)
   assert.match(
     assetSteps,
-    /required='image-digests\.txt image-digests\.txt\.sigstore\.json'/,
+    /required='image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json'/,
     'post-upload asset assertion must require the sigstore bundle'
   )
 
