@@ -380,6 +380,132 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-exec",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "fields": [
+            "command",
+            "replica",
+            "timeoutMs"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema in apps/plane/src/containerExec.ts is imported by both the route and OpenAPI registry. apps/plane/src/containerExec.e2e.test.ts covers accepted fixed templates plus shell-shaped, traversal, secret/kernel-mount, authorization, capability, payload, ack, truncation and expiry behavior.",
+          "io": "body"
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "fields": [
+            "exec.containerId",
+            "exec.containerName",
+            "exec.createdAt",
+            "exec.createdBy",
+            "exec.error",
+            "exec.execId",
+            "exec.finishedAt",
+            "exec.opId",
+            "exec.replica",
+            "exec.result.durationMs",
+            "exec.result.exitCode",
+            "exec.result.instance",
+            "exec.result.stderrBase64",
+            "exec.result.stderrBytes",
+            "exec.result.stderrTruncated",
+            "exec.result.stdoutBase64",
+            "exec.result.stdoutBytes",
+            "exec.result.stdoutTruncated",
+            "exec.startedAt",
+            "exec.status",
+            "exec.timeoutMs"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerExec response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerExec.e2e.test.ts reads back enqueue/status/result envelopes and strict bounded-output metadata."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "fields": [
+            "execs[].containerId",
+            "execs[].containerName",
+            "execs[].createdAt",
+            "execs[].createdBy",
+            "execs[].error",
+            "execs[].execId",
+            "execs[].finishedAt",
+            "execs[].opId",
+            "execs[].replica",
+            "execs[].result.durationMs",
+            "execs[].result.exitCode",
+            "execs[].result.instance",
+            "execs[].result.stderrBase64",
+            "execs[].result.stderrBytes",
+            "execs[].result.stderrTruncated",
+            "execs[].result.stdoutBase64",
+            "execs[].result.stdoutBytes",
+            "execs[].result.stdoutTruncated",
+            "execs[].startedAt",
+            "execs[].status",
+            "execs[].timeoutMs"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerExec response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerExec.e2e.test.ts reads back enqueue/status/result envelopes and strict bounded-output metadata."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec/{execId}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec/{execId}",
+          "fields": [
+            "exec.containerId",
+            "exec.containerName",
+            "exec.createdAt",
+            "exec.createdBy",
+            "exec.error",
+            "exec.execId",
+            "exec.finishedAt",
+            "exec.opId",
+            "exec.replica",
+            "exec.result.durationMs",
+            "exec.result.exitCode",
+            "exec.result.instance",
+            "exec.result.stderrBase64",
+            "exec.result.stderrBytes",
+            "exec.result.stderrTruncated",
+            "exec.result.stdoutBase64",
+            "exec.result.stdoutBytes",
+            "exec.result.stdoutTruncated",
+            "exec.startedAt",
+            "exec.status",
+            "exec.timeoutMs"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerExec response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/containerExec.e2e.test.ts reads back enqueue/status/result envelopes and strict bounded-output metadata."
+        }
+      ],
+      "file": "container-exec.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-public-tcp-typed",
       "version": 1,
       "owner": "containers",
@@ -4900,6 +5026,18 @@
         "operation": "POST /api/v1/auth/verify",
         "path": "response.clientExtensionResults.*",
         "reason": "record-keyed field requires key-shape fixtures"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+        "path": "command",
+        "reason": "union requires a semantic union fixture"
+      },
+      {
+        "surface": "zod-operation-body",
+        "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+        "path": "<root>",
+        "reason": "required complex field prevents generated valid fixture"
       }
     ]
   },
@@ -214310,6 +214448,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "da6ea1f321a6582bd78b5f2f746a863992cff12b34babe516201a0da948f9377",
-  "planDigest": "7a7ab55125ccda5739c5dd07beafe235e2f1e3fd948befcec495ed444c8f8546"
+  "definitionsDigest": "da1aa91679eff5033ac3a3b876233d8a594242d13f4f29a808b8a7e63d34f507",
+  "planDigest": "51776ea64b61e8e839c7ad96f8102237a3dc5fd4e2390112d8d6fee747ee313d"
 }

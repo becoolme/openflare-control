@@ -1217,4 +1217,56 @@ maybe('standalone containers e2e', () => {
     const purge = await call('DELETE', `${base}/svc?purgeVolumes=1`)
     expect(purge.status).toBe(200)
   })
+
+  it('deletes empty projects and environments after their containers are soft-deleted', async () => {
+    for (const [name, project] of [
+      ['gone-env', 'gone-env-project'],
+      ['gone-project', 'gone-project'],
+    ] as const) {
+      const created = await call(
+        'POST',
+        base,
+        createBody(name, {
+          project,
+          volumes: [{ name: 'data', mountPath: '/data', sizeGb: 1 }],
+        })
+      )
+      expect(created.status).toBe(201)
+      const purge = project === 'gone-project' ? '?purgeVolumes=1' : ''
+      expect((await call('DELETE', `${base}/${name}${purge}`)).status).toBe(200)
+    }
+
+    // Soft-deleted rows are retention/backup state, not live environment
+    // resources. Detaching them must not resurrect the container or erase the
+    // volume/deployment history keyed by container_id.
+    const envDelete = await call(
+      'DELETE',
+      `/api/v1/teams/${team}/projects/gone-env-project/environments/production`
+    )
+    expect(envDelete.status).toBe(200)
+    const detached = await pool.query(
+      `select c.environment_id, count(distinct d.deployment_id)::int as deployments,
+              count(distinct v.volume_id)::int as volumes,
+              bool_and(v.retain_until is not null and v.purged_at is null) as retained
+         from plane_containers c
+         left join plane_container_deployments d on d.container_id=c.container_id
+         left join plane_container_volumes v on v.container_id=c.container_id
+        where c.team_id=$1 and c.name='gone-env'
+        group by c.environment_id`,
+      [team]
+    )
+    expect(detached.rows).toEqual([
+      { environment_id: null, deployments: 1, volumes: 1, retained: true },
+    ])
+
+    const projectDelete = await call('DELETE', `/api/v1/teams/${team}/projects/gone-project`)
+    expect(projectDelete.status).toBe(200)
+    const projectEnvLeft = await pool.query(
+      `select 1 from plane_project_environments e
+         join plane_projects p using (project_id)
+        where p.team_id=$1 and p.name='gone-project'`,
+      [team]
+    )
+    expect(projectEnvLeft.rowCount).toBe(0)
+  })
 })

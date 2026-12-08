@@ -470,7 +470,8 @@ the host enables the optional shared upper tier (`[cacheUpper]` +
 tiers.
 
 `vars` accepts strings and JSON values. Strings stay worker-scoped and are
-served through `render-inputs`. Non-strings become version-scoped `jsonVars`.
+served through `render-inputs`. Non-strings become version-scoped `jsonVars`,
+held to the JSON variable limits below (400 on violation).
 Activation requires the cell to explicitly advertise `jsonBindings: true`.
 The pinned cell can store candidates in the plane and rejects activation before publication. Tail consumers must be
 existing workers of the same team and cell; the two tail channels cannot
@@ -708,7 +709,7 @@ catalog mutation.
 
 Standalone container custom domains use the same verdict fields and the same sweep. `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check` is the manual retry endpoint. Container create, redeploy and rollback responses are decided by the workload deployment transaction only; afterwards the plane asynchronously probes every verified custom domain of the container and records the resulting tri-state evidence object as `tlsAudit` on the immutable deployment row. Post-deploy audits run through a process-wide queue (at most two at a time, and never two for the same container); a newer audit request for a container still waiting in the queue replaces the older one, and a hostname whose lock is held elsewhere is recorded as `UNKNOWN` (skipped). Routing, DNS or certificate failure can therefore mark the domain and audit as requiring action, but cannot roll back an otherwise healthy workload deployment.
 
-**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
+**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
 
 **Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
 
@@ -1117,6 +1118,14 @@ transfer-cap enforcement, retention pruning and capability gating all apply.
 Because SQL generation expands input data, a CSV below the input cap can still
 produce an over-cap artifact; that typed failure (`OF_D1_CSV_SQL_TOO_LARGE`)
 means chunk the input rather than bypassing the cap.
+
+### Mediated standalone-container exec
+
+`POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec` starts a mediated read-only exec operation; `GET .../exec` lists the 50 most recent operations without their output and `GET .../exec/{execId}` returns one operation's status and output. The request body is a fixed command template (`{"type":"readFile","path":"/..."}`, `{"type":"listDirectory","path":"/..."}` or `{"type":"postgresDump","database":"...","user":"..."}`), optional `replica` (0–7) and optional `timeoutMs` (1–120 seconds). There is intentionally no shell string or arbitrary argv. Cells opt in with `[standalone] exec = true`; cell-init rendering is a runtime-pin follow-up because old runners reject unknown config keys.
+
+The plane authorizes the normal containers resource (`containers:write` for creation, read scopes for status; team deployers only when member container deploys are enabled), requires the cell `containerExec` capability, enforces per-container/per-cell active-operation limits, writes a generic `CONTAINER_EXEC` cell op, and audits `container.exec`. Results are plane-mediated only: stdout/stderr are base64, capped at 512 KiB/64 KiB, and carry exact byte counts plus truncation flags. A non-zero `exitCode` is still `DONE` because it is truthful command output; mediation/transport failures are `FAILED`, and undelivered operations become `EXPIRED` at the op deadline.
+
+Paths are absolute normalized paths and reject traversal, shell metacharacters, `/proc`, `/sys`, `/dev` and `/run/secrets`. Output can contain sensitive application data (including database contents for `postgresDump`), just like container logs; scope API keys accordingly. Starting an operation and reading its output are the `containers.exec` step-up action. An operation row, including its output, is deleted together with its cell op when op retention prunes it.
 
 ### Operations
 

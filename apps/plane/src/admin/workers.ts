@@ -38,7 +38,9 @@ import {
   buildRuntimeBundle,
   verifyRuntimeBundle,
   OF_DEFAULT_QUOTAS,
-  OF_MAX_JSON_BINDING_BYTES,
+  OF_MAX_JSON_BINDING_DEPTH,
+  checkOfJsonBindingValue,
+  type OfJsonBindingIssue,
   OF_MAX_IDENTIFIER_LEN,
   OF_MAX_WORKER_ENV_ENTRIES,
   OF_MAX_WORKER_ENV_VALUE_BYTES,
@@ -286,6 +288,14 @@ const configFields = [
   'containers',
 ] as const
 
+const jsonIssueMessage: Record<OfJsonBindingIssue, string> = {
+  'not-json': 'Use a valid binding name and a non-string JSON value',
+  'non-finite': 'JSON numbers must be finite',
+  'too-deep': `JSON value nests deeper than ${OF_MAX_JSON_BINDING_DEPTH} levels`,
+  'lone-surrogate': 'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+  'too-large': 'JSON value exceeds 16 KiB',
+}
+
 // Validate without rebuilding the object: JSON binding names and nested property
 // names (including "__proto__") are data, and must survive a configuration edit.
 const jsonVariableMap = z
@@ -303,13 +313,9 @@ const jsonVariableMap = z
         })
         continue
       }
-      const encoded = JSON.stringify(value, (_, item) => {
-        if (typeof item === 'number' && !Number.isFinite(item))
-          ctx.addIssue({ code: 'custom', path: [name], message: 'JSON numbers must be finite' })
-        return item
-      })
-      if (Buffer.byteLength(encoded, 'utf8') > OF_MAX_JSON_BINDING_BYTES)
-        ctx.addIssue({ code: 'custom', path: [name], message: 'JSON value exceeds 16 KiB' })
+      const checked = checkOfJsonBindingValue(value)
+      if (!checked.ok)
+        ctx.addIssue({ code: 'custom', path: [name], message: jsonIssueMessage[checked.issue] })
     }
   })
 
@@ -553,9 +559,17 @@ export async function createVersionInTransaction(
       stringVars[name] = value
       continue
     }
-    const encoded = JSON.stringify(value)
-    if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > OF_MAX_JSON_BINDING_BYTES) {
-      throw new OfControlError(400, `vars.${name} exceeds the JSON binding limit`)
+    const checked = checkOfJsonBindingValue(value)
+    if (!checked.ok) {
+      const reason =
+        checked.issue === 'non-finite'
+          ? 'must contain only finite numbers'
+          : checked.issue === 'too-deep'
+            ? `nests deeper than ${OF_MAX_JSON_BINDING_DEPTH} levels`
+            : checked.issue === 'lone-surrogate'
+              ? 'contains a lone UTF-16 surrogate'
+              : 'exceeds the JSON binding limit'
+      throw new OfControlError(400, `vars.${name} ${reason}`)
     }
     jsonVars[name] = value
   }
