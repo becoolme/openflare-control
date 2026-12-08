@@ -1359,10 +1359,13 @@ failed publication never leaves a half-applied binding edit.
   omits result bodies; fetch the op itself for the bounded whitelisted result.
 
 The runner token is stored encrypted in `plane_secrets`, never as a plaintext
-Worker var. Tokens necessarily exist in the PENDING op payload because the
-loopback cell executor must pass them to tenant ingress, but the control plane
-removes `payload.token` when the cell acknowledges the terminal op. Op API
-responses do not expose op payloads at all.
+Worker var. The token necessarily exists in the PENDING op payload because the
+loopback cell executor must pass it to tenant ingress, so the stored field is
+sealed with the same secrets key. The plane decrypts it only in the
+authenticated cell-op pull response, removes `payload.token` when the cell
+acknowledges the terminal op, and scrubs it from an expired unacknowledged op
+on the next retention pass. Caller-selected `expiresAt` values are capped at
+five minutes. Op API responses do not expose op payloads at all.
 
 Browser Run quick actions are navigation-capable code execution against a
 tenant browser session and can reach anything the cell network can reach. They

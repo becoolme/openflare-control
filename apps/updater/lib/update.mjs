@@ -21,8 +21,8 @@ import {
   selectUpdateServices,
   UPDATER_SERVICE,
 } from './dockerCompose.mjs'
-import { readFileSync } from 'node:fs'
 import { readEnvValue, upsertEnvValue, writeEnvAtomic } from './envFile.mjs'
+import { createEnvSecretRedactor } from './redaction.mjs'
 import {
   assertPullableImageReference,
   inspectImageDigestEvidence,
@@ -534,31 +534,7 @@ export async function performUpdate(job, store, config) {
   // persisted job errors, and nothing upstream proves a failing command can
   // never echo a credential. Exact-match redact every secret-shaped env-file
   // value before the message is stored. Best-effort and cached per job.
-  let redactionNeedles = null
-  const secretValues = () => {
-    if (redactionNeedles !== null) return redactionNeedles
-    redactionNeedles = []
-    try {
-      const text = readFileSync(envFile, 'utf8')
-      for (const line of text.split('\n')) {
-        const match = /^(?:export[ \t]+)?([A-Z0-9_]+)[ \t]*=(.*)$/.exec(line)
-        if (!match) continue
-        if (!/TOKEN|SECRET|PASSWORD|PRIVATE_KEY/.test(match[1])) continue
-        const value = match[2].trim().replace(/^['"]|['"]$/g, '')
-        if (value.length >= 8) redactionNeedles.push(value)
-      }
-    } catch {
-      // unreadable env file: redaction simply has no needles
-    }
-    return redactionNeedles
-  }
-  const redactSecrets = (message) => {
-    let out = message
-    for (const needle of secretValues()) {
-      out = out.split(needle).join('[redacted]')
-    }
-    return out
-  }
+  const redactSecrets = createEnvSecretRedactor(envFile)
 
   const fail = (step, error) => {
     if (error instanceof UpdateFailed) return error

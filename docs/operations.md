@@ -308,7 +308,9 @@ run. Publication pruning deletes terminal rows beyond the newest N per cell and
 never touches `PENDING`/`PARTIAL` rows (the cell may still resolve them).
 Reducing a window intentionally deletes older metrics/history; the API returns
 counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
-deadline-passed ops that can never be dispatched) so the action is observable.
+deadline-passed ops that can never be dispatched;
+`browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
+removed before deletion) so the action is observable.
 
 ## Cutting a release
 
