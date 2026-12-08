@@ -12,7 +12,10 @@ type Db = Pool | PoolClient
 
 export const PENDING_ENROLLMENT_SECONDS = 600
 
-/** True when the principal holds a confirmed second factor. */
+/** True when the principal holds a confirmed second factor. This is the one
+ * "has a confirmed factor" check: Basic refusal, the member-credential
+ * refusal below and MCP grant liveness all go through it, so another factor
+ * kind (passkeys) only has to be added here. */
 export async function hasSecondFactor(
   db: Db,
   kind: MfaPrincipalKind,
@@ -24,6 +27,21 @@ export async function hasSecondFactor(
     [kind, login]
   )
   return rows.length > 0
+}
+
+/** Refusal for a member `ofm_` credential presented as anything but the
+ * console sign-in password once that member holds a confirmed factor. */
+export const MEMBER_CREDENTIAL_REQUIRES_SESSION = {
+  code: 'OF_MEMBER_CREDENTIAL_REQUIRES_SESSION',
+  message:
+    'Two-factor authentication is enabled for this member, so its ofm_ credential only signs in to the console. Sign in to the console, or use an API key (ofk_) issued by an administrator.',
+} as const
+
+/** Whether a member's `ofm_` credential may authenticate API calls on its
+ * own (Bearer, MCP authorization). False once the member holds a confirmed
+ * second factor; the console sign-in password step is not affected. */
+export async function memberCredentialUsable(db: Db, login: string): Promise<boolean> {
+  return !(await hasSecondFactor(db, 'member', login))
 }
 
 /** Delete every factor (confirmed or pending) and recovery code of one

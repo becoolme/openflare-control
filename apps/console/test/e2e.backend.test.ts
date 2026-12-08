@@ -672,6 +672,58 @@ maybe('console backend e2e (real plane + real console server)', () => {
     }
   })
 
+  it("refuses a member's ofm_ Bearer through the console once the member enrolls a factor", async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    const team = `ce2e-ofm-${suffix}`
+    expect((await api('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
+    const login = `ofm-${suffix}`
+    const created = await api('POST', '/api/v1/members', { login, teamId: team, role: 'viewer' })
+    expect(created.status).toBe(201)
+    const credential = (created.body.data as unknown as { credential: string }).credential
+    const bearer = (path: string) =>
+      fetch(base + path, { headers: { authorization: `Bearer ${credential}` } })
+    expect((await bearer('/api/v1/identity')).status).toBe(200)
+
+    const cookie = await signIn(consolePort, login, credential)
+    const post = (path: string, body: unknown) =>
+      fetch(base + path, {
+        method: 'POST',
+        headers: { ...json, ...csrf, cookie },
+        body: JSON.stringify(body),
+      })
+    const started = await post('/api/v1/auth/mfa/totp', { password: credential })
+    expect(started.status).toBe(201)
+    const { secret } = (await started.json()).data
+    const confirmed = await post('/api/v1/auth/mfa/totp/confirm', {
+      code: hotp(base32Decode(secret), totpStep(Date.now())) as string,
+    })
+    expect(confirmed.status).toBe(200)
+
+    for (const path of [
+      '/api/v1/identity',
+      '/api/v1/auth/session',
+      `/api/v1/teams/${team}/usage`,
+    ]) {
+      const refused = await bearer(path)
+      expect(refused.status, path).toBe(403)
+      const body = await refused.json()
+      expect(body.error.code).toBe('OF_MEMBER_CREDENTIAL_REQUIRES_SESSION')
+      expect(body.error.message).toMatch(/Sign in to the console, or use an API key \(ofk_\)/)
+    }
+    // Signing in with the credential still works; it then asks for the factor.
+    const pending = await fetch(`${base}/api/v1/auth/sign-in`, {
+      method: 'POST',
+      headers: { ...json, ...csrf },
+      body: JSON.stringify({ login, password: credential }),
+    })
+    expect(pending.status).toBe(201)
+    expect((await pending.json()).data.secondFactorRequired).toBe(true)
+
+    // The master reset removes the factor; the credential works as before.
+    expect((await api('DELETE', `/api/v1/members/${login}/mfa`)).status).toBe(200)
+    expect((await bearer('/api/v1/identity')).status).toBe(200)
+  })
+
   it('serves `of login --browser --url <console>`: healthz, PKCE exchange, ofk_ bearer', async () => {
     const base = `http://127.0.0.1:${consolePort}`
     // CLI preflight: open, and never handed the admin credential.

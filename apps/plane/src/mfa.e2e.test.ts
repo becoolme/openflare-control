@@ -898,10 +898,11 @@ maybe('TOTP second factor e2e', () => {
     const refused = await call('GET', '/api/v1/identity', basic)
     expect(refused.status).toBe(401)
     expect(refused.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
-    // The member credential as a Bearer token keeps working (CLI/API use).
-    expect(
-      (await call('GET', '/api/v1/identity', { authorization: `Bearer ${credential}` })).status
-    ).toBe(200)
+    // As a Bearer token it is refused too: only console sign-in takes it now
+    // (memberCredential.e2e.test.ts covers the rest).
+    const bearer = await call('GET', '/api/v1/identity', { authorization: `Bearer ${credential}` })
+    expect(bearer.status).toBe(403)
+    expect(bearer.body.error.code).toBe('OF_MEMBER_CREDENTIAL_REQUIRES_SESSION')
   })
 
   it('the master can reset a member’s factor; it ends that member’s sessions', async () => {

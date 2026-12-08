@@ -201,9 +201,19 @@ doubling to a day, which locks every address and sends the
 `auth.second_factor.locked` notification); past either, `429
 OF_SECOND_FACTOR_RATE_LIMITED` with `Retry-After`. A member's or a Basic-authenticated admin's legacy Basic
 credential stops working once that principal has a factor
-(`401 OF_BASIC_AUTH_DISABLED`). The second factor applies to console sessions
-only: `ofm_` Bearer credentials, the admin token, API keys and the MCP OAuth
-authorize flow are not asked for one. See
+(`401 OF_BASIC_AUTH_DISABLED`).
+
+Once a member has a confirmed second factor, its `ofm_` credential only signs
+in to the console. As a Bearer token (directly or through the console) it gets
+`403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, audited as
+`auth.member_credential.refused`, and the MCP OAuth authorize page refuses it
+too. Confirming the factor also revokes the member's MCP OAuth tokens and
+unredeemed codes made from the credential. Scripts that call the API with a
+member's `ofm_` credential must switch to an operator API key (`ofk_`, minted
+by the master admin) before that member turns on two-factor authentication.
+Members without a factor are unaffected; a master reset of the member's
+factor makes the credential usable again. The admin token and API keys are
+not asked for a second factor. See
 [security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
 
 ### Operator API keys and scopes

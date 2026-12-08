@@ -117,9 +117,12 @@ address, yours included. When it trips, the plane sends the
 `auth.second_factor.locked` notification: someone has the password, so
 change it (for a member, rotate the member credential).
 
-The second factor protects console sign-in only. Member credentials used as
-API Bearer tokens, API keys and the MCP OAuth authorize page are not asked for
-a code.
+Once a member turns on two-factor authentication, the member credential only
+signs in here. API calls with it as a Bearer token get
+`403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, the MCP authorize page refuses
+it, and MCP clients authorized with it are disconnected. Scripts that used the
+member credential need an API key (`ofk_`) from the administrator instead.
+API keys and the admin token are not asked for a code.
 
 The administrator can reset a member who lost the app
 (`DELETE /api/v1/members/{login}/mfa`), which also ends that member's

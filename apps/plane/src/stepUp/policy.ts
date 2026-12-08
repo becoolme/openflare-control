@@ -24,7 +24,8 @@ export interface StepUpSettings {
   signInRequired: boolean
   graceMinutes: number
   /** Whether a member `ofm_` Bearer credential may perform protected
-   *  actions without an interactive step-up. */
+   *  actions without an interactive step-up. Only members without a second
+   *  factor get this far: a member holding one is refused before any route. */
   memberBearerAllowed: boolean
 }
 

@@ -54,7 +54,9 @@ identification:
 The only supported OAuth scope is `mcp`. The authorization page asks for an
 existing OpenFlare management credential. Accepted credentials are the master
 admin token, an operator API key (`ofk_…`), a member credential (`ofm_…`) or a
-worker token (`ofw_…`). OAuth therefore does not create a parallel permission
+worker token (`ofw_…`). A member credential is refused
+(`OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`) once the member has a second factor,
+and confirming a factor revokes the member's existing MCP grants. OAuth therefore does not create a parallel permission
 system: every executed management call is still authorized by the existing
 management middleware as the delegated credential. API-key scope denials,
 member team restrictions, worker-token restrictions, expiry and revocation are

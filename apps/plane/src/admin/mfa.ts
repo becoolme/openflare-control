@@ -34,6 +34,7 @@ import {
   reserveAttempt,
 } from '../mfa/attempts.js'
 import { generateTotpSecret, otpauthUri, verifyTotp } from '../mfa/totp.js'
+import { revokeMemberCredentialGrants } from '../mcp/principal.js'
 import {
   RECOVERY_CODE_HMAC_DOMAIN,
   generateRecoveryCodes,
@@ -566,6 +567,10 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       // The session that just proved the factor is replaced by a verified
       // one under a new token, like the sign-in verify step.
       const rotated = await rotateToVerified(db, session)
+      // The bare member credential stops authenticating API calls once a
+      // factor exists; MCP grants made from it end with it.
+      const mcpGrantsRevoked =
+        principal.kind === 'member' ? await revokeMemberCredentialGrants(db, principal.login) : 0
       await recordAudit(
         c,
         {
@@ -577,6 +582,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
             recoveryCodes: issued.length,
             session: publicId(rotated.idHash),
             replaced: publicId(session.idHash),
+            ...(principal.kind === 'member' ? { mcpGrantsRevoked } : {}),
           },
         },
         db

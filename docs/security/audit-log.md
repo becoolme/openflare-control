@@ -56,7 +56,12 @@ console (**Audit log** in the side navigation) or through
 - **Second factor**: `auth.mfa.enrollment_started`, `auth.reauth.failed`
   (a wrong current password when starting enrollment; `details.purpose`
   `enroll`), `auth.mfa.enrolled` (with the number of recovery codes issued,
-  the new session's public id and the one it `replaced`), `auth.mfa.removed`
+  the new session's public id and the one it `replaced`; for a member also
+  `mcpGrantsRevoked`, the MCP OAuth tokens and codes made from its credential
+  that were revoked), `auth.member_credential.refused` (a member's `ofm_`
+  credential used as a Bearer token or on the MCP authorize page after the
+  member enrolled a factor: `details.reason` `second_factor_enrolled`, and
+  `details.route` for the authorize page), `auth.mfa.removed`
   (`details.verifiedWith` and `sessionsRevoked`, the other sessions ended), `auth.recovery_codes.regenerated`,
   `auth.recovery_code.used`, `auth.second_factor.succeeded` (method, the new
   session's public id and the one it `replaced`) and

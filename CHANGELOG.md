@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-07 — unreleased: second-factor coverage for member credentials
+
+- **A member with two-factor authentication can no longer use its `ofm_` credential outside console sign-in.** As a Bearer token on the management API (directly or through the console) it gets `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, audited as `auth.member_credential.refused`, and the MCP OAuth authorize page refuses it. Confirming a factor revokes the member's MCP OAuth tokens and unredeemed codes made from the credential. Members without a factor are unchanged.
+- **Migration:** scripts and integrations that call the API with a member's `ofm_` credential must switch to an operator API key (`ofk_`, minted by the master admin) before that member turns on two-factor authentication.
+
 ## 2026-12-07 — 0.12.0: container volume backups, public TCP and more database templates, D1 CSV import, Vectorize storage, and signed releases
 
 - **Standalone containers become Apps** in the console, with opt-in public TCP exposure, PostgreSQL/Redis/MySQL/MariaDB/MongoDB templates and a complete detail page, plus scheduled volume backups to S3 with console-managed retention.
