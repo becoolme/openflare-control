@@ -999,6 +999,42 @@ maybe('container volume backups e2e', () => {
     expect(audit.map((r) => r.action)).toEqual(['backup.volume.pre_deploy', 'container.update'])
   })
 
+  it('fails the deploy when a pre-deploy backup fails', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 3,
+      beforeDeploy: true,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    const { rows: before } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    const pending = call('PATCH', containerPath(), { restartPolicy: 'onFailure' })
+    await waitFor(async () => {
+      const { rows } = await pool.query(
+        `select 1 from plane_volume_backups where volume_id='vol_pg' and kind='pre-deploy'`
+      )
+      return rows[0]
+    })
+    const op = await pendingOp('vol_pg')
+    await ack(
+      op.seq,
+      'FAILED',
+      { code: 'E_VOLUME_BACKUP_NO_SPACE', message: 'disk full' },
+      'E_VOLUME_BACKUP_NO_SPACE: disk full'
+    )
+    const deployed = await pending
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.code).toBe('OF_PRE_DEPLOY_BACKUP_FAILED')
+    expect(deployed.body.error.message).toContain('E_VOLUME_BACKUP_NO_SPACE')
+    const { rows: after } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    expect(after[0].n).toBe(before[0].n)
+  })
+
   it('does not gate an image-major policy when the major did not change', async () => {
     await call('PUT', '/api/v1/backups/volumes/policies', {
       volumeIds: ['vol_pg'],

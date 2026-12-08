@@ -190,7 +190,11 @@ export async function takePreDeployBackups(options: {
   const failed = backups.filter((backup) => backup.status !== 'DONE')
   if (failed.length > 0) {
     const detail = failed
-      .map((backup) => `${backup.volumeId} (${backup.backupId}: ${backup.status.toLowerCase()})`)
+      .map((backup) => {
+        const error = rowsById.get(backup.backupId)?.error
+        const suffix = error ? ` — ${String(error)}` : ''
+        return `${backup.volumeId} (${backup.backupId}: ${backup.status.toLowerCase()}${suffix})`
+      })
       .join(', ')
     throw new OfControlError(
       409,
