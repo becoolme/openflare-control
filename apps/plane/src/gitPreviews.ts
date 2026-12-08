@@ -36,6 +36,7 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import { lockTeamWorkerQuota, readTeamWorkerQuota } from './teamQuotas.js'
 
 export const PREVIEW_LIVE_STATUSES = [
   'AWAITING_APPROVAL',
@@ -415,6 +416,22 @@ async function createPreviewWorker(
     return {
       status: 'QUOTA_BLOCKED',
       reason: `Team preview quota reached (${quota.used}/${quota.max})`,
+    }
+  }
+  // Preview Workers are ordinary catalog entries, so the team `workersMax`
+  // applies as well. An already-present row is handled by the insert below
+  // instead of consuming another slot.
+  await lockTeamWorkerQuota(client, target.teamId)
+  const alreadyExists = await client.query('select 1 from plane_workers where id=$1', [
+    target.workerId,
+  ])
+  if ((alreadyExists.rowCount ?? 0) === 0) {
+    const workers = await readTeamWorkerQuota(client, target.teamId)
+    if (workers.max !== null && workers.used >= workers.max) {
+      return {
+        status: 'QUOTA_BLOCKED',
+        reason: `Team worker quota reached (${workers.used}/${workers.max})`,
+      }
     }
   }
 

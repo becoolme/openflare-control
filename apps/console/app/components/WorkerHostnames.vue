@@ -92,6 +92,10 @@ function tlsView(h: WorkerHostname) {
                     tlsView(h).label
                   }}</span>
                   <span v-if="tlsView(h).expiringSoon" class="dim">(renewal overdue)</span>
+                  <span v-if="tlsView(h).actionRequired" class="tls-action">action required</span>
+                  <span v-if="tlsView(h).nextRetryLabel" class="dim"
+                    >· {{ tlsView(h).nextRetryLabel }}</span
+                  >
                   <span v-if="tlsView(h).checkedAgo" class="dim"
                     >· checked {{ tlsView(h).checkedAgo
                     }}<template v-if="tlsView(h).stale"> — stale</template></span
@@ -102,7 +106,7 @@ function tlsView(h: WorkerHostname) {
                     :disabled="pending"
                     :title="`Probe the TLS handshake for ${h.hostname} now`"
                     @click="emit('tlsCheck', h.hostname)"
-                    >Check TLS</button
+                    >{{ tlsView(h).actionRequired ? 'Retry now' : 'Check TLS' }}</button
                   >
                 </div>
                 <div v-if="tlsView(h).detail" class="tls-detail">{{ tlsView(h).detail }}</div>
@@ -316,6 +320,10 @@ function tlsView(h: WorkerHostname) {
 }
 .tls-state.tls-neu {
   color: var(--t4);
+}
+.tls-action {
+  color: var(--err);
+  font-weight: 600;
 }
 .tls-recheck {
   margin-left: 4px;

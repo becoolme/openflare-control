@@ -1,6 +1,12 @@
 /** Pure state-machine and wire-mapping tests — no database, no network. */
 import { describe, expect, it } from 'vitest'
-import { classifyProbeOutcome, mapTlsWireFields } from './tlsVerification.js'
+import type { Pool } from 'pg'
+import {
+  classifyProbeOutcome,
+  mapTlsWireFields,
+  probeAndPersistTlsState,
+  withTlsHostnameLock,
+} from './tlsVerification.js'
 import type { TlsProbeResult } from './tlsProbe.js'
 
 const now = new Date('2026-01-15T12:00:00Z')
@@ -118,8 +124,50 @@ describe('mapTlsWireFields', () => {
       tlsErrorKind: null,
       tlsCheckedAt: checked.toISOString(),
       certExpiresAt: expiry.toISOString(),
+      tlsActionRequired: false,
+      tlsNextRetryAt: null,
       tlsStale: false,
     })
+  })
+
+  it('serializes the action marker and next automatic retry', () => {
+    const checked = new Date('2026-01-15T11:59:00Z')
+    const retry = new Date('2026-01-15T12:09:00Z')
+    expect(
+      mapTlsWireFields(
+        {
+          tls_status: 'FAILED',
+          tls_error: 'no certificate issued',
+          tls_error_kind: 'no-cert',
+          tls_checked_at: checked,
+          tls_action_required: true,
+          tls_next_retry_at: retry,
+        },
+        600_000,
+        now
+      )
+    ).toMatchObject({
+      tlsStatus: 'FAILED',
+      tlsActionRequired: true,
+      tlsNextRetryAt: retry.toISOString(),
+    })
+  })
+
+  it('derives action-required for rows written before the marker column existed', () => {
+    expect(
+      mapTlsWireFields(
+        { tls_status: 'FAILED', tls_checked_at: new Date('2026-01-15T11:59:00Z') },
+        600_000,
+        now
+      ).tlsActionRequired
+    ).toBe(true)
+    expect(
+      mapTlsWireFields(
+        { tls_status: 'PENDING', tls_checked_at: new Date('2026-01-15T11:59:00Z') },
+        600_000,
+        now
+      ).tlsActionRequired
+    ).toBe(false)
   })
 
   it('flags staleness only beyond three sweep intervals', () => {
@@ -133,5 +181,173 @@ describe('mapTlsWireFields', () => {
     const row = { tls_status: 'ACTIVE', tls_checked_at: new Date(now.getTime() - 86_400_000) }
     expect(mapTlsWireFields(row, 0, now).tlsStale).toBeUndefined()
     expect(mapTlsWireFields(row, undefined, now).tlsStale).toBeUndefined()
+  })
+})
+
+/** Scripted single-client pool: records every query and how the client was
+ * released, so lock bookkeeping is asserted without a database. */
+function scriptedPool(answer: (sql: string) => unknown) {
+  const queries: string[] = []
+  const releases: unknown[] = []
+  const client = {
+    query: async (sql: string) => {
+      queries.push(sql)
+      const value = answer(sql)
+      if (value instanceof Error) throw value
+      return value
+    },
+    release: (arg?: unknown) => {
+      releases.push(arg)
+    },
+  }
+  return { pool: { connect: async () => client } as unknown as Pool, queries, releases, client }
+}
+
+const lockAnswer =
+  (opts: { locked?: boolean; lockError?: Error; unlocked?: boolean; unlockError?: Error } = {}) =>
+  (sql: string) => {
+    if (sql.includes('pg_try_advisory_lock')) {
+      return opts.lockError ?? { rows: [{ locked: opts.locked ?? true }] }
+    }
+    if (sql.includes('pg_advisory_unlock')) {
+      return opts.unlockError ?? { rows: [{ unlocked: opts.unlocked ?? true }] }
+    }
+    return { rows: [] }
+  }
+
+describe('withTlsHostnameLock', () => {
+  it('runs the critical section on the lock client and returns it to the pool', async () => {
+    const db = scriptedPool(lockAnswer())
+    let seen: unknown = null
+    const result = await withTlsHostnameLock(db.pool, 'app.example.com', async (client) => {
+      seen = client
+      return 42
+    })
+    expect(result).toEqual({ acquired: true, value: 42 })
+    expect(seen).toBe(db.client)
+    expect(db.releases).toEqual([undefined])
+  })
+
+  it('does not wait on contention and runs nothing', async () => {
+    const db = scriptedPool(lockAnswer({ locked: false }))
+    let ran = false
+    const result = await withTlsHostnameLock(db.pool, 'app.example.com', async () => {
+      ran = true
+    })
+    expect(result).toEqual({ acquired: false })
+    expect(ran).toBe(false)
+    expect(db.queries.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(false)
+    expect(db.releases).toEqual([undefined])
+  })
+
+  it('destroys the client when the lock query itself fails', async () => {
+    const db = scriptedPool(lockAnswer({ lockError: new Error('connection lost') }))
+    let ran = false
+    await expect(
+      withTlsHostnameLock(db.pool, 'app.example.com', async () => {
+        ran = true
+      })
+    ).rejects.toThrow('connection lost')
+    expect(ran).toBe(false)
+    expect(db.releases).toEqual([true])
+  })
+
+  it('always unlocks after a failing critical section', async () => {
+    const db = scriptedPool(lockAnswer())
+    await expect(
+      withTlsHostnameLock(db.pool, 'app.example.com', async () => {
+        throw new Error('probe persist failed')
+      })
+    ).rejects.toThrow('probe persist failed')
+    expect(db.queries.some((sql) => sql.includes('pg_advisory_unlock'))).toBe(true)
+    expect(db.releases).toEqual([undefined])
+  })
+
+  it('destroys the client when unlocking fails or releases nothing', async () => {
+    const failing = scriptedPool(lockAnswer({ unlockError: new Error('socket closed') }))
+    await withTlsHostnameLock(failing.pool, 'app.example.com', async () => 1)
+    expect(failing.releases).toEqual([true])
+    const nothing = scriptedPool(lockAnswer({ unlocked: false }))
+    await withTlsHostnameLock(nothing.pool, 'app.example.com', async () => 1)
+    expect(nothing.releases).toEqual([true])
+  })
+})
+
+describe('probeAndPersistTlsState inside the lock', () => {
+  const hostRow = (over: Record<string, unknown> = {}) => ({
+    id: 'h1',
+    hostname: 'app.example.com',
+    verified_at: recentVerify,
+    tls_status: 'ACTIVE',
+    status: 'VERIFIED',
+    kind: 'CUSTOM',
+    route_enabled: true,
+    tls_error: null,
+    tls_error_kind: null,
+    tls_checked_at: new Date(Date.now() - 5 * 60_000),
+    cert_expires_at: new Date(Date.now() + 60 * 86_400_000),
+    tls_action_required: false,
+    tls_next_retry_at: null,
+    ...over,
+  })
+  const deps = (pool: Pool, probe: () => Promise<TlsProbeResult>) => ({
+    pool,
+    probe,
+    probeConfig: { timeoutMs: 1000, port: 443 },
+    pendingWindowMs: windowMs,
+    intervalMs: 600_000,
+  })
+  const answer = (row: Record<string, unknown>) => (sql: string) =>
+    sql.includes('from plane_hostnames where id') ? { rows: [row] } : lockAnswer()(sql)
+
+  it('leaves stored state untouched for an inconclusive probe result', async () => {
+    const db = scriptedPool(answer(hostRow()))
+    const state = await probeAndPersistTlsState(
+      deps(db.pool, async () => ({
+        ok: false,
+        kind: 'dns',
+        error: 'DNS lookup inconclusive (EAI_AGAIN): the resolver did not answer',
+        certExpiresAt: null,
+        inconclusive: true,
+      })),
+      { id: 'h1', hostname: 'app.example.com', verified_at: recentVerify, tls_status: 'ACTIVE' }
+    )
+    expect(state).toMatchObject({ outcome: 'unknown', error: expect.stringContaining('EAI_AGAIN') })
+    expect(db.queries.some((sql) => /update plane_hostnames/.test(sql))).toBe(false)
+  })
+
+  it('returns the stored verdict without probing inside the minimum interval, even when actionable', async () => {
+    const db = scriptedPool(
+      answer(
+        hostRow({
+          tls_status: 'FAILED',
+          tls_error: 'no certificate issued',
+          tls_error_kind: 'no-cert',
+          tls_action_required: true,
+          tls_checked_at: new Date(Date.now() - 5_000),
+        })
+      )
+    )
+    let probes = 0
+    const state = await probeAndPersistTlsState(
+      deps(db.pool, async () => {
+        probes += 1
+        return success
+      }),
+      { id: 'h1', hostname: 'app.example.com', verified_at: recentVerify, tls_status: 'FAILED' }
+    )
+    expect(probes).toBe(0)
+    expect(state).toMatchObject({ outcome: 'cached', status: 'FAILED', actionRequired: true })
+    expect(db.queries.some((sql) => /update plane_hostnames/.test(sql))).toBe(false)
+  })
+
+  it('reports busy without touching the row when another probe holds the lock', async () => {
+    const db = scriptedPool(lockAnswer({ locked: false }))
+    const state = await probeAndPersistTlsState(
+      deps(db.pool, async () => success),
+      { id: 'h1', hostname: 'app.example.com', verified_at: recentVerify, tls_status: null }
+    )
+    expect(state).toMatchObject({ outcome: 'busy', hostname: 'app.example.com' })
+    expect(db.queries).toHaveLength(1)
   })
 })

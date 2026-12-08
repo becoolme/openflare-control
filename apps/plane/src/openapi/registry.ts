@@ -19,6 +19,8 @@ import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../
 import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
+import { composeDeployInput, composeImportInput } from '../admin/standaloneContainers.js'
 import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
@@ -557,6 +559,39 @@ export const Hyperdrive = named(
   'Hyperdrive configuration. The origin is masked and credentials are never returned.'
 )
 
+/** TLS verdict fields as embedded on hostname rows. Never-probed rows omit
+ * the whole field set rather than claiming a state. */
+const tlsHostnameFields = {
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable().optional(),
+  tlsError: z.string().nullable().optional(),
+  tlsErrorKind: z.string().nullable().optional(),
+  tlsCheckedAt: timestamp.optional(),
+  certExpiresAt: timestamp.optional(),
+  tlsActionRequired: z.boolean().optional(),
+  tlsNextRetryAt: timestamp.optional(),
+  tlsStale: z
+    .boolean()
+    .optional()
+    .describe(
+      'Only present when the sweep is enabled; true means the verdict is over three sweep intervals old.'
+    ),
+}
+
+const TlsCheckResult = z.looseObject({
+  hostname: z.string(),
+  cached: z
+    .boolean()
+    .describe('True when the stored verdict was fresh enough that no new handshake ran.'),
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable(),
+  tlsError: z.string().nullable(),
+  tlsErrorKind: z.string().nullable(),
+  tlsCheckedAt: timestamp,
+  certExpiresAt: timestamp,
+  tlsActionRequired: z.boolean(),
+  tlsNextRetryAt: timestamp,
+  tlsStale: z.boolean().optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -565,6 +600,7 @@ const ContainerHostname = z.looseObject({
   verification: z
     .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
     .optional(),
+  ...tlsHostnameFields,
 })
 
 export const ContainerPublicPort = named(
@@ -599,6 +635,7 @@ export const Container = named(
     environmentId: z.string(),
     status: z.string(),
     activeDeploymentId: z.string().nullable(),
+    rollbackRetention: z.number().int(),
     spec: z.looseObject({}).nullable(),
     hostnames: z.array(ContainerHostname),
     publicPorts: z.array(ContainerPublicPort),
@@ -628,7 +665,32 @@ export const ContainerDeployment = named(
     createdBy: z.string().nullable(),
     createdAt: timestamp,
     active: z.boolean(),
+    freezeState: z.enum(['legacy', 'frozen']),
+    imageDigest: z.string().nullable(),
+    envKeys: z.array(z.string()),
+    sourceCommit: z.string().nullable(),
     spec: z.looseObject({}),
+    tlsAudit: z
+      .looseObject({
+        version: z.number().int(),
+        status: z.enum(['ok', 'failed', 'unknown']),
+        error: z.string().nullable(),
+        checkedAt: z.string(),
+        hostnames: z.array(
+          z.looseObject({
+            hostname: z.string(),
+            status: z.string(),
+            error: z.string().nullable(),
+            errorKind: z.string().nullable(),
+            certExpiresAt: timestamp,
+            actionRequired: z.boolean(),
+          })
+        ),
+      })
+      .nullable()
+      .describe(
+        'Post-deploy TLS probe evidence; null when the container had no verified custom hostname or the audit has not completed yet.'
+      ),
     preDeployBackups: z.array(
       z.looseObject({
         backupId: z.string(),
@@ -638,6 +700,30 @@ export const ContainerDeployment = named(
         sha256: z.string().nullable(),
       })
     ),
+  })
+)
+
+export const ContainerRollbackEnvDiff = named(
+  'ContainerRollbackEnvDiff',
+  z.looseObject({
+    frozenWins: z.array(z.string()),
+    removedSince: z.array(z.string()),
+    addedSince: z.array(z.string()),
+  }),
+  'Environment keys affected by rollback. Values are never exposed.'
+)
+
+export const ContainerRollbackPlan = named(
+  'ContainerRollbackPlan',
+  z.looseObject({
+    activeDeploymentId: z.string().nullable(),
+    targetDeploymentId: z.string(),
+    rollbackable: z.boolean(),
+    mode: z
+      .enum(['in-place', 'redeploy-pinned', 're-pull-digest', 'rebuild-from-commit'])
+      .nullable(),
+    reason: z.string().nullable(),
+    explanation: z.string(),
   })
 )
 
@@ -992,6 +1078,10 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/teams/:teamId': {
     summary: 'Update a team',
+    description:
+      '`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. ' +
+      '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
+      '`previewsMax` is a hard limit on concurrent live previews.',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -1055,7 +1145,8 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/workers': {
     summary: 'Create a worker',
     description:
-      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201.',
+      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.',
     body: createWorkerInput,
     status: 201,
     alsoStatus: [200],
@@ -1075,7 +1166,12 @@ export const contracts: Record<string, OperationContract> = {
       defaultHostname: z.string().nullable(),
       bindings: z.array(z.looseObject({})),
       hostnames: z.array(
-        z.looseObject({ hostname: z.string(), status: z.string(), kind: z.string() })
+        z.looseObject({
+          hostname: z.string(),
+          status: z.string(),
+          kind: z.string(),
+          ...tlsHostnameFields,
+        })
       ),
     }),
   },
@@ -1168,6 +1264,12 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/hostnames/:hostname/verify`]: {
     summary: 'Verify a pending hostname',
     response: z.looseObject({ hostname: z.string(), status: z.string() }),
+  },
+  [`POST ${W}/hostnames/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom worker hostname TLS state now',
+    description:
+      'Runs the same locked probe+persist pipeline as the sweep. A fresh non-actionable verdict is returned cached; an actionable verdict is retried so retry-now performs a new handshake, at most once per 30-second per-host minimum interval (inside it the stored verdict is returned with `cached: true`). 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running; its verdict is persisted shortly. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
+    response: TlsCheckResult,
   },
   [`DELETE ${W}/hostnames/:hostname`]: {
     summary: 'Detach a hostname',
@@ -1842,6 +1944,68 @@ export const contracts: Record<string, OperationContract> = {
       publicTcp: z.boolean(),
     }),
   },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/import`]: {
+    summary: 'Fold a compose file and preview per-service changes',
+    description:
+      'Parses and normalizes compose into standalone container services. Blocking issues are returned instead of dropping unsupported keys. The response includes an HMAC revision of the exact compose text; deploying requires that revision.',
+    body: composeImportInput,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          action: z.enum(['create', 'conflict']),
+          changes: z.array(
+            z.looseObject({ field: z.string(), from: z.unknown(), to: z.unknown() })
+          ),
+          service: z.looseObject({}),
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(
+        z.looseObject({
+          severity: z.enum(['error', 'warning']),
+          code: z.string(),
+          service: z.string().optional(),
+          path: z.string(),
+          message: z.string(),
+        })
+      ),
+      canDeploy: z.boolean(),
+    }),
+  },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
+    summary: 'Deploy a reviewed compose file',
+    description:
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create.',
+    body: composeDeployInput,
+    status: 201,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          container: Container,
+          deployment: ContainerDeployment,
+          revision,
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(z.looseObject({ severity: z.enum(['error', 'warning']), code: z.string() })),
+    }),
+  },
   [`POST ${C}`]: {
     summary: 'Create a standalone container (from an image or a template)',
     body: z.union([createContainerInput, createFromTemplateInput]),
@@ -1904,6 +2068,12 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Stop exposing a public TCP port (host port enters a 24h cooldown)',
     response: deletedWithRevision,
   },
+  [`POST ${C}/:name/domains/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom container domain TLS state now',
+    description:
+      'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
+    response: TlsCheckResult,
+  },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
     response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
@@ -1917,6 +2087,30 @@ export const contracts: Record<string, OperationContract> = {
       container: Container,
       deployment: ContainerDeployment,
       revision,
+    }),
+  },
+  [`GET ${C}/:name/rollback/:deploymentId/plan`]: {
+    summary: 'Plan a container rollback and show the key-only environment diff',
+    response: z.looseObject({
+      plan: ContainerRollbackPlan,
+      envDiff: ContainerRollbackEnvDiff,
+    }),
+  },
+  [`POST ${C}/:name/rollback`]: {
+    summary: 'Roll back a container after confirming the exact plan and key-only diff',
+    body: rollbackContainerInput,
+    response: z.looseObject({
+      container: Container,
+      deployment: ContainerDeployment,
+      revision,
+    }),
+  },
+  [`PUT ${C}/:name/rollback-settings`]: {
+    summary: 'Set bounded rollback deployment retention',
+    body: rollbackRetentionInput,
+    response: z.looseObject({
+      rollbackRetention: z.number().int(),
+      prunedDeployments: z.number().int(),
     }),
   },
   [`POST ${C}/:name/exec`]: {

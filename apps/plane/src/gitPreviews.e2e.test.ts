@@ -497,6 +497,23 @@ maybe('pull request previews', () => {
     expect(retry.body.data.preview.status).toBe('ACTIVE')
   })
 
+  it('enforces the team worker quota on preview Worker creation', async () => {
+    const fixture = await createFixture()
+    await enablePreviews(fixture)
+    const quota = await api('PATCH', `/api/v1/teams/${fixture.team}`, {
+      quotas: { workersMax: 1 },
+    })
+    expect(quota.status).toBe(200)
+
+    // The production Worker already fills the one-worker budget, so the
+    // preview must be refused instead of silently creating a second row.
+    const res = await webhook(prPayload(fixture, { action: 'opened', number: 3, sha: commitSha() }))
+    expect(res.body.data.outcome).toBe('PREVIEW_BLOCKED')
+    const blocked = (await previewsOf(fixture)).find((p) => p.prNumber === 3)
+    expect(blocked).toMatchObject({ status: 'QUOTA_BLOCKED' })
+    expect(blocked.statusReason).toContain('1/1')
+  })
+
   it('keeps preview Workers plane-owned and their names reserved', async () => {
     const fixture = await createFixture()
     await enablePreviews(fixture)

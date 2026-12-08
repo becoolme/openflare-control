@@ -60,6 +60,10 @@ export interface TlsProbeFailure {
   error: string
   /** Expiry of the presented certificate, when one was presented at all. */
   certExpiresAt: Date | null
+  /** The failure is local or transient (the plane's resolver or network), so
+   * it says nothing about the hostname. Persistence treats it as `unknown`
+   * and leaves the stored verdict untouched. */
+  inconclusive?: true
 }
 
 export type TlsProbeResult = TlsProbeSuccess | TlsProbeFailure
@@ -94,6 +98,48 @@ const CONNECT_CODES = new Set([
   'ENETUNREACH',
   'ENETDOWN',
   'EPIPE',
+  'EADDRNOTAVAIL',
+])
+
+/** Connect-failure codes raised by the plane's own network stack before any
+ * packet reaches the hostname's address: no local route, no usable source
+ * address, interface down or local resource exhaustion. They describe the
+ * probe's vantage point, not the hostname, so they are inconclusive. */
+const LOCAL_CONNECT_CODES = new Set([
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EADDRNOTAVAIL',
+  'ENOBUFS',
+  'EMFILE',
+  'ENFILE',
+  'ENOMEM',
+])
+
+/** Resolver codes that are definitive answers about the name: NXDOMAIN
+ * (ENOTFOUND) or an authoritative "no records of this type" (ENODATA). */
+const DEFINITIVE_DNS_CODES = new Set(['ENOTFOUND', 'ENODATA'])
+
+/** Resolver codes describing a transient or local resolution failure — the
+ * resolver timed out, refused, could not reach upstream or answered SERVFAIL.
+ * None of them says the hostname is broken. */
+const INCONCLUSIVE_DNS_CODES = new Set([
+  'EAI_AGAIN',
+  'EAI_FAIL',
+  'EAI_MEMORY',
+  'EAI_SYSTEM',
+  'ETIMEOUT',
+  'ETIMEDOUT',
+  'ESERVFAIL',
+  'EREFUSED',
+  'ECONNREFUSED',
+  'ECANCELLED',
+  'EDESTRUCTION',
+  'EFORMERR',
+  'EBADRESP',
+  'ENOMEM',
+  'ECONNRESET',
+  'ENETUNREACH',
+  'ENETDOWN',
   'EADDRNOTAVAIL',
 ])
 
@@ -167,18 +213,29 @@ function sansOf(cert: PeerCertShape): string[] {
     .filter(Boolean)
 }
 
+export interface TransportClassification {
+  kind: TlsProbeErrorKind
+  /** True when the error came from the plane's own resolver or network stack
+   * rather than from the hostname's address. */
+  inconclusive: boolean
+}
+
 /** Classify a transport-layer error thrown before or during the handshake.
  * Certificate problems never arrive here — the handshake is permissive and
- * they surface through authorizationError instead. */
-function classifyTransportError(error: unknown): TlsProbeErrorKind {
+ * they surface through authorizationError instead. A refused or reset
+ * connection is the remote's answer and stays a verdict; a missing local
+ * route or address is the probe's own problem and is inconclusive. */
+export function classifyTransportError(error: unknown): TransportClassification {
   const queue: unknown[] = [error]
   for (let scanned = 0; scanned < 16 && queue.length > 0; scanned += 1) {
     const current = queue.shift()
     if (!current || typeof current !== 'object') continue
     const code = (current as { code?: unknown }).code
     if (typeof code === 'string') {
-      if (code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'ENODATA') return 'dns'
-      if (CONNECT_CODES.has(code)) return 'connect'
+      if (DEFINITIVE_DNS_CODES.has(code)) return { kind: 'dns', inconclusive: false }
+      if (code.startsWith('EAI_')) return { kind: 'dns', inconclusive: true }
+      if (LOCAL_CONNECT_CODES.has(code)) return { kind: 'connect', inconclusive: true }
+      if (CONNECT_CODES.has(code)) return { kind: 'connect', inconclusive: false }
       if (
         code === 'EPROTO' ||
         code.startsWith('ERR_SSL') ||
@@ -186,7 +243,7 @@ function classifyTransportError(error: unknown): TlsProbeErrorKind {
         code.includes('SSL3_') ||
         code.includes('TLS1_')
       ) {
-        return 'tls'
+        return { kind: 'tls', inconclusive: false }
       }
     }
     const cause = (current as { cause?: unknown }).cause
@@ -194,7 +251,48 @@ function classifyTransportError(error: unknown): TlsProbeErrorKind {
     const errors = (current as { errors?: unknown }).errors
     if (Array.isArray(errors)) queue.push(...errors)
   }
-  return 'other'
+  return { kind: 'other', inconclusive: false }
+}
+
+function errorCode(error: unknown): string | null {
+  const code = (error as { code?: unknown } | null | undefined)?.code
+  return typeof code === 'string' ? code : null
+}
+
+export interface ResolutionFailureClassification {
+  /** The resolver code reported to the operator, when one is known. */
+  code: string | null
+  inconclusive: boolean
+}
+
+/**
+ * Classify failed address resolution. Each element is the rejection of one
+ * lookup (the system resolver issues one; a pinned resolver issues A and
+ * AAAA separately). The name is definitively broken only when every lookup
+ * returned a definitive answer — NXDOMAIN or an empty record set. A single
+ * timeout, SERVFAIL, refusal or unclassifiable error means the plane could
+ * not observe the name, so the outcome is inconclusive.
+ */
+export function classifyResolutionFailure(
+  errors: readonly unknown[]
+): ResolutionFailureClassification {
+  const codes = errors.map(errorCode)
+  const definitive =
+    codes.length > 0 && codes.every((code) => code && DEFINITIVE_DNS_CODES.has(code))
+  if (definitive) {
+    return { code: codes.includes('ENOTFOUND') ? 'ENOTFOUND' : 'ENODATA', inconclusive: false }
+  }
+  const transient = codes.find((code) => code && INCONCLUSIVE_DNS_CODES.has(code))
+  return {
+    code: transient ?? codes.find((code) => code && !DEFINITIVE_DNS_CODES.has(code)) ?? null,
+    inconclusive: true,
+  }
+}
+
+class ResolutionError extends Error {
+  constructor(readonly errors: readonly unknown[]) {
+    super('DNS resolution failed')
+  }
 }
 
 export interface AttemptOutcome {
@@ -202,6 +300,7 @@ export interface AttemptOutcome {
   kind: TlsProbeErrorKind
   error: string
   certExpiresAt: Date | null
+  inconclusive?: boolean
 }
 
 export interface PeerCertVerdict {
@@ -375,12 +474,13 @@ function attemptOnce(
       })
     })
     socket.once('error', (error) => {
-      const kind = classifyTransportError(error)
+      const { kind, inconclusive } = classifyTransportError(error)
       const conciseMessage =
         error instanceof Error && error.message ? concise(error.message, 120) : 'transport failure'
       finish({
         ok: false,
         kind,
+        inconclusive,
         error:
           kind === 'connect'
             ? `connection failed (${address}:${config.port}): ${conciseMessage}`
@@ -402,16 +502,24 @@ async function resolveAddresses(hostname: string, config: TlsProbeConfig): Promi
       resolver.resolve6(hostname),
     ])
     const addresses: string[] = []
+    const errors: unknown[] = []
     for (const result of settled) {
       if (result.status === 'fulfilled') addresses.push(...result.value)
+      else errors.push(result.reason)
     }
     if (addresses.length > 0) return [...new Set(addresses)]
-    throw Object.assign(new Error('DNS resolution failed: no A or AAAA records'), {
-      code: 'ENOTFOUND',
-    })
+    // Both families answered with no addresses at all: definitively empty.
+    if (errors.length === 0) {
+      throw new ResolutionError([Object.assign(new Error('no records'), { code: 'ENODATA' })])
+    }
+    throw new ResolutionError(errors)
   }
-  const found = await lookup(hostname, { all: true, verbatim: true })
-  return [...new Set(found.map((entry) => entry.address))]
+  try {
+    const found = await lookup(hostname, { all: true, verbatim: true })
+    return [...new Set(found.map((entry) => entry.address))]
+  } catch (error) {
+    throw new ResolutionError([error])
+  }
 }
 
 /**
@@ -447,7 +555,8 @@ function failureRank(kind: TlsProbeErrorKind): number {
  * would experience; when every address fails, the most diagnostic failure is
  * reported (see failureRank). Never throws: a probe IS the observation of an
  * outcome, so every failure mode is a classified result instead of an
- * exception.
+ * exception. Failures of the plane's own resolver or network stack carry
+ * `inconclusive: true` so persistence can keep the previous verdict.
  */
 export async function probeHostnameTls(
   hostname: string,
@@ -457,13 +566,25 @@ export async function probeHostnameTls(
   try {
     addresses = await resolveAddresses(hostname, config)
   } catch (error) {
-    const code = (error as { code?: unknown })?.code
+    const { code, inconclusive } = classifyResolutionFailure(
+      error instanceof ResolutionError ? error.errors : [error]
+    )
+    const suffix = code ? ` (${code})` : ''
+    if (inconclusive) {
+      // The resolver could not answer — timeout, SERVFAIL, refusal or a local
+      // network fault. That is not evidence about the hostname.
+      return {
+        ok: false,
+        kind: 'dns',
+        inconclusive: true,
+        error: concise(`DNS lookup inconclusive${suffix}: the resolver did not answer`),
+        certExpiresAt: null,
+      }
+    }
     return {
       ok: false,
       kind: 'dns',
-      error: concise(
-        `DNS resolution failed${typeof code === 'string' ? ` (${code})` : ''}: the hostname does not resolve`
-      ),
+      error: concise(`DNS resolution failed${suffix}: the hostname does not resolve`),
       certExpiresAt: null,
     }
   }
@@ -475,7 +596,7 @@ export async function probeHostnameTls(
       certExpiresAt: null,
     }
   }
-  let best: AttemptOutcome | null = null
+  const outcomes: AttemptOutcome[] = []
   for (const address of addresses.slice(0, MAX_ADDRESSES)) {
     const outcome = await attemptOnce(hostname, address, config)
     if (outcome.ok) {
@@ -483,13 +604,33 @@ export async function probeHostnameTls(
       // presented, so the expiry is known here.
       return { ok: true, certExpiresAt: outcome.certExpiresAt as Date }
     }
+    outcomes.push(outcome)
+  }
+  return summarizeAttemptFailures(outcomes)
+}
+
+/**
+ * Reduce the failed per-address attempts to one result. Any conclusive
+ * failure is a verdict about the hostname, and the most diagnostic one wins
+ * (see failureRank). Only when every address failed for local reasons — no
+ * route, no source address — is the whole probe inconclusive.
+ */
+export function summarizeAttemptFailures(outcomes: readonly AttemptOutcome[]): TlsProbeFailure {
+  let best: AttemptOutcome | null = null
+  for (const outcome of outcomes) {
+    if (outcome.inconclusive) continue
     if (!best || failureRank(outcome.kind) > failureRank(best.kind)) best = outcome
   }
+  if (best) {
+    return { ok: false, kind: best.kind, error: best.error, certExpiresAt: best.certExpiresAt }
+  }
+  const local = outcomes[0]
   return {
     ok: false,
-    kind: best?.kind ?? 'other',
-    error: best?.error ?? 'probe failed',
-    certExpiresAt: best?.certExpiresAt ?? null,
+    kind: local?.kind ?? 'other',
+    error: local?.error ?? 'probe failed',
+    certExpiresAt: null,
+    inconclusive: true,
   }
 }
 
@@ -517,3 +658,10 @@ export const DEFAULT_TLS_PROBE_PENDING_MS = 30 * 60_000
 /** A stored verdict is fresh enough to serve as the answer to an on-demand
  * check request without re-probing. */
 export const TLS_CHECK_FRESH_MS = 15_000
+
+/** Per-host floor between two handshakes, whatever the stored verdict. Every
+ * handshake against an exact-host route can trigger an edge ACME issuance
+ * attempt, so even an actionable (FAILED or renewal-overdue) hostname is
+ * re-probed at most this often by retry-now, the sweep or post-deploy
+ * audits combined. */
+export const TLS_PROBE_MIN_INTERVAL_MS = 30_000

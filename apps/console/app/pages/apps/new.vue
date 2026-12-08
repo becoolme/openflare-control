@@ -39,6 +39,12 @@ const SOURCES = [
     description: 'Run an official template or any OCI image from a registry as a long-lived service.',
     icon: 'layers',
   },
+  {
+    id: 'compose',
+    title: 'Import compose',
+    description: 'Bring a docker-compose.yml over as apps. Review normalization, blocking issues and a per-service diff first.',
+    icon: 'file',
+  },
 ] as const
 type SourceId = (typeof SOURCES)[number]['id']
 const source = computed<SourceId | null>(() =>
@@ -224,7 +230,8 @@ async function submit() {
       <div class="gl" style="margin-bottom: 6px">Apps</div>
       <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">New app</h1>
       <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
-        <template v-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-if="source === 'compose'">Review a compose file before deploying its services. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
+        <template v-else-if="source">Run an image as a long-lived service. <NuxtLink :to="NEW_APP_PAGE" data-change-source>Change source</NuxtLink></template>
         <template v-else>Choose where the app comes from. Worker containers are declared in wrangler config instead.</template>
       </p>
     </div>
@@ -239,6 +246,16 @@ async function submit() {
         <span style="font-weight: 600">{{ s.title }}</span>
         <span class="muted" style="font-size: 12.5px">{{ s.description }}</span>
       </NuxtLink>
+    </section>
+
+    <section v-else-if="source === 'compose'" style="display: flex; flex-direction: column; gap: 14px" data-compose-source>
+      <UiBanner v-if="!activeCell || !team" tone="warn" icon="warn" role="status">
+        Select a cell and team before reviewing a compose file.
+      </UiBanner>
+      <ComposeImportReview v-else :cell="activeCell" :team="team" />
+      <div style="display: flex; justify-content: flex-start">
+        <UiButton variant="secondary" type="button" :to="NEW_APP_PAGE">Back</UiButton>
+      </div>
     </section>
 
     <section v-else-if="created" class="card csf-sec" data-template-created>

@@ -39,6 +39,8 @@ export interface AuditFilters {
   action?: string
   /** `kind:id`, a kind, or a bare id. */
   actor?: string
+  /** `kind` or `kind:id`. */
+  resource?: string
   outcome?: string
 }
 
@@ -66,6 +68,8 @@ export function auditQuery(
   if (action) params.set('action', action)
   const actor = filters.actor?.trim()
   if (actor) params.set('actor', actor)
+  const resource = filters.resource?.trim()
+  if (resource) params.set('resource', resource)
   if (filters.outcome && (AUDIT_OUTCOMES as readonly string[]).includes(filters.outcome))
     params.set('outcome', filters.outcome)
   if (extra.cursor) params.set('cursor', extra.cursor)
