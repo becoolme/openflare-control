@@ -71,6 +71,23 @@
         "kind": "status-quo"
       },
       "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+    },
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+      "fields": [
+        "services[].deployment.preDeployBackups[].backupId",
+        "services[].deployment.preDeployBackups[].bytes",
+        "services[].deployment.preDeployBackups[].sha256",
+        "services[].deployment.preDeployBackups[].status",
+        "services[].deployment.preDeployBackups[].volumeId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Compose deploy returns each service's ContainerDeployment from openapi/registry.ts, so it carries the same pre-deploy backup list; apps/plane/src/volumeBackups.e2e.test.ts covers the gate."
     }
   ]
 }
