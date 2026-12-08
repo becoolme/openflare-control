@@ -9,6 +9,7 @@ import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
 import { Readable } from 'node:stream'
 import { expireStaleBackupJobs } from '../backupLeases.js'
+import { blockedEgressHost } from '../outboundUrl.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
 const jobId = z.string().regex(/^[0-9a-z]+$/)
@@ -22,7 +23,7 @@ const ARTIFACT_SHAPE = /^openflare-backup-[0-9A-Za-z.-]+\.tar\.gz(?:\.age)?$/
 // the runner (whose fetch errors quote it back), so it must stay a bare
 // http(s) origin/path: keys belong in accessKey/secretKey, never in userinfo
 // or a query/fragment.
-function assertBackupEndpoint(endpoint: string): void {
+export function assertBackupEndpoint(endpoint: string): void {
   const url = new URL(endpoint)
   if (url.protocol !== 'https:' && url.protocol !== 'http:') {
     throw new OfControlError(400, 'endpoint must be an http or https URL')
@@ -36,6 +37,12 @@ function assertBackupEndpoint(endpoint: string): void {
   }
   if (url.search || url.hash || /[?#]/.test(endpoint)) {
     throw new OfControlError(400, 'endpoint must not carry a query string or fragment')
+  }
+  if (blockedEgressHost(url.hostname, 'private-network')) {
+    throw new OfControlError(
+      400,
+      'endpoint host is not allowed — loopback, link-local and cloud metadata endpoints are rejected'
+    )
   }
 }
 

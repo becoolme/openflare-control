@@ -1,6 +1,8 @@
 import { createHash, createHmac } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
+import { fetchWithTimeout } from './fetchWithTimeout.mjs'
+import { readResponseTextPrefix } from './httpResponse.mjs'
 
 /**
  * Minimal S3 SigV4 single-shot PUT. Zero-dependency on purpose: the runner
@@ -15,6 +17,18 @@ import { stat } from 'node:fs/promises'
 
 const sha256Hex = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const hmac = (key, data) => createHmac('sha256', key).update(data).digest()
+
+export const S3_ERROR_BODY_READ_BYTES = 2048
+export const S3_CONTROL_REQUEST_TIMEOUT_MS = 60_000
+export const S3_UPLOAD_MIN_TIMEOUT_MS = 10 * 60_000
+export const S3_UPLOAD_MAX_TIMEOUT_MS = 2 * 60 * 60_000
+const S3_UPLOAD_ASSUMED_BYTES_PER_SECOND = 128 * 1024
+
+export function s3UploadTimeoutMs(sizeBytes) {
+  const size = Number.isFinite(sizeBytes) && sizeBytes > 0 ? sizeBytes : 0
+  const transferMs = Math.ceil((size * 1000) / S3_UPLOAD_ASSUMED_BYTES_PER_SECOND)
+  return Math.min(S3_UPLOAD_MAX_TIMEOUT_MS, S3_UPLOAD_MIN_TIMEOUT_MS + transferMs)
+}
 
 /**
  * Mask URL userinfo (`scheme://user:pass@host` → `scheme://***@host`). Fetch
@@ -36,10 +50,9 @@ async function hashFile(path) {
   })
 }
 
-/** @type {typeof fetch} */
-async function fetchScrubbed(url, init) {
+async function fetchScrubbed(url, init, timeoutMs, fetchImpl) {
   try {
-    return await fetch(url, init)
+    return await fetchWithTimeout(fetchImpl, url, init, timeoutMs)
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(scrubUrlCredentials(message))
@@ -53,7 +66,18 @@ const objectPath = (s3, key) =>
  * One SigV4-signed path-style request. `payloadHash` is the hex sha256 of
  * the body (the empty-string hash for body-less requests).
  */
-async function signedRequest(s3, method, key, { payloadHash, headers = {}, body } = {}) {
+async function signedRequest(
+  s3,
+  method,
+  key,
+  {
+    payloadHash,
+    headers = {},
+    body,
+    timeoutMs = S3_CONTROL_REQUEST_TIMEOUT_MS,
+    fetchImpl = fetch,
+  } = {}
+) {
   const endpoint = new URL(s3.endpoint)
   if (endpoint.username || endpoint.password) {
     throw new Error('S3 endpoint must not embed credentials — use accessKey/secretKey')
@@ -86,17 +110,23 @@ async function signedRequest(s3, method, key, { payloadHash, headers = {}, body 
     `AWS4-HMAC-SHA256 Credential=${s3.accessKey}/${scope}, ` +
     `SignedHeaders=${signedHeaders}, Signature=${signature}`
 
-  return fetchScrubbed(`${s3.endpoint.replace(/\/+$/, '')}${path}`, {
-    method,
-    headers: {
-      ...headers,
-      authorization,
-      'x-amz-date': amzDate,
-      'x-amz-content-sha256': hash,
+  return fetchScrubbed(
+    `${s3.endpoint.replace(/\/+$/, '')}${path}`,
+    {
+      method,
+      headers: {
+        ...headers,
+        authorization,
+        'x-amz-date': amzDate,
+        'x-amz-content-sha256': hash,
+      },
+      body,
+      redirect: 'error',
+      ...(body ? { duplex: 'half' } : {}),
     },
-    body,
-    ...(body ? { duplex: 'half' } : {}),
-  })
+    timeoutMs,
+    fetchImpl
+  )
 }
 
 /** Object key of an artifact under the destination prefix (the exact shape
@@ -108,7 +138,7 @@ export const s3ObjectKey = (s3, name) => `${s3.prefix}/${name}`
  * @param {string} filePath local artifact path
  * @param {string} name object name within the prefix
  */
-export async function uploadToS3(s3, filePath, name) {
+export async function uploadToS3(s3, filePath, name, { timeoutMs, fetchImpl } = {}) {
   const payloadHash = await hashFile(filePath)
   const size = (await stat(filePath)).size
   const key = s3ObjectKey(s3, name)
@@ -119,9 +149,11 @@ export async function uploadToS3(s3, filePath, name) {
       'content-type': filePath.endsWith('.age') ? 'application/octet-stream' : 'application/gzip',
     },
     body: createReadStream(filePath),
+    timeoutMs: timeoutMs ?? s3UploadTimeoutMs(size),
+    fetchImpl,
   })
   if (!res.ok) {
-    const text = await res.text().catch(() => '')
+    const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
     throw new Error(`S3 upload failed: HTTP ${res.status} ${text.slice(0, 300)}`)
   }
   return { key, bytes: size }
@@ -132,11 +164,11 @@ export async function uploadToS3(s3, filePath, name) {
  * answers 204 either way, and a 404 from a stricter implementation means
  * the goal is already met.
  */
-export async function deleteFromS3(s3, name) {
+export async function deleteFromS3(s3, name, { timeoutMs, fetchImpl } = {}) {
   const key = s3ObjectKey(s3, name)
-  const res = await signedRequest(s3, 'DELETE', key)
+  const res = await signedRequest(s3, 'DELETE', key, { timeoutMs, fetchImpl })
   if (!res.ok && res.status !== 404) {
-    const text = await res.text().catch(() => '')
+    const text = await readResponseTextPrefix(res, S3_ERROR_BODY_READ_BYTES).catch(() => '')
     throw new Error(`S3 delete failed: HTTP ${res.status} ${text.slice(0, 300)}`)
   }
   return { key }
