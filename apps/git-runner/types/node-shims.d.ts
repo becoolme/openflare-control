@@ -113,6 +113,49 @@ declare module 'node:crypto' {
   export function randomBytes(size: number): Buffer
 }
 
+declare module 'node:dns/promises' {
+  export function lookup(
+    hostname: string,
+    options: { all: true; verbatim?: boolean }
+  ): Promise<{ address: string; family: number }[]>
+}
+
+declare module 'node:net' {
+  export function isIP(input: string): 0 | 4 | 6
+}
+
+declare module 'node:https' {
+  export interface HttpsRequest {
+    on(event: 'error', listener: (error: Error) => void): void
+    end(data?: string): void
+    destroy(error?: Error): void
+  }
+  export interface HttpsResponse {
+    statusCode?: number
+    resume(): void
+    on(event: 'end', listener: () => void): void
+    on(event: 'error', listener: (error: Error) => void): void
+  }
+  export function request(
+    url: URL,
+    options: {
+      method?: string
+      agent?: false
+      lookup?: (
+        hostname: string,
+        options: { all?: boolean },
+        callback: (
+          error: Error | null,
+          address: string | { address: string; family: number }[],
+          family?: number
+        ) => void
+      ) => void
+      headers?: Record<string, string>
+    },
+    callback?: (response: HttpsResponse) => void
+  ): HttpsRequest
+}
+
 declare module 'node:util' {
   export function inspect(value: unknown, options?: { breakLength?: number }): string
 }
