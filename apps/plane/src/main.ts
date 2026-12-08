@@ -14,6 +14,7 @@ import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
+import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
@@ -293,6 +294,14 @@ if (consolePassword && consolePassword.length < 16) {
 if (consolePassword && consolePassword === adminToken) {
   throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')
 }
+// Passkeys (WebAuthn) are bound to the console's public origin; its host is
+// the RP ID. Unset: passkeys are unavailable. Set but unusable: refuse to
+// start rather than run with a silently disabled factor.
+const consolePublicOrigin = process.env.CONSOLE_PUBLIC_ORIGIN?.trim() || undefined
+if (consolePublicOrigin) {
+  const rp = relyingParty(consolePublicOrigin)
+  if (!rp.available) throw new Error(rp.message)
+}
 function sessionTtlSeconds(name: string, fallback: number, min: number, max: number): number {
   const value = Number(process.env[name] ?? fallback)
   if (!Number.isSafeInteger(value) || value < min || value > max)
@@ -389,6 +398,7 @@ const app = createApp({
   adminToken,
   consolePassword,
   consoleSessions,
+  consolePublicOrigin,
   gitRunnerToken,
   gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
   gitRunnerLeaseMs,

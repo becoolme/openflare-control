@@ -33,6 +33,10 @@ services:
       # The console's admin sign-in password: the plane verifies it on
       # POST /api/v1/auth/sign-in and issues a console session.
       CONSOLE_AUTH_PASSWORD: ${CONSOLE_AUTH_PASSWORD:?set CONSOLE_AUTH_PASSWORD}
+      # The console's origin as browsers reach it (https://console.example.com,
+      # or http://localhost:8788 locally): the passkey relying party. Empty
+      # leaves passkeys off; an invalid value stops the plane at startup.
+      CONSOLE_PUBLIC_ORIGIN: ${CONSOLE_PUBLIC_ORIGIN:-}
       PLANE_BUNDLE_DIR: /data/bundles
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts

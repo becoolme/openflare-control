@@ -593,6 +593,18 @@ maybe('console backend e2e (real plane + real console server)', () => {
         const res = await post(spelling, enrolledSession, { code: '000000' })
         expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
       }
+      // Registering a passkey also rotates the session: the console answers it
+      // itself (no passkey relying party here, so the plane refuses it) and
+      // only POST is allowed.
+      for (const spelling of ['/api/v1/auth/mfa/passkeys', '/api/v1//auth/mfa/passkey%73']) {
+        const res = await post(spelling, enrolledSession, { nickname: 'x', response: {} })
+        expect(res.status).toBe(409)
+        const text = await res.text()
+        expect(JSON.parse(text).error.code).toBe('OF_PASSKEYS_UNAVAILABLE')
+        expect(text).not.toMatch(/ofs_[0-9a-f]{64}/)
+        expect(res.headers.getSetCookie()).toEqual([])
+      }
+      expect((await nav('/api/v1/auth/mfa/passkeys', { cookie: enrolledSession })).status).toBe(405)
 
       // The password alone now opens a pending session.
       const signedIn = await post('/api/v1/auth/sign-in', '', {

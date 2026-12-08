@@ -293,6 +293,10 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/auth/mfa/totp/confirm': 'auth.mfa.enrolled',
   'DELETE /api/v1/auth/mfa/totp': 'auth.mfa.removed',
   'POST /api/v1/auth/mfa/recovery-codes': 'auth.recovery_codes.regenerated',
+  'POST /api/v1/auth/mfa/passkeys/options': 'auth.mfa.enrollment_started',
+  'POST /api/v1/auth/mfa/passkeys': 'auth.mfa.enrolled',
+  'PATCH /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.renamed',
+  'DELETE /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.removed',
   'DELETE /api/v1/members/:login/mfa': 'auth.mfa.reset',
   'POST /api/v1/maintenance/prune': 'retention.prune',
   'POST /api/internal/git-deploy/jobs/:jobId/deploy': 'git_deploy.deploy',
@@ -316,6 +320,8 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack',
   // The audit endpoints record their own events.
   'POST /api/v1/audit-events',
+  // Issues a WebAuthn challenge; the verification that answers it is audited.
+  'POST /api/v1/auth/verify/options',
 ])
 
 /** Reads that are themselves security-relevant. */

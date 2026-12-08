@@ -90,6 +90,11 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
       'Is itself the second-factor check that raises a password-only session to aal 2; nothing stronger exists yet to step up with.',
   },
   {
+    route: 'POST /api/v1/auth/verify/options',
+    reason:
+      'Issues the single-use, five-minute WebAuthn challenge for a passkey check (the sign-in second factor or a factor proof); the check that follows is what counts.',
+  },
+  {
     route: 'DELETE /api/v1/auth/sessions/:id',
     reason:
       "Revokes one of the caller's own sessions. Revoking must stay possible without a second factor so a stolen session can be cut off at once.",
@@ -139,9 +144,19 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'auth.mfa.enroll',
       'critical',
       'Enroll a second factor (authenticator app or passkey)',
-      ['POST /api/v1/auth/mfa/totp', 'POST /api/v1/auth/mfa/totp/confirm'],
+      [
+        'POST /api/v1/auth/mfa/totp',
+        'POST /api/v1/auth/mfa/totp/confirm',
+        'POST /api/v1/auth/mfa/passkeys/options',
+        'POST /api/v1/auth/mfa/passkeys',
+      ],
     ],
-    ['auth.mfa.remove', 'critical', 'Remove a second factor', ['DELETE /api/v1/auth/mfa/totp']],
+    [
+      'auth.mfa.remove',
+      'critical',
+      'Remove a second factor',
+      ['DELETE /api/v1/auth/mfa/totp', 'DELETE /api/v1/auth/mfa/passkeys/:id'],
+    ],
     [
       'auth.recovery_codes.regenerate',
       'critical',
@@ -157,6 +172,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   identity: [
     ['members.create', 'high', 'Create a member and its credential', ['POST /api/v1/members']],
+    [
+      'auth.passkey.rename',
+      'medium',
+      'Rename a passkey (its name identifies the operator in the audit trail)',
+      ['PATCH /api/v1/auth/mfa/passkeys/:id'],
+    ],
     [
       'members.credential.rotate',
       'high',

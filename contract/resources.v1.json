@@ -468,13 +468,18 @@
       "id": "mfa",
       "owner": "mfa",
       "api": [
+        "DELETE /api/v1/auth/mfa/passkeys/{id}",
         "DELETE /api/v1/auth/mfa/totp",
         "DELETE /api/v1/members/{login}/mfa",
         "GET /api/v1/auth/mfa",
+        "PATCH /api/v1/auth/mfa/passkeys/{id}",
+        "POST /api/v1/auth/mfa/passkeys",
+        "POST /api/v1/auth/mfa/passkeys/options",
         "POST /api/v1/auth/mfa/recovery-codes",
         "POST /api/v1/auth/mfa/totp",
         "POST /api/v1/auth/mfa/totp/confirm",
-        "POST /api/v1/auth/verify"
+        "POST /api/v1/auth/verify",
+        "POST /api/v1/auth/verify/options"
       ],
       "bindings": [],
       "runtime": [],

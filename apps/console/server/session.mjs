@@ -25,6 +25,11 @@ export const SESSION_PATH = '/api/v1/auth/session'
 export const VERIFY_PATH = '/api/v1/auth/verify'
 /** Confirming an authenticator app also answers with a rotated token. */
 export const CONFIRM_PATH = '/api/v1/auth/mfa/totp/confirm'
+/** Registering a passkey also answers with a rotated token. */
+export const PASSKEY_REGISTER_PATH = '/api/v1/auth/mfa/passkeys'
+/** Paths whose successful answer carries a new session token: the console
+ *  swaps the cookie and strips the token from the body. */
+export const ROTATING_PATHS = [VERIFY_PATH, CONFIRM_PATH, PASSKEY_REGISTER_PATH]
 /** Mirrors the plane's LEGACY_BASIC_HEADER (apps/plane/src/admin/authSessions.ts). */
 export const LEGACY_BASIC_HEADER = 'x-openflare-legacy-basic'
 export const AUTH_STATE_PATH = '/console-auth/state'

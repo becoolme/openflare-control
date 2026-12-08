@@ -359,6 +359,16 @@ export type Op = {
   error: string | null
 }
 
+export type Passkey = {
+  id: string
+  nickname: string
+  createdAt: string | null
+  lastUsedAt: string | null
+  transports: Array<string>
+  backupEligible: boolean
+  backedUp: boolean
+}
+
 export type Preview = {
   previewId: string
   bindingId: string | null

@@ -42,8 +42,10 @@ SHA-256 in `plane_console_sessions`.
   (`/api/v1/auth/session`, `/auth/sessions`, `/auth/sessions/:id`,
   `/auth/sessions/revoke-others`, `/auth/sign-out`) only acts on the calling
   principal's own sessions; another principal's session id is a 404. These,
-  `/auth/verify` and the caller's own second-factor routes (`/auth/mfa`,
-  `/auth/mfa/totp`, `/auth/mfa/totp/confirm`, `/auth/mfa/recovery-codes`) are
+  `/auth/verify`, `/auth/verify/options` and the caller's own second-factor
+  routes (`/auth/mfa`, `/auth/mfa/totp`, `/auth/mfa/totp/confirm`,
+  `/auth/mfa/passkeys`, `/auth/mfa/passkeys/options`,
+  `/auth/mfa/passkeys/:id`, `/auth/mfa/recovery-codes`) are
   the only `/api/v1/auth/` routes on a member's allow-list.
 - Sign-in refuses any `Authorization` header except the master bearer the
   console uses to relay the client address (`403
@@ -72,7 +74,13 @@ the console's `e2e.backend.test.ts`.
 ### Second factor
 
 A principal (the admin or a member) may enroll one TOTP authenticator app
-(RFC 6238: SHA-1, 6 digits, 30-second steps, one step of drift either way).
+(RFC 6238: SHA-1, 6 digits, 30-second steps, one step of drift either way)
+and up to 20 passkeys (WebAuthn), in any combination. "Has a second factor"
+means a confirmed TOTP factor or at least one passkey; it is one check
+(`hasSecondFactor` / `secondFactorExistsSql` in `mfa/store.ts`), so every
+rule below applies the same to a principal whose only factor is a passkey.
+Recovery codes (10) are issued with the first factor of either kind, and only
+while the principal has no unused ones.
 
 - Enrollment runs in a console session only (`403 OF_CONSOLE_SESSION_REQUIRED`
   for Bearer callers) and needs the current password in the body
@@ -86,6 +94,38 @@ A principal (the admin or a member) may enroll one TOTP authenticator app
   console swaps its cookie and never shows the token), and emits
   `auth.mfa.enrolled`. A confirmed factor is never replaced: remove it first
   (`409 OF_MFA_ALREADY_ENROLLED`).
+- **Passkeys.** The relying party is `CONSOLE_PUBLIC_ORIGIN` (plane
+  environment): its host is the RP ID and it is the only accepted origin,
+  checked by `@simplewebauthn/server` (pinned) on every response together
+  with the RP ID hash, the challenge and the signature. It must be a bare
+  `https://` origin with a DNS name, or `http://localhost` / `*.localhost`;
+  unset, every passkey route answers `409 OF_PASSKEYS_UNAVAILABLE` and
+  `GET /api/v1/auth/mfa` says why (fail closed); set but invalid, the plane
+  does not start. Registration (`POST /api/v1/auth/mfa/passkeys/options
+{password}` then `POST /api/v1/auth/mfa/passkeys {nickname, response}`)
+  re-proves the password exactly like TOTP enrollment (same attempt buckets,
+  `auth.reauth.failed`), requires user verification, accepts attestation
+  `none` and algorithms EdDSA, ES256 and RS256, excludes credentials already
+  registered, and on success rotates the session to `aal=2` like TOTP
+  confirm and emits `auth.mfa.enrolled`. `plane_mfa_passkeys` keeps the
+  credential ID, COSE public key, signature counter, transports and backup
+  flags; nothing secret. The WebAuthn user handle is an HMAC of the
+  principal under the secrets key, so it reveals no login.
+- **Challenges** (`plane_mfa_challenges`) are random, stored server-side,
+  bound to the session that asked and to a purpose (`register`, `sign_in`,
+  `step_up`), valid for 5 minutes, and at most one per (session, purpose).
+  A response's challenge is deleted before the response is evaluated, so it
+  is used once even when the response fails; an unknown, expired or
+  foreign-session challenge fails. Expired rows are swept by retention; a
+  factor reset deletes the principal's challenges.
+- **Assertions** require user verification and a credential registered to
+  the same principal; a returned user handle must match the principal's.
+  The new signature counter is written only if it is still above the stored
+  one (one atomic update), so of two concurrent uses of one assertion only
+  one can win. A counter at or below the stored value is refused as a
+  possible clone (`sign_count_regression`), except when both are zero, as
+  authenticators that do not count (synced passkeys) report. Assertions go
+  through the same attempt buckets as codes.
 - The secret is sealed with `PLANE_SECRETS_KEY` in `plane_mfa_totp`, which
   also keeps `last_step`: a code for a step at or before it is refused, so a
   code works once. `plane_mfa_recovery_codes` holds only an HMAC of each
@@ -94,10 +134,13 @@ A principal (the admin or a member) may enroll one TOTP authenticator app
 - **Pending sessions.** Sign-in always opens an `aal=1` session and reports
   `secondFactorRequired`. While the principal holds a confirmed factor, that
   session is pending: `resolveSession` lets it reach only
-  `GET /api/v1/auth/session`, `POST /api/v1/auth/verify` and
-  `POST /api/v1/auth/sign-out`; every other route answers
+  `GET /api/v1/auth/session`, `POST /api/v1/auth/verify/options`,
+  `POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out`; every other
+  route answers
   `403 OF_SECOND_FACTOR_REQUIRED` before any permission is checked.
-- `POST /api/v1/auth/verify {method: "totp" | "recovery", code}` revokes the
+- `POST /api/v1/auth/verify` with `{method: "totp" | "recovery", code}` or
+  `{method: "passkey", response}` (a challenge from
+  `POST /api/v1/auth/verify/options {purpose: "sign_in"}`) revokes the
   pending session and returns a new `ofs_` token for an `aal=2` session with
   the same absolute expiry, so a token seen before verification is
   worthless. A session that is not pending gets
@@ -130,14 +173,22 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   settings only behind a proxy that overwrites `X-Forwarded-For`, or a
   client can pick a fresh address per attempt and be bounded by the
   account-wide ceiling alone.
-- Removing the factor (`DELETE /api/v1/auth/mfa/totp`) and regenerating
-  recovery codes (`POST /api/v1/auth/mfa/recovery-codes`) need a current TOTP
-  or recovery code in the body, on top of the step-up policy. Removing the
-  factor also revokes every other session of the principal, in the same
-  transaction, so a pending session is never left behind to become a full
-  one once the factor is gone; the response reports `sessionsRevoked`.
+- Removing a factor (`DELETE /api/v1/auth/mfa/totp`,
+  `DELETE /api/v1/auth/mfa/passkeys/:id`) and regenerating recovery codes
+  (`POST /api/v1/auth/mfa/recovery-codes`) need a proof in the body (a
+  current TOTP code, a recovery code, or a passkey assertion for a
+  `step_up` challenge), on top of the step-up policy. Removals lock the
+  principal's factors and decide "last factor" in one transaction. Removing
+  the last factor also deletes the recovery codes and revokes every other
+  session of the principal and, for a member, its `ofm_`-derived MCP grants,
+  in the same transaction, so a pending session is never left behind to
+  become a full one once the factor is gone; removing one of several does
+  none of that. The response reports `lastFactor` and `sessionsRevoked`.
+  Renaming a passkey (`PATCH /api/v1/auth/mfa/passkeys/:id {nickname}`) needs
+  no proof beyond the step-up policy.
 - `DELETE /api/v1/members/:login/mfa` is master-only: it clears the member's
-  factor and recovery codes and revokes every session of that member. The
+  factors (app, passkeys, recovery codes, pending challenges) and revokes
+  every session of that member. The
   admin's own factor is cleared only by the break-glass command inside the
   plane container ([operations](../operations.md#admin-second-factor-break-glass)).
 - **Legacy Basic auth** is refused for any principal holding a factor, since
