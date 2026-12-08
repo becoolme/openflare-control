@@ -42,6 +42,7 @@ import {
   workerId,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { takePreDeployBackups, type PreDeployBackupResult } from '../preDeployBackups.js'
 import type { Series } from '../metrics/types.js'
 import {
   CONTAINER_VOLUME_RETENTION_MS,
@@ -392,6 +393,7 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
   createdAt: iso(r.created_at),
   active: s(r.deployment_id) === activeId,
   spec: publicSpec(r.spec as ContainerSpec),
+  preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
 })
 
 async function viewOf(db: Db, team: string, cell: string, name: string) {
@@ -418,13 +420,22 @@ async function insertDeployment(
   containerId: string,
   spec: ContainerSpec,
   cause: string,
-  actor: string
+  actor: string,
+  preDeployBackups: PreDeployBackupResult['backups'] = []
 ): Promise<Row> {
   const [dep] = await rows(
     client,
-    `insert into plane_container_deployments (deployment_id, container_id, spec, cause, created_by)
-     values ($1,$2,$3,$4,$5) returning *`,
-    [newDeploymentId(), containerId, JSON.stringify(spec), cause, actor]
+    `insert into plane_container_deployments
+       (deployment_id, container_id, spec, cause, created_by, pre_deploy_backups)
+     values ($1,$2,$3,$4,$5,$6) returning *`,
+    [
+      newDeploymentId(),
+      containerId,
+      JSON.stringify(spec),
+      cause,
+      actor,
+      JSON.stringify(preDeployBackups.map((backup) => ({ ...backup }))),
+    ]
   )
   await client.query(
     'update plane_containers set active_deployment_id=$2, updated_at=now() where container_id=$1',
@@ -590,7 +601,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       client: PoolClient,
       row: Row
     ) => Promise<ContainerSpec> | ContainerSpec,
-    audit: { action: string; detail?: (spec: ContainerSpec) => Record<string, unknown> }
+    audit: { action: string; detail?: (spec: ContainerSpec) => Record<string, unknown> },
+    opts: { preDeploy?: PreDeployBackupResult | null } = {}
   ) {
     const team = c.req.param('teamId')!
     return mutateContainer(c, cause, async (client, row) => {
@@ -604,15 +616,55 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       await assertTcpPortsSupported(client, s(row.cluster_id), spec)
       await assertRoutedPortsKept(client, id, spec)
       await assertPublicPortsKept(client, id, spec)
-      const dep = await insertDeployment(client, id, spec, cause, actorOf(c))
+      const dep = await insertDeployment(
+        client,
+        id,
+        spec,
+        cause,
+        actorOf(c),
+        opts.preDeploy?.backups ?? []
+      )
       await writeAudit(client, c, {
         teamId: team,
         action: audit.action,
         targetKind: 'container',
         targetId: id,
-        detail: { deploymentId: s(dep.deployment_id), ...(audit.detail?.(spec) ?? {}) },
+        detail: {
+          deploymentId: s(dep.deployment_id),
+          ...(opts.preDeploy
+            ? {
+                preDeployBackups: opts.preDeploy.backups,
+                preDeployDurationMs: opts.preDeploy.durationMs,
+              }
+            : {}),
+          ...(audit.detail?.(spec) ?? {}),
+        },
       })
       return dep
+    })
+  }
+
+  /**
+   * Take the pre-deploy backups a policy requires before this deployment.
+   * Runs before the mutation transaction so a long-running backup never
+   * holds the container's database locks or a pool connection.
+   */
+  async function preDeployBackupsFor(
+    c: Context,
+    row: Row,
+    currentImage: string | null | undefined,
+    nextImage: string | null | undefined
+  ): Promise<PreDeployBackupResult | null> {
+    const actor = c.get('auditActor') ?? { kind: 'system' as const, id: 'pre-deploy-backup' }
+    return takePreDeployBackups({
+      deps,
+      containerId: s(row.container_id),
+      teamId: s(row.team_id),
+      currentImage,
+      nextImage,
+      timeoutMs: deps.preDeployBackupTimeoutMs,
+      actor,
+      log: (message) => console.warn(`[openflare-plane] ${message}`),
     })
   }
 
@@ -882,10 +934,23 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       patch.image === undefined && patch.imageCredentialRef === undefined
         ? undefined
         : await resolveImage(team, patch.image ?? currentSpec?.image ?? '', credentialRef)
-    const mutation = await redeploy(c, cause, (spec) => specFromPatch(spec, patch, image), {
-      action,
-      detail: () => ({ fields: Object.keys(patch) }),
-    })
+    const nextImage = patch.image ?? currentSpec?.imageRef ?? currentSpec?.image ?? null
+    const preDeploy = await preDeployBackupsFor(
+      c,
+      current,
+      currentSpec?.imageRef ?? currentSpec?.image,
+      nextImage
+    )
+    const mutation = await redeploy(
+      c,
+      cause,
+      (spec) => specFromPatch(spec, patch, image),
+      {
+        action,
+        detail: () => ({ fields: Object.keys(patch) }),
+      },
+      { preDeploy }
+    )
     const container = await viewOf(deps, team, cell, name)
     return {
       container,
@@ -922,6 +987,24 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       z.object({ deploymentId: z.string().min(1).max(64) }).strict(),
       await readJson(c)
     )
+    // Resolve the target first so the pre-deploy backup decision can compare
+    // the image majors before entering the mutation transaction.
+    const pending = await loadContainer(deps, team, cell, name)
+    const [pendingTarget] = await rows(
+      deps,
+      'select spec from plane_container_deployments where deployment_id=$1 and container_id=$2',
+      [body.deploymentId, pending.container_id]
+    )
+    if (!pendingTarget) {
+      throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+    }
+    const preDeploy = await preDeployBackupsFor(
+      c,
+      pending,
+      (pending.spec as ContainerSpec | null)?.imageRef ??
+        (pending.spec as ContainerSpec | null)?.image,
+      (pendingTarget.spec as ContainerSpec).imageRef ?? (pendingTarget.spec as ContainerSpec).image
+    )
     const mutation = await redeploy(
       c,
       'ROLLBACK',
@@ -935,7 +1018,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
         return target.spec as ContainerSpec
       },
-      { action: 'container.rollback', detail: () => ({ from: body.deploymentId }) }
+      { action: 'container.rollback', detail: () => ({ from: body.deploymentId }) },
+      { preDeploy }
     )
     const container = await viewOf(deps, team, cell, name)
     return c.json({

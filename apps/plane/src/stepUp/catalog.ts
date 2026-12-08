@@ -862,6 +862,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/backups/volumes/:volumeId/run'],
     ],
     [
+      'backups.volume.protect',
+      'medium',
+      'Protect or unprotect a volume backup from retention',
+      ['PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection'],
+    ],
+    [
       'backups.volume_policy.set',
       'medium',
       'Set a volume backup policy',

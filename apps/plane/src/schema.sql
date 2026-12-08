@@ -1620,6 +1620,12 @@ create table if not exists plane_container_deployments (
 );
 create index if not exists plane_container_deployments_container
   on plane_container_deployments(container_id, created_at desc);
+-- Pre-deploy backups that gated this deployment (issue #363): a list of
+-- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
+-- had no pre-deploy policy (or whose image-major condition did not match).
+-- Kept on the deployment row so the history explains why a deploy waited.
+alter table plane_container_deployments
+  add column if not exists pre_deploy_backups jsonb not null default '[]'::jsonb;
 -- Container secrets live apart from the worker-keyed plane_secrets (whose
 -- primary key and cascade are on worker_id). Values are SecretsCipher
 -- ciphertext; render-inputs exposes them as `ctrsec:<containerId>:<NAME>`.
@@ -2124,6 +2130,25 @@ create table if not exists plane_volume_backup_policies (
 );
 create index if not exists plane_volume_backup_policies_due
   on plane_volume_backup_policies (next_run_at) where enabled;
+-- Deploy gate (issue #363): take a backup of this volume before a container
+-- deploy and make the deploy wait for it. `before_deploy_mode` chooses every
+-- deploy or only deploys whose image major version changes.
+alter table plane_volume_backup_policies
+  add column if not exists before_deploy boolean not null default false;
+alter table plane_volume_backup_policies
+  add column if not exists before_deploy_mode text not null default 'always';
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_volume_backup_policies_before_deploy_mode_check'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_volume_backup_policies
+      add constraint plane_volume_backup_policies_before_deploy_mode_check
+      check (before_deploy_mode in ('always','image-major'));
+  end if;
+end $$;
 
 -- One container volume backup attempt. Deliberately no foreign key to the
 -- volume, container or destination: the encrypted object in S3 is the last
@@ -2138,7 +2163,7 @@ create table if not exists plane_volume_backups (
   volume_name text not null default '',
   container_name text not null default '',
   op_id text,
-  kind text not null check (kind in ('manual','scheduled')),
+  kind text not null check (kind in ('manual','scheduled','pre-deploy')),
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
@@ -2154,6 +2179,39 @@ create table if not exists plane_volume_backups (
   finished_at timestamptz,
   deleted_at timestamptz
 );
+-- Protected restore points (issue #363): retention never deletes a protected
+-- backup, and protecting/unprotecting is audited. `protected_by` is the
+-- audit actor string captured at the time of the change.
+alter table plane_volume_backups
+  add column if not exists protected boolean not null default false;
+alter table plane_volume_backups add column if not exists protected_at timestamptz;
+alter table plane_volume_backups add column if not exists protected_by text;
+-- The original table shipped with manual/scheduled only; widen the check
+-- in place so existing installs accept pre-deploy backups on next boot.
+-- Skip the drop/rebuild when the current definition already includes the
+-- new value (the fresh-install inline constraint does), so a normal boot
+-- does not take an ACCESS EXCLUSIVE lock and table scan for nothing.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_volume_backups_kind_check'
+       and connamespace = current_schema()::regnamespace
+       and pg_get_constraintdef(oid) not like '%pre-deploy%'
+  ) then
+    alter table plane_volume_backups drop constraint plane_volume_backups_kind_check;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_volume_backups_kind_check'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_volume_backups add constraint plane_volume_backups_kind_check
+      check (kind in ('manual','scheduled','pre-deploy'));
+  end if;
+end $$;
+create index if not exists plane_volume_backups_protected
+  on plane_volume_backups (volume_id) where protected;
 create index if not exists plane_volume_backups_volume
   on plane_volume_backups (volume_id, created_at desc);
 create unique index if not exists plane_volume_backups_op

@@ -940,6 +940,8 @@ export class PlaneOpenApiClient {
       intervalHours?: number | null
       dailyAtUtc?: number | null
       stopContainer?: boolean
+      beforeDeploy?: boolean
+      beforeDeployMode?: 'always' | 'image-major'
       retentionCount: number
       retentionDays: number
       destinationId?: string | null
@@ -976,6 +978,31 @@ export class PlaneOpenApiClient {
     }>('DELETE', `/api/v1/backups/volumes/policies`, {}, args.body)
   }
 
+  async putBackupsVolumesByVolumeidBackupsByBackupidProtection(args: {
+    path: {
+      volumeId: string
+      backupId: string
+    }
+    body: {
+      protected: boolean
+    }
+  }): Promise<{
+    data: {
+      backup: VolumeBackup
+    }
+  }> {
+    return this.request<{
+      data: {
+        backup: VolumeBackup
+      }
+    }>(
+      'PUT',
+      `/api/v1/backups/volumes/${encodeURIComponent(args.path['volumeId'])}/backups/${encodeURIComponent(args.path['backupId'])}/protection`,
+      {},
+      args.body
+    )
+  }
+
   async getBackupsVolumesByVolumeidHistory(args: {
     path: {
       volumeId: string
@@ -991,7 +1018,7 @@ export class PlaneOpenApiClient {
         volumeName: string
         containerName: string
         opId: string | null
-        kind: 'manual' | 'scheduled'
+        kind: 'manual' | 'scheduled' | 'pre-deploy'
         status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
         destinationId: string | null
         objectKey: string | null
@@ -1004,6 +1031,11 @@ export class PlaneOpenApiClient {
         startedAt: string | null
         finishedAt: string | null
         deletedAt: string | null
+        protected: boolean
+        protectedAt: string | null
+        protectedBy: string | null
+        payloadKind: string
+        payloadFacts: Record<string, unknown>
         downloadUrl: string | null
       }>
     }
@@ -1019,7 +1051,7 @@ export class PlaneOpenApiClient {
           volumeName: string
           containerName: string
           opId: string | null
-          kind: 'manual' | 'scheduled'
+          kind: 'manual' | 'scheduled' | 'pre-deploy'
           status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
           destinationId: string | null
           objectKey: string | null
@@ -1032,6 +1064,11 @@ export class PlaneOpenApiClient {
           startedAt: string | null
           finishedAt: string | null
           deletedAt: string | null
+          protected: boolean
+          protectedAt: string | null
+          protectedBy: string | null
+          payloadKind: string
+          payloadFacts: Record<string, unknown>
           downloadUrl: string | null
         }>
       }
@@ -6503,4 +6540,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 327 as const
+export const generatedOpenApiOperationCount = 328 as const

@@ -380,6 +380,83 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-pre-deploy-backups",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "fields": [
+            "deployment.preDeployBackups[].backupId",
+            "deployment.preDeployBackups[].bytes",
+            "deployment.preDeployBackups[].sha256",
+            "deployment.preDeployBackups[].status",
+            "deployment.preDeployBackups[].volumeId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+        },
+        {
+          "operation": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "fields": [
+            "deployment.preDeployBackups[].backupId",
+            "deployment.preDeployBackups[].bytes",
+            "deployment.preDeployBackups[].sha256",
+            "deployment.preDeployBackups[].status",
+            "deployment.preDeployBackups[].volumeId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+        },
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "fields": [
+            "deployment.preDeployBackups[].backupId",
+            "deployment.preDeployBackups[].bytes",
+            "deployment.preDeployBackups[].sha256",
+            "deployment.preDeployBackups[].status",
+            "deployment.preDeployBackups[].volumeId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "fields": [
+            "deployments[].preDeployBackups[].backupId",
+            "deployments[].preDeployBackups[].bytes",
+            "deployments[].preDeployBackups[].sha256",
+            "deployments[].preDeployBackups[].status",
+            "deployments[].preDeployBackups[].volumeId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerDeployment response schema in openapi/registry.ts; apps/plane/src/volumeBackups.e2e.test.ts drives a deploy through the pre-deploy gate and asserts the deployment history and audit rows."
+        }
+      ],
+      "file": "container-pre-deploy-backups.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-public-tcp-typed",
       "version": 1,
       "owner": "containers",
@@ -3800,6 +3877,22 @@
             "apps/plane/src/volumeBackups.test.ts"
           ],
           "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+        },
+        {
+          "id": "backups.volumes.backups.protection.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+          "source": "admin/volumeBackups.ts#registerVolumeBackups",
+          "input": [],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/volumeBackups.e2e.test.ts",
+            "apps/plane/src/volumeBackups.test.ts"
+          ],
+          "description": "Protect or unprotect a successful container volume backup. Protected backups survive retention pruning; both directions are audited."
         }
       ],
       "inputCoverage": [
@@ -3825,6 +3918,8 @@
           "path": "/api/v1/backups/volumes/policies",
           "io": "body",
           "fields": [
+            "beforeDeploy",
+            "beforeDeployMode",
             "dailyAtUtc",
             "destinationId",
             "enabled",
@@ -3867,6 +3962,20 @@
             "kind": "status-quo"
           },
           "evidence": "Production strict zod body schema in admin/volumeBackups.ts (registered in the OpenAPI registry); src/volumeBackups.e2e.test.ts covers accepted bodies and 400s for out-of-range/unknown fields."
+        },
+        {
+          "operation": "backups.volumes.backups.protection.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+          "io": "body",
+          "fields": [
+            "protected"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts covers protect, unprotect, a non-protectable FAILED backup and a 404 for the wrong volume."
         }
       ],
       "responseCoverage": [
@@ -3931,6 +4040,10 @@
             "volumes[].lastBackup.kind",
             "volumes[].lastBackup.objectKey",
             "volumes[].lastBackup.opId",
+            "volumes[].lastBackup.payloadKind",
+            "volumes[].lastBackup.protected",
+            "volumes[].lastBackup.protectedAt",
+            "volumes[].lastBackup.protectedBy",
             "volumes[].lastBackup.sha256",
             "volumes[].lastBackup.startedAt",
             "volumes[].lastBackup.status",
@@ -3941,6 +4054,8 @@
             "volumes[].lastSuccessAt",
             "volumes[].mountPath",
             "volumes[].name",
+            "volumes[].policy.beforeDeploy",
+            "volumes[].policy.beforeDeployMode",
             "volumes[].policy.dailyAtUtc",
             "volumes[].policy.destinationId",
             "volumes[].policy.enabled",
@@ -4008,6 +4123,10 @@
             "backup.kind",
             "backup.objectKey",
             "backup.opId",
+            "backup.payloadKind",
+            "backup.protected",
+            "backup.protectedAt",
+            "backup.protectedBy",
             "backup.sha256",
             "backup.startedAt",
             "backup.status",
@@ -4042,6 +4161,10 @@
             "backups[].kind",
             "backups[].objectKey",
             "backups[].opId",
+            "backups[].payloadKind",
+            "backups[].protected",
+            "backups[].protectedAt",
+            "backups[].protectedBy",
             "backups[].sha256",
             "backups[].startedAt",
             "backups[].status",
@@ -4055,6 +4178,43 @@
             "kind": "status-quo"
           },
           "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts asserts the returned envelopes (settings, volume readiness/policies, backup rows, history with presigned download URLs)."
+        },
+        {
+          "operation": "backups.volumes.backups.protection.put",
+          "method": "PUT",
+          "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+          "fields": [
+            "backup.bytes",
+            "backup.cellId",
+            "backup.containerId",
+            "backup.containerName",
+            "backup.createdAt",
+            "backup.deletedAt",
+            "backup.destinationId",
+            "backup.error",
+            "backup.errorCode",
+            "backup.finishedAt",
+            "backup.id",
+            "backup.kind",
+            "backup.objectKey",
+            "backup.opId",
+            "backup.payloadKind",
+            "backup.protected",
+            "backup.protectedAt",
+            "backup.protectedBy",
+            "backup.sha256",
+            "backup.startedAt",
+            "backup.status",
+            "backup.stoppedContainer",
+            "backup.teamId",
+            "backup.volumeId",
+            "backup.volumeName"
+          ],
+          "owner": "backups",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in admin/volumeBackups.ts; src/volumeBackups.e2e.test.ts protects a DONE backup, proves retention skips it, unprotects it, rejects a FAILED backup, and asserts the audit rows."
         }
       ],
       "file": "volume-backups.v1.json"
@@ -4626,6 +4786,22 @@
         "apps/plane/src/volumeBackups.test.ts"
       ],
       "description": "Container volume backup management (system settings, per-volume policies, run-now and history). Validated by the production zod schemas in admin/volumeBackups.ts that the OpenAPI registry imports; the e2e suite drives real HTTP requests through createApp against Postgres and a fake S3."
+    },
+    {
+      "id": "backups.volumes.backups.protection.put",
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "source": "admin/volumeBackups.ts#registerVolumeBackups",
+      "input": [],
+      "owner": "backups",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/volumeBackups.e2e.test.ts",
+        "apps/plane/src/volumeBackups.test.ts"
+      ],
+      "description": "Protect or unprotect a successful container volume backup. Protected backups survive retention pruning; both directions are audited."
     }
   ],
   "pairwise": [
@@ -4644,7 +4820,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2596,
+    "generatedCases": 2606,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -206326,6 +206502,363 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "beforeDeploy",
+      "derivedField": {
+        "path": "beforeDeploy",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "beforeDeploy",
+      "derivedField": {
+        "path": "beforeDeploy",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "beforeDeploy",
+      "derivedField": {
+        "path": "beforeDeploy",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "beforeDeployMode",
+      "derivedField": {
+        "path": "beforeDeployMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "always",
+            "image-major"
+          ]
+        },
+        "values": [
+          "always",
+          "image-major"
+        ]
+      },
+      "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "beforeDeployMode",
+      "derivedField": {
+        "path": "beforeDeployMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "always",
+            "image-major"
+          ]
+        },
+        "values": [
+          "always",
+          "image-major"
+        ]
+      },
+      "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "beforeDeployMode",
+      "derivedField": {
+        "path": "beforeDeployMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "always",
+            "image-major"
+          ]
+        },
+        "values": [
+          "always",
+          "image-major"
+        ]
+      },
+      "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/policies",
+      "operationPart": "body",
+      "path": "beforeDeployMode",
+      "derivedField": {
+        "path": "beforeDeployMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "always",
+            "image-major"
+          ]
+        },
+        "values": [
+          "always",
+          "image-major"
+        ]
+      },
+      "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
+        "destinationId": "valid",
+        "enabled": true,
+        "intervalHours": 1,
+        "retentionCount": 1,
+        "retentionDays": 0,
+        "stopContainer": true,
+        "volumeIds": [
+          "vol_contract"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.above-max",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -206350,6 +206883,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "retentionCount": 1,
@@ -206402,6 +206937,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "retentionCount": 1,
@@ -206454,6 +206991,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "retentionCount": 1,
@@ -206505,6 +207044,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "retentionCount": 1,
@@ -206556,6 +207097,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206606,6 +207149,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206656,6 +207201,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "retentionCount": 1,
@@ -206704,6 +207251,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206753,6 +207302,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206802,6 +207353,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206850,6 +207403,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206898,6 +207453,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206944,6 +207501,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -206990,6 +207549,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207035,6 +207596,8 @@
         "defaulted": false
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207077,6 +207640,8 @@
         "defaulted": false
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207119,6 +207684,8 @@
         "defaulted": false
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207172,6 +207739,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207225,6 +207794,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207278,6 +207849,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207330,6 +207903,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207382,6 +207957,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207432,6 +208009,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207482,6 +208061,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207535,6 +208116,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207588,6 +208171,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207641,6 +208226,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207693,6 +208280,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207745,6 +208334,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207795,6 +208386,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207845,6 +208438,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207898,6 +208493,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -207951,6 +208548,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208004,6 +208603,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208056,6 +208657,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208108,6 +208711,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208158,6 +208763,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208208,6 +208815,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208253,6 +208862,8 @@
         "defaulted": false
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208295,6 +208906,8 @@
         "defaulted": false
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208337,6 +208950,8 @@
         "defaulted": false
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208386,6 +209001,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208432,6 +209049,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208478,6 +209097,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208527,6 +209148,8 @@
         }
       },
       "base": {
+        "beforeDeploy": true,
+        "beforeDeployMode": "always",
         "destinationId": "valid",
         "enabled": true,
         "intervalHours": 1,
@@ -208536,6 +209159,111 @@
         "volumeIds": [
           "vol_contract"
         ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "operationPart": "body",
+      "path": "protected",
+      "derivedField": {
+        "path": "protected",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "protected": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "operationPart": "body",
+      "path": "protected",
+      "derivedField": {
+        "path": "protected",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "protected": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "operationPart": "body",
+      "path": "protected",
+      "derivedField": {
+        "path": "protected",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "protected": true
       },
       "input": {
         "kind": "invalid",
@@ -214085,6 +214813,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "c03856e72307154933c0aa9f38d8d702a160947188f2cbece6b897de05c35e6b",
-  "planDigest": "055e16e7c53c5104c329e51ab2b483c9526369b2ae41fff5a570d36807232128"
+  "definitionsDigest": "6ae665eef0373eb5e17559937275b4516d87aa5ec74345ef5b32ea9620535d3e",
+  "planDigest": "8b58a12dd0ffcf95abf4fb1d5299026b2202a5ff6a73aac3228a18bd289311e6"
 }

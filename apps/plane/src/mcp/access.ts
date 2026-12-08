@@ -156,6 +156,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/backups/settings': reviewedAllowed,
   'PUT /api/v1/backups/settings': reviewedAllowed,
   'GET /api/v1/backups/volumes': reviewedAllowed,
+  'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': reviewedAllowed,
   'DELETE /api/v1/backups/volumes/policies': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/history': reviewedAllowed,
   'GET /api/v1/backup-destinations': reviewedAllowed,

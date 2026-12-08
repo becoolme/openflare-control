@@ -520,6 +520,11 @@
           "key": "PUT /api/v1/backups/volumes/policies",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
+        },
+        {
+          "key": "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -565,6 +570,13 @@
         "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.null",
         "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.omit",
         "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.invalid-choice",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.wrong-type",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.above-max",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.below-min",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.max",
@@ -609,7 +621,10 @@
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].null",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].omit",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].pattern-negative",
-        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type"
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.null",
+        "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.wrong-type"
       ]
     },
     {
@@ -1125,6 +1140,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "container-pre-deploy-backups",
+          "source": "contract/definitions/container-pre-deploy-backups.v1.json"
+        },
         {
           "repo": "control",
           "id": "container-public-tcp-typed",

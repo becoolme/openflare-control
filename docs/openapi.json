@@ -3526,11 +3526,105 @@
         "x-mcp": true
       }
     },
+    "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection": {
+      "put": {
+        "operationId": "put_backups_volumes_by_volumeId_backups_by_backupId_protection",
+        "summary": "Protect or unprotect one container volume backup",
+        "description": "A protected backup survives retention pruning. Only a successful, unpruned backup can be protected. Both changes are audited.",
+        "tags": [
+          "backups"
+        ],
+        "parameters": [
+          {
+            "name": "volumeId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "backupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "protected": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "protected"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "backup": {
+                          "$ref": "#/components/schemas/VolumeBackup"
+                        }
+                      },
+                      "required": [
+                        "backup"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "backups:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "backups:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
     "/api/v1/backups/volumes/{volumeId}/history": {
       "get": {
         "operationId": "get_backups_volumes_by_volumeId_history",
         "summary": "List the backups of a container volume",
-        "description": "Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read).",
+        "description": "Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read). Each backup includes its payload facts and protection state.",
         "tags": [
           "backups"
         ],
@@ -3591,7 +3685,8 @@
                                 "type": "string",
                                 "enum": [
                                   "manual",
-                                  "scheduled"
+                                  "scheduled",
+                                  "pre-deploy"
                                 ]
                               },
                               "status": {
@@ -3674,6 +3769,28 @@
                                   "null"
                                 ]
                               },
+                              "protected": {
+                                "type": "boolean"
+                              },
+                              "protectedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "protectedBy": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "payloadKind": {
+                                "type": "string"
+                              },
+                              "payloadFacts": {
+                                "type": "object",
+                                "properties": {}
+                              },
                               "downloadUrl": {
                                 "type": [
                                   "string",
@@ -3703,6 +3820,11 @@
                               "startedAt",
                               "finishedAt",
                               "deletedAt",
+                              "protected",
+                              "protectedAt",
+                              "protectedBy",
+                              "payloadKind",
+                              "payloadFacts",
                               "downloadUrl"
                             ]
                           }
@@ -3960,6 +4082,16 @@
                   },
                   "stopContainer": {
                     "type": "boolean"
+                  },
+                  "beforeDeploy": {
+                    "type": "boolean"
+                  },
+                  "beforeDeployMode": {
+                    "type": "string",
+                    "enum": [
+                      "always",
+                      "image-major"
+                    ]
                   },
                   "retentionCount": {
                     "type": "integer",
@@ -25902,6 +26034,48 @@
           "spec": {
             "type": "object",
             "properties": {}
+          },
+          "preDeployBackups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "backupId": {
+                  "type": "string"
+                },
+                "volumeId": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "sha256": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "backupId",
+                "volumeId",
+                "status",
+                "bytes",
+                "sha256"
+              ]
+            }
           }
         },
         "required": [
@@ -25910,7 +26084,8 @@
           "createdBy",
           "createdAt",
           "active",
-          "spec"
+          "spec",
+          "preDeployBackups"
         ]
       },
       "ContainerInput": {
@@ -27680,7 +27855,8 @@
             "type": "string",
             "enum": [
               "manual",
-              "scheduled"
+              "scheduled",
+              "pre-deploy"
             ]
           },
           "status": {
@@ -27762,6 +27938,28 @@
               "string",
               "null"
             ]
+          },
+          "protected": {
+            "type": "boolean"
+          },
+          "protectedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "protectedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "payloadKind": {
+            "type": "string"
+          },
+          "payloadFacts": {
+            "type": "object",
+            "properties": {}
           }
         },
         "required": [
@@ -27785,7 +27983,12 @@
           "createdAt",
           "startedAt",
           "finishedAt",
-          "deletedAt"
+          "deletedAt",
+          "protected",
+          "protectedAt",
+          "protectedBy",
+          "payloadKind",
+          "payloadFacts"
         ],
         "description": "One container volume backup attempt. The archive is tar + zstd, age-encrypted."
       },
@@ -27821,6 +28024,16 @@
           },
           "stopContainer": {
             "type": "boolean"
+          },
+          "beforeDeploy": {
+            "type": "boolean"
+          },
+          "beforeDeployMode": {
+            "type": "string",
+            "enum": [
+              "always",
+              "image-major"
+            ]
           },
           "retentionCount": {
             "type": "integer",
@@ -27859,6 +28072,8 @@
           "intervalHours",
           "dailyAtUtc",
           "stopContainer",
+          "beforeDeploy",
+          "beforeDeployMode",
           "retentionCount",
           "retentionDays",
           "destinationId",

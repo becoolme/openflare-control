@@ -54,6 +54,7 @@ import {
   backupSettingsInput,
   volumeBackupPolicyDeleteInput,
   volumeBackupPolicyInput,
+  volumeBackupProtectionInput,
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
@@ -208,7 +209,7 @@ export const VolumeBackup = named(
     volumeName: z.string(),
     containerName: z.string(),
     opId: z.string().nullable(),
-    kind: z.enum(['manual', 'scheduled']),
+    kind: z.enum(['manual', 'scheduled', 'pre-deploy']),
     status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
     destinationId: z.string().nullable(),
     objectKey: z.string().nullable(),
@@ -224,6 +225,11 @@ export const VolumeBackup = named(
     startedAt: timestamp,
     finishedAt: timestamp,
     deletedAt: timestamp,
+    protected: z.boolean(),
+    protectedAt: timestamp,
+    protectedBy: z.string().nullable(),
+    payloadKind: z.string(),
+    payloadFacts: z.looseObject({}),
   }),
   'One container volume backup attempt. The archive is tar + zstd, age-encrypted.'
 )
@@ -235,6 +241,8 @@ export const VolumeBackupPolicy = named(
     intervalHours: z.number().int().nullable(),
     dailyAtUtc: z.number().int().nullable(),
     stopContainer: z.boolean(),
+    beforeDeploy: z.boolean(),
+    beforeDeployMode: z.enum(['always', 'image-major']),
     retentionCount: z.number().int(),
     retentionDays: z.number().int(),
     destinationId: z.string().nullable(),
@@ -538,6 +546,15 @@ export const ContainerDeployment = named(
     createdAt: timestamp,
     active: z.boolean(),
     spec: z.looseObject({}),
+    preDeployBackups: z.array(
+      z.looseObject({
+        backupId: z.string(),
+        volumeId: z.string(),
+        status: z.string(),
+        bytes: z.number().int().nullable(),
+        sha256: z.string().nullable(),
+      })
+    ),
   })
 )
 
@@ -763,10 +780,17 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes/:volumeId/history': {
     summary: 'List the backups of a container volume',
     description:
-      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read).',
+      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read). Each backup includes its payload facts and protection state.',
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
     }),
+  },
+  'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': {
+    summary: 'Protect or unprotect one container volume backup',
+    description:
+      'A protected backup survives retention pruning. Only a successful, unpruned backup can be protected. Both changes are audited.',
+    body: volumeBackupProtectionInput,
+    response: z.looseObject({ backup: VolumeBackup }),
   },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
