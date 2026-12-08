@@ -25,6 +25,10 @@ export interface AdminDeps {
   consolePassword?: string
   /** Console session lifetimes; defaults in admin/authSessions.ts. */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
+      passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
+      passkeys are unavailable. */
+  consolePublicOrigin?: string
   /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
   gitRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */

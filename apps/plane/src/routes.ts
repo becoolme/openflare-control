@@ -144,6 +144,10 @@ export interface AppDeps {
   consolePassword?: string
   /** Console session lifetimes (defaults: 12 h idle, 7 d absolute). */
   consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
+      passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
+      passkeys are unavailable. */
+  consolePublicOrigin?: string
   /** Scoped trusted git-runner credential. Undefined uses the explicit admin-token transition fallback. */
   gitRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */

@@ -123,6 +123,7 @@
       "fields": [
         "principal.kind",
         "principal.login",
+        "secondFactorMethods[]",
         "secondFactorRequired",
         "session.aal",
         "session.createdAt",
@@ -160,6 +161,7 @@
         "aal",
         "principal.kind",
         "principal.login",
+        "secondFactorMethods[]",
         "secondFactorRequired",
         "session.aal",
         "session.createdAt",

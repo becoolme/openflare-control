@@ -157,14 +157,14 @@ or rotation. Use it with the login to sign in to the console, or as a Bearer
 token against the management API. Console-session (and deprecated Basic-auth)
 mutations require `X-OpenFlare-Console-Request: 1`.
 
-| Method       | Path                                           | Request or result                                                              |
-| ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------ |
-| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}`               |
-| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                |
-| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                               |
-| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                             |
-| DELETE       | `/api/v1/members/{login}/mfa`                  | Clear the member's second factor and recovery codes and end its sessions       |
-| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member |
+| Method       | Path                                           | Request or result                                                               |
+| ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}`                |
+| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                 |
+| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                                |
+| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                              |
+| DELETE       | `/api/v1/members/{login}/mfa`                  | Clear the member's second factors (app, passkeys, recovery codes), end sessions |
+| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member  |
 
 A `viewer` can read team Worker logs, metrics and deployment state. A `deployer`
 can also read Worker source and deploy code with the current configuration.
@@ -174,27 +174,50 @@ credential and role inside its transaction.
 
 ### Second factor
 
-Console principals (the admin and members) can add a TOTP authenticator app.
-Enrolling, removing and regenerating need a console session
-(`Authorization: Session <ofs_…>`, sent by the console server); Bearer
-callers get `403 OF_CONSOLE_SESSION_REQUIRED`.
-Codes go in the body as `{method: "totp" | "recovery", code}`.
+Console principals (the admin and members) can add a TOTP authenticator app
+and passkeys (WebAuthn). Enrolling, removing, renaming and regenerating need a
+console session (`Authorization: Session <ofs_…>`, sent by the console
+server); Bearer callers get `403 OF_CONSOLE_SESSION_REQUIRED`.
+A proof goes in the body as `{method: "totp" | "recovery", code}` or
+`{method: "passkey", response}`, where `response` is the browser's WebAuthn
+assertion for a challenge from `POST /api/v1/auth/verify/options`.
 
-| Method | Path                              | Request or result                                                                                                                  |
-| ------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/v1/auth/mfa`                | `{totp: {enrolled, confirmedAt, pendingExpiresAt}, recoveryCodes: {remaining}}`                                                    |
-| POST   | `/api/v1/auth/mfa/totp`           | `{password}`: start enrollment, returns `{secret, otpauthUri, expiresAt}` (pending for 10 minutes; 409 when a factor is confirmed) |
-| POST   | `/api/v1/auth/mfa/totp/confirm`   | `{code}`: confirm, return 10 `recoveryCodes` once and a new `token` for an `aal: 2` session; the calling one is revoked            |
-| DELETE | `/api/v1/auth/mfa/totp`           | `{method, code}`: remove the factor and its recovery codes and end the principal's other sessions (`sessionsRevoked`)              |
-| POST   | `/api/v1/auth/mfa/recovery-codes` | `{method, code}`: replace the recovery codes and return the new ones once                                                          |
-| POST   | `/api/v1/auth/verify`             | `{method, code}` on a pending session: returns a new `token` for an `aal: 2` session; the pending one is revoked                   |
+| Method | Path                                | Request or result                                                                                                                      |
+| ------ | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/mfa`                  | `{totp: {enrolled, confirmedAt, pendingExpiresAt}, passkeys: {available, rpId, origin, unavailableReason, max, items}, recoveryCodes}` |
+| POST   | `/api/v1/auth/mfa/totp`             | `{password}`: start enrollment, returns `{secret, otpauthUri, expiresAt}` (pending for 10 minutes; 409 when a factor is confirmed)     |
+| POST   | `/api/v1/auth/mfa/totp/confirm`     | `{code}`: confirm, return `recoveryCodes` once (10 for the first factor, else none) and a new `token` for an `aal: 2` session          |
+| DELETE | `/api/v1/auth/mfa/totp`             | proof: remove the app; when it was the last factor, also the recovery codes and the principal's other sessions (`sessionsRevoked`)     |
+| POST   | `/api/v1/auth/mfa/passkeys/options` | `{password}`: registration options (challenge valid for 5 minutes); `409 OF_PASSKEYS_UNAVAILABLE` without `CONSOLE_PUBLIC_ORIGIN`      |
+| POST   | `/api/v1/auth/mfa/passkeys`         | `{nickname, response}`: register; returns the `passkey`, `recoveryCodes` (first factor only) and a new `token` for an `aal: 2` session |
+| PATCH  | `/api/v1/auth/mfa/passkeys/{id}`    | `{nickname}`: rename                                                                                                                   |
+| DELETE | `/api/v1/auth/mfa/passkeys/{id}`    | proof: remove one passkey; the last factor also clears recovery codes and other sessions, as for the app                               |
+| POST   | `/api/v1/auth/mfa/recovery-codes`   | proof: replace the recovery codes and return the new ones once                                                                         |
+| POST   | `/api/v1/auth/verify/options`       | `{purpose: "sign_in" \| "step_up"}`: assertion options for the principal's passkeys (challenge valid for 5 minutes)                    |
+| POST   | `/api/v1/auth/verify`               | proof on a pending session: returns a new `token` for an `aal: 2` session; the pending one is revoked                                  |
+
+Passkeys need `CONSOLE_PUBLIC_ORIGIN` on the plane (see
+[console.md](console.md#passkeys-and-console_public_origin)): its host is
+the relying party ID and it is the only accepted origin. Registration and
+every assertion require user verification; attestation is `none`. A
+challenge is bound to the session and purpose that asked for it, and is
+deleted when a response presents it, whether or not that response holds.
+Nicknames are required (1–64 characters) and unique per principal, ignoring
+case; a principal holds at most 20 passkeys. A passkey whose signature counter
+goes backwards is refused (`401 OF_SECOND_FACTOR_INVALID`) unless the
+authenticator always reports zero. Registration errors: an expired or reused
+challenge is `409 OF_PASSKEY_CHALLENGE_INVALID`, a response that does not
+verify is `400 OF_PASSKEY_REGISTRATION_FAILED`, and `409` with
+`OF_PASSKEY_LIMIT`, `OF_PASSKEY_ALREADY_REGISTERED` or
+`OF_PASSKEY_NICKNAME_TAKEN` for the limits above.
 
 After a password sign-in, `POST /api/v1/auth/sign-in` and
 `GET /api/v1/auth/session` report `secondFactorRequired: true` while the
-session still needs verifying; until then every other route answers
-`403 OF_SECOND_FACTOR_REQUIRED`. Enrollment needs the current password (for a
+session still needs verifying, with `secondFactorMethods` listing what the
+principal can use (`passkey`, `totp`, `recovery`); until then every other route answers
+`403 OF_SECOND_FACTOR_REQUIRED`. Enrollment (app or passkey) needs the current password (for a
 member, its `ofm_` credential); a wrong one is `401 OF_REAUTH_FAILED`. Wrong
-codes get `401 OF_SECOND_FACTOR_INVALID`. Attempts are counted before they are
+codes and passkey responses get `401 OF_SECOND_FACTOR_INVALID`. Attempts are counted before they are
 checked, per principal and client address (five in five minutes) and per
 principal across all addresses (50 in an hour, then a lock from 15 minutes
 doubling to a day, which locks every address and sends the

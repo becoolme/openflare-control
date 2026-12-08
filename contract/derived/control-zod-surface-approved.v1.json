@@ -8,6 +8,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/auth/mfa/passkeys/{id}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/auth/mfa/totp"
     },
     {
@@ -768,6 +772,10 @@
     },
     {
       "method": "PATCH",
+      "path": "/api/v1/auth/mfa/passkeys/{id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/v1/backup-destinations/{id}"
     },
     {
@@ -828,6 +836,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys/options"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/auth/mfa/recovery-codes"
     },
     {
@@ -853,6 +869,10 @@
     {
       "method": "POST",
       "path": "/api/v1/auth/verify"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/verify/options"
     },
     {
       "method": "POST",
@@ -2638,34 +2658,374 @@
       ]
     },
     {
-      "key": "DELETE /api/v1/auth/mfa/totp",
+      "key": "DELETE /api/v1/auth/mfa/passkeys/{id}",
       "typed": true,
       "bodyFields": [
         {
-          "path": "code",
-          "type": "string",
+          "path": "<root>",
+          "type": "union",
           "optional": false,
           "nullable": false,
           "defaulted": false,
-          "constraints": {
-            "minLength": 1,
-            "maxLength": 64
-          }
-        },
-        {
-          "path": "method",
-          "type": "enum",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "values": ["totp", "recovery"]
-          },
-          "values": ["totp", "recovery"]
+          "branches": [
+            [
+              {
+                "path": "method",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["totp", "recovery"]
+                },
+                "values": ["totp", "recovery"]
+              },
+              {
+                "path": "code",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            ],
+            [
+              {
+                "path": "method",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["passkey"]
+                },
+                "values": ["passkey"]
+              },
+              {
+                "path": "response.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.rawId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.type",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["public-key"]
+                },
+                "values": ["public-key"]
+              },
+              {
+                "path": "response.response.clientDataJSON",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.authenticatorData",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.signature",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.userHandle",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.authenticatorAttachment",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["platform", "cross-platform"]
+                },
+                "values": ["platform", "cross-platform"]
+              },
+              {
+                "path": "response.clientExtensionResults.*",
+                "type": "unknown",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
         }
       ],
       "queryFields": [],
       "responseFields": [
+        {
+          "path": "lastFactor",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "recoveryCodesDeleted",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "removed",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "sessionsRevoked",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/auth/mfa/totp",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "<root>",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "branches": [
+            [
+              {
+                "path": "method",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["totp", "recovery"]
+                },
+                "values": ["totp", "recovery"]
+              },
+              {
+                "path": "code",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            ],
+            [
+              {
+                "path": "method",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["passkey"]
+                },
+                "values": ["passkey"]
+              },
+              {
+                "path": "response.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.rawId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.type",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["public-key"]
+                },
+                "values": ["public-key"]
+              },
+              {
+                "path": "response.response.clientDataJSON",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.authenticatorData",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.signature",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.userHandle",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.authenticatorAttachment",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["platform", "cross-platform"]
+                },
+                "values": ["platform", "cross-platform"]
+              },
+              {
+                "path": "response.clientExtensionResults.*",
+                "type": "unknown",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "lastFactor",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
         {
           "path": "recoveryCodesDeleted",
           "type": "number",
@@ -3172,6 +3532,17 @@
           "defaulted": false
         },
         {
+          "path": "passkeysRemoved",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "recoveryCodesDeleted",
           "type": "number",
           "optional": false,
@@ -3612,6 +3983,105 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "passkeys.available",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.items[].backedUp",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.items[].backupEligible",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.items[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.items[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.items[].lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.items[].nickname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.items[].transports[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.max",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "passkeys.origin",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.rpId",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.unavailableMessage",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkeys.unavailableReason",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["not_configured", "invalid_origin"]
+          },
+          "values": ["not_configured", "invalid_origin"]
+        },
+        {
           "path": "recoveryCodes.remaining",
           "type": "number",
           "optional": false,
@@ -3679,6 +4149,17 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "secondFactorMethods[]",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["passkey", "totp", "recovery"]
+          },
+          "values": ["passkey", "totp", "recovery"]
         },
         {
           "path": "secondFactorRequired",
@@ -8718,6 +9199,78 @@
       ]
     },
     {
+      "key": "PATCH /api/v1/auth/mfa/passkeys/{id}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "nickname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 64,
+            "stringFormat": "regex",
+            "pattern": "^[^\\p{Cc}]+$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "backedUp",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backupEligible",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "nickname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "transports[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "PATCH /api/v1/cells/{cellId}/queues/{queueId}",
       "typed": true,
       "bodyFields": [
@@ -10826,30 +11379,501 @@
       ]
     },
     {
-      "key": "POST /api/v1/auth/mfa/recovery-codes",
+      "key": "POST /api/v1/auth/mfa/passkeys",
       "typed": true,
       "bodyFields": [
         {
-          "path": "code",
+          "path": "nickname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 64,
+            "stringFormat": "regex",
+            "pattern": "^[^\\p{Cc}]+$"
+          }
+        },
+        {
+          "path": "response.authenticatorAttachment",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["platform", "cross-platform"]
+          },
+          "values": ["platform", "cross-platform"]
+        },
+        {
+          "path": "response.clientExtensionResults.*",
+          "type": "unknown",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "response.id",
           "type": "string",
           "optional": false,
           "nullable": false,
           "defaulted": false,
           "constraints": {
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 1366,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
           }
         },
         {
-          "path": "method",
-          "type": "enum",
+          "path": "response.rawId",
+          "type": "string",
           "optional": false,
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["totp", "recovery"]
+            "minLength": 1,
+            "maxLength": 1366,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.attestationObject",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8192,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.authenticatorData",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 4096,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.clientDataJSON",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 4096,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.publicKey",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 4096,
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+          }
+        },
+        {
+          "path": "response.response.publicKeyAlgorithm",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "response.response.transports[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "response.response.transports[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "response.type",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": ["public-key"]
           },
-          "values": ["totp", "recovery"]
+          "values": ["public-key"]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "aal",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [2]
+          },
+          "values": [2]
+        },
+        {
+          "path": "enrolled",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "passkey.backedUp",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkey.backupEligible",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkey.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "passkey.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkey.lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "passkey.nickname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "passkey.transports[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "recoveryCodes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.aal",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "session.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.current",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.idleExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.ip",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.lastSeenAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.userAgent",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/mfa/passkeys/options",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "password",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/mfa/recovery-codes",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "<root>",
+          "type": "union",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "branches": [
+            [
+              {
+                "path": "method",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["totp", "recovery"]
+                },
+                "values": ["totp", "recovery"]
+              },
+              {
+                "path": "code",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            ],
+            [
+              {
+                "path": "method",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["passkey"]
+                },
+                "values": ["passkey"]
+              },
+              {
+                "path": "response.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.rawId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.type",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["public-key"]
+                },
+                "values": ["public-key"]
+              },
+              {
+                "path": "response.response.clientDataJSON",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.authenticatorData",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.signature",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.userHandle",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.authenticatorAttachment",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["platform", "cross-platform"]
+                },
+                "values": ["platform", "cross-platform"]
+              },
+              {
+                "path": "response.clientExtensionResults.*",
+                "type": "unknown",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
         }
       ],
       "queryFields": [],
@@ -11094,6 +12118,17 @@
           "defaulted": false
         },
         {
+          "path": "secondFactorMethods[]",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["passkey", "totp", "recovery"]
+          },
+          "values": ["passkey", "totp", "recovery"]
+        },
+        {
           "path": "secondFactorRequired",
           "type": "boolean",
           "optional": false,
@@ -11200,26 +12235,157 @@
       "typed": true,
       "bodyFields": [
         {
-          "path": "code",
-          "type": "string",
+          "path": "<root>",
+          "type": "union",
           "optional": false,
           "nullable": false,
           "defaulted": false,
-          "constraints": {
-            "minLength": 1,
-            "maxLength": 64
-          }
-        },
-        {
-          "path": "method",
-          "type": "enum",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "values": ["totp", "recovery"]
-          },
-          "values": ["totp", "recovery"]
+          "branches": [
+            [
+              {
+                "path": "method",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["totp", "recovery"]
+                },
+                "values": ["totp", "recovery"]
+              },
+              {
+                "path": "code",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 64
+                }
+              }
+            ],
+            [
+              {
+                "path": "method",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["passkey"]
+                },
+                "values": ["passkey"]
+              },
+              {
+                "path": "response.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.rawId",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 1366,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.type",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["public-key"]
+                },
+                "values": ["public-key"]
+              },
+              {
+                "path": "response.response.clientDataJSON",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.authenticatorData",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 4096,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.signature",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.response.userHandle",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 512,
+                  "stringFormat": "regex",
+                  "pattern": "^[A-Za-z0-9_-]+={0,2}$"
+                }
+              },
+              {
+                "path": "response.authenticatorAttachment",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["platform", "cross-platform"]
+                },
+                "values": ["platform", "cross-platform"]
+              },
+              {
+                "path": "response.clientExtensionResults.*",
+                "type": "unknown",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false
+              }
+            ]
+          ]
         }
       ],
       "queryFields": [],
@@ -11336,6 +12502,33 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/verify/options",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "purpose",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["sign_in", "step_up"]
+          },
+          "values": ["sign_in", "step_up"]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         }
       ]

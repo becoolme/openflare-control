@@ -76,6 +76,17 @@ creates records or changes Cloudflare proxy/SSL settings.
 > otherwise a client picks its own address for every attempt and only the
 > per-login and account-wide ceilings still hold.
 
+> **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
+> in the plane's environment to the console's origin as users type it, for
+> example `https://console.example.com`. It is the WebAuthn relying party:
+> passkeys registered under it work only there. Unset, passkeys are
+> unavailable and the console says so (the authenticator app still works);
+> anything other than a bare `https://` origin with a domain name (or
+> `http://localhost` for development) stops the plane at startup. Moving the
+> console to another domain strands existing passkeys: users sign in with the
+> authenticator app or a recovery code and register new ones. See
+> [console.md](console.md#passkeys-and-console_public_origin).
+
 The plane and console speak plain HTTP. Everything on the wire is sensitive:
 bearer tokens authenticate the plane's cell and management APIs, the console's
 sign-in password and session cookie gate its proxied management surface, and the cell
@@ -183,7 +194,8 @@ accepts the keys in its config, and an unknown key fails closed.
 
 ## Admin second-factor break-glass
 
-If the administrator loses the authenticator app and every recovery code,
+If the administrator loses every second factor (authenticator app and
+passkeys) and every recovery code,
 nobody can finish a console sign-in as `admin`. There is no API for this
 case on purpose: clear the factor from a shell inside the plane container,
 which only someone holding the database credential can reach.
@@ -196,11 +208,11 @@ docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.y
 From a source checkout, `DATABASE_URL=... pnpm --filter openflare-plane
 mfa:break-glass --reset-admin` runs the same code.
 
-The command deletes the admin's TOTP secret and recovery codes, ends every
+The command deletes the admin's TOTP secret, passkeys and recovery codes, ends every
 admin console session, records a `auth.mfa.reset` audit event
 (`actor_kind=system`, `actor_id=break-glass`, `details.severity=high`) and
 queues the `auth.mfa.break_glass` notification. The admin then signs in with
-the password alone and should enroll a new authenticator app right away
+the password alone and should enroll a new factor right away
 (Settings → Two-factor authentication). Members who lose their factor are
 reset by the admin with `DELETE /api/v1/members/:login/mfa` instead.
 

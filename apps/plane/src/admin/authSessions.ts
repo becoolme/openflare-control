@@ -6,7 +6,7 @@ import { OfControlError } from 'openflare-control'
 import { type AdminDeps, isAdminToken, isMaster, parse, readJson, rows, sha256 } from './context.js'
 import { authorizeMemberRoute } from './members.js'
 import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
-import { hasSecondFactor } from '../mfa/store.js'
+import { hasSecondFactor, secondFactorExistsSql, secondFactorMethods } from '../mfa/store.js'
 
 /**
  * Console sign-in sessions (docs/security/authorization-inventory.md).
@@ -55,6 +55,7 @@ export const LEGACY_BASIC_HEADER = 'x-openflare-legacy-basic'
 /** Routes a pending (password-only, factor held) session may call. */
 export const PENDING_SESSION_ROUTES: ReadonlyArray<readonly [method: string, path: string]> = [
   ['GET', '/api/v1/auth/session'],
+  ['POST', '/api/v1/auth/verify/options'],
   ['POST', '/api/v1/auth/verify'],
   ['POST', '/api/v1/auth/sign-out'],
 ]
@@ -183,9 +184,7 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
     deps,
     `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at, s.ip,
             s.credential_fingerprint, m.credential_hash,
-            exists(select 1 from plane_mfa_totp t
-                    where t.principal_kind = s.principal_kind and t.login = s.login
-                      and t.confirmed_at is not null) as has_factor
+            ${secondFactorExistsSql('s.principal_kind', 's.login')} as has_factor
        from plane_console_sessions s
        left join plane_members m
          on s.principal_kind = 'member' and m.login = s.login and m.revoked_at is null
@@ -633,7 +632,8 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
         verified.fingerprint,
       ]
     )
-    const secondFactorRequired = await hasSecondFactor(deps.pool, principal.kind, principal.login)
+    const methods = await secondFactorMethods(deps.pool, principal.kind, principal.login)
+    const secondFactorRequired = methods.length > 0
     await audit({
       action: 'auth.sign_in',
       outcome: 'success',
@@ -641,7 +641,15 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       details: { session: publicId(idHash), aal: 1, secondFactorRequired },
     })
     return c.json(
-      { data: { token, principal, session: mapSession(row!, idHash), secondFactorRequired } },
+      {
+        data: {
+          token,
+          principal,
+          session: mapSession(row!, idHash),
+          secondFactorRequired,
+          secondFactorMethods: methods,
+        },
+      },
       201
     )
   })
@@ -673,11 +681,15 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       ])
       if (row) session = mapSession(row, current.idHash)
     }
+    const pending = current?.pending ?? false
     return c.json({
       data: {
         principal,
         aal: current?.aal ?? 1,
-        secondFactorRequired: current?.pending ?? false,
+        secondFactorRequired: pending,
+        secondFactorMethods: pending
+          ? await secondFactorMethods(deps.pool, principal.kind, principal.login)
+          : [],
         session,
       },
     })

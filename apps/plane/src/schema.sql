@@ -189,6 +189,49 @@ create table if not exists plane_mfa_recovery_codes (
   created_at timestamptz not null default now(),
   primary key (principal_kind, login, code_hash)
 );
+-- Passkeys (WebAuthn credentials) registered as a second factor; a
+-- principal may hold several. `id` is the public handle used by the API;
+-- `credential_id` (base64url) and `public_key` (COSE) come from the
+-- authenticator. `sign_count` is the last accepted signature counter: an
+-- assertion must raise it, unless the authenticator always reports zero.
+create table if not exists plane_mfa_passkeys (
+  id text primary key,
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  credential_id text not null unique,
+  public_key bytea not null,
+  sign_count bigint not null default 0,
+  transports text[] not null default '{}',
+  aaguid text,
+  backup_eligible boolean not null default false,
+  backed_up boolean not null default false,
+  nickname text not null,
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz
+);
+create index if not exists plane_mfa_passkeys_principal
+  on plane_mfa_passkeys(principal_kind, login, created_at);
+-- Names identify who holds a passkey (the admin identity is shared), so
+-- they are unique per principal.
+create unique index if not exists plane_mfa_passkeys_nickname
+  on plane_mfa_passkeys(principal_kind, login, lower(nickname));
+-- Outstanding WebAuthn challenges. Each is bound to the console session
+-- (hash) and purpose that asked for it, expires after five minutes and is
+-- deleted when a response presents it, so it can be used once. Asking again
+-- for the same session and purpose replaces the earlier one.
+create table if not exists plane_mfa_challenges (
+  challenge text primary key,
+  session_id_hash text not null,
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  purpose text not null check (purpose in ('register','sign_in','step_up')),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists plane_mfa_challenges_session
+  on plane_mfa_challenges(session_id_hash, purpose);
+create index if not exists plane_mfa_challenges_principal
+  on plane_mfa_challenges(principal_kind, login);
 -- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
 -- code check is counted here before it is evaluated, so concurrent requests
 -- and other plane instances share one budget. `bucket` is 'addr:<client

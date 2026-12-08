@@ -31,12 +31,11 @@ import { readBoundedResponseJson } from './httpResponse.mjs'
 import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
-  CONFIRM_PATH,
   LEGACY_BASIC_HEADER,
   SESSION_PATH,
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
-  VERIFY_PATH,
+  ROTATING_PATHS,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -398,7 +397,7 @@ async function signIn(req, res) {
       retryAfter ? { 'retry-after': retryAfter } : {}
     )
   }
-  const { token, principal, session, secondFactorRequired } = result.data
+  const { token, principal, session, secondFactorRequired, secondFactorMethods } = result.data
   // Signing in again from the same browser ends the session it replaces.
   const previous = readSessionToken(req.headers.cookie, mode)
   if (previous) {
@@ -414,7 +413,16 @@ async function signIn(req, res) {
   sendJson(
     res,
     201,
-    { data: { principal, session, secondFactorRequired: secondFactorRequired === true } },
+    {
+      data: {
+        principal,
+        session,
+        secondFactorRequired: secondFactorRequired === true,
+        secondFactorMethods: Array.isArray(secondFactorMethods)
+          ? secondFactorMethods.filter((m) => typeof m === 'string')
+          : [],
+      },
+    },
     {
       // A secure sign-in also retires a leftover plain-HTTP development cookie.
       'set-cookie': [
@@ -425,16 +433,18 @@ async function signIn(req, res) {
   )
 }
 
-/** POST /api/v1/auth/verify (the second sign-in step) and POST
- *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app). The plane
- *  checks the code and replaces the session with a new one; the console swaps
- *  the cookie, and the new token never reaches the page. */
+/** POST /api/v1/auth/verify (the second sign-in step), POST
+ *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app) and POST
+ *  /api/v1/auth/mfa/passkeys (registering a passkey). The plane checks the
+ *  proof and replaces the session with a new one; the console swaps the
+ *  cookie, and the new token never reaches the page. WebAuthn responses are
+ *  larger than a code, hence the 16 KiB bound (the plane's own limit). */
 async function rotateSession(req, res, path) {
   if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
   const mode = cookieMode(req, trustProxy)
   const token = mode ? readSessionToken(req.headers.cookie, mode) : null
   if (!token) return sessionRequired(res)
-  const body = await readSmallBody(req, 4 * 1024)
+  const body = await readSmallBody(req, 16 * 1024)
   if (!body) {
     return sendJson(res, 413, {
       data: null,
@@ -529,8 +539,7 @@ async function handleSessionRequest(req, res, url) {
   if (
     canonical === SIGN_IN_PATH ||
     canonical === SIGN_OUT_PATH ||
-    canonical === VERIFY_PATH ||
-    canonical === CONFIRM_PATH
+    ROTATING_PATHS.includes(canonical)
   ) {
     if (method !== 'POST') {
       return sendJson(
@@ -540,8 +549,7 @@ async function handleSessionRequest(req, res, url) {
         { allow: 'POST' }
       )
     }
-    if (canonical === VERIFY_PATH || canonical === CONFIRM_PATH)
-      return rotateSession(req, res, canonical)
+    if (ROTATING_PATHS.includes(canonical)) return rotateSession(req, res, canonical)
     return canonical === SIGN_IN_PATH ? signIn(req, res) : signOut(req, res)
   }
   const mode = cookieMode(req, trustProxy)
@@ -641,7 +649,7 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, VERIFY_PATH, CONFIRM_PATH].includes(
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(
       canonicalPath(new URL(url, 'http://console.local').pathname)
     )
     const bearerTarget =

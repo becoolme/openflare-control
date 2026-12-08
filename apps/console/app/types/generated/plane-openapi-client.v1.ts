@@ -22,6 +22,7 @@ import type {
   NotificationChannel,
   NotificationDelivery,
   Op,
+  Passkey,
   Preview,
   PreviewSettings,
   Project,
@@ -318,6 +319,15 @@ export class PlaneOpenApiClient {
         confirmedAt: string | null
         pendingExpiresAt: string | null
       }
+      passkeys: {
+        available: boolean
+        rpId?: string
+        origin?: string
+        unavailableReason?: 'not_configured' | 'invalid_origin'
+        unavailableMessage?: string
+        max: number
+        items: Array<Passkey>
+      }
       recoveryCodes: {
         remaining: number
       }
@@ -330,6 +340,15 @@ export class PlaneOpenApiClient {
           confirmedAt: string | null
           pendingExpiresAt: string | null
         }
+        passkeys: {
+          available: boolean
+          rpId?: string
+          origin?: string
+          unavailableReason?: 'not_configured' | 'invalid_origin'
+          unavailableMessage?: string
+          max: number
+          items: Array<Passkey>
+        }
         recoveryCodes: {
           remaining: number
         }
@@ -337,11 +356,145 @@ export class PlaneOpenApiClient {
     }>('GET', `/api/v1/auth/mfa`, {}, undefined)
   }
 
-  async postAuthMfaRecoveryCodes(args: {
+  async postAuthMfaPasskeys(args: {
     body: {
-      method: 'totp' | 'recovery'
-      code: string
+      response: {
+        id: string
+        rawId: string
+        type: 'public-key'
+        response: {
+          clientDataJSON: string
+          attestationObject: string
+          authenticatorData?: string
+          transports?: Array<string>
+          publicKeyAlgorithm?: number
+          publicKey?: string
+        }
+        authenticatorAttachment?: 'platform' | 'cross-platform'
+        clientExtensionResults?: Record<string, unknown>
+      }
+      nickname: string
     }
+  }): Promise<{
+    data: {
+      enrolled: true
+      passkey: Passkey
+      aal: 2
+      recoveryCodes: Array<string>
+      token: string
+      session: ConsoleSession
+    }
+  }> {
+    return this.request<{
+      data: {
+        enrolled: true
+        passkey: Passkey
+        aal: 2
+        recoveryCodes: Array<string>
+        token: string
+        session: ConsoleSession
+      }
+    }>('POST', `/api/v1/auth/mfa/passkeys`, {}, args.body)
+  }
+
+  async postAuthMfaPasskeysOptions(args: {
+    body: {
+      password: string
+    }
+  }): Promise<{
+    data: {
+      options: Record<string, unknown>
+      expiresAt: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        options: Record<string, unknown>
+        expiresAt: string | null
+      }
+    }>('POST', `/api/v1/auth/mfa/passkeys/options`, {}, args.body)
+  }
+
+  async patchAuthMfaPasskeysById(args: {
+    path: {
+      id: string
+    }
+    body: {
+      nickname: string
+    }
+  }): Promise<{
+    data: Passkey
+  }> {
+    return this.request<{
+      data: Passkey
+    }>('PATCH', `/api/v1/auth/mfa/passkeys/${encodeURIComponent(args.path['id'])}`, {}, args.body)
+  }
+
+  async deleteAuthMfaPasskeysById(args: {
+    path: {
+      id: string
+    }
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
+  }): Promise<{
+    data: {
+      removed: true
+      lastFactor: boolean
+      recoveryCodesDeleted: number
+      sessionsRevoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        removed: true
+        lastFactor: boolean
+        recoveryCodesDeleted: number
+        sessionsRevoked: number
+      }
+    }>('DELETE', `/api/v1/auth/mfa/passkeys/${encodeURIComponent(args.path['id'])}`, {}, args.body)
+  }
+
+  async postAuthMfaRecoveryCodes(args: {
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
   }): Promise<{
     data: {
       recoveryCodes: Array<string>
@@ -375,13 +528,31 @@ export class PlaneOpenApiClient {
   }
 
   async deleteAuthMfaTotp(args: {
-    body: {
-      method: 'totp' | 'recovery'
-      code: string
-    }
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
   }): Promise<{
     data: {
       removed: true
+      lastFactor: boolean
       recoveryCodesDeleted: number
       sessionsRevoked: number
     }
@@ -389,6 +560,7 @@ export class PlaneOpenApiClient {
     return this.request<{
       data: {
         removed: true
+        lastFactor: boolean
         recoveryCodesDeleted: number
         sessionsRevoked: number
       }
@@ -428,6 +600,7 @@ export class PlaneOpenApiClient {
       aal: number
       session: ConsoleSession | null
       secondFactorRequired: boolean
+      secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
     }
   }> {
     return this.request<{
@@ -439,6 +612,7 @@ export class PlaneOpenApiClient {
         aal: number
         session: ConsoleSession | null
         secondFactorRequired: boolean
+        secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
       }
     }>('GET', `/api/v1/auth/session`, {}, undefined)
   }
@@ -495,6 +669,7 @@ export class PlaneOpenApiClient {
       }
       session: ConsoleSession
       secondFactorRequired: boolean
+      secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
     }
   }> {
     return this.request<{
@@ -506,6 +681,7 @@ export class PlaneOpenApiClient {
         }
         session: ConsoleSession
         secondFactorRequired: boolean
+        secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
       }
     }>('POST', `/api/v1/auth/sign-in`, {}, args.body)
   }
@@ -594,10 +770,27 @@ export class PlaneOpenApiClient {
   }
 
   async postAuthVerify(args: {
-    body: {
-      method: 'totp' | 'recovery'
-      code: string
-    }
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
   }): Promise<{
     data: {
       token: string
@@ -622,6 +815,24 @@ export class PlaneOpenApiClient {
         recoveryCodesRemaining?: number
       }
     }>('POST', `/api/v1/auth/verify`, {}, args.body)
+  }
+
+  async postAuthVerifyOptions(args: {
+    body: {
+      purpose: 'sign_in' | 'step_up'
+    }
+  }): Promise<{
+    data: {
+      options: Record<string, unknown>
+      expiresAt: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        options: Record<string, unknown>
+        expiresAt: string | null
+      }
+    }>('POST', `/api/v1/auth/verify/options`, {}, args.body)
   }
 
   async getBackupDestinations(_args: Record<string, never>): Promise<unknown> {
@@ -5209,6 +5420,7 @@ export class PlaneOpenApiClient {
     data: {
       login: string
       totpRemoved: boolean
+      passkeysRemoved: number
       recoveryCodesDeleted: number
       sessionsRevoked: number
     }
@@ -5217,6 +5429,7 @@ export class PlaneOpenApiClient {
       data: {
         login: string
         totpRemoved: boolean
+        passkeysRemoved: number
         recoveryCodesDeleted: number
         sessionsRevoked: number
       }
@@ -6290,4 +6503,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 322 as const
+export const generatedOpenApiOperationCount = 327 as const

@@ -90,23 +90,38 @@ edge.
 
 ### Two-factor authentication
 
-Settings → Two-factor authentication (Workspace for members) adds an
-authenticator app:
+Settings → Two-factor authentication (Workspace for members) adds passkeys,
+an authenticator app, or both. The first factor of either kind issues 10
+recovery codes; the console shows them once, with **Copy** and **Download**.
+The plane keeps only their hashes; Settings shows how many are left.
+
+Authenticator app:
 
 1. **Set up authenticator app** asks for your current password (members:
    your member credential), then shows a QR code and the key as text. The
    setup expires after 10 minutes.
 2. Enter the 6-digit code from the app and select **Turn on**. The console
-   shows 10 recovery codes once, with **Copy** and **Download**, and replaces
-   the session cookie with a new one. The plane keeps only their hashes;
-   Settings shows how many are left.
-3. **Regenerate recovery codes** and **Remove** each ask for a current code
-   from the app or a recovery code. **Remove** also signs out your other
-   sessions.
+   replaces the session cookie with a new one.
 
-With a factor enrolled, sign-in has a second step: after the password, enter
-the code from the app, or select **Use a recovery code**. Each recovery code
-works once. Until that step succeeds the session can only finish or cancel
+Passkeys (needs `CONSOLE_PUBLIC_ORIGIN`, below):
+
+1. **Add passkey** asks for a name (for example "Alice laptop": the admin
+   login is shared, so the name tells operators apart in the audit log) and
+   your current password, then opens the browser's passkey prompt. The
+   authenticator must verify you (PIN, fingerprint or face). The console then
+   replaces the session cookie with a new one.
+2. Add several passkeys (up to 20), for example one per device. **Rename**
+   changes a name; **Remove** removes one.
+
+**Regenerate recovery codes** and each **Remove** ask for a proof first: a
+passkey, a code from the app, or a recovery code. Removing the last factor
+also deletes the recovery codes and signs out your other sessions; removing
+one of several does neither.
+
+With a factor enrolled, sign-in has a second step after the password. The
+console offers the passkey first when you have one and this browser can use
+it, then the authenticator app, then **Use a recovery code**. Each recovery
+code works once. Until that step succeeds the session can only finish or cancel
 the sign-in: pages redirect back to `/sign-in` and API calls get
 `403 OF_SECOND_FACTOR_REQUIRED`. A successful verification replaces the
 session cookie with a new one. Failed codes are limited per client address
@@ -125,9 +140,33 @@ administrator for the narrowest credential instead: a worker token (`ofw_`)
 for one worker, or an API key (`ofk_`) limited to the scopes needed.
 API keys and the admin token are not asked for a code.
 
-The administrator can reset a member who lost the app
-(`DELETE /api/v1/members/{login}/mfa`), which also ends that member's
-sessions. An administrator who lost the app and every recovery code uses the
+#### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
+
+A passkey is bound to one site. Set `CONSOLE_PUBLIC_ORIGIN` on the control
+plane to the console's origin exactly as the browser's address bar shows it,
+for example `https://console.example.com` (no path). Its
+host is the WebAuthn relying party ID, and the plane accepts passkey
+responses only from that origin. It must be `https://`, or `http://localhost`
+(and `*.localhost`) for development; IP addresses cannot hold passkeys. When
+it is unset, Settings and the sign-in screen hide passkeys and say why; when
+it is set but invalid, the plane refuses to start. The console also hides
+passkeys, with a reason, on a page that is not a secure context, in a browser
+without WebAuthn, or when it is opened at another address than
+`CONSOLE_PUBLIC_ORIGIN`.
+
+Changing the console's domain later strands existing passkeys: they keep
+working only on the old origin. Sign in with the authenticator app or a
+recovery code, remove the old passkeys and add new ones.
+
+The plane keeps each passkey's public key, credential ID and signature
+counter, never anything secret. A counter that goes backwards (a sign of a
+cloned authenticator) is refused, except for authenticators that always
+report zero, as synced passkeys do. Challenges are kept by the plane, valid
+for 5 minutes, bound to the session and purpose that asked, and used once.
+
+The administrator can reset a member who lost every factor
+(`DELETE /api/v1/members/{login}/mfa`, which removes the app, passkeys and
+recovery codes), which also ends that member's sessions. An administrator who lost the app and every recovery code uses the
 break-glass command in [operations.md](operations.md#admin-second-factor-break-glass).
 
 ### Legacy Basic auth (deprecated)

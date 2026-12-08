@@ -56,7 +56,19 @@ export interface Harness {
   planeServer: Server
   consoleProc: ChildProcess
   consolePort: number
+  /** Set with `consolePublicOrigin`: `http://localhost:<consolePort>`, the
+   *  passkey relying party the plane was configured with. */
+  consoleOrigin?: string
   close: () => Promise<void>
+}
+
+/** A port nothing listens on right now (the console binds it next). */
+async function freePort(): Promise<number> {
+  const probe = createServer()
+  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
+  const port = (probe.address() as { port: number }).port
+  await new Promise<void>((r) => probe.close(() => r()))
+  return port
 }
 
 export async function bootHarness(
@@ -64,8 +76,12 @@ export async function bootHarness(
     gitCatalogUrl: string
     gitRunnerToken: string
   },
-  options: { legacyBasicAuth?: boolean } = {}
+  options: { legacyBasicAuth?: boolean; consolePublicOrigin?: boolean } = {}
 ): Promise<Harness> {
+  // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be
+  // known before the plane is configured.
+  const fixedPort = options.consolePublicOrigin ? await freePort() : 0
+  const consoleOrigin = fixedPort ? `http://localhost:${fixedPort}` : undefined
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL required')
   // hermetic database per harness: vitest runs test files in parallel, and
@@ -93,6 +109,7 @@ export async function bootHarness(
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
+    ...(consoleOrigin ? { consolePublicOrigin: consoleOrigin } : {}),
   })
   // PLANE_WRITE_DELAY_MS (tests only, unset in CI): inject latency into the
   // plane's write path only, emulating a plane whose writes lose races
@@ -152,7 +169,7 @@ export async function bootHarness(
   const consoleProc = spawn(process.execPath, [join(process.cwd(), 'server/main.mjs')], {
     env: {
       ...process.env,
-      PORT: '0',
+      PORT: String(fixedPort),
       PLANE_URL: `http://127.0.0.1:${planePort}`,
       PLANE_ADMIN_TOKEN: TOKEN,
       CONSOLE_AUTH_PASSWORD: PASSWORD,
@@ -191,7 +208,7 @@ export async function bootHarness(
       await maint.end()
     }
   }
-  return { pool, planeServer, consoleProc, consolePort, close }
+  return { pool, planeServer, consoleProc, consolePort, consoleOrigin, close }
 }
 
 /** Sign in through the console's sign-in endpoint and return the session

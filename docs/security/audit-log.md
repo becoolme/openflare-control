@@ -63,19 +63,27 @@ console (**Audit log** in the side navigation) or through
   member enrolled a factor: `details.reason` `second_factor_enrolled`, and
   `details.route` for the authorize page; capped per minute like
   `auth.failed`), `auth.mfa.removed`
-  (`details.verifiedWith` and `sessionsRevoked`, the other sessions ended;
-  for a member also `mcpGrantsRevoked`), `auth.recovery_codes.regenerated`,
+  (`details.verifiedWith`, `lastFactor` and `sessionsRevoked`, the other
+  sessions ended, which is 0 unless the last factor went; for a member also
+  `mcpGrantsRevoked`), `auth.mfa.renamed` (a passkey's new and
+  `previousNickname`), `auth.recovery_codes.regenerated`,
   `auth.recovery_code.used`, `auth.second_factor.succeeded` (method, the new
   session's public id and the one it `replaced`) and
   `auth.second_factor.failed` (`details.method`, `details.purpose`:
   `sign_in`, `enroll`, `remove` or `regenerate`, plus `lockedForSeconds` when
-  the attempt tripped the limit), `auth.second_factor.locked` (the
+  the attempt tripped the limit; for a passkey `details.reason`:
+  `unknown_challenge`, `unknown_credential`, `user_handle_mismatch`,
+  `verification_failed` or `sign_count_regression`), `auth.second_factor.locked` (the
   account-wide attempt ceiling locked every address: `details.purpose`,
   `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
   the admin (with the sessions revoked and `mcpGrantsRevoked`) and the break-glass reset of the
   admin (`actor_kind=system`, `actor_id=break-glass`,
-  `details.severity=high`). Codes, secrets and `otpauth://` URIs are never
-  recorded.
+  `details.severity=high`). Every passkey event carries `details.method`
+  `passkey`, the passkey's `passkeyId` and `nickname` (the admin login is
+  shared, so the nickname tells operators apart); a passkey used as proof is
+  named by `verifiedWithPasskey` or `passkeyId`. Codes, secrets,
+  `otpauth://` URIs, WebAuthn challenges, credential IDs and public keys are
+  never recorded.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
   `git_runner`.
 - **Audit exports** as `audit.export`, with the filters used.

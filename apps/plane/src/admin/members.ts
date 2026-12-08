@@ -88,11 +88,16 @@ const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]>
   ['POST', /^\/api\/v1\/auth\/sessions\/revoke-others$/],
   ['POST', /^\/api\/v1\/auth\/sign-out$/],
   ['POST', /^\/api\/v1\/auth\/verify$/],
+  ['POST', /^\/api\/v1\/auth\/verify\/options$/],
   ['GET', /^\/api\/v1\/auth\/mfa$/],
   ['POST', /^\/api\/v1\/auth\/mfa\/totp$/],
   ['POST', /^\/api\/v1\/auth\/mfa\/totp\/confirm$/],
   ['DELETE', /^\/api\/v1\/auth\/mfa\/totp$/],
   ['POST', /^\/api\/v1\/auth\/mfa\/recovery-codes$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/passkeys\/options$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/passkeys$/],
+  ['PATCH', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
+  ['DELETE', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
 ]
 
 export function memberAuthRoute(method: string, pathname: string): boolean {

@@ -1,13 +1,25 @@
 <script setup lang="ts">
-/** The signed-in principal's second factor: enroll an authenticator app
- *  (TOTP), see how many recovery codes are left, issue a fresh set, or
- *  remove the factor. Recovery codes are shown once, right after they are
- *  issued; the plane keeps only their hashes. */
+/** The signed-in principal's second factors: passkeys and an authenticator
+ *  app (TOTP), plus the recovery codes issued with the first of them. Adding
+ *  either asks for the sign-in password again; removing one, or issuing new
+ *  recovery codes, needs a current second-factor proof (a passkey, an
+ *  authenticator code or a recovery code). Recovery codes are shown once,
+ *  right after they are issued; the plane keeps only their hashes. */
+import { startRegistration } from '@simplewebauthn/browser'
 import { renderSVG } from 'uqr'
 import { downloadText } from '~/utils/d1'
+import {
+  PasskeyRequestError,
+  passkeyErrorMessage,
+  passkeyProof,
+  passkeySupport,
+  type PasskeyItem,
+  type PasskeyStatus,
+} from '~/utils/passkeys'
 
 interface MfaStatus {
   totp: { enrolled: boolean; confirmedAt: string | null; pendingExpiresAt: string | null }
+  passkeys?: PasskeyStatus
   recoveryCodes: { remaining: number }
 }
 interface Enrollment {
@@ -15,7 +27,12 @@ interface Enrollment {
   otpauthUri: string
   expiresAt: string
 }
-type CodeMethod = 'totp' | 'recovery'
+type ProofMethod = 'passkey' | 'totp' | 'recovery'
+/** A factor-gated action: new recovery codes, or removing one factor. */
+type Gated =
+  | { kind: 'regenerate' }
+  | { kind: 'remove-totp' }
+  | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
 const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
 const toasts = useToasts()
@@ -23,16 +40,38 @@ const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
 const issued = ref<string[]>([])
 const confirmCode = ref('')
-/** Setting up asks for the sign-in password again first. */
+/** Setting up an authenticator app asks for the sign-in password again first. */
 const reauth = ref(false)
 const password = ref('')
-/** Which code-gated action is open: regenerate the codes or remove the factor. */
-const gated = ref<'regenerate' | 'remove' | null>(null)
-const method = ref<CodeMethod>('totp')
+/** Adding a passkey: its name and the sign-in password. */
+const adding = ref(false)
+const nickname = ref('')
+/** Renaming a passkey: which one and the new name. */
+const renaming = ref<string | null>(null)
+const newName = ref('')
+const gated = ref<Gated | null>(null)
+const method = ref<ProofMethod>('totp')
 const code = ref('')
 const busy = ref(false)
 const error = ref('')
 const note = ref('')
+
+const passkeys = computed(() => status.value?.passkeys?.items ?? [])
+const passkeyAvailability = computed(() =>
+  status.value?.passkeys ? passkeySupport(status.value.passkeys) : null
+)
+const passkeyUsable = computed(() => passkeyAvailability.value?.ok === true)
+const anyFactor = computed(() => status.value?.totp.enrolled === true || passkeys.value.length > 0)
+const passkeyLimit = computed(() => passkeys.value.length >= (status.value?.passkeys?.max ?? 20))
+/** Proofs the caller can give right now, best first. */
+const proofMethods = computed(() => {
+  const out: ProofMethod[] = []
+  if (passkeys.value.length && passkeyUsable.value) out.push('passkey')
+  if (status.value?.totp.enrolled) out.push('totp')
+  out.push('recovery')
+  return out
+})
+const busyForm = computed(() => reauth.value || adding.value || !!enrollment.value)
 
 const qr = computed(() =>
   enrollment.value
@@ -54,7 +93,10 @@ async function run(action: () => Promise<void>) {
   try {
     await action()
   } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e)
+    error.value =
+      e instanceof ConsoleApiError || e instanceof PasskeyRequestError
+        ? e.message
+        : passkeyErrorMessage(e)
   } finally {
     busy.value = false
   }
@@ -64,12 +106,21 @@ onMounted(async () => {
   if (!legacyBasicAuth.value) await run(reload)
 })
 
-function openReauth() {
-  reauth.value = true
-  password.value = ''
+function closeForms() {
+  reauth.value = false
+  adding.value = false
+  renaming.value = null
   gated.value = null
+  password.value = ''
+  nickname.value = ''
+  code.value = ''
   error.value = ''
   note.value = ''
+}
+
+function openReauth() {
+  closeForms()
+  reauth.value = true
 }
 function cancelReauth() {
   reauth.value = false
@@ -96,6 +147,14 @@ function cancelEnrollment() {
   confirmCode.value = ''
   error.value = ''
 }
+/** Recovery codes come back only with the first factor; later ones keep the
+ *  codes already issued. */
+function showIssued(codes: string[], what: string) {
+  issued.value = codes
+  note.value = codes.length
+    ? `${what} Save your recovery codes now.`
+    : `${what} Your recovery codes are unchanged.`
+}
 function confirmEnrollment() {
   return run(async () => {
     // The console swaps the session cookie for the verified one it gets back.
@@ -105,27 +164,83 @@ function confirmEnrollment() {
     })
     enrollment.value = null
     confirmCode.value = ''
-    issued.value = result.recoveryCodes
-    note.value = 'Authenticator app enabled. Save your recovery codes now.'
+    showIssued(result.recoveryCodes, 'Authenticator app enabled.')
     await reload()
   })
 }
 
-function openGated(action: 'regenerate' | 'remove') {
-  reauth.value = false
-  password.value = ''
-  gated.value = action
-  method.value = 'totp'
-  code.value = ''
-  error.value = ''
-  note.value = ''
+function openAddPasskey() {
+  closeForms()
+  adding.value = true
 }
+function addPasskey() {
+  return run(async () => {
+    issued.value = []
+    const name = nickname.value.trim()
+    let options
+    try {
+      ;({ options } = await consoleApi<{
+        options: Parameters<typeof startRegistration>[0]['optionsJSON']
+      }>('/api/v1/auth/mfa/passkeys/options', {
+        method: 'POST',
+        body: { password: password.value },
+      }))
+    } finally {
+      password.value = ''
+    }
+    const response = await startRegistration({ optionsJSON: options })
+    // The console swaps the session cookie for the verified one it gets back.
+    const result = await consoleApi<{ recoveryCodes: string[]; passkey: PasskeyItem }>(
+      '/api/v1/auth/mfa/passkeys',
+      { method: 'POST', body: { response, nickname: name } }
+    )
+    adding.value = false
+    nickname.value = ''
+    showIssued(result.recoveryCodes, `Passkey "${result.passkey.nickname}" added.`)
+    await reload()
+  })
+}
+
+function openRename(passkey: PasskeyItem) {
+  closeForms()
+  renaming.value = passkey.id
+  newName.value = passkey.nickname
+}
+function renamePasskey() {
+  const id = renaming.value
+  if (!id) return
+  return run(async () => {
+    await consoleApi(`/api/v1/auth/mfa/passkeys/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: { nickname: newName.value.trim() },
+    })
+    renaming.value = null
+    note.value = 'Passkey renamed.'
+    await reload()
+  })
+}
+
+function openGated(action: Gated) {
+  closeForms()
+  gated.value = action
+  method.value = proofMethods.value[0] ?? 'recovery'
+}
+const gatedLabel = computed(() => {
+  const g = gated.value
+  if (!g) return ''
+  if (g.kind === 'regenerate') return 'Issue new codes'
+  if (g.kind === 'remove-totp') return 'Remove authenticator app'
+  return `Remove "${g.passkey.nickname}"`
+})
 function submitGated() {
   const action = gated.value
   if (!action) return
   return run(async () => {
-    const body = { method: method.value, code: code.value.trim() }
-    if (action === 'regenerate') {
+    const body =
+      method.value === 'passkey'
+        ? await passkeyProof('step_up')
+        : { method: method.value, code: code.value.trim() }
+    if (action.kind === 'regenerate') {
       const result = await consoleApi<{ recoveryCodes: string[] }>(
         '/api/v1/auth/mfa/recovery-codes',
         { method: 'POST', body }
@@ -133,9 +248,19 @@ function submitGated() {
       issued.value = result.recoveryCodes
       note.value = 'New recovery codes issued; the previous ones no longer work.'
     } else {
-      await consoleApi('/api/v1/auth/mfa/totp', { method: 'DELETE', body })
+      const path =
+        action.kind === 'remove-totp'
+          ? '/api/v1/auth/mfa/totp'
+          : `/api/v1/auth/mfa/passkeys/${encodeURIComponent(action.passkey.id)}`
+      const result = await consoleApi<{ lastFactor?: boolean }>(path, { method: 'DELETE', body })
       issued.value = []
-      note.value = 'Authenticator app removed.'
+      const what =
+        action.kind === 'remove-totp'
+          ? 'Authenticator app removed.'
+          : `Passkey "${action.passkey.nickname}" removed.`
+      note.value = result.lastFactor
+        ? `${what} Two-factor authentication is off; your other sessions were signed out.`
+        : what
     }
     gated.value = null
     code.value = ''
@@ -157,37 +282,25 @@ function downloadCodes() {
   downloadText(`openflare-recovery-codes-${who}.txt`, codesText(), 'text/plain')
 }
 const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â€”')
+const proofLabel: Record<ProofMethod, string> = {
+  passkey: 'Passkey',
+  totp: 'Authenticator code',
+  recovery: 'Recovery code',
+}
 </script>
 
 <template>
   <section v-if="!legacyBasicAuth" class="card pnl" data-test="security-two-factor">
     <header class="pnl-h"
       ><h3 class="pnl-t">Two-factor authentication</h3
-      ><span class="pnl-sub">A code from an authenticator app after your password</span
-      ><div v-if="status && !enrollment && !reauth" class="pnl-acts"
-        ><template v-if="status.totp.enrolled"
-          ><UiButton
-            size="sm"
-            data-test="mfa-regenerate"
-            :disabled="busy"
-            @click="openGated('regenerate')"
-            >Regenerate recovery codes</UiButton
-          ><UiButton
-            size="sm"
-            class="danger"
-            data-test="mfa-remove"
-            :disabled="busy"
-            @click="openGated('remove')"
-            >Remove</UiButton
-          ></template
+      ><span class="pnl-sub">A passkey or an authenticator app code after your password</span
+      ><div v-if="status && anyFactor && !busyForm" class="pnl-acts"
         ><UiButton
-          v-else
           size="sm"
-          variant="primary"
-          data-test="mfa-enroll"
+          data-test="mfa-regenerate"
           :disabled="busy"
-          @click="openReauth"
-          >Set up authenticator app</UiButton
+          @click="openGated({ kind: 'regenerate' })"
+          >Regenerate recovery codes</UiButton
         ></div
       ></header
     >
@@ -195,69 +308,10 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!status && !error" :lines="2" />
 
-    <form
-      v-if="reauth && !enrollment && status && !status.totp.enrolled"
-      class="pnl-form control-row"
-      data-test="mfa-reauth"
-      @submit.prevent="startEnrollment"
-    >
-      <label class="control-field"
-        >Current password<input
-          v-model="password"
-          name="mfa-password"
-          type="password"
-          class="inp"
-          autocomplete="current-password"
-          maxlength="256"
-          required
-      /></label>
-      <UiButton variant="primary" type="submit" data-test="mfa-reauth-submit" :disabled="busy"
-        >Continue</UiButton
-      ><UiButton type="button" :disabled="busy" @click="cancelReauth">Cancel</UiButton>
-    </form>
-
-    <div v-if="enrollment" class="mfa-enroll" data-test="mfa-enrollment">
-      <img
-        class="mfa-qr"
-        :src="qr"
-        width="176"
-        height="176"
-        alt="QR code for your authenticator app"
-      />
-      <div class="mfa-enroll-side">
-        <p class="pnl-note"
-          >Scan the QR code with an authenticator app, or enter this key by hand (time-based, 6
-          digits, 30 seconds):</p
-        >
-        <code class="mono mfa-secret" data-test="mfa-secret">{{ groupedSecret }}</code>
-        <form class="control-row" @submit.prevent="confirmEnrollment">
-          <label class="control-field"
-            >Code from the app<input
-              v-model="confirmCode"
-              name="mfa-confirm-code"
-              class="inp mono"
-              inputmode="numeric"
-              autocomplete="one-time-code"
-              maxlength="10"
-              required
-          /></label>
-          <UiButton variant="primary" type="submit" data-test="mfa-confirm" :disabled="busy"
-            >Turn on</UiButton
-          ><UiButton type="button" :disabled="busy" @click="cancelEnrollment">Cancel</UiButton>
-        </form>
-        <p class="pnl-note">This setup expires at {{ since(enrollment.expiresAt) }}.</p>
-        <p v-if="principal?.kind === 'member'" class="pnl-note" data-test="mfa-member-credential"
-          >Once this is on, your member credential only signs you in here. API calls and MCP clients
-          that use it stop working; for automation, ask an administrator for the narrowest
-          credential: a worker token for one worker, or an API key limited to the scopes you
-          need.</p
-        >
-      </div>
-    </div>
-
     <div v-if="issued.length" class="pnl-secret" data-test="mfa-recovery-codes">
       <span class="control-field"
-        >Recovery codes Â· shown once. Each one signs you in once if you lose the app.</span
+        >Recovery codes Â· shown once. Each one signs you in once if you lose your passkeys and
+        authenticator app.</span
       >
       <ol class="mfa-codes mono">
         <li v-for="c in issued" :key="c">{{ c }}</li>
@@ -271,28 +325,221 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
       >
     </div>
 
-    <template v-if="status && !enrollment">
-      <p v-if="status.totp.enrolled" class="pnl-note" data-test="mfa-status"
-        >Authenticator app on since {{ since(status.totp.confirmedAt) }} Â·
-        <span data-test="mfa-remaining">{{ status.recoveryCodes.remaining }}</span> recovery
+    <template v-if="status">
+      <p v-if="anyFactor" class="pnl-note" data-test="mfa-codes-status"
+        ><span data-test="mfa-remaining">{{ status.recoveryCodes.remaining }}</span> recovery
         {{ status.recoveryCodes.remaining === 1 ? 'code' : 'codes' }} left</p
       >
-      <p v-else class="pnl-note" data-test="mfa-status">Off. Your password alone signs you in.</p>
+
+      <!-- Passkeys -->
+      <div class="mfa-section" data-test="mfa-passkeys">
+        <div class="mfa-section-h"
+          ><h4 class="mfa-section-t">Passkeys</h4
+          ><UiButton
+            v-if="passkeyUsable && !busyForm && !passkeyLimit"
+            size="sm"
+            :variant="anyFactor ? undefined : 'primary'"
+            data-test="passkey-add"
+            :disabled="busy"
+            @click="openAddPasskey"
+            >Add passkey</UiButton
+          ></div
+        >
+        <p
+          v-if="passkeyAvailability && !passkeyAvailability.ok"
+          class="pnl-note"
+          data-test="passkey-unavailable"
+          >{{ passkeyAvailability.message }}</p
+        >
+        <p v-else-if="passkeyLimit" class="pnl-note"
+          >You have the maximum of {{ status.passkeys?.max }} passkeys. Remove one to add
+          another.</p
+        >
+        <form
+          v-if="adding"
+          class="pnl-form control-row"
+          data-test="passkey-add-form"
+          @submit.prevent="addPasskey"
+        >
+          <label class="control-field"
+            >Passkey name<input
+              v-model="nickname"
+              name="passkey-nickname"
+              class="inp"
+              autocomplete="off"
+              maxlength="64"
+              placeholder="e.g. Alice's laptop"
+              required
+          /></label>
+          <label class="control-field"
+            >Current password<input
+              v-model="password"
+              name="passkey-password"
+              type="password"
+              class="inp"
+              autocomplete="current-password"
+              maxlength="256"
+              required
+          /></label>
+          <UiButton variant="primary" type="submit" data-test="passkey-add-submit" :disabled="busy"
+            >Continue</UiButton
+          ><UiButton type="button" :disabled="busy" @click="closeForms">Cancel</UiButton>
+        </form>
+        <p v-if="adding" class="pnl-note"
+          >The name shows in the audit log and identifies who signed in, since the admin account is
+          shared.</p
+        >
+        <ul v-if="passkeys.length" class="mfa-list" data-test="passkey-list">
+          <li v-for="pk in passkeys" :key="pk.id" class="mfa-item" data-test="passkey-item">
+            <form
+              v-if="renaming === pk.id"
+              class="control-row mfa-item-main"
+              @submit.prevent="renamePasskey"
+            >
+              <label class="control-field"
+                >New name<input
+                  v-model="newName"
+                  name="passkey-rename"
+                  class="inp"
+                  maxlength="64"
+                  required
+              /></label>
+              <UiButton variant="primary" type="submit" :disabled="busy">Save</UiButton
+              ><UiButton type="button" :disabled="busy" @click="renaming = null">Cancel</UiButton>
+            </form>
+            <div v-else class="mfa-item-main">
+              <span class="mfa-item-name" data-test="passkey-name">{{ pk.nickname }}</span>
+              <span class="pnl-note"
+                >Added {{ since(pk.createdAt) }} Â· last used {{ since(pk.lastUsedAt)
+                }}<template v-if="pk.backupEligible"> Â· synced</template></span
+              >
+            </div>
+            <div v-if="renaming !== pk.id && !busyForm" class="pnl-acts"
+              ><UiButton size="sm" :disabled="busy" @click="openRename(pk)">Rename</UiButton
+              ><UiButton
+                size="sm"
+                class="danger"
+                data-test="passkey-remove"
+                :disabled="busy"
+                @click="openGated({ kind: 'remove-passkey', passkey: pk })"
+                >Remove</UiButton
+              ></div
+            >
+          </li>
+        </ul>
+        <p v-else-if="!adding" class="pnl-note">No passkeys.</p>
+      </div>
+
+      <!-- Authenticator app -->
+      <div class="mfa-section" data-test="mfa-totp">
+        <div class="mfa-section-h"
+          ><h4 class="mfa-section-t">Authenticator app</h4
+          ><template v-if="!enrollment && !busyForm"
+            ><UiButton
+              v-if="status.totp.enrolled"
+              size="sm"
+              class="danger"
+              data-test="mfa-remove"
+              :disabled="busy"
+              @click="openGated({ kind: 'remove-totp' })"
+              >Remove</UiButton
+            ><UiButton
+              v-else
+              size="sm"
+              :variant="anyFactor ? undefined : 'primary'"
+              data-test="mfa-enroll"
+              :disabled="busy"
+              @click="openReauth"
+              >Set up authenticator app</UiButton
+            ></template
+          ></div
+        >
+        <form
+          v-if="reauth && !enrollment && !status.totp.enrolled"
+          class="pnl-form control-row"
+          data-test="mfa-reauth"
+          @submit.prevent="startEnrollment"
+        >
+          <label class="control-field"
+            >Current password<input
+              v-model="password"
+              name="mfa-password"
+              type="password"
+              class="inp"
+              autocomplete="current-password"
+              maxlength="256"
+              required
+          /></label>
+          <UiButton variant="primary" type="submit" data-test="mfa-reauth-submit" :disabled="busy"
+            >Continue</UiButton
+          ><UiButton type="button" :disabled="busy" @click="cancelReauth">Cancel</UiButton>
+        </form>
+
+        <div v-if="enrollment" class="mfa-enroll" data-test="mfa-enrollment">
+          <img
+            class="mfa-qr"
+            :src="qr"
+            width="176"
+            height="176"
+            alt="QR code for your authenticator app"
+          />
+          <div class="mfa-enroll-side">
+            <p class="pnl-note"
+              >Scan the QR code with an authenticator app, or enter this key by hand (time-based, 6
+              digits, 30 seconds):</p
+            >
+            <code class="mono mfa-secret" data-test="mfa-secret">{{ groupedSecret }}</code>
+            <form class="control-row" @submit.prevent="confirmEnrollment">
+              <label class="control-field"
+                >Code from the app<input
+                  v-model="confirmCode"
+                  name="mfa-confirm-code"
+                  class="inp mono"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  maxlength="10"
+                  required
+              /></label>
+              <UiButton variant="primary" type="submit" data-test="mfa-confirm" :disabled="busy"
+                >Turn on</UiButton
+              ><UiButton type="button" :disabled="busy" @click="cancelEnrollment">Cancel</UiButton>
+            </form>
+            <p class="pnl-note">This setup expires at {{ since(enrollment.expiresAt) }}.</p>
+          </div>
+        </div>
+        <p v-if="!enrollment" class="pnl-note" data-test="mfa-status">{{
+          status.totp.enrolled
+            ? `On since ${since(status.totp.confirmedAt)}`
+            : anyFactor
+              ? 'Not set up.'
+              : 'Off. Your password alone signs you in.'
+        }}</p>
+      </div>
+
+      <p
+        v-if="principal?.kind === 'member' && (busyForm || !anyFactor)"
+        class="pnl-note"
+        data-test="mfa-member-credential"
+        >Once a second factor is on, your member credential only signs you in here. API calls and
+        MCP clients that use it stop working; for automation, ask an administrator for the narrowest
+        credential: a worker token for one worker, or an API key limited to the scopes you need.</p
+      >
     </template>
 
     <form
-      v-if="gated && status?.totp.enrolled"
+      v-if="gated && anyFactor"
       class="pnl-form control-row"
       data-test="mfa-gated"
       @submit.prevent="submitGated"
     >
       <label class="control-field"
         >Verify with<UiSelect v-model="method" aria-label="Verify with"
-          ><option value="totp">Authenticator code</option
-          ><option value="recovery">Recovery code</option></UiSelect
+          ><option v-for="m in proofMethods" :key="m" :value="m">{{
+            proofLabel[m]
+          }}</option></UiSelect
         ></label
       >
-      <label class="control-field"
+      <label v-if="method !== 'passkey'" class="control-field"
         >Code<input
           v-model="code"
           name="mfa-gated-code"
@@ -304,12 +551,10 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
       <UiButton
         variant="primary"
         type="submit"
-        :class="gated === 'remove' ? 'danger' : undefined"
+        :class="gated.kind === 'regenerate' ? undefined : 'danger'"
         data-test="mfa-gated-submit"
         :disabled="busy"
-        >{{
-          gated === 'remove' ? 'Remove authenticator app' : 'Issue new codes'
-        }}</UiButton><UiButton type="button" :disabled="busy" @click="gated = null"
+        >{{ gatedLabel }}</UiButton><UiButton type="button" :disabled="busy" @click="gated = null"
         >Cancel</UiButton
       >
     </form>
@@ -338,6 +583,50 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
   overflow-wrap: anywhere;
   font-size: 13px;
   user-select: all;
+}
+.mfa-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--b1);
+}
+.mfa-section-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mfa-section-t {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.mfa-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mfa-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.mfa-item-main {
+  display: flex;
+  flex: 1 1 240px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.mfa-item-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
 }
 .mfa-codes {
   display: grid;

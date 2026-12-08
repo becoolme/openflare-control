@@ -205,6 +205,13 @@ maybe('TOTP second factor e2e', () => {
     const before = await call('GET', '/api/v1/auth/mfa', session(token))
     expect(before.body.data).toEqual({
       totp: { enrolled: false, confirmedAt: null, pendingExpiresAt: null },
+      passkeys: {
+        available: false,
+        unavailableReason: 'not_configured',
+        unavailableMessage: expect.stringContaining('CONSOLE_PUBLIC_ORIGIN'),
+        max: 20,
+        items: [],
+      },
       recoveryCodes: { remaining: 0 },
     })
     // A mutation from a session needs the console request header.
@@ -852,6 +859,7 @@ maybe('TOTP second factor e2e', () => {
     expect(removed.status, removed.text).toBe(200)
     expect(removed.body.data).toEqual({
       removed: true,
+      lastFactor: true,
       recoveryCodesDeleted: 9,
       sessionsRevoked: 0,
     })

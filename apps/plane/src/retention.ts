@@ -178,6 +178,8 @@ export async function pruneRetention(
   await pool.query(
     `delete from plane_mfa_totp where confirmed_at is null and created_at < now() - interval '1 day'`
   )
+  // WebAuthn challenges live five minutes; one never answered is dead.
+  await pool.query(`delete from plane_mfa_challenges where expires_at < now() - interval '1 hour'`)
   // Attempt counters only matter while a window or lock is open, except the
   // principal-wide strikes, which stay until a successful check or a reset.
   await pool.query(
