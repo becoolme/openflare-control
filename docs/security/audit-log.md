@@ -96,8 +96,19 @@ and exchange, member create and grants, worker create, hostname claims,
 backups, worker tokens and team creation.
 
 Calls made through the MCP server's `execute` tool are attributed to the MCP
-client (`actor_kind=mcp`, `actor_id=<client id>`) with the delegated
-principal in `details.via` and the MCP caller's address as `source_ip`.
+client (`actor_kind=mcp`, `actor_id=<client id>`). In addition to the ordinary
+mutation/403 audit events emitted by the management router, the MCP bridge
+records one `mcp.execute` row for every management request it attempts,
+including reads and requests denied before dispatch by the MCP operation
+policy. These rows use `resource_kind=management_api` and contain only the
+method, resolved route template, status, delegated principal in
+`details.principal`, `details.via=mcp` and, for pre-dispatch refusals, a
+stable reason. They never contain concrete paths, query values, request bodies
+or response bodies. The MCP caller's address is used as `source_ip`. Rows for
+pre-dispatch refusals (`operation_not_available_via_mcp`, `route_not_found`)
+share a process-wide budget of 300 per minute, like credential failures, and a
+suppressed count is logged when the budget is exceeded; dispatched requests
+are always recorded.
 
 The console reports events that never reach the plane through
 `POST /api/v1/audit-events`, restricted to `console.*` and `update.*`
