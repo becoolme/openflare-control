@@ -152,11 +152,16 @@ export const rollbackContainerInput = z
   })
   .strict()
 
+export const DEFAULT_ROLLBACK_RETENTION = 10
+export const MIN_ROLLBACK_RETENTION = 1
+export const MAX_ROLLBACK_RETENTION = 100
+
 export const rollbackRetentionInput = z
   .object({
-    /** Number of newest deployments retained for rollback. Zero and null are rejected:
+    /** Number of previous deployments kept as rollback targets. The active
+     * deployment is always kept in addition. Zero, blank and null are rejected:
      * they must never silently mean “keep nothing”. */
-    retention: z.number().int().min(1).max(100),
+    retention: z.number().int().min(MIN_ROLLBACK_RETENTION).max(MAX_ROLLBACK_RETENTION),
   })
   .strict()
 

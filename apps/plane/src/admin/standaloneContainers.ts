@@ -82,6 +82,9 @@ import {
 import { loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
+  DEFAULT_ROLLBACK_RETENTION,
+  MAX_ROLLBACK_RETENTION,
+  MIN_ROLLBACK_RETENTION,
   planContainerRollback,
   rollbackContainerInput,
   rollbackRetentionInput,
@@ -378,7 +381,8 @@ function mapContainer(
     environmentId: s(r.environment_id),
     status: s(r.status),
     activeDeploymentId: r.active_deployment_id == null ? null : s(r.active_deployment_id),
-    rollbackRetention: r.rollback_retention == null ? 10 : Number(r.rollback_retention),
+    rollbackRetention:
+      r.rollback_retention == null ? DEFAULT_ROLLBACK_RETENTION : Number(r.rollback_retention),
     spec: spec ? publicSpec(spec) : null,
     /** Set when created from a template; `connection` masks the password. */
     template:
@@ -504,16 +508,23 @@ async function secretValues(
   }))
 }
 
-/** Keep the newest N deployment rows and remove snapshots orphaned by that
- * bounded history. The active row is always the newest because every activation
- * is represented by a fresh deployment row. */
+/** Keep the active deployment plus the newest N other deployments (the
+ * rollback window) and remove snapshots orphaned by that bounded history.
+ * The active row is excluded explicitly instead of relying on it being the
+ * newest: `created_at` is the transaction start time, so a deployment that
+ * waited on the container lock can carry an older timestamp than a row it
+ * superseded, and rows written by other paths may be newer than the active one. */
 async function pruneDeploymentHistory(client: PoolClient, containerId: string): Promise<number> {
   const [container] = await rows(
     client,
-    'select rollback_retention from plane_containers where container_id=$1',
+    'select rollback_retention, active_deployment_id from plane_containers where container_id=$1',
     [containerId]
   )
-  const keep = Math.max(1, Math.min(100, Number(container?.rollback_retention ?? 10)))
+  const retention = Number(container?.rollback_retention ?? DEFAULT_ROLLBACK_RETENTION)
+  const keep = Number.isInteger(retention)
+    ? Math.max(MIN_ROLLBACK_RETENTION, Math.min(MAX_ROLLBACK_RETENTION, retention))
+    : DEFAULT_ROLLBACK_RETENTION
+  const active = container?.active_deployment_id == null ? null : s(container.active_deployment_id)
   const deleted = await client.query(
     `delete from plane_container_deployments
       where container_id=$1 and deployment_id in (
@@ -521,11 +532,11 @@ async function pruneDeploymentHistory(client: PoolClient, containerId: string): 
           select deployment_id,
                  row_number() over (order by created_at desc, deployment_id desc) as rn
             from plane_container_deployments
-           where container_id=$1
+           where container_id=$1 and deployment_id is distinct from $3
         ) ranked
         where rn > $2
       )`,
-    [containerId, keep]
+    [containerId, keep, active]
   )
   await client.query(
     `delete from plane_container_env_snapshots snap

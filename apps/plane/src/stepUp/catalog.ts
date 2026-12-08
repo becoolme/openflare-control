@@ -639,6 +639,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Roll back a container service',
       [`POST ${CONTAINER}/rollback`],
     ],
+    [
+      'containers.rollback_settings.set',
+      'medium',
+      'Change container rollback retention',
+      [`PUT ${CONTAINER}/rollback-settings`],
+    ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [
       'containers.var.delete',

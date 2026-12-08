@@ -315,15 +315,41 @@ maybe('standalone containers e2e', () => {
       reason: 'legacy-deployment',
     })
 
-    for (const invalid of [{ retention: 0 }, { retention: null }, {}]) {
+    for (const invalid of [
+      { retention: 0 },
+      { retention: null },
+      { retention: '' },
+      { retention: -1 },
+      { retention: 101 },
+      {},
+    ]) {
       expect((await call('PUT', `${base}/shop/rollback-settings`, invalid)).status).toBe(400)
     }
+    // Retention counts rollback targets; the active deployment is always kept
+    // on top of them, even though the legacy row above is newer than it.
     const retained = await call('PUT', `${base}/shop/rollback-settings`, { retention: 2 })
     expect(retained.status).toBe(200)
     expect(retained.body.data.rollbackRetention).toBe(2)
     const bounded = await call('GET', `${base}/shop/deployments`)
-    expect(bounded.body.data.deployments).toHaveLength(2)
+    expect(bounded.body.data.deployments).toHaveLength(3)
     expect(bounded.body.data.deployments.some((d: any) => d.active)).toBe(true)
+    const activeBefore = bounded.body.data.deployments.find((d: any) => d.active).deploymentId
+    const minimal = await call('PUT', `${base}/shop/rollback-settings`, { retention: 1 })
+    expect(minimal.status).toBe(200)
+    const kept = (await call('GET', `${base}/shop/deployments`)).body.data.deployments
+    expect(kept).toHaveLength(2)
+    expect(kept.map((d: any) => d.deploymentId).sort()).toEqual([activeBefore, legacyId].sort())
+    // A new deployment keeps the previous active one as the rollback target.
+    await pool.query('delete from plane_container_deployments where deployment_id=$1', [legacyId])
+    expect((await call('POST', `${base}/shop/restart`)).status).toBe(200)
+    const afterRestart = (await call('GET', `${base}/shop/deployments`)).body.data.deployments
+    expect(afterRestart).toHaveLength(2)
+    expect(afterRestart.map((d: any) => d.deploymentId)).toContain(activeBefore)
+    const back = await rollbackWithConfirmation(`${base}/shop`, activeBefore)
+    expect(back.status).toBe(200)
+    expect((await call('PUT', `${base}/shop/rollback-settings`, { retention: 10 })).status).toBe(
+      200
+    )
     expect((await call('POST', `${base}/shop/rollback`, { deploymentId: 'dep_x' })).status).toBe(
       400
     )
