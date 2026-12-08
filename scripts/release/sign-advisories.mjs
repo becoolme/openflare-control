@@ -13,7 +13,7 @@ import { dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import {
   BUNDLED_ADVISORY_KEYS,
-  MAX_FEED_LIFETIME_MS,
+  MAX_FEED_AGE_MS,
   advisoryFeedSigningBytes,
   validateAdvisoryFeedPayload,
   verifySignedAdvisoryFeed,
@@ -117,7 +117,7 @@ if (!bundled) {
 
 const now = Date.now()
 const issuedAt = values['issued-at'] ?? new Date(now).toISOString()
-const expiresAt = values['expires-at'] ?? new Date(now + MAX_FEED_LIFETIME_MS).toISOString()
+const expiresAt = values['expires-at'] ?? new Date(now + MAX_FEED_AGE_MS).toISOString()
 const payload = validateAdvisoryFeedPayload({
   schemaVersion: 1,
   revision,

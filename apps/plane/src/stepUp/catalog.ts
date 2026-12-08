@@ -104,6 +104,16 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
     reason:
       "Revokes the caller's other sessions. Like a single revocation it only removes access and must work without a second factor.",
   },
+  {
+    route: 'POST /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Hides a release advisory notice for the calling principal only. Dismissal is per actor, changes no shared state and never hides the advisory from anyone else.',
+  },
+  {
+    route: 'DELETE /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Restores a release advisory notice the calling principal dismissed. Like dismissal it is scoped to the caller and only makes a notice visible again.',
+  },
 ]
 
 /** Reads that are themselves sensitive and must carry an action id. */

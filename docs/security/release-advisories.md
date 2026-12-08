@@ -18,7 +18,7 @@ The published document is a signed envelope:
     "schemaVersion": 1,
     "revision": 42,
     "issuedAt": "2026-12-07T00:00:00Z",
-    "expiresAt": "2026-12-21T00:00:00Z",
+    "expiresAt": "2026-12-11T00:00:00Z",
     "advisories": []
   },
   "signature": "base64url-ed25519-signature"
@@ -87,10 +87,13 @@ Both the plane and the updater reject a feed when any of these checks fail:
   public key;
 - `expiresAt` in the past;
 - `expiresAt - issuedAt` longer than 14 days;
-- the feed is older than the maximum accepted age (14 days by default),
-  independent of what `expiresAt` claims;
+- the feed is older than the maximum accepted age (4 days by default),
+  independent of what `expiresAt` claims. The feed is re-signed daily, so this
+  tolerates three missed signing runs;
 - `issuedAt` more than five minutes in the future;
-- `revision` lower than the highest revision previously accepted.
+- `revision` lower than the highest revision previously accepted;
+- `revision` equal to the highest revision previously accepted but with a
+  different payload. A changed document always needs a higher revision.
 
 When validation fails, the surface reports **advisory feed unavailable** and
 carries on with normal operations. The previous revision floor is retained so
@@ -112,8 +115,12 @@ job:
 6. replaces `signed-advisories.json` on the `security-feed` release.
 
 A missing signing key fails the job instead of publishing an unsigned or stale
-feed. Maintainers must configure the repository secret before the daily job can
-publish.
+feed. The job only runs on `refs/heads/main`, and its signing step runs in the
+`security-advisories` GitHub environment. Maintainers must create that
+environment, restrict its deployment branches to `main`, and store
+`OPENFLARE_ADVISORY_SIGNING_KEY` as an environment secret (not a repository
+secret) before the daily job can publish. A workflow run from any other branch
+then neither starts the job nor sees the key.
 
 ### One-time key setup
 
@@ -122,8 +129,8 @@ openssl genpkey -algorithm ed25519 -out advisory-signing-key.pem
 openssl pkey -in advisory-signing-key.pem -pubout -outform DER | base64
 ```
 
-Store the private key as the `OPENFLARE_ADVISORY_SIGNING_KEY` repository
-secret. Add the printed public key to
+Store the private key as the `OPENFLARE_ADVISORY_SIGNING_KEY` secret of the
+`security-advisories` environment. Add the printed public key to
 [`security/advisory-keys.json`](../../security/advisory-keys.json) under a new
 key id, and sign with that key id:
 

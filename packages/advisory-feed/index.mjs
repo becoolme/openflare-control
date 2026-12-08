@@ -6,19 +6,20 @@
  * updater both consume it so an advisory cannot mean two different things to
  * the two surfaces that display it.
  */
-import { createPublicKey, verify as cryptoVerify } from 'node:crypto'
+import { createHash, createPublicKey, verify as cryptoVerify } from 'node:crypto'
 
 export const ADVISORY_SEVERITIES = ['info', 'low', 'medium', 'high', 'critical']
 export const ADVISORY_ANNOUNCE = ['none', 'banner', 'modal']
 
 /**
- * A feed is deliberately short-lived: CI re-signs it daily, while clients
- * reject anything older than this even when its own `expiresAt` claims
- * otherwise. This bounds the damage from a compromised signing key and from
- * an operator freezing an old (but correctly signed) document.
+ * A feed is deliberately short-lived. `expiresAt - issuedAt` may never exceed
+ * the lifetime cap, and clients independently reject a feed issued longer ago
+ * than the maximum age even when its own `expiresAt` claims otherwise. CI
+ * re-signs daily, so the four-day age leaves three missed runs of slack while
+ * bounding how long a frozen (but correctly signed) document stays accepted.
  */
 export const MAX_FEED_LIFETIME_MS = 14 * 24 * 60 * 60 * 1000
-export const MAX_FEED_AGE_MS = MAX_FEED_LIFETIME_MS
+export const MAX_FEED_AGE_MS = 4 * 24 * 60 * 60 * 1000
 /** Tolerated clock skew for a feed issued a little in the future. */
 export const FEED_CLOCK_SKEW_MS = 5 * 60 * 1000
 export const MAX_ADVISORIES = 1000
@@ -207,6 +208,15 @@ export function validateAdvisoryFeedPayload(raw) {
   }
 }
 
+/**
+ * Stable identity of a feed payload: SHA-256 (hex) of its canonical JSON.
+ * Clients persist it with the highest accepted revision so a different
+ * document that reuses that revision is rejected.
+ */
+export function advisoryPayloadDigest(payload) {
+  return createHash('sha256').update(canonicalJson(payload), 'utf8').digest('hex')
+}
+
 /** Bytes covered by the Ed25519 signature: the envelope without `signature`. */
 export function advisoryFeedSigningBytes(envelope) {
   const signed = { ...envelope }
@@ -231,6 +241,11 @@ function decodeBase64(value, what) {
  * Checks deliberately run in this order: shape, trusted key, signature,
  * payload, freshness, revision floor. A caller must never act on partially
  * validated data from an invalid envelope.
+ *
+ * A revision equal to `revisionFloor` is accepted only when its payload digest
+ * equals `acceptedPayloadDigest` (the digest of the document accepted at that
+ * revision): re-reading the same document is fine, but a different document
+ * must carry a strictly higher revision.
  */
 export function verifySignedAdvisoryFeed(
   raw,
@@ -238,6 +253,7 @@ export function verifySignedAdvisoryFeed(
     trustedKeys = BUNDLED_ADVISORY_KEYS,
     now = Date.now(),
     revisionFloor = 0,
+    acceptedPayloadDigest = null,
     maxLifetimeMs = MAX_FEED_LIFETIME_MS,
     maxAgeMs = MAX_FEED_AGE_MS,
   } = {}
@@ -285,8 +301,16 @@ export function verifySignedAdvisoryFeed(
   if (feed.revision < revisionFloor) {
     fail('ADVISORY_FEED_ROLLBACK', 'feed revision is below the highest accepted revision')
   }
+  const payloadDigest = advisoryPayloadDigest(raw.payload)
+  if (feed.revision === revisionFloor && payloadDigest !== acceptedPayloadDigest) {
+    fail(
+      'ADVISORY_FEED_ROLLBACK',
+      'feed reuses the highest accepted revision for a different document'
+    )
+  }
   return {
     feed,
+    payloadDigest,
     keyId: raw.keyId,
     revision: feed.revision,
     issuedAt: feed.issuedAt,

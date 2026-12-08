@@ -154,7 +154,7 @@ onBeforeUnmount(() => {
   line-height: 1.45;
 }
 .advisory-remediation :deep(code) {
-  font-family: var(--mono, monospace);
+  font-family: 'Geist Mono', monospace;
 }
 .advisory-remediation :deep(.md-li) {
   display: inline-block;

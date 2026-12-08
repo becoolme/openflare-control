@@ -205,6 +205,22 @@ maybe('signed release advisories', () => {
     expect(newer.payload.revision).toBe(5)
   })
 
+  it('accepts the stored document again but refuses a different one at the same revision', async () => {
+    await service.refresh()
+    await service.refresh()
+    const swapped = new AdvisoryService(pool, config(), {
+      fetchImpl: responseFor(
+        signed(feed({ revision: 5, advisories: [advisory({ severity: 'low' })] }))
+      ),
+      now: () => NOW,
+    })
+    await expect(swapped.refresh()).rejects.toMatchObject({ code: 'ADVISORY_FEED_ROLLBACK' })
+    const state = await swapped.current()
+    expect(state.status).toBe('ok')
+    expect(state.feed?.revision).toBe(5)
+    expect(state.advisories[0]?.severity).toBe('high')
+  })
+
   it('hides an expired stored feed without losing the revision floor', async () => {
     const expired = signed(
       feed({

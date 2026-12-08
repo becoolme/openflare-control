@@ -29,6 +29,8 @@ export interface AdvisoryFeedPayload {
 
 export interface VerifiedAdvisoryFeed {
   feed: AdvisoryFeedPayload
+  /** SHA-256 (hex) of the canonical payload JSON. */
+  payloadDigest: string
   keyId: string
   revision: number
   issuedAt: string
@@ -51,6 +53,8 @@ export interface VerifyAdvisoryFeedOptions {
   trustedKeys?: Record<string, string>
   now?: number
   revisionFloor?: number
+  /** Digest of the payload accepted at `revisionFloor`; required to accept that revision again. */
+  acceptedPayloadDigest?: string | null
   maxLifetimeMs?: number
   maxAgeMs?: number
 }
@@ -73,6 +77,7 @@ export function canonicalJson(value: unknown): string
 export function validateAdvisoryAdvisory(raw: unknown, index?: number): Advisory
 export function validateAdvisoryFeedPayload(raw: unknown): AdvisoryFeedPayload
 export function advisoryFeedSigningBytes(envelope: unknown): Buffer
+export function advisoryPayloadDigest(payload: unknown): string
 export function verifySignedAdvisoryFeed(
   raw: unknown,
   options?: VerifyAdvisoryFeedOptions

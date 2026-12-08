@@ -3,8 +3,10 @@ import { generateKeyPairSync, sign } from 'node:crypto'
 import { test } from 'node:test'
 import {
   AdvisoryFeedError,
+  MAX_FEED_AGE_MS,
   MAX_FEED_LIFETIME_MS,
   advisoryFeedSigningBytes,
+  advisoryPayloadDigest,
   canonicalJson,
   evaluateAdvisories,
   parseAndVerifyAdvisoryFeed,
@@ -214,7 +216,55 @@ test('enforces the revision floor', () => {
     (error) => error.code === 'ADVISORY_FEED_ROLLBACK'
   )
   assert.doesNotThrow(() =>
-    verifySignedAdvisoryFeed(envelope(), { trustedKeys: KEYS, now: NOW, revisionFloor: 7 })
+    verifySignedAdvisoryFeed(envelope(), { trustedKeys: KEYS, now: NOW, revisionFloor: 6 })
+  )
+})
+
+test('accepts the floor revision only for the same payload', () => {
+  const accepted = verifySignedAdvisoryFeed(envelope(), { trustedKeys: KEYS, now: NOW })
+  assert.equal(accepted.payloadDigest, advisoryPayloadDigest(payload()))
+  assert.match(accepted.payloadDigest, /^[0-9a-f]{64}$/)
+  assert.doesNotThrow(() =>
+    verifySignedAdvisoryFeed(envelope(), {
+      trustedKeys: KEYS,
+      now: NOW,
+      revisionFloor: 7,
+      acceptedPayloadDigest: accepted.payloadDigest,
+    })
+  )
+  const swapped = envelope(payload({ advisories: [advisory({ severity: 'low' })] }))
+  assert.throws(
+    () =>
+      verifySignedAdvisoryFeed(swapped, {
+        trustedKeys: KEYS,
+        now: NOW,
+        revisionFloor: 7,
+        acceptedPayloadDigest: accepted.payloadDigest,
+      }),
+    (error) => error.code === 'ADVISORY_FEED_ROLLBACK'
+  )
+  // Without proof of the accepted document, an equal revision is not trusted.
+  assert.throws(
+    () => verifySignedAdvisoryFeed(envelope(), { trustedKeys: KEYS, now: NOW, revisionFloor: 7 }),
+    (error) => error.code === 'ADVISORY_FEED_ROLLBACK'
+  )
+})
+
+test('the default maximum age tolerates a few missed daily signing runs', () => {
+  assert.equal(MAX_FEED_AGE_MS, 4 * 24 * 60 * 60 * 1000)
+  assert.ok(MAX_FEED_AGE_MS <= MAX_FEED_LIFETIME_MS)
+  assert.throws(
+    () =>
+      verifySignedAdvisoryFeed(
+        envelope(
+          payload({
+            issuedAt: new Date(NOW - MAX_FEED_AGE_MS - 1000).toISOString(),
+            expiresAt: new Date(NOW + 24 * 60 * 60 * 1000).toISOString(),
+          })
+        ),
+        { trustedKeys: KEYS, now: NOW }
+      ),
+    (error) => error.code === 'ADVISORY_FEED_STALE'
   )
 })
 

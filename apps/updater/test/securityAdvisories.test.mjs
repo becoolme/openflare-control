@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
@@ -133,6 +133,34 @@ test('rejects a revision rollback and keeps the stored floor', async () => {
   await assert.rejects(rollback.refresh(), (error) => error.code === 'ADVISORY_FEED_ROLLBACK')
   const state = await rollback.current({ version: '0.10.4' })
   assert.equal(state.feed.revision, 5)
+})
+
+test('accepts the same document at the floor revision but rejects a different one', async () => {
+  const store = storeFor('equal-revision', signed(feed({ revision: 6 })))
+  await store.refresh()
+  await storeFor('equal-revision', signed(feed({ revision: 6 }))).refresh()
+  const swapped = storeFor(
+    'equal-revision',
+    signed(feed({ revision: 6, advisories: [advisory({ severity: 'low' })] }))
+  )
+  await assert.rejects(swapped.refresh(), (error) => error.code === 'ADVISORY_FEED_ROLLBACK')
+  const state = await swapped.current({ version: '0.10.4' })
+  assert.equal(state.status, 'ok')
+  assert.equal(state.advisories[0].severity, 'high')
+})
+
+test('warns when an unreadable state file resets the revision floor', async (t) => {
+  const warnings = []
+  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')))
+  const stateFile = join(dir, 'corrupt.json')
+  await writeFile(stateFile, '{not json')
+  const store = new AdvisoryFeedStore(stateFile, config(), {
+    fetchImpl: responseFor(signed(feed())),
+    now: () => NOW,
+  })
+  assert.equal(await store.readState(), null)
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /not valid JSON; the revision floor is reset/)
 })
 
 test('rejects feeds signed by an untrusted key and reports a neutral status', async () => {

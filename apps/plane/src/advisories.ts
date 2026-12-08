@@ -10,6 +10,7 @@ import {
   BUNDLED_ADVISORY_KEYS,
   OFFICIAL_ADVISORY_FEED_URL,
   AdvisoryFeedError,
+  advisoryPayloadDigest,
   evaluateAdvisories,
   normalizeAdvisoryDigests,
   parseAndVerifyAdvisoryFeed,
@@ -53,6 +54,17 @@ interface StoredFeedRow {
   revision: string | number
   envelope: unknown
   fetched_at: Date | string
+}
+
+/** Digest of the payload accepted at the stored revision floor, or null. */
+function storedPayloadDigest(stored: StoredFeedRow | null): string | null {
+  const envelope = stored?.envelope
+  if (!envelope || typeof envelope !== 'object' || !('payload' in envelope)) return null
+  try {
+    return advisoryPayloadDigest((envelope as { payload: unknown }).payload)
+  } catch {
+    return null
+  }
 }
 
 function parseTrustedKeys(raw: string | undefined): Record<string, string> {
@@ -265,6 +277,7 @@ export class AdvisoryService {
           trustedKeys: this.config.trustedKeys,
           now: this.now(),
           revisionFloor: floor,
+          acceptedPayloadDigest: storedPayloadDigest(stored),
         })
         const envelope = JSON.parse(text)
         await this.pool.query(
@@ -351,6 +364,7 @@ export class AdvisoryService {
         trustedKeys: this.config.trustedKeys,
         now: this.now(),
         revisionFloor: Number(stored.revision),
+        acceptedPayloadDigest: storedPayloadDigest(stored),
       })
     } catch (error) {
       return {

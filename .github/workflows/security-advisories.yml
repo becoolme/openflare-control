@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-advisories
@@ -18,7 +18,16 @@ concurrency:
 
 jobs:
   sign:
+    # Only reviewed advisory sources on main may be signed. A manual dispatch
+    # from any other branch would otherwise let anyone with write access sign
+    # and publish a forged feed. The signing key lives only in the
+    # `security-advisories` environment, whose deployment branch policy must
+    # be restricted to main so the secret is unavailable to other refs.
+    if: github.ref == 'refs/heads/main'
+    environment: security-advisories
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       FEED_RELEASE: security-feed
@@ -43,10 +52,12 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/advisories
           revision=0
-          if gh release view "$FEED_RELEASE" >/dev/null 2>&1; then
-            if gh release download "$FEED_RELEASE" --pattern "$FEED_ASSET" --dir /tmp/advisories --clobber; then
-              revision=$(node -e "const f=require('/tmp/advisories/$FEED_ASSET'); const r=f?.payload?.revision; if (!Number.isSafeInteger(r) || r < 1) process.exit(1); process.stdout.write(String(r))")
-            fi
+          if gh release view "$FEED_RELEASE" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$FEED_ASSET"; then
+            # The asset exists: a failed download or an unreadable revision
+            # must fail the job, never restart the feed at revision 1 (every
+            # client would reject it as a rollback).
+            gh release download "$FEED_RELEASE" --pattern "$FEED_ASSET" --dir /tmp/advisories --clobber
+            revision=$(node -e "const f=require('/tmp/advisories/$FEED_ASSET'); const r=f?.payload?.revision; if (!Number.isSafeInteger(r) || r < 1) process.exit(1); process.stdout.write(String(r))")
           fi
           echo "next=$((revision + 1))" >> "$GITHUB_OUTPUT"
 

@@ -10,6 +10,7 @@ import {
   BUNDLED_ADVISORY_KEYS,
   OFFICIAL_ADVISORY_FEED_URL,
   AdvisoryFeedError,
+  advisoryPayloadDigest,
   evaluateAdvisories,
   normalizeAdvisoryDigests,
   parseAndVerifyAdvisoryFeed,
@@ -42,6 +43,17 @@ function parseTrustedKeys(raw) {
     throw new Error('OPENFLARE_ADVISORY_PUBLIC_KEYS must contain at least one key')
   }
   return keys
+}
+
+/** Digest of the payload accepted at the persisted revision floor, or null. */
+function statePayloadDigest(state) {
+  const payload = state?.envelope?.payload
+  if (payload === undefined || payload === null) return null
+  try {
+    return advisoryPayloadDigest(payload)
+  } catch {
+    return null
+  }
 }
 
 function parseInstalledDigests(raw) {
@@ -105,16 +117,37 @@ export class AdvisoryFeedStore {
   }
 
   async readState() {
+    let text
     try {
-      const parsed = JSON.parse(await readFile(this.stateFile, 'utf8'))
-      if (!parsed || typeof parsed !== 'object') return null
-      const revision = Number(parsed.revision)
-      if (!Number.isSafeInteger(revision) || revision < 1) return null
-      return { revision, envelope: parsed.envelope, fetchedAt: parsed.fetchedAt ?? null }
+      text = await readFile(this.stateFile, 'utf8')
     } catch (error) {
       if (error?.code === 'ENOENT') return null
+      // An unreadable state file drops the persisted revision floor, so the
+      // next refresh accepts any correctly signed revision. Say so loudly.
+      console.warn(
+        `[openflare-updater] advisory feed state ${this.stateFile} is unreadable; the revision floor is reset:`,
+        error instanceof Error ? error.message : error
+      )
       return null
     }
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch (error) {
+      console.warn(
+        `[openflare-updater] advisory feed state ${this.stateFile} is not valid JSON; the revision floor is reset:`,
+        error instanceof Error ? error.message : error
+      )
+      return null
+    }
+    const revision = Number(parsed?.revision)
+    if (!parsed || typeof parsed !== 'object' || !Number.isSafeInteger(revision) || revision < 1) {
+      console.warn(
+        `[openflare-updater] advisory feed state ${this.stateFile} has no valid revision; the revision floor is reset`
+      )
+      return null
+    }
+    return { revision, envelope: parsed.envelope, fetchedAt: parsed.fetchedAt ?? null }
   }
 
   async writeState(state) {
@@ -152,6 +185,7 @@ export class AdvisoryFeedStore {
           trustedKeys: this.config.trustedKeys,
           now: this.now(),
           revisionFloor: previous?.revision ?? 0,
+          acceptedPayloadDigest: statePayloadDigest(previous),
         })
         await this.writeState({
           revision: verified.revision,
@@ -194,6 +228,7 @@ export class AdvisoryFeedStore {
         trustedKeys: this.config.trustedKeys,
         now: this.now(),
         revisionFloor: state.revision,
+        acceptedPayloadDigest: statePayloadDigest(state),
       })
       return {
         status: 'ok',
