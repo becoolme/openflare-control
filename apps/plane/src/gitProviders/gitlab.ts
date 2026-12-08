@@ -13,6 +13,8 @@ import {
   optionalSha,
 } from './forge.js'
 import {
+  collectPushChangedFiles,
+  isRedeployAllCommit,
   objectOrNull,
   parseJsonObject,
   printableHeader,
@@ -49,12 +51,25 @@ const EVENT_TYPES: Readonly<Record<string, string>> = {
   'System Hook': 'system',
 }
 
+const pushCommitSchema = z
+  .object({
+    id: z.string().max(64).optional(),
+    message: z.string().max(100_000).optional(),
+    added: z.array(z.string()).optional(),
+    modified: z.array(z.string()).optional(),
+    removed: z.array(z.string()).optional(),
+  })
+  .passthrough()
+
 const pushPayloadSchema = z
   .object({
     object_kind: z.literal('push'),
     ref: z.string().min(1).max(512),
     before: z.string().regex(shaHex).nullable().optional(),
     after: z.string().regex(shaHex),
+    total_commits_count: z.number().int().nonnegative().optional(),
+    message: z.string().max(100_000).nullable().optional(),
+    commits: z.array(pushCommitSchema).max(10_000).optional(),
     user_username: z.string().min(1).max(255).nullable().optional(),
     project: z.object({ path_with_namespace: z.string().min(3).max(511) }).passthrough(),
   })
@@ -70,6 +85,10 @@ function parsePush(deliveryId: string, payload: unknown): GitWebhookEvent {
   const body = parsed.data
   const repository = splitGitLabPath(body.project.path_with_namespace)
   if (!repository) throw invalidPushPayload()
+  const changedFiles = collectPushChangedFiles(body.commits, {
+    totalCommits: body.total_commits_count,
+  })
+  const headMessage = body.commits?.at(-1)?.message ?? body.message
   return {
     provider: 'gitlab',
     deliveryId,
@@ -82,6 +101,8 @@ function parsePush(deliveryId: string, payload: unknown): GitWebhookEvent {
     commitSha: body.after,
     beforeCommitSha: body.before ?? null,
     actorLogin: boundedLogin(body.user_username),
+    ...(changedFiles ? { changedFiles } : {}),
+    ...(isRedeployAllCommit(headMessage) ? { redeployAll: true } : {}),
     metadata: {},
   }
 }

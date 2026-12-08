@@ -121,6 +121,7 @@
       "method": "POST",
       "path": "/api/v1/auth/sign-in",
       "fields": [
+        "enrollmentRequired",
         "principal.kind",
         "principal.login",
         "secondFactorMethods[]",
@@ -159,6 +160,7 @@
       "path": "/api/v1/auth/session",
       "fields": [
         "aal",
+        "enrollmentRequired",
         "principal.kind",
         "principal.login",
         "secondFactorMethods[]",

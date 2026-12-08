@@ -122,16 +122,22 @@ export class PasskeyRequestError extends Error {
 
 /** Ask the plane for a challenge for `purpose`, then let the browser sign
  *  it. Returns the proof body for `/api/v1/auth/verify` and the
- *  factor-gated routes. A plane refusal is a {@link PasskeyRequestError};
- *  a prompt failure is whatever the browser threw. */
+ *  factor-gated routes. A step-up for one action passes `binding`: the
+ *  plane binds the challenge to that action and resource path, so the
+ *  assertion cannot confirm anything else. A plane refusal is a
+ *  {@link PasskeyRequestError}; a prompt failure is whatever the browser
+ *  threw. */
 export async function passkeyProof(
-  purpose: PasskeyPurpose
+  purpose: PasskeyPurpose,
+  binding?: { action: string; resource: string }
 ): Promise<{ method: 'passkey'; response: AuthenticationResponseJSON }> {
   const res = await fetch('/api/v1/auth/verify/options', {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
-    body: JSON.stringify({ purpose }),
+    body: JSON.stringify(
+      binding ? { purpose, action: binding.action, resource: binding.resource } : { purpose }
+    ),
   })
   const body = (await res.json().catch(() => null)) as {
     data?: { options?: PublicKeyCredentialRequestOptionsJSON }
