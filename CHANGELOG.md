@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-08 — unreleased: ofctl operator CLI
+
+- **`ofctl` is the operator CLI for a self-hosted Docker all-in-one installation.** It ships from this repository under the same release tag and signing as the images, and runs as root on the server it manages. `ofctl install` keeps the existing installer flow (including `--non-interactive` and a new `--config FILE` replay of non-secret answers); `status` reports release, service health, updater state and certificate expiry (`--json`); `start`, `stop`, `restart` and `logs` use the installation's exact env file, profile and overlay resolution; `upgrade` delegates to the updater's own job, lock and admission path; `uninstall` keeps volumes and the config root unless `--purge-data` is confirmed.
+- **One-line bootstrap.** Stable releases now publish `ofctl`, `ofctl.sha256` and `ofctl.sigstore.json`, plus a small `install` bootstrap that resolves the tag, verifies the sha256, installs to `/usr/local/bin/ofctl` and runs `ofctl install`. `install.sh` remains as a compatibility shim and release asset.
+- **Fail-closed guards.** The installer refuses to run when a Compose project named `openflare-all-in-one` already has containers but no installation env file, and prints the inspection command instead of adopting or removing anything. A release-packaged `ofctl` refuses day-2 actions on an installation pinned to another release, except `upgrade`, `doctor` and `status`.
+
+## 2026-12-08 — unreleased: passkeys as a second factor and mediated container exec
+
 ## 2026-12-08 — unreleased: passkeys as a second factor, step-up confirmation and mediated container exec
 
 - **Step-up confirmation for protected actions.** With a second factor enrolled, protected management actions ask the console session to confirm it again: the console opens a shared "Confirm it's you" dialog (passkey, authenticator code or recovery code), retries the request once confirmed, and shows an error when it is cancelled. The step-up policy introduced in 0.12.0 is now enforced: per action `grace` (a confirmation within 1–60 minutes, default 5, covers it) or `always` (a single-use token bound to the session, action and request path, valid for two minutes). The default Recommended preset protects CLI login approval, API key creation and MCP consent among others.

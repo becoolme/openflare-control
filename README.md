@@ -78,6 +78,30 @@ answers `127.0.0.1`. It is not a general resolver and does not affect other
 domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
 for ports, verification, removal and custom-domain setup.
 
+### Developer CLI vs operator CLI
+
+`of` (in [becoolme/openflare](https://github.com/becoolme/openflare)) is the
+developer CLI. It runs on your laptop, embeds a local runtime and deploys
+workers; it never drives a production server.
+
+`ofctl` is the operator CLI for a self-hosted Docker all-in-one server. It is
+released by this repository, under the same release tag and the same signing
+as the images, and runs as root on the server it manages. It installs the
+stack, reports status, starts/stops services, streams logs, delegates upgrades
+to the updater and removes the stack:
+
+```sh
+curl -fsSL <stable-url>/install | sh   # installs ofctl, then runs ofctl install
+sudo ofctl status
+sudo ofctl upgrade
+```
+
+The historical `install.sh` asset remains as a compatibility shim: it forwards
+`doctor`, `status`, `start`, `stop`, `restart`, `logs`, `upgrade` and
+`uninstall` to `ofctl`, and a flag-only invocation still runs the install
+flow. See [operations](docs/operations.md#operator-cli-ofctl) and
+[upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
+
 Two or three minutes later:
 
 ```sh

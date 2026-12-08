@@ -241,11 +241,16 @@ validate_hidden_runtime_knobs_or_die() {
   fi
 }
 
+release_tag_is_valid() {
+  local tag=$1
+  [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] && \
+    ((${#tag} <= 128))
+}
+
 validate_release_tag_or_die() {
   local tag=$1
-  [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || \
+  release_tag_is_valid "$tag" || \
     die_input 'E_RELEASE_TAG' 'OPENFLARE_VERSION must be an exact Docker-compatible semver release tag such as v0.7.4'
-  ((${#tag} <= 128)) || die_input 'E_RELEASE_TAG' 'OPENFLARE_VERSION is longer than the Docker tag limit'
 }
 
 validate_cloudflare_token_or_die() {
