@@ -64,6 +64,9 @@ export interface AuditHint {
   resourceId?: string
   actor?: AuditActor
   details?: Record<string, unknown>
+  /** Count a denied request against the credential-failure budget, like a
+   * 401: for refusals any holder of a credential can trigger at will. */
+  budgeted?: boolean
 }
 
 /** Set by MCP `execute` on its in-process management calls (`app.request`'s
@@ -416,7 +419,7 @@ function resourceIdOf(params: Record<string, string>): string {
 
 /** Process-wide cap on credential-failure events so a brute-force or a
  * misconfigured client cannot flood the table. */
-class FailureBudget {
+export class FailureBudget {
   private windowStart = 0
   private used = 0
   constructor(
@@ -613,6 +616,8 @@ async function recordFromMiddleware(
     })
     return
   }
+
+  if (status === 403 && hint.budgeted && !budget.take()) return
 
   const mutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
   if (status !== 403) {

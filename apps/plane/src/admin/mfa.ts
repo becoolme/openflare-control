@@ -34,6 +34,7 @@ import {
   reserveAttempt,
 } from '../mfa/attempts.js'
 import { generateTotpSecret, otpauthUri, verifyTotp } from '../mfa/totp.js'
+import { revokeMemberCredentialGrants } from '../mcp/principal.js'
 import {
   RECOVERY_CODE_HMAC_DOMAIN,
   generateRecoveryCodes,
@@ -566,6 +567,10 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       // The session that just proved the factor is replaced by a verified
       // one under a new token, like the sign-in verify step.
       const rotated = await rotateToVerified(db, session)
+      // The bare member credential stops authenticating API calls once a
+      // factor exists; MCP grants made from it end with it.
+      const mcpGrantsRevoked =
+        principal.kind === 'member' ? await revokeMemberCredentialGrants(db, principal.login) : 0
       await recordAudit(
         c,
         {
@@ -577,6 +582,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
             recoveryCodes: issued.length,
             session: publicId(rotated.idHash),
             replaced: publicId(session.idHash),
+            ...(principal.kind === 'member' ? { mcpGrantsRevoked } : {}),
           },
         },
         db
@@ -612,23 +618,37 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     // Whether a session is pending follows from the factor existing, so
     // removing it would silently raise every other password-only session.
     // End the principal's other sessions in the same transaction.
-    const { cleared, sessionsRevoked } = await withTransaction(deps, async (db) => {
-      const revoked = await db.query(
-        `update plane_console_sessions set revoked_at=now()
-          where principal_kind=$1 and login=$2 and id_hash<>$3 and revoked_at is null
-            and expires_at > now() and idle_expires_at > now()`,
-        [principal.kind, principal.login, session.idHash]
-      )
-      return {
-        cleared: await clearSecondFactors(db, principal.kind, principal.login),
-        sessionsRevoked: revoked.rowCount ?? 0,
+    const { cleared, sessionsRevoked, mcpGrantsRevoked } = await withTransaction(
+      deps,
+      async (db) => {
+        const revoked = await db.query(
+          `update plane_console_sessions set revoked_at=now()
+            where principal_kind=$1 and login=$2 and id_hash<>$3 and revoked_at is null
+              and expires_at > now() and idle_expires_at > now()`,
+          [principal.kind, principal.login, session.idHash]
+        )
+        return {
+          cleared: await clearSecondFactors(db, principal.kind, principal.login),
+          sessionsRevoked: revoked.rowCount ?? 0,
+          // The credential works again from here on; a grant made from it
+          // while the factor existed (racing enrollment) must not revive.
+          mcpGrantsRevoked:
+            principal.kind === 'member'
+              ? await revokeMemberCredentialGrants(db, principal.login)
+              : 0,
+        }
       }
-    })
+    )
     await recordAudit(c, {
       action: 'auth.mfa.removed',
       resourceKind: 'auth.mfa',
       resourceId: principal.login,
-      details: { method: 'totp', verifiedWith: check.method, sessionsRevoked },
+      details: {
+        method: 'totp',
+        verifiedWith: check.method,
+        sessionsRevoked,
+        ...(principal.kind === 'member' ? { mcpGrantsRevoked } : {}),
+      },
     })
     await notify(deps, {
       type: 'auth.mfa.removed',
@@ -724,7 +744,12 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     const login = parse(loginParam, c.req.param('login'))
     const [member] = await rows(deps, 'select login from plane_members where login=$1', [login])
     if (!member) throw new OfControlError(404, 'Member not found')
-    const cleared = await clearSecondFactors(deps.pool, 'member', login)
+    // As on removal by the member: the credential works again, so grants
+    // made from it while the factor existed are revoked with the factor.
+    const { cleared, mcpGrantsRevoked } = await withTransaction(deps, async (db) => ({
+      cleared: await clearSecondFactors(db, 'member', login),
+      mcpGrantsRevoked: await revokeMemberCredentialGrants(db, login),
+    }))
     const sessionsRevoked = await revokePrincipalSessions(deps, 'member', login)
     await recordAudit(c, {
       action: 'auth.mfa.reset',
@@ -734,6 +759,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
         totp: cleared.totp,
         recoveryCodes: cleared.recoveryCodes,
         sessionsRevoked,
+        mcpGrantsRevoked,
       },
     })
     if (cleared.totp)
