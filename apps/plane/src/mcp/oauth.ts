@@ -55,6 +55,9 @@ export interface McpOauthConfig {
   rateLimit?: Partial<McpRateLimitConfig>
   sandboxMaxConcurrent?: number
   sandboxMaxConcurrentPerPrincipal?: number
+  /** Process-wide cap per minute on audit rows for refused MCP execute calls
+   * (denied operation or unknown route). Default 300. */
+  refusalAuditBudget?: number
 }
 
 export interface OAuthTokenRecord {

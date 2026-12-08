@@ -101,7 +101,7 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
-    OF_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
+    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -155,6 +155,7 @@ set_valid_inputs() {
   OPENFLARE_GIT_VERIFY_PROBE=public
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
+  OF_TLS_BIND=''
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -817,6 +818,26 @@ test_standalone_containers_inputs_env_and_compose() {
   expect_failure_with 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' validate_input_configuration || return 1
   OPENFLARE_STANDALONE_RUNTIME=runc
   validate_input_configuration
+
+  # The edge wildcard is the exact production conflict: docker-proxy on
+  # 0.0.0.0:80 covers future per-environment bridge gateways. Explicitly
+  # insisting on it fails closed; leaving it unset resolves the primary egress
+  # IPv4 and persists that specific bind in the installer-owned env file.
+  OF_TLS_BIND=0.0.0.0
+  expect_failure_with 'OF_TLS_BIND=0.0.0.0 conflicts with Standalone containers' validate_input_configuration || return 1
+  OF_TLS_BIND='not-an-ip'
+  expect_failure_with 'OF_TLS_BIND must be a specific IPv4 address' validate_input_configuration || return 1
+  OF_TLS_BIND=''
+  local resolved_file="$TEST_TMP/standalone-tls-bind"
+  (
+    detect_primary_egress_ipv4() { printf '192.0.2.20'; }
+    tls_bind_address_is_local() { [[ $1 == 192.0.2.20 ]]; }
+    resolve_tls_bind_or_die
+    printf '%s' "$OF_TLS_BIND" >"$resolved_file"
+  ) || { test_fail 'OF_TLS_BIND auto-detection failed'; return 1; }
+  OF_TLS_BIND=$(cat "$resolved_file")
+  assert_eq 192.0.2.20 "$OF_TLS_BIND" 'standalone auto-detects the edge bind address' || return 1
+
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   collect_or_generate_secrets
   INSTALLER_DOCKER_SOCKET_GID=998
@@ -825,6 +846,7 @@ test_standalone_containers_inputs_env_and_compose() {
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' || return 1
   assert_content_line "$content" 'OF_STANDALONE_RUNTIME=runc' || return 1
+  assert_content_line "$content" 'OF_TLS_BIND=192.0.2.20' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
   content=$(render_env_content)
@@ -851,6 +873,7 @@ test_standalone_containers_inputs_env_and_compose() {
   assert_eq 1 "$OPENFLARE_ENABLE_CONTAINERS" 'reconfigure keeps containers' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'reconfigure keeps standalone' || return 1
   assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'reconfigure keeps standalone runtime' || return 1
+  assert_eq 192.0.2.20 "$OF_TLS_BIND" 'reconfigure keeps the specific edge bind' || return 1
   validate_input_configuration
 
   # compose_command layers the standalone overlay after the containers one
@@ -4975,6 +4998,22 @@ test_release_image_digest_enforcement() {
   printf 'ghcr.io/becoolme/openflare-plane:latest\n' >>"$asset_dir/mutable.txt"
   expect_failure_with 'malformed release image digest evidence line' \
     compose_validate_release_image_digest_asset_or_die "$asset_dir/mutable.txt" || return 1
+
+  # A missing release asset is the same operator-facing failure as any other
+  # unverifiable evidence: no pull may proceed on a silent empty/default file.
+  compose_fetch_release_image_digests_missing_asset_fixture() {
+    curl() {
+      printf '%s\n' 'curl: (22) The requested URL returned error: 404' >&2
+      return 22
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'unable to download the release image digest evidence' \
+    compose_fetch_release_image_digests_missing_asset_fixture || return 1
+  if ! grep -Fq 'refusing to pull unverifiable release images' "$TEST_TMP/expect.err"; then
+    test_fail 'missing release asset failure does not explain the fail-closed operator decision'
+    return 1
+  fi
 
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.

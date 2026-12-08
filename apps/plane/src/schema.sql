@@ -1601,6 +1601,21 @@ create unique index if not exists plane_containers_environment_name
 create unique index if not exists plane_containers_team_cell_name
   on plane_containers(team_id, cluster_id, name) where deleted_at is null;
 create index if not exists plane_containers_cell on plane_containers(cluster_id) where deleted_at is null;
+-- A soft-deleted container is retention/backup state and can outlive the
+-- project environment it belonged to (notably the volume-backup policy that
+-- must keep pruning archives after the volume itself is purged). Environment
+-- deletion detaches only those tombstoned rows; live containers still require
+-- an environment, enforced by this partial-shape check because PostgreSQL has
+-- no conditional NOT NULL.
+alter table plane_containers alter column environment_id drop not null;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'plane_containers_live_environment' and connamespace = current_schema()::regnamespace) then
+    alter table plane_containers add constraint plane_containers_live_environment
+      check (deleted_at is not null or environment_id is not null);
+  end if;
+end
+$$;
 create table if not exists plane_container_deployments (
   deployment_id text primary key,
   container_id text not null references plane_containers(container_id) on delete cascade,
