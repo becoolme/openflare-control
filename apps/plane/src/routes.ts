@@ -3,7 +3,7 @@ import { storeCellReport } from './resourceHistory.js'
 import type { MetricsStore } from './metrics/store.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   OfControlError,
   bundleKeyFor,
@@ -58,8 +58,14 @@ import {
   BACKUP_LEGACY_LEASE_MS,
   expireStaleBackupJobs,
 } from './backupLeases.js'
+import { enqueueBackupJob } from './backupEnqueue.js'
 import { mapBackupSettings } from './admin/volumeBackups.js'
 import { VOLUME_BACKUP_OP_KIND } from './volumeBackups.js'
+import {
+  CONTAINER_EXEC_OP_KIND,
+  expireContainerExecs,
+  parseContainerExecDoneResult,
+} from './containerExec.js'
 import {
   applyVolumeBackupAck,
   auditVolumeBackupDone,
@@ -187,6 +193,8 @@ export interface AppDeps {
   d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
+  advisories?: import('./advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
@@ -433,21 +441,13 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/backup/jobs', async (c) => {
     const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
     if (!body.success) throw new OfControlError(400, 'Invalid backup job request')
-    // A dead runner's job must not hold the serialization slot forever.
-    await expireStaleBackupJobs(deps.pool)
-    const busy = await deps.pool.query(
-      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
-    )
-    if (busy.rows.length > 0) {
-      throw new OfControlError(409, 'A backup job is already active', 'OF_BACKUP_BUSY')
-    }
-    const id = randomBytes(13).toString('hex')
-    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
-      id,
-      body.data.kind ?? 'scheduled',
-      'pending',
-    ])
-    return c.json({ data: { id } }, 201)
+    // The insert is the single-flight check: race with the operator surface is
+    // decided by the one-active unique index, not by a separate read.
+    const job = await enqueueBackupJob(deps.pool, {
+      kind: body.data.kind ?? 'scheduled',
+      busyMessage: 'A backup job is already active',
+    })
+    return c.json({ data: { id: job.id } }, 201)
   })
 
   app.post('/api/internal/backup/jobs/claim', async (c) => {
@@ -1231,6 +1231,7 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/internal/clusters/:clusterId/of/cell-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
+      await expireContainerExecs(deps.pool)
       const { rows } = await deps.pool.query(
         `select id, seq, worker_id, resource_key, kind, payload, expires_at
            from plane_cell_ops
@@ -1247,6 +1248,14 @@ export function createApp(deps: AppDeps): Hono {
           `update plane_volume_backups set status='RUNNING', started_at=coalesce(started_at, now())
             where op_id = any($1::text[]) and status='PENDING'`,
           [volumeOps]
+        )
+      }
+      const execOps = rows.filter((r) => r.kind === CONTAINER_EXEC_OP_KIND).map((r) => r.id)
+      if (execOps.length) {
+        await deps.pool.query(
+          `update plane_container_execs set status='RUNNING', started_at=coalesce(started_at, now())
+            where op_id = any($1::text[]) and status='PENDING'`,
+          [execOps]
         )
       }
       return c.json({
@@ -1653,6 +1662,16 @@ export function createApp(deps: AppDeps): Hono {
           malformed++
           continue
         }
+        // Mediated exec output is inline, so DONE is accepted only with the
+        // strict bounded result shape. A malformed result must never reach
+        // the team-facing operation row.
+        const isContainerExec = pendingLifecycle?.kind === CONTAINER_EXEC_OP_KIND
+        const execDone =
+          isContainerExec && status === 'DONE' ? parseContainerExecDoneResult(ack.result) : null
+        if (isContainerExec && status === 'DONE' && !execDone) {
+          malformed++
+          continue
+        }
         let volumeFailure: Record<string, unknown> | null = null
         const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
@@ -1721,6 +1740,27 @@ export function createApp(deps: AppDeps): Hono {
                 volumeRef,
                 volumeAckError(ack.error, ack.result)
               )
+            }
+            if (done?.kind === CONTAINER_EXEC_OP_KIND) {
+              const updated = await tx.query(
+                `update plane_container_execs
+                    set status=$2,
+                        result=case when $2='DONE' then $3::jsonb else null end,
+                        error=$4,
+                        started_at=coalesce(started_at, now()),
+                        finished_at=now()
+                  where op_id=$1 and status in ('PENDING','RUNNING')`,
+                [
+                  done.id,
+                  status,
+                  status === 'DONE' ? JSON.stringify(execDone) : null,
+                  typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+                ]
+              )
+              if (updated.rowCount !== 1) {
+                await tx.query('rollback')
+                return -1
+              }
             }
             if (done?.kind === 'R2_PROXY_DETACH') {
               const {

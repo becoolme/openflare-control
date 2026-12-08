@@ -7,12 +7,16 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const composeExtensionTags = [
+  { tag: '!reset', collection: 'seq', resolve: (value) => value },
+  { tag: '!override', collection: 'map', resolve: (value) => value },
+]
 
 const pins = {
   'postgres:16': 'sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a',
@@ -35,41 +39,104 @@ const pins = {
 function imageBasename(reference) {
   const noDigest = reference.split('@')[0]
   const base = noDigest.slice(noDigest.lastIndexOf('/') + 1)
-  const colon = base.lastIndexOf(':')
+  const colon = base.indexOf(':')
   return colon === -1 ? base : base.slice(0, colon)
 }
 
-function defaultInterpolated(reference) {
-  // Third-party indirection in the shipped files is a single simple
-  // ${VAR:-default} expression. First-party nested registry/tag expressions
-  // are not needed by this test and are deliberately not interpreted here.
-  return reference.replace(/^\$\{[A-Z0-9_]+:-([^}]*)}$/, '$1')
+function outerInterpolationDefault(reference) {
+  if (!reference.startsWith('${')) return null
+  let depth = 0
+  let separator = -1
+  let close = -1
+  for (let index = 0; index < reference.length; index += 1) {
+    if (reference[index] === '$' && reference[index + 1] === '{') {
+      depth += 1
+      index += 1
+      continue
+    }
+    if (reference[index] === '}') {
+      depth -= 1
+      if (depth === 0) {
+        close = index
+        break
+      }
+      continue
+    }
+    if (depth === 1 && reference[index] === ':' && reference[index + 1] === '-') {
+      separator = index
+    }
+  }
+  if (close !== reference.length - 1 || separator === -1) return null
+  return reference.slice(separator + 2, close)
 }
 
-test('shipped compose third-party image defaults are digest-pinned', () => {
-  const files = [
-    'docker-compose.all-in-one.yml',
-    'docker-compose.all-in-one.containers.yml',
-    'docker-compose.all-in-one.tls-e2e.yml',
-    'docker-compose.all-in-one.multi-node.yml',
-    'docker-compose.all-in-one.multi-node.dev.yml',
-    'docker-compose.yml',
-    'deploy/docker/node/docker-compose.yml',
-  ]
+function defaultInterpolated(reference) {
+  // Third-party indirection in the shipped files is a simple ${VAR:-default}
+  // expression. Resolve nested defaults too: first-party image expressions use
+  // nested registry/tag variables, and skipping them must be a positive
+  // first-party classification rather than an unexamined interpolation hole.
+  let current = reference
+  for (let depth = 0; depth < 10; depth += 1) {
+    const next = outerInterpolationDefault(current)
+    if (next === null) return current
+    current = next
+  }
+  return current
+}
+
+function isComposeFile(name) {
+  return /^(?:docker-)?compose(?:[.-][^/]+)?\.ya?ml$/.test(name)
+}
+
+function collectComposeFiles(directory) {
+  const files = []
+  for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
+    if (['.git', 'node_modules', 'coverage', 'dist'].includes(entry.name)) continue
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) {
+      // A nested repository checkout (CI materializes the Runtime at
+      // ./openflare for the contract matrix) ships its own compose files and
+      // pins them in its own tests; they are not part of this repository.
+      if (existsSync(join(path, '.git'))) continue
+      files.push(...collectComposeFiles(path))
+    } else if (entry.isFile() && isComposeFile(entry.name)) {
+      files.push(path)
+    }
+  }
+  return files
+}
+
+test('every compose third-party image default is digest-pinned', () => {
+  const files = collectComposeFiles(root)
+  assert.ok(
+    files.some((file) => relative(root, file) === 'docker-compose.all-in-one.yml'),
+    'compose file discovery must include the shipped all-in-one compose file'
+  )
+  assert.ok(
+    files.some((file) => relative(root, file) === 'docker-compose.all-in-one.dev.yml'),
+    'compose file discovery must include the dev overlay'
+  )
+
   const seen = []
   for (const file of files) {
-    const doc = parseYaml(readFileSync(join(root, file), 'utf8'))
-    for (const [service, definition] of Object.entries(doc.services ?? {})) {
+    const displayPath = relative(root, file)
+    const doc = parseYaml(readFileSync(file, 'utf8'), { customTags: composeExtensionTags })
+    for (const [service, definition] of Object.entries(doc?.services ?? {})) {
       const raw = definition?.image
       if (typeof raw !== 'string') continue
       const image = defaultInterpolated(raw)
-      if (image.includes('${')) continue
       const base = imageBasename(image)
       if (base.startsWith('openflare-')) continue
+      assert.ok(
+        !image.includes('${'),
+        `${displayPath}:${service} third-party image has an unproven interpolation: ${image}`
+      )
       assert.match(
         image,
         /@sha256:[0-9a-f]{64}$/,
-        `${file}:${service} third-party image is mutable: ${image}`
+        `${displayPath}:${service} third-party image is mutable: ${image}`
       )
       seen.push(image)
     }

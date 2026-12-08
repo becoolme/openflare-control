@@ -3,6 +3,8 @@
 // that exact record and compares the local post-pull daemon evidence against
 // it. There is deliberately no fallback to mutable-tag re-resolution.
 
+import { readBoundedResponseText } from './httpResponse.mjs'
+
 const RELEASE_OWNER = 'becoolme'
 const RELEASE_REPO = 'openflare-control'
 const RELEASE_FETCH_TIMEOUT_MS = 15_000
@@ -144,7 +146,11 @@ export async function fetchReleaseImageDigests(tag, { fetchImpl = fetch, templat
       `unable to download release image digest evidence for ${tag}: HTTP ${response?.status ?? 'no response'}`
     )
   }
-  const text = await response.text()
+  const text = await readBoundedResponseText(
+    response,
+    RELEASE_RECORD_MAX_BYTES,
+    `release image digest evidence for ${tag}`
+  )
   return {
     url,
     entries: parseReleaseImageDigestRecord(text),
