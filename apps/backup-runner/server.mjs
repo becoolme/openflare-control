@@ -129,7 +129,9 @@ async function executeOne(job) {
   } finally {
     heartbeat.stop()
   }
-  void sweepAfterAttempt()
+  // Awaited so the retention sweep stays inside the poller's single-flight window;
+  // every request it makes is now bounded by a timeout.
+  await sweepAfterAttempt()
 }
 
 async function sweepAfterAttempt() {
