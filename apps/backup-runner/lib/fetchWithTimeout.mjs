@@ -11,12 +11,18 @@ export function fetchWithTimeout(fetchImpl, url, init, timeoutMs) {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
     throw new Error('HTTP timeout must be a positive integer')
   }
-  const signal = AbortSignal.timeout(timeoutMs)
+  // A referenced timer (unlike AbortSignal.timeout) keeps the event loop alive
+  // until the deadline, so a request that never settles still rejects.
+  const controller = new AbortController()
+  let timer
   const timeout = new Promise((_, reject) => {
-    const rejectTimeout = () => reject(new HttpRequestTimeoutError(timeoutMs))
-    if (signal.aborted) rejectTimeout()
-    else signal.addEventListener('abort', rejectTimeout, { once: true })
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new HttpRequestTimeoutError(timeoutMs))
+    }, timeoutMs)
   })
-  const request = Promise.resolve().then(() => fetchImpl(url, { ...init, signal }))
-  return Promise.race([request, timeout])
+  const request = Promise.resolve().then(() =>
+    fetchImpl(url, { ...init, signal: controller.signal })
+  )
+  return Promise.race([request, timeout]).finally(() => clearTimeout(timer))
 }
