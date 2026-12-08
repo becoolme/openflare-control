@@ -970,6 +970,16 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec/{execId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
           "schema": null,
           "typed": false
@@ -1028,6 +1038,11 @@
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
@@ -1125,6 +1140,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "container-exec",
+          "source": "contract/definitions/container-exec.v1.json"
+        },
         {
           "repo": "control",
           "id": "container-public-tcp-typed",
@@ -5214,6 +5234,42 @@
         "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.omit",
         "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.wrong-type"
       ]
+    },
+    {
+      "id": "system-advisories",
+      "owner": "system-advisories",
+      "api": [
+        {
+          "key": "DELETE /api/v1/system/advisories/{id}/dismiss",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/system/advisories",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/advisories/{id}/dismiss",
+          "schema": null,
+          "typed": false
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "system-advisories",
+          "source": "contract/definitions/system-advisories.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": []
     },
     {
       "id": "tail-workers",

@@ -373,6 +373,27 @@ path-masked because the URL itself is the credential. Delivery egress goes throu
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
 
+## Container exec
+
+`/api/v1/cells/:cellId/teams/:teamId/containers/:name/exec` (start, list) and
+`.../exec/:execId` (status and output) sit under the `containers` API-key
+resource like every other container route: starting an operation needs
+`containers:write`, listing and reading need `containers:read` or
+`containers:write`. Members reach them through the container allow-list in
+`authorizeMember`: any grant reads, and a `deployer` starts operations only
+when the team allows member container deploys. Worker tokens are not on the
+allow-list.
+
+Only fixed read-only templates run (`readFile`, `listDirectory`,
+`postgresDump`); there is no shell and no arbitrary argv, and paths under
+`/proc`, `/sys`, `/dev` and `/run/secrets` are refused. The output can still
+be sensitive application data, up to a whole database dump, so the list
+response never carries it: only `GET .../exec/:execId` returns the output.
+Starting an operation and reading its output are the `containers.exec`
+step-up action (sensitive reads, Recommended `grace`). Every start is audited
+as `container.exec` with the command template. Pinned by
+`containerExec.e2e.test.ts` and `stepUp.unit.test.ts`.
+
 ## Adding a route
 
 - Put the resource name as a literal segment in the template, e.g.
