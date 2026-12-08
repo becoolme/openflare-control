@@ -5834,6 +5834,36 @@ export class PlaneOpenApiClient {
     return this.request<unknown>('GET', `/api/v1/openapi.json`, {}, undefined)
   }
 
+  async getSystemAdvisories(_args: Record<string, never>): Promise<unknown> {
+    return this.request<unknown>('GET', `/api/v1/system/advisories`, {}, undefined)
+  }
+
+  async postSystemAdvisoriesByIdDismiss(args: {
+    path: {
+      id: string
+    }
+  }): Promise<unknown> {
+    return this.request<unknown>(
+      'POST',
+      `/api/v1/system/advisories/${encodeURIComponent(args.path['id'])}/dismiss`,
+      {},
+      undefined
+    )
+  }
+
+  async deleteSystemAdvisoriesByIdDismiss(args: {
+    path: {
+      id: string
+    }
+  }): Promise<unknown> {
+    return this.request<unknown>(
+      'DELETE',
+      `/api/v1/system/advisories/${encodeURIComponent(args.path['id'])}/dismiss`,
+      {},
+      undefined
+    )
+  }
+
   async getTeams(_args: Record<string, never>): Promise<{
     data: {
       teams: Array<Team>
@@ -6577,4 +6607,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 330 as const
+export const generatedOpenApiOperationCount = 333 as const

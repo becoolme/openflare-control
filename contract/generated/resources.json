@@ -5236,6 +5236,42 @@
       ]
     },
     {
+      "id": "system-advisories",
+      "owner": "system-advisories",
+      "api": [
+        {
+          "key": "DELETE /api/v1/system/advisories/{id}/dismiss",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/system/advisories",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "POST /api/v1/system/advisories/{id}/dismiss",
+          "schema": null,
+          "typed": false
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "system-advisories",
+          "source": "contract/definitions/system-advisories.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": []
+    },
+    {
       "id": "tail-workers",
       "owner": "tail-workers",
       "api": [],

@@ -3811,6 +3811,124 @@
     },
     {
       "schemaVersion": 1,
+      "id": "system-advisories",
+      "version": 1,
+      "owner": "system-advisories",
+      "operations": [
+        {
+          "id": "advisories.list",
+          "method": "GET",
+          "path": "/api/v1/system/advisories",
+          "source": "admin/systemAdvisories.ts#registerSystemAdvisories",
+          "input": [],
+          "owner": "system-advisories",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/advisories.e2e.test.ts"
+          ],
+          "description": "Signed release-advisory feed evaluated against the installed version and configured image digests. The e2e test drives real HTTP requests through createApp against Postgres and a signed test feed, covering trusted and untrusted keys, expiry, revision rollback and digest targeting."
+        },
+        {
+          "id": "advisories.dismiss",
+          "method": "POST",
+          "path": "/api/v1/system/advisories/{id}/dismiss",
+          "source": "admin/systemAdvisories.ts#registerSystemAdvisories",
+          "input": [],
+          "owner": "system-advisories",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/advisories.e2e.test.ts"
+          ],
+          "description": "Records an acknowledgement for the acting administrator without affecting any other principal's view."
+        },
+        {
+          "id": "advisories.restore",
+          "method": "DELETE",
+          "path": "/api/v1/system/advisories/{id}/dismiss",
+          "source": "admin/systemAdvisories.ts#registerSystemAdvisories",
+          "input": [],
+          "owner": "system-advisories",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/advisories.e2e.test.ts"
+          ],
+          "description": "Clears an acknowledgement for the acting administrator."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "advisories.list",
+          "method": "GET",
+          "path": "/api/v1/system/advisories",
+          "fields": [
+            "advisories[].affects",
+            "advisories[].announce",
+            "advisories[].digests[]",
+            "advisories[].dismissed",
+            "advisories[].fixedIn",
+            "advisories[].id",
+            "advisories[].matchedBy",
+            "advisories[].publishedAt",
+            "advisories[].remediation",
+            "advisories[].severity",
+            "advisories[].summary",
+            "advisories[].title",
+            "advisories[].url",
+            "error",
+            "feed.expiresAt",
+            "feed.fetchedAt",
+            "feed.issuedAt",
+            "feed.keyId",
+            "feed.revision",
+            "installedDigests[]",
+            "installedVersion",
+            "status"
+          ],
+          "owner": "system-advisories",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/advisories.e2e.test.ts asserts the status/feed envelope, evaluated advisory identity, dismissal state and matchedBy value; the unavailable path asserts empty advisories."
+        },
+        {
+          "operation": "advisories.dismiss",
+          "method": "POST",
+          "path": "/api/v1/system/advisories/{id}/dismiss",
+          "fields": [
+            "advisoryId",
+            "dismissed"
+          ],
+          "owner": "system-advisories",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/advisories.e2e.test.ts asserts the returned acknowledgement and that a second principal remains unaffected."
+        },
+        {
+          "operation": "advisories.restore",
+          "method": "DELETE",
+          "path": "/api/v1/system/advisories/{id}/dismiss",
+          "fields": [
+            "advisoryId",
+            "dismissed"
+          ],
+          "owner": "system-advisories",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "src/advisories.e2e.test.ts asserts the acknowledgement is cleared."
+        }
+      ],
+      "file": "system-advisories.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "volume-backups",
       "version": 1,
       "owner": "backups",
@@ -4640,6 +4758,51 @@
         "apps/plane/src/authz.e2e.test.ts"
       ],
       "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+    },
+    {
+      "id": "advisories.list",
+      "method": "GET",
+      "path": "/api/v1/system/advisories",
+      "source": "admin/systemAdvisories.ts#registerSystemAdvisories",
+      "input": [],
+      "owner": "system-advisories",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/advisories.e2e.test.ts"
+      ],
+      "description": "Signed release-advisory feed evaluated against the installed version and configured image digests. The e2e test drives real HTTP requests through createApp against Postgres and a signed test feed, covering trusted and untrusted keys, expiry, revision rollback and digest targeting."
+    },
+    {
+      "id": "advisories.dismiss",
+      "method": "POST",
+      "path": "/api/v1/system/advisories/{id}/dismiss",
+      "source": "admin/systemAdvisories.ts#registerSystemAdvisories",
+      "input": [],
+      "owner": "system-advisories",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/advisories.e2e.test.ts"
+      ],
+      "description": "Records an acknowledgement for the acting administrator without affecting any other principal's view."
+    },
+    {
+      "id": "advisories.restore",
+      "method": "DELETE",
+      "path": "/api/v1/system/advisories/{id}/dismiss",
+      "source": "admin/systemAdvisories.ts#registerSystemAdvisories",
+      "input": [],
+      "owner": "system-advisories",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/advisories.e2e.test.ts"
+      ],
+      "description": "Clears an acknowledgement for the acting administrator."
     },
     {
       "id": "backups.settings.get",
@@ -214223,6 +214386,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "dce6696626e91dd66ea505b1cf10565fd490b8e7899b34b906ea417063c27776",
-  "planDigest": "0490004885917ff34278bac7cf06be5218e3a416cbbc07d0772adcd998fb8577"
+  "definitionsDigest": "81e5dcbe3e1f54bf94ec606acd14c69c94623b4e66a79fc5865ae691ba9769d2",
+  "planDigest": "0cfa3546f665b484e0018b4e2ad2b482438d84764dd522772b283bc490f2fdee"
 }

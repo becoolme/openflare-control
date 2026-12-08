@@ -142,6 +142,14 @@ export async function authorizeMemberRoute(
   }
   // Event catalog is static and secret-free.
   if (read && url.pathname === '/api/v1/notifications/event-types') return
+  // Release advisories are platform-wide and carry no tenant data. Every
+  // authenticated member may read them and record their own acknowledgement.
+  if (
+    /^\/api\/v1\/system\/advisories(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/dismiss)?$/.test(
+      url.pathname
+    )
+  )
+    return
   // Team notification channels: any grant reads (masked URLs only), deployers
   // write. Global channels (/api/v1/notifications/channels) stay master/key only.
   const notificationPath = url.pathname.match(
