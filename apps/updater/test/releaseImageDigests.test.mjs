@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import {
+  fetchReleaseImageDigests,
   imageReferenceBasename,
   parseReleaseImageDigestRecord,
   releaseImageDigestsUrl,
@@ -10,8 +11,29 @@ import {
   verifyReleaseImageDigestEntries,
   RELEASE_TRAIN_IMAGE_NAMES,
 } from '../lib/releaseImageDigests.mjs'
+import { HttpResponseTooLargeError } from '../lib/httpResponse.mjs'
 
 const hex = (seed) => createHash('sha256').update(seed).digest('hex')
+
+/** A reusable chunk keeps the oversized-body cases cheap to construct while
+ *  still streaming far more bytes than the cap. */
+function countedStream({ chunkBytes, chunks }) {
+  const chunk = new Uint8Array(chunkBytes).fill(120)
+  let pulls = 0
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulls += 1
+      if (pulls > chunks) {
+        controller.close()
+        return
+      }
+      controller.enqueue(chunk)
+    },
+  })
+  return { response: new Response(stream), pulls: () => pulls }
+}
+
+const fixtureTemplate = 'https://example.invalid/{tag}/image-digests.txt'
 
 function record({ omit = [], extra = '', mutate = {} } = {}) {
   const lines = RELEASE_TRAIN_IMAGE_NAMES.filter((name) => !omit.includes(name)).map((name) => {
@@ -207,4 +229,28 @@ test('imageReferenceBasename handles registry ports, tags, and digests', () => {
     imageReferenceBasename(`ghcr.io/becoolme/openflare-plane@sha256:${hex('x')}`),
     'openflare-plane'
   )
+})
+
+test('fetchReleaseImageDigests parses a normal-size streamed record', async () => {
+  const text = record()
+  const evidence = await fetchReleaseImageDigests('v1.2.3', {
+    fetchImpl: async () => new Response(text),
+    template: fixtureTemplate,
+  })
+  assert.equal(evidence.text, text)
+  assert.equal(evidence.entries.size, RELEASE_TRAIN_IMAGE_NAMES.length)
+})
+
+test('fetchReleaseImageDigests rejects an oversized streamed record without buffering it', async () => {
+  const body = countedStream({ chunkBytes: 4096, chunks: 1000 })
+  await assert.rejects(
+    fetchReleaseImageDigests('v1.2.3', {
+      fetchImpl: async () => body.response,
+      template: fixtureTemplate,
+    }),
+    HttpResponseTooLargeError
+  )
+  // 64 KiB cap / 4 KiB chunks; the stream may pre-pull one chunk but the
+  // remaining chunks are never read.
+  assert.ok(body.pulls() <= 22, `pulled ${body.pulls()} chunks`)
 })

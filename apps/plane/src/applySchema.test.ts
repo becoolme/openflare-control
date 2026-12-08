@@ -40,6 +40,46 @@ maybe('applySchema', () => {
     expect(leaseIndex.rowCount).toBe(1)
   })
 
+  it('deduplicates legacy cli auth codes before enforcing one per challenge', async () => {
+    // Before the unique index, concurrent approvals could store two codes for
+    // one PKCE challenge. Simulate such a database and prove that boot keeps
+    // one row and then enforces the constraint.
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const challenge = `legacy-challenge-${suffix}`
+    await pool.query('drop index if exists plane_cli_auth_codes_challenge')
+    try {
+      await pool.query(
+        `insert into plane_cli_auth_codes (code_hash,challenge,label,expires_at)
+         values ($1,$2,'of legacy',$3), ($4,$2,'of legacy',$5)`,
+        [
+          `${suffix}-older`,
+          challenge,
+          new Date(Date.now() + 60_000).toISOString(),
+          `${suffix}-newer`,
+          new Date(Date.now() + 120_000).toISOString(),
+        ]
+      )
+
+      await applySchema(pool)
+
+      const kept = await pool.query(
+        'select code_hash from plane_cli_auth_codes where challenge=$1',
+        [challenge]
+      )
+      expect(kept.rows.map((row) => row.code_hash)).toEqual([`${suffix}-newer`])
+      const index = await pool.query(
+        `select 1 from pg_indexes
+          where tablename='plane_cli_auth_codes'
+            and indexname='plane_cli_auth_codes_challenge'`
+      )
+      expect(index.rowCount).toBe(1)
+    } finally {
+      await pool.query('delete from plane_cli_auth_codes where challenge=$1', [challenge])
+      // Restore the index if an assertion failed before applySchema could.
+      await applySchema(pool)
+    }
+  })
+
   it('migrates the pre-rename runtime column default and rows on boot', async () => {
     // Simulate a database created before the vrt→of rename: plane_workers
     // already existed, so `create table if not exists` never re-applied and
