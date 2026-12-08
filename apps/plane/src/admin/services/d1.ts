@@ -481,7 +481,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         .map((migration) => migration.name)
       const pending = body.migrations.filter((migration) => !applied.has(migration.name))
       if (pending.length === 0) {
-        await assertNoPendingD1Work(client, cellId, id)
+        // Nothing is enqueued, so other pending work on the database is not a conflict.
         outcome = { type: 'noop', alreadyApplied }
         return
       }
