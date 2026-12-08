@@ -346,6 +346,9 @@ BuildKit:
   types.
 - Reject absolute paths, `..` components, NUL bytes, device nodes, FIFOs and
   entries that resolve outside the extraction root.
+- Reject hard links, and symlinks whose target is absolute or resolves
+  outside the extraction root; never follow a symlink while writing a later
+  entry.
 - Do not restore setuid, setgid or sticky bits. Apply a fixed owner and mode.
 - Cap total extracted bytes, entry count and path length before and during
   extraction.
