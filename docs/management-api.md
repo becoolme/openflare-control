@@ -18,9 +18,10 @@ state can be produced and inspected over HTTP.
   pull credential issued by `POST /api/v1/cells/:cellId/token`.
 - Every response is `Cache-Control: no-store`.
 - Success: `{"data": ...}`.
-- Typed failure: `{"data":null,"error":{"code":"...","message":"..."}}`
+- Typed failure: `{"data":null,"error":{"code":"...","message":"..."},"errorId":"err_..."}`
   (`400` invalid body, `401` token, `404` unknown resource, `409` conflict,
-  `413` size, `500` opaque fault).
+  `413` size, `500` opaque fault). The plane-owned `errorId` identifies the
+  structured error report operators can find in the plane logs.
 - JSON bodies are capped at 1 MiB; bundles at `PLANE_MAX_BUNDLE_BYTES`
   (default 128 MiB).
 

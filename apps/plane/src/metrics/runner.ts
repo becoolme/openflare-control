@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { maintainStore, type BucketMaintainReport } from './maintain.js'
 import type { MetricsStore } from './store.js'
+import { runWithJobContext } from '../observability.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const SERIES_CLEANUP_KEY = 'last_series_cleanup'
@@ -13,6 +14,7 @@ export interface MetricsRunnerDeps {
   /** Runs after every successful round (alert evaluation hooks in here). */
   onRound?: (reports: BucketMaintainReport[]) => Promise<void>
   log: (msg: string, extra?: object) => void
+  reportError?: (error: unknown) => void
 }
 
 /** The daily series-cleanup stamp lives in the first bucket's `meta` table. */
@@ -73,24 +75,30 @@ export function startMetricsRunner(deps: MetricsRunnerDeps): {
         deps.log('metrics maintain aborted for shutdown')
         return
       }
-      deps.log('metrics maintain failed', {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      if (deps.reportError) deps.reportError(err)
+      else {
+        deps.log('metrics maintain failed', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
       return
     }
     try {
       await deps.onRound?.(reports)
     } catch (err) {
-      deps.log('metric alerts failed', {
-        error: err instanceof Error ? err.message : String(err),
-      })
+      if (deps.reportError) deps.reportError(err)
+      else {
+        deps.log('metric alerts failed', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+      }
     }
   }
 
   const runOnce = (): Promise<void> => {
     if (current) return current
     if (abort.signal.aborted) return Promise.resolve()
-    current = round().finally(() => {
+    current = runWithJobContext('metrics-maintenance', () => round()).finally(() => {
       current = null
     })
     return current

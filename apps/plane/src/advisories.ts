@@ -63,6 +63,7 @@ function storedPayloadDigest(stored: StoredFeedRow | null): string | null {
   try {
     return advisoryPayloadDigest((envelope as { payload: unknown }).payload)
   } catch {
+    // ignore: an unreadable stored payload only drops the digest floor; verification still runs
     return null
   }
 }
@@ -319,7 +320,7 @@ export class AdvisoryService {
         await this.refresh()
       }
     } catch {
-      // Refresh is best effort: a stale-but-valid stored feed still renders.
+      // ignore: refresh is best effort; a stale-but-valid stored feed still renders
     }
   }
 
@@ -367,6 +368,7 @@ export class AdvisoryService {
         acceptedPayloadDigest: storedPayloadDigest(stored),
       })
     } catch (error) {
+      // ignore: the failure is returned to the caller as status "unavailable"
       return {
         ...base,
         status: 'unavailable',

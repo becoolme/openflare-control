@@ -326,6 +326,7 @@ function decodedSegments(path: string): string[] | null {
     try {
       decoded.push(decodeURIComponent(segment))
     } catch {
+      // ignore: a malformed percent-encoding makes the path unmatched
       return null
     }
   }

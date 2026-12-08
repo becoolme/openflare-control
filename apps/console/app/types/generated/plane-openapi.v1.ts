@@ -425,6 +425,7 @@ export type Error = {
     mode?: 'grace' | 'always'
     resource?: string
   }
+  errorId: string
 }
 
 export type GitConnection = {

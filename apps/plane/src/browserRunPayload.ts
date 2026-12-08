@@ -39,6 +39,7 @@ export function browserRunPayloadForCell(
   try {
     return { ...record, token: openBrowserRunToken(secrets, token) }
   } catch {
+    // ignore: an unreadable token is replaced by an empty one for this op only.
     // A rotated or unavailable secrets key must not fail the whole cell pull
     // and starve every other op. Deliver an empty token so the executor rejects
     // this one op and the ACK removes the unreadable field.

@@ -12,6 +12,32 @@ The plane is not on the tenant request path. If it is down, cells keep serving
 their last accepted snapshot until its 24 h expiry, then fail closed (they
 refuse new work rather than serving an unverified document).
 
+## Correlation and error export
+
+Every management request receives a plane-owned `x-request-id` (24 lowercase
+hex characters). A well-formed inbound `x-request-id` is kept only as
+`parentRequestId` in structured logs and audit details; clients cannot choose
+or collide with the plane's own id. Timer-based background work (retention,
+publication renewal, metrics maintenance, notification delivery and the job
+sweeper) starts each unit of work with a fresh id and its job name.
+
+API error responses carry a stable top-level `errorId` (`err_` plus 24
+lowercase hex characters). The console displays that id with the error, and
+the same id appears in the plane's JSON error log. Unknown server faults keep
+their details out of the API response; quote the `errorId` when investigating
+them.
+
+Error export is offline by default. Set `PLANE_ERROR_EXPORT_URL` to an
+absolute `http`/`https` ingestion URL to POST redacted structured error
+reports. The URL must not embed credentials or a fragment; put sink
+credentials in the ingestion endpoint configuration or use a local forwarder.
+Request handling only appends to a bounded in-memory queue (default 100,
+`PLANE_ERROR_EXPORT_QUEUE_MAX`, maximum 10000); one background drain POSTs
+with `PLANE_ERROR_EXPORT_TIMEOUT_MS` (default 5000, maximum 30000). When the
+queue is full the new report is dropped and the host-metric series
+`plane_error_export_overflow_total` increases, so export pressure is visible
+without blocking or unbounding the request path.
+
 ### Post-install doctor (Docker all-in-one)
 
 The release CLI has a read-only health report for a one-click install:

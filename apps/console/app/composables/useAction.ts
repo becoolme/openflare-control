@@ -4,6 +4,7 @@ export interface ActionErrorInfo {
   message: string
   code?: string
   status?: number
+  errorId?: string
 }
 
 /**
@@ -37,13 +38,15 @@ export function useAction() {
       }
       return result
     } catch (e) {
-      const msg =
-        e instanceof ConsoleApiError ? e.message : e instanceof Error ? e.message : String(e)
+      const serverMessage =
+        e instanceof ConsoleApiError ? e.serverMessage : e instanceof Error ? e.message : String(e)
+      const errorId = e instanceof ConsoleApiError ? e.errorId : undefined
+      const msg = e instanceof ConsoleApiError ? e.message : serverMessage
       error.value = msg
       errorDetail.value =
         e instanceof ConsoleApiError
-          ? { message: msg, code: e.code, status: e.status }
-          : { message: msg }
+          ? { message: serverMessage, code: e.code, status: e.status, errorId }
+          : { message: serverMessage }
       err(msg)
       return undefined
     } finally {

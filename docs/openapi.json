@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenFlare management API",
     "version": "v1",
-    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console.\n\nStep-up: when the step-up policy protects the matched operation and the caller is a\nconsole session (or a member credential), a request without a recent second-factor\nconfirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries\n`action`, `label`, `methods`, `mode` and `resource`; confirm with\n`POST /api/v1/auth/verify` (`purpose: \"step_up\"`) and retry, sending the returned\ntoken as `x-openflare-step-up` in `always` mode. The master token, API keys and\nworker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions)."
+    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}, \"errorId\"}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console.\n\nStep-up: when the step-up policy protects the matched operation and the caller is a\nconsole session (or a member credential), a request without a recent second-factor\nconfirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries\n`action`, `label`, `methods`, `mode` and `resource`; confirm with\n`POST /api/v1/auth/verify` (`purpose: \"step_up\"`) and retry, sending the returned\ntoken as `x-openflare-step-up` in `always` mode. The master token, API keys and\nworker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions)."
   },
   "tags": [
     {
@@ -29768,11 +29768,17 @@
               "code",
               "message"
             ]
+          },
+          "errorId": {
+            "type": "string",
+            "pattern": "^err_[0-9a-f]{24}$",
+            "description": "Stable identifier of the structured plane error report for this response."
           }
         },
         "required": [
           "data",
-          "error"
+          "error",
+          "errorId"
         ]
       },
       "GitConnection": {

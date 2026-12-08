@@ -34,6 +34,31 @@ describe('consoleApi request headers', () => {
   })
 })
 
+describe('consoleApi error identity', () => {
+  beforeEach(() => {
+    fetchMock.mockReset()
+  })
+
+  it('carries the top-level plane errorId onto ConsoleApiError', async () => {
+    fetchMock.mockRejectedValue({
+      statusCode: 500,
+      data: {
+        data: null,
+        error: { code: 'INTERNAL_ERROR', message: 'internal error' },
+        errorId: 'err_plane_1',
+      },
+    })
+    const failure = await consoleApi('/api/v1/cells').catch((error: unknown) => error)
+    expect(failure).toMatchObject({
+      status: 500,
+      code: 'INTERNAL_ERROR',
+      errorId: 'err_plane_1',
+      serverMessage: 'internal error',
+    })
+    expect((failure as Error).message).toBe('internal error (errorId: err_plane_1)')
+  })
+})
+
 describe('consoleApi session expiry', () => {
   const assign = vi.fn()
   beforeEach(() => {

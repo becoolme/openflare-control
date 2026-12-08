@@ -513,12 +513,16 @@ export interface OpInfo {
 }
 
 export class ConsoleApiError extends Error {
+  readonly serverMessage: string
+
   constructor(
     readonly status: number,
     message: string,
-    readonly code?: string
+    readonly code?: string,
+    readonly errorId?: string
   ) {
-    super(message)
+    super(errorId ? `${message} (errorId: ${errorId})` : message)
+    this.serverMessage = message
   }
 }
 
@@ -638,7 +642,7 @@ async function consoleApiOnce<T>(path: string, options: Record<string, unknown>)
   } catch (error) {
     const e = error as {
       statusCode?: number
-      data?: { error?: { message?: string; code?: string } }
+      data?: { error?: { message?: string; code?: string; errorId?: string }; errorId?: string }
     }
     const code = e.data?.error?.code
     const message = e.data?.error?.message ?? 'request failed'
@@ -654,7 +658,12 @@ async function consoleApiOnce<T>(path: string, options: Record<string, unknown>)
       const challenge = parseStepUpChallenge(e.data?.error)
       if (challenge) throw new StepUpChallengeError(message, challenge)
     }
-    throw new ConsoleApiError(e.statusCode ?? 0, message, code)
+    throw new ConsoleApiError(
+      e.statusCode ?? 0,
+      message,
+      code,
+      e.data?.errorId ?? e.data?.error?.errorId
+    )
   }
 }
 

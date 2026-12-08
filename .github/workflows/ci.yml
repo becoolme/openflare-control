@@ -23,6 +23,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
+      - run: pnpm check:catch-audit
       - run: pnpm check:version
       - run: pnpm run typecheck
       # docs/openapi.json must match the registered /api/v1 routes (typecheck
