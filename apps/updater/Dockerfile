@@ -34,9 +34,13 @@ COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/
 
 WORKDIR /app
 ENV NODE_ENV=production \
+    OPENFLARE_VERSION=${OPENFLARE_VERSION} \
     UPDATER_PORT=8790 \
     OPENFLARE_REPO_DIR=/openflare \
     OPENFLARE_STATE_DIR=/state
+COPY packages/advisory-feed/package.json ./node_modules/openflare-advisory-feed/package.json
+COPY packages/advisory-feed/index.mjs ./node_modules/openflare-advisory-feed/index.mjs
+COPY packages/advisory-feed/index.d.ts ./node_modules/openflare-advisory-feed/index.d.ts
 COPY apps/updater/package.json ./package.json
 COPY apps/updater/server.mjs ./server.mjs
 COPY apps/updater/lib ./lib
