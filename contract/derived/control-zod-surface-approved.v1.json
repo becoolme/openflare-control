@@ -152,6 +152,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/notifications/channels/{channelId}"
     },
     {
@@ -265,6 +269,10 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/cell-ops"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/certificates"
     },
     {
       "method": "GET",
@@ -648,6 +656,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/certificates"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cron/preview"
     },
     {
@@ -693,6 +705,10 @@
     {
       "method": "GET",
       "path": "/api/v1/members"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/metrics/alert-rules"
     },
     {
       "method": "GET",
@@ -817,6 +833,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/git-deploy/connections/{connectionId}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}"
     },
     {
       "method": "PATCH",
@@ -1172,6 +1192,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/certificates/import"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cli-auth/approve"
     },
     {
@@ -1197,6 +1221,10 @@
     {
       "method": "POST",
       "path": "/api/v1/members/{login}/rotate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/metrics/alert-rules"
     },
     {
       "method": "POST",
@@ -1249,6 +1277,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/backups/settings"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection"
     },
     {
       "method": "PUT",
@@ -3598,6 +3630,25 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/metrics/alert-rules/{ruleId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/notifications/channels/{channelId}",
       "typed": true,
       "bodyFields": [],
@@ -4155,6 +4206,13 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        },
+        {
+          "path": "enrollmentRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         },
         {
           "path": "principal.kind",
@@ -4737,9 +4795,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled"]
+            "values": ["manual", "scheduled", "pre-deploy"]
           },
-          "values": ["manual", "scheduled"]
+          "values": ["manual", "scheduled", "pre-deploy"]
         },
         {
           "path": "volumes[].lastBackup.objectKey",
@@ -4750,6 +4808,34 @@
         },
         {
           "path": "volumes[].lastBackup.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.payloadKind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.protected",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.protectedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].lastBackup.protectedBy",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -4828,6 +4914,24 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.beforeDeploy",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "volumes[].policy.beforeDeployMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["always", "image-major"]
+          },
+          "values": ["always", "image-major"]
         },
         {
           "path": "volumes[].policy.dailyAtUtc",
@@ -5053,9 +5157,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled"]
+            "values": ["manual", "scheduled", "pre-deploy"]
           },
-          "values": ["manual", "scheduled"]
+          "values": ["manual", "scheduled", "pre-deploy"]
         },
         {
           "path": "backups[].objectKey",
@@ -5066,6 +5170,34 @@
         },
         {
           "path": "backups[].opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].payloadKind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].protected",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].protectedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backups[].protectedBy",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -6460,6 +6592,45 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "deployments[].preDeployBackups[].backupId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].preDeployBackups[].bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "deployments[].preDeployBackups[].sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].preDeployBackups[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].preDeployBackups[].volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -7734,6 +7905,95 @@
       ]
     },
     {
+      "key": "GET /api/v1/certificates",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "certificates[].fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].hostnames[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].importedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].matchedHostnames[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].notAfter",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].notBefore",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].renewalDue",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].resolver",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].source",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certificates[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "renewalTakeoverDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/git-deploy/connections",
       "typed": true,
       "bodyFields": [],
@@ -7980,6 +8240,131 @@
         },
         {
           "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/metrics/alert-rules",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "rules[].bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+          },
+          "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+        },
+        {
+          "path": "rules[].comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["gt", "lt"]
+          },
+          "values": ["gt", "lt"]
+        },
+        {
+          "path": "rules[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].denominatorMetric",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rules[].groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].match.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].rate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].ruleId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].updatedAt",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -10234,6 +10619,45 @@
           "defaulted": false
         },
         {
+          "path": "deployment.preDeployBackups[].backupId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "deployment.preDeployBackups[].sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "revision",
           "type": "number",
           "optional": false,
@@ -10661,6 +11085,223 @@
           "path": "webhookSecret",
           "type": "string",
           "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/metrics/alert-rules/{ruleId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "comparison",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["gt", "lt"]
+          },
+          "values": ["gt", "lt"]
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "forMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 60000,
+            "minimumInclusive": true,
+            "maximum": 86400000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "match.*",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rate",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "threshold",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "rule.bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+          },
+          "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+        },
+        {
+          "path": "rule.comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["gt", "lt"]
+          },
+          "values": ["gt", "lt"]
+        },
+        {
+          "path": "rule.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.denominatorMetric",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rule.groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.match.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.rate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.ruleId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.updatedAt",
+          "type": "string",
+          "optional": false,
           "nullable": false,
           "defaulted": false
         }
@@ -12411,6 +13052,13 @@
       "queryFields": [],
       "responseFields": [
         {
+          "path": "enrollmentRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "principal.kind",
           "type": "enum",
           "optional": false,
@@ -12574,6 +13222,43 @@
                   "minLength": 1,
                   "maxLength": 64
                 }
+              },
+              {
+                "path": "purpose",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["sign_in", "step_up"]
+                },
+                "values": ["sign_in", "step_up"]
+              },
+              {
+                "path": "action",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                }
+              },
+              {
+                "path": "resource",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
+                }
               }
             ],
             [
@@ -12694,6 +13379,43 @@
                 "optional": true,
                 "nullable": false,
                 "defaulted": false
+              },
+              {
+                "path": "purpose",
+                "type": "enum",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["sign_in", "step_up"]
+                },
+                "values": ["sign_in", "step_up"]
+              },
+              {
+                "path": "action",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "stringFormat": "regex",
+                  "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                }
+              },
+              {
+                "path": "resource",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "minLength": 1,
+                  "maxLength": 2048,
+                  "stringFormat": "regex",
+                  "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
+                }
               }
             ]
           ]
@@ -12702,118 +13424,203 @@
       "queryFields": [],
       "responseFields": [
         {
-          "path": "aal",
-          "type": "literal",
+          "path": "<root>",
+          "type": "union",
           "optional": false,
           "nullable": false,
           "defaulted": false,
-          "constraints": {
-            "literalValues": [2]
-          },
-          "values": [2]
-        },
-        {
-          "path": "principal.kind",
-          "type": "enum",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "values": ["admin", "member"]
-          },
-          "values": ["admin", "member"]
-        },
-        {
-          "path": "principal.login",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "recoveryCodesRemaining",
-          "type": "number",
-          "optional": true,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true
-          }
-        },
-        {
-          "path": "session.aal",
-          "type": "number",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false,
-          "constraints": {
-            "numberFormat": "safeint",
-            "integer": true
-          }
-        },
-        {
-          "path": "session.createdAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.current",
-          "type": "boolean",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "session.expiresAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.id",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
-        },
-        {
-          "path": "session.idleExpiresAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.ip",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.lastSeenAt",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "session.userAgent",
-          "type": "string",
-          "optional": false,
-          "nullable": true,
-          "defaulted": false
-        },
-        {
-          "path": "token",
-          "type": "string",
-          "optional": false,
-          "nullable": false,
-          "defaulted": false
+          "branches": [
+            [
+              {
+                "path": "token",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "principal.kind",
+                "type": "enum",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "values": ["admin", "member"]
+                },
+                "values": ["admin", "member"]
+              },
+              {
+                "path": "principal.login",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "aal",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": [2]
+                },
+                "values": [2]
+              },
+              {
+                "path": "session.id",
+                "type": "string",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "session.current",
+                "type": "boolean",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false
+              },
+              {
+                "path": "session.aal",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              },
+              {
+                "path": "session.createdAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.lastSeenAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.expiresAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.idleExpiresAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.ip",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "session.userAgent",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "recoveryCodesRemaining",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              }
+            ],
+            [
+              {
+                "path": "purpose",
+                "type": "literal",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "literalValues": ["step_up"]
+                },
+                "values": ["step_up"]
+              },
+              {
+                "path": "aal",
+                "type": "number",
+                "optional": false,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              },
+              {
+                "path": "action",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "resource",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "stepUpAt",
+                "type": "string",
+                "optional": false,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "stepUpToken",
+                "type": "string",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "stringFormat": "regex",
+                  "pattern": "^ofsu_[0-9a-f]{64}$"
+                }
+              },
+              {
+                "path": "stepUpTokenExpiresAt",
+                "type": "string",
+                "optional": true,
+                "nullable": true,
+                "defaulted": false
+              },
+              {
+                "path": "recoveryCodesRemaining",
+                "type": "number",
+                "optional": true,
+                "nullable": false,
+                "defaulted": false,
+                "constraints": {
+                  "numberFormat": "safeint",
+                  "integer": true
+                }
+              }
+            ]
+          ]
         }
       ]
     },
@@ -12821,6 +13628,19 @@
       "key": "POST /api/v1/auth/verify/options",
       "typed": true,
       "bodyFields": [
+        {
+          "path": "action",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 120,
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+          }
+        },
         {
           "path": "purpose",
           "type": "enum",
@@ -12831,6 +13651,19 @@
             "values": ["sign_in", "step_up"]
           },
           "values": ["sign_in", "step_up"]
+        },
+        {
+          "path": "resource",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 2048,
+            "stringFormat": "regex",
+            "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
+          }
         }
       ],
       "queryFields": [],
@@ -12946,9 +13779,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled"]
+            "values": ["manual", "scheduled", "pre-deploy"]
           },
-          "values": ["manual", "scheduled"]
+          "values": ["manual", "scheduled", "pre-deploy"]
         },
         {
           "path": "backup.objectKey",
@@ -12959,6 +13792,34 @@
         },
         {
           "path": "backup.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.payloadKind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.protected",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.protectedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.protectedBy",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -14494,6 +15355,45 @@
           "defaulted": false
         },
         {
+          "path": "deployment.preDeployBackups[].backupId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "deployment.preDeployBackups[].sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "generatedSecrets[].name",
           "type": "string",
           "optional": false,
@@ -15065,6 +15965,45 @@
         },
         {
           "path": "deployment.deploymentId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].backupId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "deployment.preDeployBackups[].sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.preDeployBackups[].volumeId",
           "type": "string",
           "optional": false,
           "nullable": false,
@@ -17812,6 +18751,166 @@
       ]
     },
     {
+      "key": "POST /api/v1/certificates/import",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "dryRun",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["0", "1", "true", "false"]
+          },
+          "values": ["0", "1", "true", "false"]
+        },
+        {
+          "path": "hostnames",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 16384
+          }
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "configuredHostnames[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "dryRun",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "imported[].fingerprint",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "imported[].hostnames[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "imported[].matchedHostnames[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "imported[].notAfter",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "imported[].notBefore",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "imported[].renewalDue",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "imported[].resolver",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invalid[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invalid[].declaredHostnames[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invalid[].message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "invalid[].resolver",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "renewalTakeoverDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "skipped[].code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "skipped[].declaredHostnames[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "skipped[].message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "skipped[].resolver",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/git-deploy/connections",
       "typed": true,
       "bodyFields": [
@@ -17973,6 +19072,267 @@
           "path": "webhookSecret",
           "type": "string",
           "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/metrics/alert-rules",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+          },
+          "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+        },
+        {
+          "path": "comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["gt", "lt"]
+          },
+          "values": ["gt", "lt"]
+        },
+        {
+          "path": "denominatorMetric",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 60000,
+            "minimumInclusive": true,
+            "maximum": 86400000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "match.*",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rate",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "rule.bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+          },
+          "values": ["host", "cell", "container", "worker", "tenant", "resource"]
+        },
+        {
+          "path": "rule.comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["gt", "lt"]
+          },
+          "values": ["gt", "lt"]
+        },
+        {
+          "path": "rule.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.denominatorMetric",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rule.groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.match.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.rate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.ruleId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.updatedAt",
+          "type": "string",
+          "optional": false,
           "nullable": false,
           "defaulted": false
         }
@@ -19783,7 +21143,7 @@
           "path": "actions.*",
           "type": "enum",
           "optional": true,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false,
           "constraints": {
             "values": ["off", "grace", "always"]
@@ -20013,9 +21373,230 @@
       ]
     },
     {
+      "key": "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "protected",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "backup.bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "backup.cellId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.containerId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.containerName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.deletedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.destinationId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.errorCode",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.finishedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["manual", "scheduled", "pre-deploy"]
+          },
+          "values": ["manual", "scheduled", "pre-deploy"]
+        },
+        {
+          "path": "backup.objectKey",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.opId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.payloadKind",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.protected",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.protectedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.protectedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.startedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          },
+          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+        },
+        {
+          "path": "backup.stoppedContainer",
+          "type": "boolean",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "backup.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.volumeId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "backup.volumeName",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "PUT /api/v1/backups/volumes/policies",
       "typed": true,
       "bodyFields": [
+        {
+          "path": "beforeDeploy",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "beforeDeployMode",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["always", "image-major"]
+          },
+          "values": ["always", "image-major"]
+        },
         {
           "path": "dailyAtUtc",
           "type": "number",

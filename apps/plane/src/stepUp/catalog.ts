@@ -800,6 +800,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Add a custom domain to an R2 bucket',
       [`POST ${CELL}/r2/buckets/:bucketName/domains`],
     ],
+    [
+      'certificates.import',
+      'high',
+      'Import certificates from an existing Traefik acme.json',
+      ['POST /api/v1/certificates/import'],
+    ],
   ],
   teams: [
     ['teams.create', 'low', 'Create a team', ['POST /api/v1/teams']],
@@ -882,6 +888,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/backups/volumes/:volumeId/run'],
     ],
     [
+      'backups.volume.protect',
+      'medium',
+      'Protect or unprotect a volume backup from retention',
+      ['PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection'],
+    ],
+    [
       'backups.volume_policy.set',
       'medium',
       'Set a volume backup policy',
@@ -900,6 +912,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/notifications/channels/:channelId/test'],
     ],
     ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
+    [
+      'metrics.alert_rule.create',
+      'low',
+      'Create a metric alert rule',
+      ['POST /api/v1/metrics/alert-rules'],
+    ],
+    [
+      'metrics.alert_rule.update',
+      'low',
+      'Change or disable a metric alert rule',
+      ['PATCH /api/v1/metrics/alert-rules/:ruleId'],
+    ],
+    [
+      'metrics.alert_rule.delete',
+      'low',
+      'Delete a metric alert rule',
+      ['DELETE /api/v1/metrics/alert-rules/:ruleId'],
+    ],
   ],
 }
 

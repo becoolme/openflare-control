@@ -133,6 +133,11 @@ export async function authorizeMemberRoute(
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
   // Alert list: the route filters to the member's own teams.
   if (read && url.pathname === '/api/v1/metrics/alerts') return
+  // User-defined alert rules: the routes authorize with full context — the
+  // target team is in the body on create and in the row on mutation, so a
+  // path-level check here could not see it. Members may attempt, the route
+  // decides (viewer reads own teams, deployer writes own teams).
+  if (/^\/api\/v1\/metrics\/alert-rules(?:\/[^/]+)?$/.test(url.pathname)) return
   // Team-scoped project surface: any grant reads, deployers write.
   const projectPath = url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
   if (projectPath) {

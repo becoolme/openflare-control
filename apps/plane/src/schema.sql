@@ -182,8 +182,9 @@ create table if not exists plane_members (
 -- browser holds a random 32-byte token in an HttpOnly cookie; only its
 -- SHA-256 is stored, so a database read cannot replay a session. `aal` is
 -- the authenticator assurance level: 1 = password/credential only, 2 = a
--- second factor (reserved; nothing mints aal 2 yet). `step_up_at` is the
--- last fresh-authentication time for sensitive actions (reserved).
+-- second factor. `step_up_at` is the last fresh second-factor proof; actions
+-- in `grace` mode pass while it is within the policy's grace minutes
+-- (apps/plane/src/stepUp/enforce.ts).
 create table if not exists plane_console_sessions (
   id_hash text primary key,
   principal_kind text not null check (principal_kind in ('admin','member')),
@@ -270,6 +271,11 @@ create table if not exists plane_mfa_challenges (
 );
 create index if not exists plane_mfa_challenges_session
   on plane_mfa_challenges(session_id_hash, purpose);
+-- A step-up challenge also records the catalog action and resource path it
+-- was asked for; the response must name the same pair (null for the inline
+-- proofs of factor removal and recovery-code regeneration).
+alter table plane_mfa_challenges add column if not exists action text;
+alter table plane_mfa_challenges add column if not exists resource text;
 create index if not exists plane_mfa_challenges_principal
   on plane_mfa_challenges(principal_kind, login);
 -- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
@@ -477,6 +483,31 @@ alter table plane_hostnames add column if not exists tls_error_kind text;
 alter table plane_hostnames add column if not exists tls_checked_at timestamptz;
 alter table plane_hostnames add column if not exists cert_expires_at timestamptz;
 
+-- Certificates imported from an operator's existing Traefik acme.json store.
+-- The private key is sealed with PLANE_SECRETS_KEY exactly like worker
+-- secrets. A row is an accelerator while the normal ACME resolvers renew in
+-- the background: the tls-materializer stops loading it once it enters the
+-- takeover window, so the resolver issues a fresh certificate before expiry.
+create table if not exists plane_certificates (
+  fingerprint text primary key check (fingerprint ~ '^[0-9a-f]{64}$'),
+  hostnames text[] not null check (cardinality(hostnames) > 0),
+  -- Configured hostnames this certificate was imported for. `hostnames` keeps
+  -- every SAN so a wildcard certificate remains usable for new names; this
+  -- column is what the operator asked the import to cover.
+  matched_hostnames text[] not null default '{}',
+  certificate_pem text not null,
+  private_key_enc text not null,
+  source text not null default 'ACME_JSON',
+  source_resolver text,
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  imported_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table plane_certificates
+  add column if not exists matched_hostnames text[] not null default '{}';
+create index if not exists plane_certificates_not_after on plane_certificates (not_after);
+
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers
 -- to externally mounted files (`file:/run/secrets/...`) or to an environment
@@ -532,6 +563,7 @@ create table if not exists plane_git_repositories (
   repo_name text not null check (repo_name ~ '^[A-Za-z0-9._-]{1,100}$'),
   branch text not null check (length(branch) between 1 and 255 and branch !~ '[[:space:]]'),
   root_directory text not null default '.' check (length(root_directory) between 1 and 1024),
+  watch_paths text[] not null default '{}',
   install_command text check (install_command is null or length(install_command) <= 1024),
   build_command text check (build_command is null or length(build_command) <= 1024),
   status text not null default 'ACTIVE' check (status in ('ACTIVE','DISABLED')),
@@ -570,7 +602,7 @@ create table if not exists plane_git_deployments (
   install_command text check (install_command is null or length(install_command) <= 1024),
   build_command text check (build_command is null or length(build_command) <= 1024),
   status text not null default 'QUEUED'
-    check (status in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED')),
+    check (status in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED')),
   error_code text check (error_code is null or error_code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
   error_message text check (error_message is null or length(error_message) <= 2048),
   artifact_digest text check (artifact_digest is null or artifact_digest ~ '^[0-9a-f]{64}$'),
@@ -641,6 +673,20 @@ create unique index if not exists plane_git_deployments_worker_commit_queued
   on plane_git_deployments (worker_id, commit_sha) where status = 'QUEUED';
 
 -- State transitions carry bounded metadata. Stage captures are stored separately.
+-- Changed-file routing: a service may add repository-relative globs beyond its
+-- root directory. The API bounds the list to 20 unique paths.
+alter table plane_git_repositories add column if not exists watch_paths text[] not null default '{}';
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_git_repositories_watch_paths_check'
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_watch_paths_check
+      check (array_length(watch_paths, 1) is null or array_length(watch_paths, 1) <= 20);
+  end if;
+end $$;
+
 -- Git build inputs are sealed separately from the Worker runtime environment.
 alter table plane_git_repositories add column if not exists build_environment text;
 alter table plane_git_repositories add column if not exists build_env_revision text;
@@ -650,7 +696,7 @@ create table if not exists plane_git_deployment_events (
   event_id bigserial primary key,
   deployment_id text not null references plane_git_deployments(deployment_id) on delete cascade,
   state text not null
-    check (state in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED')),
+    check (state in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED')),
   step text not null default '' check (length(step) <= 64),
   message text check (message is null or length(message) <= 2048),
   log_ref text check (log_ref is null or length(log_ref) <= 1024),
@@ -686,7 +732,7 @@ create table if not exists plane_git_webhook_deliveries (
   branch text,
   commit_sha text,
   outcome text not null check (outcome in (
-    'RECEIVED','ENQUEUED','DEDUPLICATED','IGNORED_EVENT','IGNORED_REF',
+    'RECEIVED','ENQUEUED','DEDUPLICATED','SKIPPED','IGNORED_EVENT','IGNORED_REF',
     'IGNORED_DELETION','IGNORED_REPOSITORY','IGNORED_BRANCH'
   )),
   binding_id text references plane_git_repositories(binding_id) on delete set null,
@@ -698,6 +744,32 @@ create table if not exists plane_git_webhook_deliveries (
 -- Receipt snapshot includes jobs reused from an earlier delivery. Legacy
 -- receipts have NULL here and callers fall back to their single deployment_id.
 alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
+
+-- SKIPPED is the changed-file routing outcome: a complete changed-file set
+-- proved this service had no relevant change, so it is recorded in history
+-- without queueing runner work. Older databases keep their original check
+-- constraints, so widen each one in place.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_status_check'
+       and pg_get_constraintdef(oid) like '%SKIPPED%'
+  ) then
+    alter table plane_git_deployments drop constraint if exists plane_git_deployments_status_check;
+    alter table plane_git_deployments add constraint plane_git_deployments_status_check
+      check (status in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployment_events_state_check'
+       and pg_get_constraintdef(oid) like '%SKIPPED%'
+  ) then
+    alter table plane_git_deployment_events drop constraint if exists plane_git_deployment_events_state_check;
+    alter table plane_git_deployment_events add constraint plane_git_deployment_events_state_check
+      check (state in ('QUEUED','CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED'));
+  end if;
+end $$;
 
 -- Git provider dispatch. Every row written before this column existed is a
 -- GitHub row, so the additive default keeps existing bindings, queued jobs and
@@ -1268,6 +1340,29 @@ create table if not exists plane_metric_alerts (
   detail jsonb not null default '{}',
   primary key (rule, subject)
 );
+
+-- User-defined alert rules (team-scoped or platform-global when team_id is
+-- null). Firing/resolved state lives in plane_metric_alerts under
+-- rule = 'user:<rule_id>' so rule deletion/disabling resolves through the
+-- same candidate-diffs logic as the built-in rules.
+create table if not exists plane_alert_rules (
+  rule_id text primary key,
+  team_id text references plane_teams(team_id) on delete cascade,
+  name text not null,
+  bucket text not null check (bucket in ('host','cell','container','worker','tenant','resource')),
+  metric text not null,
+  denominator_metric text,
+  match jsonb not null default '{}',
+  group_by jsonb not null default '[]',
+  comparison text not null check (comparison in ('gt','lt')),
+  threshold double precision not null,
+  for_ms bigint not null,
+  rate boolean not null default false,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists plane_alert_rules_team on plane_alert_rules(team_id);
 create or replace function plane_usage_report_cpu(report jsonb)
 returns table(team_id text, cpu_ms numeric)
 language sql immutable parallel safe as $$
@@ -1660,6 +1755,12 @@ create table if not exists plane_container_deployments (
 );
 create index if not exists plane_container_deployments_container
   on plane_container_deployments(container_id, created_at desc);
+-- Pre-deploy backups that gated this deployment (issue #363): a list of
+-- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
+-- had no pre-deploy policy (or whose image-major condition did not match).
+-- Kept on the deployment row so the history explains why a deploy waited.
+alter table plane_container_deployments
+  add column if not exists pre_deploy_backups jsonb not null default '[]'::jsonb;
 -- Container secrets live apart from the worker-keyed plane_secrets (whose
 -- primary key and cascade are on worker_id). Values are SecretsCipher
 -- ciphertext; render-inputs exposes them as `ctrsec:<containerId>:<NAME>`.
@@ -1993,18 +2094,64 @@ create index if not exists plane_git_previews_sweep
   on plane_git_previews (expires_at)
   where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
 
--- Webhook receipt outcomes gain the preview lifecycle results. The original
--- inline check is replaced once by a named one (no rescan on later boots).
+-- Commit-status outbox. Deploy state changes enqueue one row per
+-- (provider, repository, commit, context); the oldest pending row is claimed
+-- by a trusted git-runner, which owns the forge credentials. The external id
+-- is deterministic so repeated reconciler passes coalesce onto the same row,
+-- and payload_digest/delivered_digest make an unchanged status a no-op.
+create table if not exists plane_git_commit_statuses (
+  status_id text primary key check (status_id ~ '^cs[a-z0-9]{24}$'),
+  external_id text not null unique check (external_id ~ '^[0-9a-f]{64}$'),
+  provider text not null check (provider ~ '^[a-z][a-z0-9-]{1,31}$'),
+  deployment_id text references plane_git_deployments(deployment_id) on delete cascade,
+  preview_id text references plane_git_previews(preview_id) on delete set null,
+  team_id text,
+  repo_owner text not null check (length(repo_owner) between 1 and 255),
+  repo_name text not null check (length(repo_name) between 1 and 255),
+  commit_sha text not null check (commit_sha ~ '^[0-9a-f]{40}$'),
+  context text not null check (length(context) between 1 and 100),
+  state text not null check (state in ('pending','success','failure','error')),
+  description text not null check (length(description) between 1 and 140),
+  target_url text check (target_url is null or length(target_url) <= 2048),
+  installation_id text references plane_github_installations(installation_id) on delete cascade,
+  connection_id text references plane_git_connections(connection_id) on delete cascade,
+  payload_digest text not null check (payload_digest ~ '^[0-9a-f]{64}$'),
+  delivered_digest text check (delivered_digest is null or delivered_digest ~ '^[0-9a-f]{64}$'),
+  status text not null default 'pending'
+    check (status in ('pending','sending','delivered','failed')),
+  attempts integer not null default 0 check (attempts >= 0),
+  max_attempts integer not null default 8 check (max_attempts between 1 and 100),
+  next_attempt_at timestamptz not null default now(),
+  lease_expires_at timestamptz,
+  runner_id text check (runner_id is null or length(runner_id) <= 128),
+  last_error text check (last_error is null or length(last_error) <= 1000),
+  last_status_code integer check (last_status_code is null or last_status_code between 0 and 599),
+  delivered_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists plane_git_commit_statuses_due
+  on plane_git_commit_statuses (status, next_attempt_at);
+create index if not exists plane_git_commit_statuses_deployment
+  on plane_git_commit_statuses (deployment_id, created_at desc);
+
+-- Webhook receipt outcomes gain the preview lifecycle results and the
+-- changed-file routing result. The original inline check is replaced by a
+-- named one; an older v2 check is rewritten in place once.
 do $$
 begin
   if not exists (
-    select 1 from pg_constraint where conname = 'plane_git_webhook_deliveries_outcome_v2'
+    select 1 from pg_constraint
+     where conname = 'plane_git_webhook_deliveries_outcome_v2'
+       and pg_get_constraintdef(oid) like '%SKIPPED%'
   ) then
+    alter table plane_git_webhook_deliveries
+      drop constraint if exists plane_git_webhook_deliveries_outcome_v2;
     alter table plane_git_webhook_deliveries
       drop constraint if exists plane_git_webhook_deliveries_outcome_check;
     alter table plane_git_webhook_deliveries
       add constraint plane_git_webhook_deliveries_outcome_v2 check (outcome in (
-        'RECEIVED','ENQUEUED','DEDUPLICATED','IGNORED_EVENT','IGNORED_REF',
+        'RECEIVED','ENQUEUED','DEDUPLICATED','SKIPPED','IGNORED_EVENT','IGNORED_REF',
         'IGNORED_DELETION','IGNORED_REPOSITORY','IGNORED_BRANCH',
         'PREVIEW_ENQUEUED','PREVIEW_DEDUPLICATED','PREVIEW_AWAITING_APPROVAL',
         'PREVIEW_BLOCKED','PREVIEW_CLOSED','PREVIEW_IGNORED'
@@ -2164,6 +2311,25 @@ create table if not exists plane_volume_backup_policies (
 );
 create index if not exists plane_volume_backup_policies_due
   on plane_volume_backup_policies (next_run_at) where enabled;
+-- Deploy gate (issue #363): take a backup of this volume before a container
+-- deploy and make the deploy wait for it. `before_deploy_mode` chooses every
+-- deploy or only deploys whose image major version changes.
+alter table plane_volume_backup_policies
+  add column if not exists before_deploy boolean not null default false;
+alter table plane_volume_backup_policies
+  add column if not exists before_deploy_mode text not null default 'always';
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_volume_backup_policies_before_deploy_mode_check'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_volume_backup_policies
+      add constraint plane_volume_backup_policies_before_deploy_mode_check
+      check (before_deploy_mode in ('always','image-major'));
+  end if;
+end $$;
 
 -- One container volume backup attempt. Deliberately no foreign key to the
 -- volume, container or destination: the encrypted object in S3 is the last
@@ -2178,7 +2344,7 @@ create table if not exists plane_volume_backups (
   volume_name text not null default '',
   container_name text not null default '',
   op_id text,
-  kind text not null check (kind in ('manual','scheduled')),
+  kind text not null check (kind in ('manual','scheduled','pre-deploy')),
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
@@ -2194,6 +2360,39 @@ create table if not exists plane_volume_backups (
   finished_at timestamptz,
   deleted_at timestamptz
 );
+-- Protected restore points (issue #363): retention never deletes a protected
+-- backup, and protecting/unprotecting is audited. `protected_by` is the
+-- audit actor string captured at the time of the change.
+alter table plane_volume_backups
+  add column if not exists protected boolean not null default false;
+alter table plane_volume_backups add column if not exists protected_at timestamptz;
+alter table plane_volume_backups add column if not exists protected_by text;
+-- The original table shipped with manual/scheduled only; widen the check
+-- in place so existing installs accept pre-deploy backups on next boot.
+-- Skip the drop/rebuild when the current definition already includes the
+-- new value (the fresh-install inline constraint does), so a normal boot
+-- does not take an ACCESS EXCLUSIVE lock and table scan for nothing.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_volume_backups_kind_check'
+       and connamespace = current_schema()::regnamespace
+       and pg_get_constraintdef(oid) not like '%pre-deploy%'
+  ) then
+    alter table plane_volume_backups drop constraint plane_volume_backups_kind_check;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_volume_backups_kind_check'
+       and connamespace = current_schema()::regnamespace
+  ) then
+    alter table plane_volume_backups add constraint plane_volume_backups_kind_check
+      check (kind in ('manual','scheduled','pre-deploy'));
+  end if;
+end $$;
+create index if not exists plane_volume_backups_protected
+  on plane_volume_backups (volume_id) where protected;
 create index if not exists plane_volume_backups_volume
   on plane_volume_backups (volume_id, created_at desc);
 create unique index if not exists plane_volume_backups_op
@@ -2216,6 +2415,19 @@ create table if not exists plane_step_up_policy (
   updated_at timestamptz not null default now(),
   updated_by text
 );
+-- Single-use step-up tokens for actions in `always` mode. Only the SHA-256 is
+-- stored; each token is bound to one console session, catalog action and
+-- resource path, lives two minutes and is deleted when a request presents it.
+create table if not exists plane_step_up_tokens (
+  token_hash text primary key,
+  session_id_hash text not null,
+  action text not null,
+  resource text not null,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists plane_step_up_tokens_expiry
+  on plane_step_up_tokens(expires_at);
 
 -- Signed release-advisory feed. A single row keeps the last accepted signed
 -- envelope and therefore the highest revision seen; the plane re-verifies the

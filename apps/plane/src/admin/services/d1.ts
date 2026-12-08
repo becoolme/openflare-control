@@ -1,5 +1,6 @@
 import type { Hono } from 'hono'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import {
@@ -100,6 +101,58 @@ export const d1InsightsQuery = z
   })
   .strict()
 
+async function withD1OpTransaction<T>(
+  deps: AdminDeps,
+  cell: string,
+  id: string,
+  fn: (client: PoolClient, database: { database_id: string; team_id: string }) => Promise<T>,
+  existingClient?: PoolClient
+): Promise<T> {
+  const client = existingClient ?? (await deps.pool.connect())
+  try {
+    await client.query('begin')
+    const locked = await client.query(
+      `select database_id, team_id from plane_d1_databases
+        where database_id=$1 and cluster_id=$2 for update`,
+      [id, cell]
+    )
+    const database = locked.rows[0] as { database_id: string; team_id: string } | undefined
+    if (!database) throw new OfControlError(404, 'D1 database not found')
+    const result = await fn(client, database)
+    await client.query('commit')
+    return result
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    if (!existingClient) client.release()
+  }
+}
+
+async function assertNoPendingD1Work(
+  client: PoolClient,
+  cell: string,
+  database: string,
+  options: { exceptLegacyOpId?: string } = {}
+): Promise<void> {
+  const [legacy] = await rows(
+    client,
+    `select id from plane_d1_ops
+      where cell_id=$1 and database_id=$2 and status='PENDING'
+        and ($3::text is null or id<>$3::text) limit 1`,
+    [cell, database, options.exceptLegacyOpId ?? null]
+  )
+  if (legacy) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
+  const [generic] = await rows(
+    client,
+    `select id from plane_cell_ops
+      where cell_id=$1 and resource_key=$2 and status='PENDING'
+        and kind in ('EXPORT','IMPORT','DROP') limit 1`,
+    [cell, database]
+  )
+  if (generic) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
+}
+
 export function registerD1Service(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/d1/databases', async (c) => {
     const team = c.req.query('teamId')
@@ -161,34 +214,37 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     const cell = c.req.param('cellId')
     const id = parse(databaseId, c.req.param('databaseId'))
     return withAdvisoryLocks(deps, [`d1:${id}`], async (lockClient) => {
-      const [database] = await rows(
-        lockClient,
-        'select team_id from plane_d1_databases where database_id=$1 and cluster_id=$2',
-        [id, cell]
-      )
-      if (!database) throw new OfControlError(404, 'D1 database not found')
-      const [referenced] = await rows(
-        lockClient,
-        `select 1
-         from plane_workers w
-         join plane_versions v on v.worker_id=w.id,
-              jsonb_array_elements(
-                case when jsonb_typeof(v.row->'bindings')='array'
-                  then v.row->'bindings' else '[]'::jsonb end
-              ) binding
-        where w.cluster_id=$1 and binding->>'type'='D1'
-          and binding->>'resourceId'=$2
-        limit 1`,
-        [cell, id]
-      )
-      if (referenced) throw new OfControlError(409, 'D1 database is referenced by a version')
-      const op = await enqueueOfSqlDrop(
+      const op = await withD1OpTransaction(
         deps,
         cell,
-        {
-          kind: 'd1',
-          id,
-          tenantId: String(database.team_id),
+        id,
+        async (tx, database) => {
+          const [referenced] = await rows(
+            tx,
+            `select 1
+             from plane_workers w
+             join plane_versions v on v.worker_id=w.id,
+                  jsonb_array_elements(
+                    case when jsonb_typeof(v.row->'bindings')='array'
+                      then v.row->'bindings' else '[]'::jsonb end
+                  ) binding
+            where w.cluster_id=$1 and binding->>'type'='D1'
+              and binding->>'resourceId'=$2
+            limit 1`,
+            [cell, id]
+          )
+          if (referenced) throw new OfControlError(409, 'D1 database is referenced by a version')
+          return enqueueOfSqlDrop(
+            deps,
+            cell,
+            {
+              kind: 'd1',
+              id,
+              tenantId: String(database.team_id),
+            },
+            tx,
+            () => assertNoPendingD1Work(tx, cell, id)
+          )
         },
         lockClient
       )
@@ -412,15 +468,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           alreadyApplied: string[]
         }
       | undefined
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
-      const database = await client.query(
-        `select database_id from plane_d1_databases
-          where database_id=$1 and cluster_id=$2 for update`,
-        [id, cellId]
-      )
-      if (database.rowCount === 0) throw new OfControlError(404, 'D1 database not found')
+    await withD1OpTransaction(deps, cellId, id, async (client) => {
       const requestedNames = body.migrations.map((migration) => migration.name)
       const appliedRows = await client.query(
         `select name from plane_d1_migrations
@@ -433,57 +481,56 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         .map((migration) => migration.name)
       const pending = body.migrations.filter((migration) => !applied.has(migration.name))
       if (pending.length === 0) {
+        // Nothing is enqueued, so other pending work on the database is not a conflict.
         outcome = { type: 'noop', alreadyApplied }
-      } else {
-        const digest = migrationSetDigest(id, pending)
-        const inflight = await client.query(
-          `select id, seq, payload from plane_d1_ops
-            where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
-              and status='PENDING'
-              and (expires_at is null or expires_at > now())
-            order by seq limit 1`,
-          [cellId, id]
-        )
-        const existing = inflight.rows[0]
-        if (existing) {
-          const same = migrationSetDigest(id, migrationsPayload(existing.payload)) === digest
-          if (!same) {
-            throw new OfControlError(
-              409,
-              'another migration set is already being applied to this database'
-            )
-          }
-          outcome = {
-            type: 'op',
-            opId: String(existing.id),
-            seq: Number(existing.seq),
-            reused: true,
-            alreadyApplied,
-          }
-        } else {
-          const opId = randomUUID()
-          const inserted = await client.query(
-            `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-             values ($1,$2,$3,'MIGRATIONS_APPLY',$4,to_timestamp($5::double precision))
-             returning seq`,
-            [opId, cellId, id, { migrations: pending }, body.expiresAt ?? null]
-          )
-          outcome = {
-            type: 'op',
-            opId,
-            seq: Number(inserted.rows[0]!.seq),
-            reused: false,
-            alreadyApplied,
-          }
-        }
+        return
       }
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback')
-      throw error
-    } finally {
-      client.release()
-    }
+      const digest = migrationSetDigest(id, pending)
+      const inflight = await client.query(
+        `select id, seq, payload from plane_d1_ops
+          where cell_id=$1 and database_id=$2 and kind='MIGRATIONS_APPLY'
+            and status='PENDING'
+            and (expires_at is null or expires_at > now())
+          order by seq limit 1`,
+        [cellId, id]
+      )
+      const existing = inflight.rows[0]
+      if (existing) {
+        const same = migrationSetDigest(id, migrationsPayload(existing.payload)) === digest
+        if (!same) {
+          throw new OfControlError(
+            409,
+            'another migration set is already being applied to this database'
+          )
+        }
+        await assertNoPendingD1Work(client, cellId, id, {
+          exceptLegacyOpId: String(existing.id),
+        })
+        outcome = {
+          type: 'op',
+          opId: String(existing.id),
+          seq: Number(existing.seq),
+          reused: true,
+          alreadyApplied,
+        }
+        return
+      }
+      await assertNoPendingD1Work(client, cellId, id)
+      const opId = randomUUID()
+      const inserted = await client.query(
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+         values ($1,$2,$3,'MIGRATIONS_APPLY',$4,to_timestamp($5::double precision))
+         returning seq`,
+        [opId, cellId, id, { migrations: pending }, body.expiresAt ?? null]
+      )
+      outcome = {
+        type: 'op',
+        opId,
+        seq: Number(inserted.rows[0]!.seq),
+        reused: false,
+        alreadyApplied,
+      }
+    })
 
     if (outcome?.type === 'noop') {
       return c.json(
@@ -669,7 +716,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
             })
             .optional(),
           reason: z.string().min(1).max(200).optional(),
-          expiresAt: z.number().int().optional(),
+          expiresAt: opExpiresAt,
         })
         .strict(),
       await readJson(c)
@@ -677,13 +724,6 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     if ((body.expectedEpoch === undefined) !== (body.expectedLsn === undefined)) {
       throw new OfControlError(400, 'expectedEpoch and expectedLsn must be supplied together')
     }
-    const [pending] = await rows(
-      deps,
-      `select id from plane_d1_ops
-        where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
-      [c.req.param('cellId'), id]
-    )
-    if (pending) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
     const opId = randomUUID()
     const payload: Record<string, unknown> = {}
     if (body.expectedEpoch !== undefined) payload.expectedEpoch = body.expectedEpoch
@@ -691,11 +731,14 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     if (body.generation !== undefined) payload.generation = body.generation
     if (body.writerAddr !== undefined) payload.writerAddr = body.writerAddr
     if (body.reason !== undefined) payload.reason = body.reason
-    await deps.pool.query(
-      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-       values ($1,$2,$3,'PROMOTE',$4,to_timestamp($5::double precision))`,
-      [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
-    )
+    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client) => {
+      await assertNoPendingD1Work(client, c.req.param('cellId'), id)
+      await client.query(
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+         values ($1,$2,$3,'PROMOTE',$4,to_timestamp($5::double precision))`,
+        [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
+      )
+    })
     return c.json({ data: { opId, channel: 'd1' } }, 202)
   })
 
@@ -709,7 +752,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
           atMs: z.number().int().min(1).optional(),
           bookmark: z.string().min(1).max(512).optional(),
           dryRun: z.boolean().optional(),
-          expiresAt: z.number().int().optional(),
+          expiresAt: opExpiresAt,
         })
         .strict(),
       await readJson(c)
@@ -719,23 +762,19 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     }
     // A restore discards every commit after the target: never let it race other pending
     // work on the database (migrations in flight would be silently undone or half-applied).
-    const [pending] = await rows(
-      deps,
-      `select id from plane_d1_ops
-        where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
-      [c.req.param('cellId'), id]
-    )
-    if (pending) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
     const opId = randomUUID()
     const payload: Record<string, unknown> = {}
     if (body.atMs !== undefined) payload.atMs = body.atMs
     if (body.bookmark !== undefined) payload.bookmark = body.bookmark
     if (body.dryRun !== undefined) payload.dryRun = body.dryRun
-    await deps.pool.query(
-      `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
-       values ($1,$2,$3,'TIME_TRAVEL',$4,to_timestamp($5::double precision))`,
-      [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
-    )
+    await withD1OpTransaction(deps, c.req.param('cellId'), id, async (client) => {
+      await assertNoPendingD1Work(client, c.req.param('cellId'), id)
+      await client.query(
+        `insert into plane_d1_ops (id, cell_id, database_id, kind, payload, expires_at)
+         values ($1,$2,$3,'TIME_TRAVEL',$4,to_timestamp($5::double precision))`,
+        [opId, c.req.param('cellId'), id, payload, body.expiresAt ?? null]
+      )
+    })
     return c.json({ data: { opId, channel: 'd1' } }, 202)
   })
 
@@ -763,23 +802,6 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
   // Serialization mirrors the TIME_TRAVEL gate but honestly covers both
   // op channels: a transfer must never race migrations/execute on the
   // legacy channel nor drop/transfer ops on the generic one.
-  const assertNoPendingD1Work = async (cell: string, database: string): Promise<void> => {
-    const [legacy] = await rows(
-      deps,
-      `select id from plane_d1_ops
-        where cell_id=$1 and database_id=$2 and status='PENDING' limit 1`,
-      [cell, database]
-    )
-    if (legacy) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
-    const [generic] = await rows(
-      deps,
-      `select id from plane_cell_ops
-        where cell_id=$1 and resource_key=$2 and status='PENDING'
-          and kind in ('EXPORT','IMPORT','DROP') limit 1`,
-      [cell, database]
-    )
-    if (generic) throw new OfControlError(409, 'OF_D1_OPS_PENDING')
-  }
 
   app.post('/api/v1/cells/:cellId/d1/databases/:databaseId/export', async (c) => {
     const cell = c.req.param('cellId')
@@ -800,16 +822,18 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
     if (body.tables && new Set(body.tables).size !== body.tables.length) {
       throw new OfControlError(400, 'duplicate table names')
     }
-    await assertNoPendingD1Work(cell, id)
     const opId = randomUUID()
     const payload: Record<string, unknown> = {}
     if (body.mode !== undefined) payload.mode = body.mode
     if (body.tables !== undefined) payload.tables = body.tables
-    await deps.pool.query(
-      `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
-       values ($1,$2,'',$3,'EXPORT',$4,$5)`,
-      [opId, cell, id, payload, body.expiresAt ? new Date(body.expiresAt * 1000) : null]
-    )
+    await withD1OpTransaction(deps, cell, id, async (client) => {
+      await assertNoPendingD1Work(client, cell, id)
+      await client.query(
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+         values ($1,$2,'',$3,'EXPORT',$4,$5)`,
+        [opId, cell, id, payload, body.expiresAt ? new Date(body.expiresAt * 1000) : null]
+      )
+    })
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 
@@ -999,31 +1023,29 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    // The op payload carries the digest attestation from the artifact row
-    // minted at upload — never client-supplied metadata.
-    const [asset] = await rows(
-      deps,
-      `select artifact_id, sha256, bytes, op_id from plane_d1_transfer_artifacts
-        where cell_id=$1 and artifact_id=$2 and database_id=$3 and direction='import'`,
-      [cell, body.assetId, id]
-    )
-    if (!asset) throw new OfControlError(404, 'import asset not found', 'OF_ARTIFACT_NOT_FOUND')
-    if (asset.op_id) {
-      throw new OfControlError(409, 'import asset is already bound to an op')
-    }
-    await assertNoPendingD1Work(cell, id)
     const opId = randomUUID()
-    const payload = {
-      assetId: body.assetId,
-      sha256: asset.sha256,
-      bytes: Number(asset.bytes),
-    }
-    // Bind the asset to its op atomically with the op insert: a crash
-    // between the two leaves the asset unbound (retryable) rather than
-    // double-bound.
-    const client = await deps.pool.connect()
-    try {
-      await client.query('begin')
+    await withD1OpTransaction(deps, cell, id, async (client) => {
+      // The op payload carries the digest attestation from the artifact row
+      // minted at upload — never client-supplied metadata.
+      const [asset] = await rows(
+        client,
+        `select artifact_id, sha256, bytes, op_id from plane_d1_transfer_artifacts
+          where cell_id=$1 and artifact_id=$2 and database_id=$3 and direction='import'`,
+        [cell, body.assetId, id]
+      )
+      if (!asset) throw new OfControlError(404, 'import asset not found', 'OF_ARTIFACT_NOT_FOUND')
+      if (asset.op_id) {
+        throw new OfControlError(409, 'import asset is already bound to an op')
+      }
+      await assertNoPendingD1Work(client, cell, id)
+      const payload = {
+        assetId: body.assetId,
+        sha256: asset.sha256,
+        bytes: Number(asset.bytes),
+      }
+      // Bind the asset to its op atomically with the op insert: a crash
+      // between the two leaves the asset unbound (retryable) rather than
+      // double-bound.
       await client.query(
         `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
          values ($1,$2,'',$3,'IMPORT',$4,$5)`,
@@ -1037,13 +1059,7 @@ export function registerD1Service(app: Hono, deps: AdminDeps): void {
       if (bound.rowCount !== 1) {
         throw new OfControlError(409, 'import asset is already bound to an op')
       }
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback').catch(() => undefined)
-      throw error
-    } finally {
-      client.release()
-    }
+    })
     return c.json({ data: { opId, channel: 'cell' } }, 202)
   })
 

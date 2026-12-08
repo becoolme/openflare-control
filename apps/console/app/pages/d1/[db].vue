@@ -26,6 +26,16 @@ definePageMeta({
 const route = useRoute()
 const dbName = computed(() => String((route.params as { db?: string }).db))
 const { activeCell } = useCellSelection()
+const { principal, legacyBasicAuth } = useConsoleAuth()
+/** D1 management pages are admin-only; a member session (or a future
+ *  read-only credential) must not get the insert form. While the principal
+ *  is still loading we do not flash the form disabled. */
+const canWriteD1 = computed(
+  () => legacyBasicAuth.value || principal.value === null || principal.value.kind === 'admin'
+)
+/** Snapshot-browse links pin a time-travel position in the query; there is no
+ *  write path into a snapshot, so the insert form must stay disabled. */
+const snapshotBrowse = computed(() => Boolean(route.query.bookmark ?? route.query.at))
 
 /* ---------- tabs ---------- */
 const TABS = [
@@ -58,6 +68,8 @@ interface D1Row {
   team_id: string
   cluster_id: string
   name: string
+  /** Set by the plane when this handle points at a read replica. */
+  read_only?: boolean
 }
 const db = ref<D1Row | null>(null)
 const notFound = ref(false)
@@ -74,6 +86,7 @@ async function resolveDb() {
 }
 watch(activeCell, () => void resolveDb(), { immediate: true })
 const dbPath = computed(() => (db.value ? `/api/v1/cells/${encodeURIComponent(activeCell.value)}/d1/databases/${encodeURIComponent(db.value.database_id)}` : ''))
+const readOnlyConnection = computed(() => db.value?.read_only === true)
 const query = (sql: string) => runD1Query(activeCell.value, db.value!.database_id, sql)
 
 /* ---------- overview: data-plane snapshot + control-plane op ledger ---------- */
@@ -133,7 +146,8 @@ const tables = ref<string[]>([])
 const tablesLoaded = ref(false)
 async function loadSchema() {
   if (!db.value) return
-  const op = await query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name;")
+  // Views are browsable too; the table explorer disables inserts for them.
+  const op = await query("SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_litestream%' ORDER BY name, type;")
   if (op.status === 'DONE') {
     const [first] = unwrapD1Statements(op.result)
     // runtime-internal bookkeeping tables (e.g. _of_dedup) are not user-queryable
@@ -404,6 +418,9 @@ async function submitCreate() {
         :cell="activeCell"
         :database="db.database_id"
         :table="selectedTable"
+        :read-only="readOnlyConnection"
+        :snapshot="snapshotBrowse"
+        :can-write="canWriteD1"
         @query="openInConsole"
         @inspect="openViewer"
       />

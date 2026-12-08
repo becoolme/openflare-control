@@ -241,6 +241,45 @@ unaffected. The admin token and API keys are
 not asked for a second factor. See
 [security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
 
+#### Step-up
+
+A verified console session can be asked to confirm its second factor again
+before a protected action. The policy chooses, per catalog action, `off`,
+`grace` (a confirmation within the last `graceMinutes`, 1–60, default 5,
+covers it) or `always` (each request needs its own confirmation).
+
+| Method | Path                           | Request or result                                                                                               |
+| ------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/step-up/actions` | the action catalog by category: `id`, `label`, `risk`, `recommended`, `alwaysProtected`                         |
+| GET    | `/api/v1/auth/step-up/policy`  | `{preset, requireEnrollment, signInRequired, graceMinutes, memberBearerAllowed, actions, updatedAt, updatedBy}` |
+| PUT    | `/api/v1/auth/step-up/policy`  | `{preset}` to reset every action, or a partial update of the fields above; always protected, audited            |
+
+The policy routes need the master token or the admin's console session
+(`403 OF_STEP_UP_MASTER_ONLY` otherwise); always-protected actions cannot be
+set to `off` (`400 OF_STEP_UP_ALWAYS_PROTECTED`). With no policy stored the
+`recommended` preset applies; it protects CLI login approval, API key
+creation and MCP consent among others.
+
+A request that needs a confirmation gets `403 OF_STEP_UP_REQUIRED` with
+`action`, `label`, `mode`, `resource` and `methods` (`passkey`, `totp`,
+`recovery`; empty when the credential cannot confirm, such as a member's
+`ofm_` credential unless `memberBearerAllowed`). Confirm with
+`POST /api/v1/auth/verify` and `{purpose: "step_up", action, resource}` plus
+a proof as above; a passkey answers a challenge from
+`POST /api/v1/auth/verify/options` asked with the same purpose, action and
+resource. The session keeps its token. For an `always` action the answer
+carries `stepUpToken` (`ofsu_…`): send it once as `x-openflare-step-up` on
+the retried request, within two minutes; it is bound to the session, the
+action and the request path. The console does all of this through its
+"Confirm it's you" dialog. The master token, API keys, worker tokens and MCP
+calls are not asked.
+
+With `requireEnrollment` (`admin` or `everyone`), a session whose principal
+has no factor can only manage its sessions and enroll one; anything else is
+`403 OF_ENROLLMENT_REQUIRED`, and `GET /api/v1/auth/session` reports
+`enrollmentRequired: true`. See
+[security/authorization-inventory.md](security/authorization-inventory.md#step-up).
+
 ### Operator API keys and scopes
 
 `GET/POST /api/v1/api-keys` and `PATCH/DELETE /api/v1/api-keys/{id}` manage
@@ -555,6 +594,15 @@ partial streams are withheld. Each stage stores up to 4 MiB after redaction.
 `PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
 events or build tails. Failed log delivery leaves those channels available.
 
+`GET /jobs/{id}` also returns `commitStatuses` (one row per forge status target
+with its delivery `status`, attempts and last error) and
+`commitStatusSummary` counts, so a provider outage that is still retrying is
+visible next to the deployment events.
+
+Changed-file routing for monorepos records `SKIPPED` jobs in this history. See
+`docs/git-monorepo-routing.md` for `rootDirectory`, `watchPaths`, root build
+inputs, the compare-API fallback and the `[redeploy-all]` commit tag.
+
 ### Pull request previews
 
 Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy`:
@@ -738,6 +786,19 @@ The reference plane encrypts secret values in Postgres with AES-256-GCM
 Values written before encryption are re-sealed on their first read. The port
 still keeps values out of `desired` and out of secret-name reads; only
 `render-inputs` reveals them.
+
+**Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
+Traefik `acme.json` document as the raw request body, with optional
+`?dryRun=1` and repeated `hostname=` (or one comma-separated `hostnames=`)
+parameters for names that are being configured but have no stored row yet.
+Valid entries that cover a configured hostname are stored; the response
+separates `imported`, `skipped` and `invalid` entries with safe reasons, and
+never echoes key material. `GET /api/v1/certificates` lists metadata only.
+Both routes are master-token-only. Imported private keys are sealed with
+`PLANE_SECRETS_KEY`; the `tls-materializer` loads the certificates into
+Traefik's file provider and removes them when they enter the renewal takeover
+window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
+renew before expiry. See [acme-json-import.md](acme-json-import.md).
 
 ### Bundles
 
@@ -945,6 +1006,43 @@ worker-scoped exception (`.../workers/{name}/workflows/{wf}/stats`). A name
 that no ACTIVE declaration owns returns `404`. Instance ids are the engine
 class-dir file stems — stable for the instance lifetime but not
 machine-minted resource ids.
+
+### User-defined metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
+bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+`container_mem`, `cell_silent`). A rule tests a metric — or the ratio
+`metric / denominatorMetric` — against `comparison`/`threshold` sustained for
+`forMs`. Rules are evaluated on every metrics maintenance round
+(`PLANE_METRICS_MAINTAIN_MS`, default 300000 ms) with the same one-minute slot
+semantics as the built-ins: every one-minute slot in the window must breach. `match` pins series labels, `groupBy` fans the evaluation out into
+one independently-firing subject per label combination, and `rate: true`
+tests the per-second difference of a counter instead of its level (counter
+resets carry no rate and never produce negative spikes).
+
+Scoping: platform-global rules (`teamId: null`) need the master admin token.
+Team rules are written by team deployers, are limited to the `container` and
+`tenant` buckets, and have the team label forced into `match` server-side so
+a member can neither escape to another team nor evaluate cell-wide. Members
+read their own teams' rules, the admin token reads all of them, and API keys
+are refused like the rest of the metrics surface. Rule identity —
+`bucket`/`metric`/`denominatorMetric` — is immutable after creation (`400`);
+delete and recreate the rule to change what it measures. Invisible rules
+answer `404` so their existence does not leak across teams.
+
+Firing and resolution emit the `alert.firing` / `alert.resolved`
+notification events; disabling or deleting a rule resolves its open alerts
+on the next evaluation round.
+
+Limits: a team holds at most 50 rules (platform-global rules count as one
+scope); creating one more answers `409 OF_ALERT_RULE_LIMIT`. One rule yields
+at most 200 subjects per round, and one round evaluates at most 5000 subjects
+across all rules within a 5-second budget, starting at a rotating rule so the
+same rules are not always the ones skipped. A rule that throws, is truncated
+at its subject cap or is skipped for budget is logged and keeps its previous
+alert state for that round instead of resolving; the built-in alerts are
+evaluated regardless.
 
 ### Workers Cache purge
 
@@ -1222,7 +1320,7 @@ HTTP** with a real Postgres behind it:
 
 ```sh
 PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
-  CONSOLE_AUTH_PASSWORD=... docker compose up -d --build
+  CONSOLE_AUTH_PASSWORD=... POSTGRES_PASSWORD=... docker compose up -d --build
 PLANE_ADMIN_TOKEN=... PLANE_SECRETS_KEY=... CONSOLE_AUTH_PASSWORD=... \
   pnpm test:e2e:docker
 ```
@@ -1322,10 +1420,13 @@ failed publication never leaves a half-applied binding edit.
   omits result bodies; fetch the op itself for the bounded whitelisted result.
 
 The runner token is stored encrypted in `plane_secrets`, never as a plaintext
-Worker var. Tokens necessarily exist in the PENDING op payload because the
-loopback cell executor must pass them to tenant ingress, but the control plane
-removes `payload.token` when the cell acknowledges the terminal op. Op API
-responses do not expose op payloads at all.
+Worker var. The token necessarily exists in the PENDING op payload because the
+loopback cell executor must pass it to tenant ingress, so the stored field is
+sealed with the same secrets key. The plane decrypts it only in the
+authenticated cell-op pull response, removes `payload.token` when the cell
+acknowledges the terminal op, and scrubs it from an expired unacknowledged op
+on the next retention pass. Caller-selected `expiresAt` values are capped at
+five minutes. Op API responses do not expose op payloads at all.
 
 Browser Run quick actions are navigation-capable code execution against a
 tenant browser session and can reach anything the cell network can reach. They
