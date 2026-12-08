@@ -11205,7 +11205,7 @@
           "path": "quotas.workersMax",
           "type": "number",
           "optional": true,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false,
           "constraints": {
             "numberFormat": "safeint",

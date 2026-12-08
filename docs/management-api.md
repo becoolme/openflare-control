@@ -130,7 +130,7 @@ Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow sco
 - `start` is inclusive and `end` exclusive. Entries are assigned by meter window start for requests and cell report timestamp for CPU. A window that straddles midnight belongs to one month. `asOf` bounds observations for the current month.
 - `requests` and `cpuMs` contain `used`, the current `limit`, and the first and last reported sample times. Counters are decimal strings to preserve precision. Missing input returns null. Tenant CPU deltas across pods are summed before rounding to milliseconds. Gaps count only the usage actually reported.
 - `currentWorkers` counts the team's current catalog entries across cells, including when viewing an older month. `workers` breaks down observed traffic by cell and Worker. `subrequests` contains the kinds published by the meter. Per-resource IDs and individual Worker CPU require additional runtime instrumentation.
-- For comparable measures, `status` is `below`, `near` (at least 80%), `at_limit`, or `over`. Missing measurements or limits have a null status. Historical request and CPU totals have no threshold status because old quota settings are not versioned. Thresholds are advisory and compute no charges.
+- For comparable measures, `status` is `below`, `near` (at least 80%), `at_limit`, or `over`. Missing measurements or limits have a null status. Historical request and CPU totals have no threshold status because old quota settings are not versioned. The request and CPU thresholds are advisory and compute no charges; `workersMax` and `previewsMax` are enforced limits.
 - The metrics sweep preserves each team's CPU delta, cell and sample timestamp when it expires a raw pod report. These accounting rows survive raw retention and are removed on team deletion. Reports already purged before upgrade cannot be reconstructed. Replayed windows contribute once.
 
 ### Resource metric history
@@ -382,8 +382,14 @@ content-digest `version` so pollers skip unchanged tables. See
 | GET/POST         | `/api/v1/teams`          | list/create teams (default quota row)           |
 | GET/PATCH/DELETE | `/api/v1/teams/{teamId}` | read/update plan+quotas; delete only when empty |
 
-Quota fields: `requestsMonth`, `cpuMsMonth`, `workersMax`, `previewsMax`
-(concurrent live pull request previews per team, default 10).
+Quota fields: `requestsMonth` and `cpuMsMonth` are advisory monthly usage
+thresholds for reporting and notifications and never reject a request.
+`workersMax` is a hard limit on the team's Worker catalog across cells
+(default 100; `null` means unlimited), enforced on every Worker creation path,
+including previews and platform-managed Workers. A direct create that would
+exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`; a preview is marked
+`QUOTA_BLOCKED` instead. `previewsMax` is a hard limit on concurrent live pull
+request previews per team (default 10).
 
 ### Workers and versions
 

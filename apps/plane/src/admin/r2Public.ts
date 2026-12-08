@@ -17,6 +17,7 @@ import {
   validateManagedHostname,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
   activateVersionInTransaction,
   createVersionInTransaction,
@@ -137,6 +138,8 @@ export async function syncR2PublicAccess(
           [workerId]
         )
         if (!worker) {
+          await lockTeamWorkerQuota(client, bucket.team_id)
+          await assertTeamWorkerQuota(client, bucket.team_id)
           await client.query(
             `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
              values ($1,$2,$3,$4,'main.js',$5)`,

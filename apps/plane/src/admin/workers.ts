@@ -85,6 +85,7 @@ import {
   workerId,
   workerName,
 } from './context.js'
+import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 
 export const versionBody = z
   .object({
@@ -1458,6 +1459,12 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Serialize Worker creation per team, then decide the quota before the
+      // insert. An existing id is a retry or conflict, not a new placement, so
+      // it skips the quota check and keeps its idempotent response.
+      await lockTeamWorkerQuota(client, body.teamId)
+      const alreadyExists = await client.query('select 1 from plane_workers where id=$1', [id])
+      if ((alreadyExists.rowCount ?? 0) === 0) await assertTeamWorkerQuota(client, body.teamId)
       const inserted = await client.query(
         `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date, creation_key, creation_template)
          values ($1,$2,$3,$4,$5,$6,$7,$8)

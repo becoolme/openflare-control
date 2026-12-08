@@ -58076,7 +58076,7 @@
         "path": "quotas.workersMax",
         "type": "number",
         "optional": true,
-        "nullable": false,
+        "nullable": true,
         "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
@@ -58129,7 +58129,7 @@
         "path": "quotas.workersMax",
         "type": "number",
         "optional": true,
-        "nullable": false,
+        "nullable": true,
         "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
@@ -58182,7 +58182,7 @@
         "path": "quotas.workersMax",
         "type": "number",
         "optional": true,
-        "nullable": false,
+        "nullable": true,
         "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
@@ -58234,7 +58234,7 @@
         "path": "quotas.workersMax",
         "type": "number",
         "optional": true,
-        "nullable": false,
+        "nullable": true,
         "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
@@ -58286,7 +58286,7 @@
         "path": "quotas.workersMax",
         "type": "number",
         "optional": true,
-        "nullable": false,
+        "nullable": true,
         "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
@@ -58313,8 +58313,8 @@
         "label": "null"
       },
       "expect": {
-        "outcome": "reject",
-        "reason": "null-not-nullable"
+        "outcome": "accept",
+        "presence": "keep-null"
       },
       "basis": {
         "kind": "approved-derived-snapshot",
@@ -58336,7 +58336,7 @@
         "path": "quotas.workersMax",
         "type": "number",
         "optional": true,
-        "nullable": false,
+        "nullable": true,
         "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
@@ -58386,7 +58386,7 @@
         "path": "quotas.workersMax",
         "type": "number",
         "optional": true,
-        "nullable": false,
+        "nullable": true,
         "defaulted": false,
         "constraints": {
           "numberFormat": "safeint",
@@ -214086,5 +214086,5 @@
     }
   ],
   "definitionsDigest": "c03856e72307154933c0aa9f38d8d702a160947188f2cbece6b897de05c35e6b",
-  "planDigest": "055e16e7c53c5104c329e51ab2b483c9526369b2ae41fff5a570d36807232128"
+  "planDigest": "e8ff426ced6bdab8b954cca5464d618dfe8ecefec7159f8d2e32f4f69672d007"
 }
