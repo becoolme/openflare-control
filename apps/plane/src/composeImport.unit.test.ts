@@ -379,6 +379,12 @@ describe('compose import projection', () => {
     const first = composeRevision(cipher, 'services: {}\n')
     expect(first).toMatch(/^[0-9a-f]{64}$/)
     expect(composeRevision(cipher, 'services: {}\n')).toBe(first)
+    const target = { project: 'shop', environment: 'production' }
+    const bound = composeRevision(cipher, 'services: {}\n', target)
+    expect(bound).not.toBe(first)
+    expect(
+      composeRevision(cipher, 'services: {}\n', { ...target, environment: 'staging' })
+    ).not.toBe(bound)
     const changed = composeRevision(cipher, 'services: {}\n# comment\n')
     expect(changed).not.toBe(first)
     expect(composeRevisionMatches(first, first)).toBe(true)

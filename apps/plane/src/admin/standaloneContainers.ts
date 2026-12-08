@@ -976,7 +976,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
     return c.json({
       data: {
-        revision: composeRevision(deps.secrets, input.compose),
+        revision: composeRevision(deps.secrets, input.compose, target),
         compose: { name: folded.name, ...target },
         services,
         skippedServices: folded.skipNames,
@@ -991,15 +991,15 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const input = parse(composeDeployInput, await readJson(c))
     await requireTeam(deps, team)
     await assertCapability(deps, cell)
-    const revision = composeRevision(deps.secrets, input.compose)
+    const folded = foldCompose(input.compose)
+    const target = composeTarget(input, folded.name)
+    const revision = composeRevision(deps.secrets, input.compose, target)
     if (!composeRevisionMatches(input.revision, revision))
       throw new OfControlError(
         409,
-        'The compose file changed since it was reviewed; review the new revision before deploying',
+        'The compose file or target changed since it was reviewed; review the new revision before deploying',
         'OF_COMPOSE_REVISION_MISMATCH'
       )
-    const folded = foldCompose(input.compose)
-    const target = composeTarget(input, folded.name)
     const errors = folded.issues.filter((issue) => issue.severity === 'error')
     if (errors.length > 0)
       throw new OfControlError(
@@ -1020,9 +1020,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         'OF_COMPOSE_NAME_CONFLICT'
       )
 
+    // Every derived body goes through the same schema as a direct create, and
+    // all of them are validated before the first container is created.
+    const planned = orderServices(folded.services).map((service) => ({
+      service,
+      body: parse(createContainerInput, composeServiceCreateInput(service, target)),
+    }))
     const created = []
-    for (const service of orderServices(folded.services)) {
-      const body = composeServiceCreateInput(service, target)
+    for (const { service, body } of planned) {
       const result = await createStandaloneContainer(c, cell, team, body)
       created.push({
         name: service.name,
