@@ -152,7 +152,15 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/notifications/channels/{channelId}"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/system/advisories/{id}/dismiss"
     },
     {
       "method": "DELETE",
@@ -692,6 +700,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/metrics/alert-rules"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/metrics/alerts"
     },
     {
@@ -717,6 +729,10 @@
     {
       "method": "GET",
       "path": "/api/v1/openapi.json"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/system/advisories"
     },
     {
       "method": "GET",
@@ -809,6 +825,10 @@
     {
       "method": "PATCH",
       "path": "/api/v1/git-deploy/connections/{connectionId}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}"
     },
     {
       "method": "PATCH",
@@ -1196,6 +1216,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/metrics/alert-rules"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/notifications/channels"
     },
     {
@@ -1205,6 +1229,10 @@
     {
       "method": "POST",
       "path": "/api/v1/notifications/channels/{channelId}/test"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/advisories/{id}/dismiss"
     },
     {
       "method": "POST",
@@ -3794,6 +3822,29 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/metrics/alert-rules/{ruleId}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -8782,6 +8833,151 @@
       ]
     },
     {
+      "key": "GET /api/v1/metrics/alert-rules",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "rules[].bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "host",
+              "cell",
+              "container",
+              "worker",
+              "tenant",
+              "resource"
+            ]
+          },
+          "values": [
+            "host",
+            "cell",
+            "container",
+            "worker",
+            "tenant",
+            "resource"
+          ]
+        },
+        {
+          "path": "rules[].comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "gt",
+              "lt"
+            ]
+          },
+          "values": [
+            "gt",
+            "lt"
+          ]
+        },
+        {
+          "path": "rules[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].denominatorMetric",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rules[].groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].match.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].rate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].ruleId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rules[].updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/notifications/channels",
       "typed": true,
       "bodyFields": [],
@@ -11687,6 +11883,249 @@
           "path": "webhookSecret",
           "type": "string",
           "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PATCH /api/v1/metrics/alert-rules/{ruleId}",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "comparison",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "gt",
+              "lt"
+            ]
+          },
+          "values": [
+            "gt",
+            "lt"
+          ]
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "forMs",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 60000,
+            "minimumInclusive": true,
+            "maximum": 86400000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "match.*",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rate",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "threshold",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "rule.bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "host",
+              "cell",
+              "container",
+              "worker",
+              "tenant",
+              "resource"
+            ]
+          },
+          "values": [
+            "host",
+            "cell",
+            "container",
+            "worker",
+            "tenant",
+            "resource"
+          ]
+        },
+        {
+          "path": "rule.comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "gt",
+              "lt"
+            ]
+          },
+          "values": [
+            "gt",
+            "lt"
+          ]
+        },
+        {
+          "path": "rule.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.denominatorMetric",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rule.groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.match.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.rate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.ruleId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.updatedAt",
+          "type": "string",
+          "optional": false,
           "nullable": false,
           "defaulted": false
         }
@@ -19817,6 +20256,307 @@
       ]
     },
     {
+      "key": "POST /api/v1/metrics/alert-rules",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "host",
+              "cell",
+              "container",
+              "worker",
+              "tenant",
+              "resource"
+            ]
+          },
+          "values": [
+            "host",
+            "cell",
+            "container",
+            "worker",
+            "tenant",
+            "resource"
+          ]
+        },
+        {
+          "path": "comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "gt",
+              "lt"
+            ]
+          },
+          "values": [
+            "gt",
+            "lt"
+          ]
+        },
+        {
+          "path": "denominatorMetric",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 60000,
+            "minimumInclusive": true,
+            "maximum": 86400000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "groupBy[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+          }
+        },
+        {
+          "path": "match.*",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          }
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "rate",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "teamId",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "rule.bucket",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "host",
+              "cell",
+              "container",
+              "worker",
+              "tenant",
+              "resource"
+            ]
+          },
+          "values": [
+            "host",
+            "cell",
+            "container",
+            "worker",
+            "tenant",
+            "resource"
+          ]
+        },
+        {
+          "path": "rule.comparison",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "gt",
+              "lt"
+            ]
+          },
+          "values": [
+            "gt",
+            "lt"
+          ]
+        },
+        {
+          "path": "rule.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.denominatorMetric",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.forMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "rule.groupBy[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.match.*",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.metric",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.rate",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.ruleId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.teamId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "rule.threshold",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "rule.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/notifications/channels",
       "typed": true,
       "bodyFields": [
@@ -21725,7 +22465,7 @@
           "path": "actions.*",
           "type": "enum",
           "optional": true,
-          "nullable": false,
+          "nullable": true,
           "defaulted": false,
           "constraints": {
             "values": [

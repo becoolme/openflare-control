@@ -21885,6 +21885,385 @@
         "x-mcp": false
       }
     },
+    "/api/v1/metrics/alert-rules": {
+      "get": {
+        "operationId": "get_metrics_alert_rules",
+        "summary": "List user-defined metric alert rules",
+        "description": "The admin token sees every rule; a member session sees the rules of its own teams. API keys are refused.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "rules": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AlertRule"
+                          }
+                        }
+                      },
+                      "required": [
+                        "rules"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      },
+      "post": {
+        "operationId": "post_metrics_alert_rules",
+        "summary": "Create a user-defined metric alert rule",
+        "description": "Platform-global rules (`teamId: null`) require the admin token. Team rules need the deployer role and are limited to the container/tenant buckets; the team label is forced into `match` server-side. With `rate: true` the test is the per-second difference of a counter. Firing rules notify through the `alert.firing` notification event.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "teamId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "bucket": {
+                    "type": "string",
+                    "enum": [
+                      "host",
+                      "cell",
+                      "container",
+                      "worker",
+                      "tenant",
+                      "resource"
+                    ]
+                  },
+                  "metric": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "denominatorMetric": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "match": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "groupBy": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    }
+                  },
+                  "comparison": {
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt"
+                    ]
+                  },
+                  "threshold": {
+                    "type": "number"
+                  },
+                  "forMs": {
+                    "type": "integer",
+                    "minimum": 60000,
+                    "maximum": 86400000
+                  },
+                  "rate": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "bucket",
+                  "metric",
+                  "comparison",
+                  "threshold",
+                  "forMs"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "rule": {
+                          "$ref": "#/components/schemas/AlertRule"
+                        }
+                      },
+                      "required": [
+                        "rule"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/metrics/alert-rules/{ruleId}": {
+      "delete": {
+        "operationId": "delete_metrics_alert_rules_by_ruleId",
+        "summary": "Delete a user-defined metric alert rule",
+        "description": "Open alerts of the rule resolve on the next evaluation round.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "ruleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      },
+      "patch": {
+        "operationId": "patch_metrics_alert_rules_by_ruleId",
+        "summary": "Update a user-defined metric alert rule",
+        "description": "Tunable fields only: identity (bucket/metric/denominatorMetric) is immutable — delete and recreate the rule to change what it measures. Invisible rules answer 404.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "ruleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "match": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "groupBy": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    }
+                  },
+                  "comparison": {
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt"
+                    ]
+                  },
+                  "threshold": {
+                    "type": "number"
+                  },
+                  "forMs": {
+                    "type": "integer",
+                    "minimum": 60000,
+                    "maximum": 86400000
+                  },
+                  "rate": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "rule": {
+                          "$ref": "#/components/schemas/AlertRule"
+                        }
+                      },
+                      "required": [
+                        "rule"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
     "/api/v1/metrics/alerts": {
       "get": {
         "operationId": "get_metrics_alerts",
@@ -22018,7 +22397,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22054,7 +22433,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22090,7 +22469,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22126,7 +22505,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22162,7 +22541,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22198,7 +22577,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22234,7 +22613,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22270,7 +22649,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22306,7 +22685,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22347,7 +22726,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22664,7 +23043,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 14,
+                    "maxItems": 16,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -23063,6 +23442,105 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "any-key",
         "x-openflare-typed": false
+      }
+    },
+    "/api/v1/system/advisories": {
+      "get": {
+        "operationId": "get_system_advisories",
+        "summary": "List advisories",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/system/advisories/{id}/dismiss": {
+      "delete": {
+        "operationId": "delete_system_advisories_by_id_dismiss",
+        "summary": "Delete dismiss",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": true
+      },
+      "post": {
+        "operationId": "post_system_advisories_by_id_dismiss",
+        "summary": "Create dismiss",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/teams": {
@@ -23641,7 +24119,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23677,7 +24155,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23713,7 +24191,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23749,7 +24227,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23785,7 +24263,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23821,7 +24299,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23857,7 +24335,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23893,7 +24371,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23929,7 +24407,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23970,7 +24448,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 16,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24311,7 +24789,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 14,
+                    "maxItems": 16,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -25890,6 +26368,103 @@
       }
     },
     "schemas": {
+      "AlertRule": {
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "host",
+              "cell",
+              "container",
+              "worker",
+              "tenant",
+              "resource"
+            ]
+          },
+          "metric": {
+            "type": "string"
+          },
+          "denominatorMetric": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "match": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "groupBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comparison": {
+            "type": "string",
+            "enum": [
+              "gt",
+              "lt"
+            ]
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "forMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "rate": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ruleId",
+          "teamId",
+          "name",
+          "bucket",
+          "metric",
+          "denominatorMetric",
+          "match",
+          "groupBy",
+          "comparison",
+          "threshold",
+          "forMs",
+          "rate",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "User-defined metric alert rule. `teamId: null` marks a platform-global rule (admin token only); team rules are constrained to the container/tenant buckets with the team label forced into `match`."
+      },
       "ApiKey": {
         "type": "object",
         "properties": {

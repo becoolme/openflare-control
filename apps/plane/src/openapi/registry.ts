@@ -58,6 +58,7 @@ import {
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
+import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
 
 /**
  * Typed request/response contracts for the stable management surface.
@@ -185,6 +186,30 @@ export const StepUpPolicy = named(
   }),
   'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
     'whose modes match exactly, otherwise `custom`.'
+)
+
+export const AlertRule = named(
+  'AlertRule',
+  z.looseObject({
+    ruleId: z.string(),
+    teamId: z.string().nullable(),
+    name: z.string(),
+    bucket: z.enum(['host', 'cell', 'container', 'worker', 'tenant', 'resource']),
+    metric: z.string(),
+    denominatorMetric: z.string().nullable(),
+    match: z.record(z.string(), z.string()),
+    groupBy: z.array(z.string()),
+    comparison: z.enum(['gt', 'lt']),
+    threshold: z.number(),
+    forMs: z.number().int(),
+    rate: z.boolean(),
+    enabled: z.boolean(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'User-defined metric alert rule. `teamId: null` marks a platform-global rule ' +
+    '(admin token only); team rules are constrained to the container/tenant buckets ' +
+    'with the team label forced into `match`.'
 )
 
 export const BackupSettings = named(
@@ -867,6 +892,37 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
     }),
+  },
+  // ------------------------------------------------------------- metrics
+  'GET /api/v1/metrics/alert-rules': {
+    summary: 'List user-defined metric alert rules',
+    description:
+      'The admin token sees every rule; a member session sees the rules of its own teams. API keys are refused.',
+    response: z.looseObject({ rules: z.array(AlertRule) }),
+  },
+  'POST /api/v1/metrics/alert-rules': {
+    summary: 'Create a user-defined metric alert rule',
+    description:
+      'Platform-global rules (`teamId: null`) require the admin token. Team rules need the deployer role ' +
+      'and are limited to the container/tenant buckets; the team label is forced into `match` server-side. ' +
+      'With `rate: true` the test is the per-second difference of a counter. Firing rules notify through ' +
+      'the `alert.firing` notification event.',
+    body: alertRuleInput,
+    status: 201,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'PATCH /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Update a user-defined metric alert rule',
+    description:
+      'Tunable fields only: identity (bucket/metric/denominatorMetric) is immutable — delete and recreate ' +
+      'the rule to change what it measures. Invisible rules answer 404.',
+    body: alertRulePatch,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'DELETE /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Delete a user-defined metric alert rule',
+    description: 'Open alerts of the rule resolve on the next evaluation round.',
+    response: z.looseObject({ deleted: z.literal(true) }),
   },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
