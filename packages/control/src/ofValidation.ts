@@ -19,6 +19,14 @@ export const OF_MAX_COMPAT_FLAGS = 32
 /** Bound for one `{"type":"json"}` literal binding (typed `[vars]`,
  * `[version_metadata]`) — same order as Cloudflare's value bound. */
 export const OF_MAX_JSON_BINDING_BYTES = 16 * 1024
+/** Array/object nesting bound for one `{"type":"json"}` literal binding.
+ * The runtime parses the value with serde_json, whose recursion limit is 128
+ * levels; this keeps a wide margin below it. */
+export const OF_MAX_JSON_BINDING_DEPTH = 64
+/** Deepest nesting the runtime parser itself accepts (serde_json fails at
+ * 128 levels). Publication uses this bound so values stored before the
+ * intake bound existed keep serving. */
+export const OF_RUNTIME_JSON_BINDING_DEPTH = 127
 /** Cloudflare-compatible per-Worker environment budget: text vars, JSON
  * vars and secrets share one namespace. The count prevents unbounded
  * render-inputs fanout even when every individual request body is small. */
@@ -56,6 +64,67 @@ export function assertSecretsStoreBindings(
       )
     stores.set(item.secretName, item.storeId)
   }
+}
+
+/** Why a value cannot be a `{"type":"json"}` literal binding. */
+export type OfJsonBindingIssue =
+  'not-json' | 'non-finite' | 'too-deep' | 'lone-surrogate' | 'too-large'
+
+export type OfJsonBindingCheck =
+  | { readonly ok: true; readonly encoded: string }
+  | { readonly ok: false; readonly issue: OfJsonBindingIssue }
+
+// With the `u` flag a surrogate range matches only unpaired code units:
+// a valid pair is one code point outside the range.
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u
+
+function jsonBindingIssue(
+  value: unknown,
+  depth: number,
+  maxDepth: number
+): OfJsonBindingIssue | null {
+  if (value === null || typeof value === 'boolean') return null
+  if (typeof value === 'number') return Number.isFinite(value) ? null : 'non-finite'
+  if (typeof value === 'string') return LONE_SURROGATE.test(value) ? 'lone-surrogate' : null
+  if (typeof value !== 'object') return 'not-json'
+  if (depth >= maxDepth) return 'too-deep'
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const issue = jsonBindingIssue(item, depth + 1, maxDepth)
+      if (issue) return issue
+    }
+    return null
+  }
+  for (const [key, item] of Object.entries(value)) {
+    if (LONE_SURROGATE.test(key)) return 'lone-surrogate'
+    const issue = jsonBindingIssue(item, depth + 1, maxDepth)
+    if (issue) return issue
+  }
+  return null
+}
+
+/**
+ * Validate one typed variable value and return the JSON text the cell will
+ * receive. Mirrors the runtime parser's limits so a value it would refuse is
+ * caught before it is stored: finite numbers only, at most
+ * `OF_MAX_JSON_BINDING_DEPTH` nested arrays/objects, well-formed UTF-16 in
+ * every key and string (JSON.stringify escapes a lone surrogate as `\ud800`,
+ * which serde_json rejects), and `OF_MAX_JSON_BINDING_BYTES` of UTF-8.
+ * The depth walk runs first so the encoder never sees unbounded nesting.
+ * `maxDepth` defaults to the intake bound; publication passes
+ * `OF_RUNTIME_JSON_BINDING_DEPTH`.
+ */
+export function checkOfJsonBindingValue(
+  value: unknown,
+  maxDepth: number = OF_MAX_JSON_BINDING_DEPTH
+): OfJsonBindingCheck {
+  const issue = jsonBindingIssue(value, 0, maxDepth)
+  if (issue) return { ok: false, issue }
+  const encoded = JSON.stringify(value)
+  if (encoded === undefined) return { ok: false, issue: 'not-json' }
+  if (Buffer.byteLength(encoded, 'utf8') > OF_MAX_JSON_BINDING_BYTES)
+    return { ok: false, issue: 'too-large' }
+  return { ok: true, encoded }
 }
 
 /**
