@@ -131,6 +131,35 @@ alter table plane_backup_jobs add column if not exists uploads jsonb not null de
 -- by the job sweeper instead of staying 'running' (and blocking enqueue).
 alter table plane_backup_jobs add column if not exists lease_expires_at timestamptz;
 alter table plane_backup_jobs add column if not exists heartbeat_at timestamptz;
+-- Backups are serialized infrastructure work: at most one job may be pending or
+-- running. Both enqueue paths insert straight into this table, so this partial
+-- unique index — not a check-then-insert read — is what makes enqueue
+-- single-flight under concurrency. Handlers map its 23505 to OF_BACKUP_BUSY.
+--
+-- A database upgraded from a build with the old check-then-insert race may
+-- already hold duplicate active rows. Keep the oldest and fail the rest, or
+-- index creation would refuse to start the plane.
+do $$
+begin
+  -- Only needed on the upgrade that first installs the index; later boots are
+  -- no-ops because the index already enforces the invariant.
+  if to_regclass('plane_backup_jobs_one_active') is null then
+    update plane_backup_jobs j
+       set status = 'failed',
+           finished_at = now(),
+           error = 'superseded duplicate active backup job left by a concurrent enqueue before backups were made single-flight'
+     where j.id in (
+       select id from (
+         select id, row_number() over (order by requested_at, id) as ordinal
+           from plane_backup_jobs
+          where status in ('pending','running')
+       ) ranked
+       where ranked.ordinal > 1
+     );
+  end if;
+end $$;
+create unique index if not exists plane_backup_jobs_one_active
+  on plane_backup_jobs ((true)) where status in ('pending','running');
 
 create table if not exists plane_edge_tokens (
   token_hash text primary key,
