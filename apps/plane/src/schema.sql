@@ -305,8 +305,11 @@ create table if not exists plane_team_quotas (
   team_id text primary key references plane_teams(team_id) on delete cascade,
   requests_month bigint not null default 100000000 check (requests_month >= 0),
   cpu_ms_month bigint not null default 3600000000 check (cpu_ms_month >= 0),
-  workers_max integer not null default 100 check (workers_max >= 0)
+  -- NULL means unlimited. A missing row still falls back to the default cap.
+  workers_max integer default 100 check (workers_max >= 0)
 );
+
+alter table plane_team_quotas alter column workers_max drop not null;
 
 create table if not exists plane_hyperdrives (
   hyperdrive_id text primary key,

@@ -6206,7 +6206,7 @@ export class PlaneOpenApiClient {
       quotas?: {
         requestsMonth?: number
         cpuMsMonth?: number
-        workersMax?: number
+        workersMax?: number | null
         previewsMax?: number
       }
     }

@@ -1078,6 +1078,10 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/teams/:teamId': {
     summary: 'Update a team',
+    description:
+      '`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. ' +
+      '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
+      '`previewsMax` is a hard limit on concurrent live previews.',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -1141,7 +1145,8 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/workers': {
     summary: 'Create a worker',
     description:
-      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201.',
+      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.',
     body: createWorkerInput,
     status: 201,
     alsoStatus: [200],

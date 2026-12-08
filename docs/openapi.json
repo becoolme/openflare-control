@@ -21625,7 +21625,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_workers",
         "summary": "Create a worker",
-        "description": "With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201.",
+        "description": "With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.",
         "tags": [
           "cells",
           "workers"
@@ -24953,6 +24953,7 @@
       "patch": {
         "operationId": "patch_teams_by_teamId",
         "summary": "Update a team",
+        "description": "`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. `workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). `previewsMax` is a hard limit on concurrent live previews.",
         "tags": [
           "teams"
         ],
@@ -25000,9 +25001,16 @@
                         "maximum": 9007199254740991
                       },
                       "workersMax": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 2147483647
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 2147483647
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "previewsMax": {
                         "type": "integer",
