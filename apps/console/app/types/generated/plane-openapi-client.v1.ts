@@ -9,6 +9,9 @@ import type {
   ConsoleSession,
   Container,
   ContainerDeployment,
+  ContainerExec,
+  ContainerExecInput,
+  ContainerExecSummary,
   ContainerInput,
   ContainerPatch,
   ContainerPublicPort,
@@ -3128,6 +3131,77 @@ export class PlaneOpenApiClient {
     return this.request<unknown>(
       'POST',
       `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/domains/${encodeURIComponent(args.path['hostname'])}/verify`,
+      {},
+      undefined
+    )
+  }
+
+  async getCellsByCellidTeamsByTeamidContainersByNameExec(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+    }
+  }): Promise<{
+    data: {
+      execs: Array<ContainerExecSummary>
+    }
+  }> {
+    return this.request<{
+      data: {
+        execs: Array<ContainerExecSummary>
+      }
+    }>(
+      'GET',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/exec`,
+      {},
+      undefined
+    )
+  }
+
+  async postCellsByCellidTeamsByTeamidContainersByNameExec(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    body: ContainerExecInput
+  }): Promise<{
+    data: {
+      exec: ContainerExec
+    }
+  }> {
+    return this.request<{
+      data: {
+        exec: ContainerExec
+      }
+    }>(
+      'POST',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/exec`,
+      {},
+      args.body
+    )
+  }
+
+  async getCellsByCellidTeamsByTeamidContainersByNameExecByExecid(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+      execId: string
+    }
+  }): Promise<{
+    data: {
+      exec: ContainerExec
+    }
+  }> {
+    return this.request<{
+      data: {
+        exec: ContainerExec
+      }
+    }>(
+      'GET',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/exec/${encodeURIComponent(args.path['execId'])}`,
       {},
       undefined
     )
@@ -6599,4 +6673,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 331 as const
+export const generatedOpenApiOperationCount = 334 as const
