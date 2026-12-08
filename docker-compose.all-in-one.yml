@@ -79,15 +79,9 @@ services:
       # DATABASE_URL embeds the postgres password, so it is never interpolated
       # here: the installer writes the assembled URL mode 0600 under the
       # config-root secrets directory and the plane reads the mounted file.
+      # Images older than the file-secret mechanism are not supported by this
+      # file; pin such deployments to the compose file from their release.
       DATABASE_URL_FILE: /run/secrets/database_url
-      # Backward-compatible credential pass: images up to and including v0.7.4
-      # read DATABASE_URL directly and predate the file-secret mechanism, so
-      # the prebuilt quickstart cannot boot without this variable. Newer plane
-      # builds prefer the file and ignore the env value when both exist. The
-      # composite exposes nothing marginal — the same password already renders
-      # into the postgres service environment — and the installer-generated
-      # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
-      DATABASE_URL: 'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane'
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
       # SQLite metrics store. Deliberately not part of the backup set: it is
@@ -983,8 +977,11 @@ secrets:
   # The plane's database credential is the full postgres URL assembled from
   # the persisted POSTGRES_PASSWORD. Like the Cloudflare tokens below it is
   # file-backed from the config-root secrets directory (installer-written,
-  # mode 0600), so the password never passes through environment interpolation
-  # or the rendered compose model and never lands in `docker inspect` env. A
+  # mode 0600), so the assembled URL itself never passes through environment
+  # interpolation or the rendered compose model and never lands in
+  # `docker inspect` env. POSTGRES_PASSWORD still reaches the postgres service
+  # (and backup-runner's PGPASSWORD) as environment because those upstream
+  # images require it; that is the documented remaining env exposure. A
   # missing file fails `compose up` closed.
   # Ownership contract: compose bind-mounts file secrets with host ownership
   # intact (uid/gid/mode grants are ignored outside swarm) and the plane runs

@@ -4,7 +4,7 @@ import { registerGitCatalog } from './gitCatalog.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
+import { isValidChangedFilesWatchPath, OfControlError } from 'openflare-control'
 import {
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
@@ -51,6 +51,11 @@ const connectionId = z.string().regex(/^gc[a-z0-9]{24}$/)
 const secretReference = z.string().refine(isValidSecretReference)
 const branch = z.string().refine(isValidGitBranch)
 const rootDirectory = z.string().refine(isValidRootDirectory).default('.')
+const watchPaths = z
+  .array(z.string().refine(isValidChangedFilesWatchPath))
+  .max(20)
+  .refine((paths) => new Set(paths).size === paths.length, 'watch paths must be unique')
+  .default([])
 const nullableCommand = z.string().min(1).max(1024).nullable().optional()
 const metadata = z
   .record(z.string(), z.unknown())
@@ -86,6 +91,7 @@ const bindingBody = z
     repositoryName: z.string().min(1).max(255).optional(),
     branch,
     rootDirectory,
+    watchPaths,
     installCommand: nullableCommand,
     buildCommand: nullableCommand,
     status: z.enum(['ACTIVE', 'DISABLED']).default('ACTIVE'),
@@ -414,9 +420,9 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       const result = await deps.pool.query(
         `insert into plane_git_repositories
            (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
-            repo_owner, repo_name, branch, root_directory,
+            repo_owner, repo_name, branch, root_directory, watch_paths,
             install_command, build_command, status, provider, connection_id)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          on conflict (worker_id) do update set
            build_environment=case when
              (plane_git_repositories.provider,plane_git_repositories.installation_id,plane_git_repositories.connection_id,lower(plane_git_repositories.repo_owner),lower(plane_git_repositories.repo_name),plane_git_repositories.branch,plane_git_repositories.root_directory)
@@ -430,6 +436,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
            repo_name=excluded.repo_name,
            branch=excluded.branch,
            root_directory=excluded.root_directory,
+           watch_paths=excluded.watch_paths,
            install_command=excluded.install_command,
            build_command=excluded.build_command,
            status=excluded.status,
@@ -446,6 +453,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
           repository.name,
           body.branch,
           normalizeRootDirectory(body.rootDirectory),
+          body.watchPaths,
           body.installCommand ?? null,
           body.buildCommand ?? null,
           body.status,

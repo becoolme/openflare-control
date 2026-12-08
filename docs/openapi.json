@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenFlare management API",
     "version": "v1",
-    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console."
+    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console.\n\nStep-up: when the step-up policy protects the matched operation and the caller is a\nconsole session (or a member credential), a request without a recent second-factor\nconfirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries\n`action`, `label`, `methods`, `mode` and `resource`; confirm with\n`POST /api/v1/auth/verify` (`purpose: \"step_up\"`) and retry, sending the returned\ntoken as `x-openflare-step-up` in `always` mode. The master token, API keys and\nworker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions)."
   },
   "tags": [
     {
@@ -2077,6 +2077,9 @@
                               "recovery"
                             ]
                           }
+                        },
+                        "enrollmentRequired": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2084,7 +2087,8 @@
                         "aal",
                         "session",
                         "secondFactorRequired",
-                        "secondFactorMethods"
+                        "secondFactorMethods",
+                        "enrollmentRequired"
                       ]
                     }
                   },
@@ -2357,6 +2361,9 @@
                               "recovery"
                             ]
                           }
+                        },
+                        "enrollmentRequired": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2364,7 +2371,8 @@
                         "principal",
                         "session",
                         "secondFactorRequired",
-                        "secondFactorMethods"
+                        "secondFactorMethods",
+                        "enrollmentRequired"
                       ]
                     }
                   },
@@ -2675,8 +2683,8 @@
     "/api/v1/auth/verify": {
       "post": {
         "operationId": "post_auth_verify",
-        "summary": "Verify the second factor of a pending session",
-        "description": "Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), an unused recovery code, or a passkey assertion (`{method: \"passkey\", response}`) answering the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed whatever the outcome, user verification is required, the origin and RP ID must match CONSOLE_PUBLIC_ORIGIN, and a signature counter that does not rise (unless it stays zero) is refused. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Every attempt is counted before it is checked, per principal and client address (five in five minutes) and per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a day, audited as `auth.second_factor.locked` and notified); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as `auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key material); codes are never recorded.",
+        "summary": "Verify a second factor (sign-in or step-up)",
+        "description": "Session credential only. Without `purpose` (or `purpose: \"sign_in\"`), for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), an unused recovery code, or a passkey assertion (`{method: \"passkey\", response}`) answering the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed whatever the outcome, user verification is required, the origin and RP ID must match CONSOLE_PUBLIC_ORIGIN, and a signature counter that does not rise (unless it stays zero) is refused. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Every attempt is counted before it is checked, per principal and client address (five in five minutes) and per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a day, audited as `auth.second_factor.locked` and notified); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as `auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key material); codes are never recorded. With `purpose: \"step_up\"`, `action` and `resource` (from an OF_STEP_UP_REQUIRED answer), a verified session confirms one protected action: a passkey must answer the challenge issued for that same action and resource. The session keeps its token; its step-up time is renewed in place (opening the policy grace window), and for an action in `always` mode a single-use `stepUpToken` is returned, valid for two minutes for this session, action and resource only, to send as `x-openflare-step-up` when retrying the request. 409 OF_SECOND_FACTOR_NOT_ENROLLED for a principal without a factor. Audited as `auth.step_up.succeeded` / `.failed`; repeated failures are rate limited as above and notified (`auth.second_factor.repeated_failures`).",
         "tags": [
           "management"
         ],
@@ -2700,6 +2708,25 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 64
+                      },
+                      "purpose": {
+                        "type": "string",
+                        "enum": [
+                          "sign_in",
+                          "step_up"
+                        ]
+                      },
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120,
+                        "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                      },
+                      "resource": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                       }
                     },
                     "required": [
@@ -2788,6 +2815,25 @@
                           "type",
                           "response"
                         ]
+                      },
+                      "purpose": {
+                        "type": "string",
+                        "enum": [
+                          "sign_in",
+                          "step_up"
+                        ]
+                      },
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120,
+                        "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                      },
+                      "resource": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                       }
                     },
                     "required": [
@@ -2810,48 +2856,106 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "token": {
-                          "type": "string"
-                        },
-                        "principal": {
+                      "anyOf": [
+                        {
                           "type": "object",
                           "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": [
-                                "admin",
-                                "member"
+                            "token": {
+                              "type": "string"
+                            },
+                            "principal": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "admin",
+                                    "member"
+                                  ]
+                                },
+                                "login": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "login"
                               ]
                             },
-                            "login": {
-                              "type": "string"
+                            "aal": {
+                              "type": "number",
+                              "const": 2
+                            },
+                            "session": {
+                              "$ref": "#/components/schemas/ConsoleSession"
+                            },
+                            "recoveryCodesRemaining": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
                             }
                           },
                           "required": [
-                            "kind",
-                            "login"
+                            "token",
+                            "principal",
+                            "aal",
+                            "session"
                           ]
                         },
-                        "aal": {
-                          "type": "number",
-                          "const": 2
-                        },
-                        "session": {
-                          "$ref": "#/components/schemas/ConsoleSession"
-                        },
-                        "recoveryCodesRemaining": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
+                        {
+                          "type": "object",
+                          "properties": {
+                            "purpose": {
+                              "type": "string",
+                              "const": "step_up"
+                            },
+                            "aal": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "action": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "resource": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "stepUpAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "stepUpToken": {
+                              "type": "string",
+                              "pattern": "^ofsu_[0-9a-f]{64}$"
+                            },
+                            "stepUpTokenExpiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "recoveryCodesRemaining": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "purpose",
+                            "aal",
+                            "action",
+                            "resource",
+                            "stepUpAt"
+                          ]
                         }
-                      },
-                      "required": [
-                        "token",
-                        "principal",
-                        "aal",
-                        "session"
                       ]
                     }
                   },
@@ -2882,7 +2986,7 @@
       "post": {
         "operationId": "post_auth_verify_options",
         "summary": "Get a passkey challenge",
-        "description": "Console session only. `purpose: \"sign_in\"` is for a pending session (409 OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: \"step_up\"` is for a verified session, to prove a passkey for removing a factor or regenerating recovery codes. Returns WebAuthn request options (user verification required) for the caller's passkeys and stores the challenge server-side, bound to this session and purpose, for 5 minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, 404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.",
+        "description": "Console session only. `purpose: \"sign_in\"` is for a pending session (409 OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: \"step_up\"` is for a verified session: with `action` and `resource` (both from an OF_STEP_UP_REQUIRED answer) to confirm that protected action, without them to prove a passkey inline for removing a factor or regenerating recovery codes. `action` and `resource` apply to `step_up` only, come together and must name a cataloged action and a path one of its routes serves (400 OF_STEP_UP_ACTION_INVALID). Returns WebAuthn request options (user verification required) for the caller's passkeys and stores the challenge server-side, bound to this session, purpose, action and resource, for 5 minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, 404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.",
         "tags": [
           "management"
         ],
@@ -2899,6 +3003,18 @@
                       "sign_in",
                       "step_up"
                     ]
+                  },
+                  "action": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                  },
+                  "resource": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                   }
                 },
                 "required": [
@@ -22234,7 +22350,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22270,7 +22386,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22306,7 +22422,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22342,7 +22458,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22378,7 +22494,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22414,7 +22530,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22450,7 +22566,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22486,7 +22602,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22522,7 +22638,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22563,7 +22679,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22880,7 +22996,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 16,
+                    "maxItems": 17,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -23956,7 +24072,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23992,7 +24108,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24028,7 +24144,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24064,7 +24180,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24100,7 +24216,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24136,7 +24252,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24172,7 +24288,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24208,7 +24324,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24244,7 +24360,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24285,7 +24401,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 16,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24626,7 +24742,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 16,
+                    "maxItems": 17,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -28130,6 +28246,37 @@
               },
               "message": {
                 "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "description": "OF_STEP_UP_REQUIRED: the step-up action id to confirm."
+              },
+              "label": {
+                "type": "string",
+                "description": "OF_STEP_UP_REQUIRED: its label."
+              },
+              "methods": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "passkey",
+                    "totp",
+                    "recovery"
+                  ]
+                },
+                "description": "OF_STEP_UP_REQUIRED: the factors the caller can confirm with, in order; empty when this credential cannot step up."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "grace",
+                  "always"
+                ]
+              },
+              "resource": {
+                "type": "string",
+                "description": "OF_STEP_UP_REQUIRED: the resource path the step-up must name."
               }
             },
             "required": [
