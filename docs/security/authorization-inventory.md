@@ -161,11 +161,16 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   Confirming a member's factor revokes, in the same transaction, every MCP
   OAuth token and unredeemed authorization code that delegates the member's
   credential (`details.mcpGrantsRevoked` on `auth.mfa.enrolled`), and the MCP
-  liveness check refuses such grants while the factor exists. A master reset
-  (`DELETE /api/v1/members/:login/mfa`) makes the credential usable again; the
-  revoked grants stay revoked. Members without a factor are unaffected.
-  Automation for such a member uses an operator API key (`ofk_`), which only
-  the master admin can mint.
+  liveness check refuses such grants while the factor exists. Removing the
+  factor, by the member (`DELETE /api/v1/auth/mfa/totp`) or by the master
+  (`DELETE /api/v1/members/:login/mfa`), makes the credential usable again and
+  revokes those grants once more in the same transaction
+  (`details.mcpGrantsRevoked` on `auth.mfa.removed` and `auth.mfa.reset`), so
+  a grant that raced enrollment cannot come back; revoked grants stay
+  revoked. Members without a factor are unaffected. Automation for such a
+  member needs a credential from the master admin (members cannot mint one):
+  the narrowest that does the job, a worker token (`ofw_`) for one worker or
+  an API key (`ofk_`) limited to the scopes needed.
 
   Places that verify an `ofm_` credential: the console sign-in password step
   (`verifyCredentials`, kept); the enrollment re-authentication (a console

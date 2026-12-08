@@ -69,6 +69,7 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
       resourceKind: 'auth',
       resourceId: String(account.login),
       details: { reason: 'second_factor_enrolled' },
+      budgeted: true,
     })
     throw new OfControlError(
       403,

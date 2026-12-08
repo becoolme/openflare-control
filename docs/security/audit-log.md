@@ -61,8 +61,10 @@ console (**Audit log** in the side navigation) or through
   that were revoked), `auth.member_credential.refused` (a member's `ofm_`
   credential used as a Bearer token or on the MCP authorize page after the
   member enrolled a factor: `details.reason` `second_factor_enrolled`, and
-  `details.route` for the authorize page), `auth.mfa.removed`
-  (`details.verifiedWith` and `sessionsRevoked`, the other sessions ended), `auth.recovery_codes.regenerated`,
+  `details.route` for the authorize page; capped per minute like
+  `auth.failed`), `auth.mfa.removed`
+  (`details.verifiedWith` and `sessionsRevoked`, the other sessions ended;
+  for a member also `mcpGrantsRevoked`), `auth.recovery_codes.regenerated`,
   `auth.recovery_code.used`, `auth.second_factor.succeeded` (method, the new
   session's public id and the one it `replaced`) and
   `auth.second_factor.failed` (`details.method`, `details.purpose`:
@@ -70,7 +72,7 @@ console (**Audit log** in the side navigation) or through
   the attempt tripped the limit), `auth.second_factor.locked` (the
   account-wide attempt ceiling locked every address: `details.purpose`,
   `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
-  the admin (with the sessions revoked) and the break-glass reset of the
+  the admin (with the sessions revoked and `mcpGrantsRevoked`) and the break-glass reset of the
   admin (`actor_kind=system`, `actor_id=break-glass`,
   `details.severity=high`). Codes, secrets and `otpauth://` URIs are never
   recorded.

@@ -208,11 +208,13 @@ in to the console. As a Bearer token (directly or through the console) it gets
 `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, audited as
 `auth.member_credential.refused`, and the MCP OAuth authorize page refuses it
 too. Confirming the factor also revokes the member's MCP OAuth tokens and
-unredeemed codes made from the credential. Scripts that call the API with a
-member's `ofm_` credential must switch to an operator API key (`ofk_`, minted
-by the master admin) before that member turns on two-factor authentication.
-Members without a factor are unaffected; a master reset of the member's
-factor makes the credential usable again. The admin token and API keys are
+unredeemed codes made from the credential, and removing the factor (by the
+member or a master reset) revokes them again and makes the credential usable
+once more. Before a member turns on two-factor authentication, scripts that
+use its `ofm_` credential need another credential from the master admin: the
+narrowest that does the job, a worker token (`ofw_`) for one worker or an API
+key (`ofk_`) limited to the scopes needed. Members without a factor are
+unaffected. The admin token and API keys are
 not asked for a second factor. See
 [security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
 

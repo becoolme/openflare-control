@@ -120,8 +120,9 @@ change it (for a member, rotate the member credential).
 Once a member turns on two-factor authentication, the member credential only
 signs in here. API calls with it as a Bearer token get
 `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, the MCP authorize page refuses
-it, and MCP clients authorized with it are disconnected. Scripts that used the
-member credential need an API key (`ofk_`) from the administrator instead.
+it, and MCP clients authorized with it are disconnected. For scripts, ask the
+administrator for the narrowest credential instead: a worker token (`ofw_`)
+for one worker, or an API key (`ofk_`) limited to the scopes needed.
 API keys and the admin token are not asked for a code.
 
 The administrator can reset a member who lost the app

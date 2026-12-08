@@ -6,7 +6,7 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import { readBody, readJson, sha256 } from '../admin/context.js'
-import { insertAuditEvent } from '../audit.js'
+import { FailureBudget, insertAuditEvent } from '../audit.js'
 import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
 import {
   createPinnedLookup,
@@ -848,6 +848,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
   const app = new Hono()
   const rateLimits = { ...DEFAULT_RATE_LIMIT, ...config.rateLimit }
   const rateLimiter = new FixedWindowRateLimiter()
+  /** Caps refusal events like the management API's credential failures. */
+  const refusalBudget = new FailureBudget(300, 60_000)
   const rateLimitExceeded = (c: Context, bucket: string, limit: number): Response | null => {
     if (rateLimiter.hit(`${bucket}:${clientIp(c, config)}`, limit, rateLimits.windowMs)) {
       return null
@@ -1090,21 +1092,22 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
     }
     // A member with a second factor cannot delegate its bare credential.
     if (principal.type === 'member' && !(await memberCredentialUsable(deps.pool, principal.id))) {
-      await insertAuditEvent(deps.pool, {
-        actorKind: 'member',
-        actorId: principal.id,
-        action: 'auth.member_credential.refused',
-        resourceKind: 'auth',
-        resourceId: principal.id,
-        outcome: 'denied',
-        sourceIp: clientIp(c, config),
-        details: { reason: 'second_factor_enrolled', route: '/oauth/authorize', clientId },
-      }).catch((error: unknown) =>
-        console.error(
-          '[openflare-plane] audit write failed:',
-          error instanceof Error ? error.message : error
+      if (refusalBudget.take())
+        await insertAuditEvent(deps.pool, {
+          actorKind: 'member',
+          actorId: principal.id,
+          action: 'auth.member_credential.refused',
+          resourceKind: 'auth',
+          resourceId: principal.id,
+          outcome: 'denied',
+          sourceIp: clientIp(c, config),
+          details: { reason: 'second_factor_enrolled', route: '/oauth/authorize', clientId },
+        }).catch((error: unknown) =>
+          console.error(
+            '[openflare-plane] audit write failed:',
+            error instanceof Error ? error.message : error
+          )
         )
-      )
       c.header('cache-control', 'no-store')
       return c.html(
         authorizationPage(

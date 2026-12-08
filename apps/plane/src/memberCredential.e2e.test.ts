@@ -101,6 +101,7 @@ maybe('member credential with a second factor', () => {
       code: hotp(base32Decode(started.body.data.secret), totpStep(Date.now())),
     })
     expect(confirmed.status, confirmed.text).toBe(200)
+    return confirmed.body.data as { token: string; recoveryCodes: string[] }
   }
 
   const bearer = (credential: string): Headers => ({ authorization: `Bearer ${credential}` })
@@ -242,7 +243,7 @@ maybe('member credential with a second factor', () => {
       const res = await call('GET', path, bearer(credential))
       expect(res.status, path).toBe(403)
       expect(res.body.error.code).toBe('OF_MEMBER_CREDENTIAL_REQUIRES_SESSION')
-      expect(res.body.error.message).toContain('use an API key (ofk_)')
+      expect(res.body.error.message).toContain('ask an administrator for the narrowest credential')
     }
     const write = await call(
       'POST',
@@ -286,7 +287,7 @@ maybe('member credential with a second factor', () => {
     const denied = await authorize(credential)
     expect(denied.response.status).toBe(403)
     const page = await denied.response.text()
-    expect(page).toContain('use an API key (ofk_)')
+    expect(page).toContain('ask an administrator for the narrowest credential')
     expect(page).not.toContain(credential)
 
     // Every refusal is audited under the member, never with the credential.
@@ -316,5 +317,67 @@ maybe('member credential with a second factor', () => {
     expect(await ping(token.access_token)).toBe(401)
     const again = await authorize(credential)
     expect(again.response.status).toBe(303)
+  })
+  it('revokes grants that raced enrollment when the factor is removed', async () => {
+    const since = new Date(Date.now() - 1000)
+    /** Stand-in for a grant issued concurrently with enrollment, which the
+     * enroll transaction did not see: put the revoked row back as it was. */
+    async function raceGrant(login: string, credential: string) {
+      const token = (await exchange(await authorize(credential))).body
+      const { rows } = await pool.query(
+        `select access_token_hash, principal_credential from plane_oauth_tokens
+          where principal_type='member' and principal_id=$1`,
+        [login]
+      )
+      const enrolled = await enroll(login, credential)
+      await pool.query(
+        'update plane_oauth_tokens set revoked_at=null, principal_credential=$2 where access_token_hash=$1',
+        [rows[0].access_token_hash, rows[0].principal_credential]
+      )
+      // While the factor exists, the liveness check holds it back.
+      expect(await ping(token.access_token)).toBe(401)
+      return { token, enrolled }
+    }
+    const removedDetails = async (action: string, login: string) =>
+      (
+        await pool.query(
+          `select details from plane_audit_events
+            where action=$1 and resource_id=$2 and occurred_at >= $3`,
+          [action, login, since]
+        )
+      ).rows[0]?.details
+
+    // Removed by the member, with a recovery code.
+    const self = await newMember('race-self')
+    const selfGrant = await raceGrant(self.login, self.credential)
+    const removed = await call(
+      'DELETE',
+      '/api/v1/auth/mfa/totp',
+      session(selfGrant.enrolled.token),
+      {
+        method: 'recovery',
+        code: selfGrant.enrolled.recoveryCodes[0],
+      }
+    )
+    expect(removed.status, removed.text).toBe(200)
+    expect((await call('GET', '/api/v1/identity', bearer(self.credential))).status).toBe(200)
+    expect(await ping(selfGrant.token.access_token)).toBe(401)
+    expect((await removedDetails('auth.mfa.removed', self.login)).mcpGrantsRevoked).toBe(1)
+
+    // Reset by the master.
+    const reset = await newMember('race-reset')
+    const resetGrant = await raceGrant(reset.login, reset.credential)
+    await ok('DELETE', `/api/v1/members/${reset.login}/mfa`)
+    expect((await call('GET', '/api/v1/identity', bearer(reset.credential))).status).toBe(200)
+    expect(await ping(resetGrant.token.access_token)).toBe(401)
+    expect((await removedDetails('auth.mfa.reset', reset.login)).mcpGrantsRevoked).toBe(1)
+
+    const { rows } = await pool.query(
+      `select revoked_at, principal_credential from plane_oauth_tokens
+        where principal_type='member' and principal_id = any($1)`,
+      [[self.login, reset.login]]
+    )
+    expect(rows).toHaveLength(2)
+    expect(rows.every((row) => row.revoked_at && row.principal_credential === null)).toBe(true)
   })
 })
