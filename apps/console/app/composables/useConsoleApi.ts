@@ -9,6 +9,13 @@ import {
   SESSION_ENDED_CODES,
   redirectToSignIn,
 } from '~/composables/useConsoleAuth'
+import {
+  ENROLLMENT_REQUIRED_CODE,
+  STEP_UP_CANCELLED_CODE,
+  STEP_UP_HEADER,
+  parseStepUpChallenge,
+  requestStepUp,
+} from '~/composables/useStepUp'
 import type { ContainerDeclaration } from '~/utils/containers'
 
 export interface CellInfo {
@@ -515,11 +522,110 @@ export class ConsoleApiError extends Error {
 /** Unwrap `{data}` and turn the plane's typed envelope into an Error.
  *  Mutations carry a console-only custom header: the browser sends its
  *  session cookie automatically, so the server and the plane use this header
- *  as the CSRF proof. */
+ *  as the CSRF proof.
+ *
+ *  A 403 `OF_STEP_UP_REQUIRED` opens the shared "Confirm it's you" dialog
+ *  (useStepUp); once the operator confirms, the request is retried once,
+ *  carrying the single-use step-up token for an `always` action. Cancelling
+ *  rejects with `OF_STEP_UP_CANCELLED`. A challenge with no methods (this
+ *  credential cannot step up) is thrown as it came. */
 export async function consoleApi<T>(
   path: string,
   options: Record<string, unknown> = {}
 ): Promise<T> {
+  try {
+    return await consoleApiOnce<T>(path, options)
+  } catch (error) {
+    if (!(error instanceof StepUpChallengeError) || !error.challenge.methods.length) throw error
+    const confirmation = await requestStepUp(error.challenge)
+    if (!confirmation)
+      throw new ConsoleApiError(
+        403,
+        `Not confirmed: ${error.challenge.label} was cancelled.`,
+        STEP_UP_CANCELLED_CODE
+      )
+    const headers = new Headers(options.headers as HeadersInit | undefined)
+    if (confirmation.stepUpToken) headers.set(STEP_UP_HEADER, confirmation.stepUpToken)
+    return consoleApiOnce<T>(path, { ...options, headers })
+  }
+}
+
+/** `fetch` for the few calls that cannot go through `consoleApi` (raw
+ *  upload bodies): the same step-up handling. A 403 `OF_STEP_UP_REQUIRED`
+ *  opens the "Confirm it's you" dialog and the request is sent once more
+ *  (the body must be replayable: bytes or a string); cancelling rejects with
+ *  `OF_STEP_UP_CANCELLED`. Any other response is returned as it came. */
+export async function stepUpFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(input, init)
+  if (res.status !== 403) return res
+  let challenge: ReturnType<typeof parseStepUpChallenge> = null
+  try {
+    const body = (await res.clone().json()) as { error?: unknown }
+    challenge = parseStepUpChallenge(body?.error)
+  } catch {
+    /* not a JSON envelope */
+  }
+  if (!challenge || !challenge.methods.length) return res
+  const confirmation = await requestStepUp(challenge)
+  if (!confirmation)
+    throw new ConsoleApiError(
+      403,
+      `Not confirmed: ${challenge.label} was cancelled.`,
+      STEP_UP_CANCELLED_CODE
+    )
+  const headers = new Headers(init.headers)
+  if (confirmation.stepUpToken) headers.set(STEP_UP_HEADER, confirmation.stepUpToken)
+  return fetch(input, { ...init, headers })
+}
+
+/** File name from a `content-disposition: attachment; filename="…"` header. */
+export function attachmentFileName(header: string | null): string | null {
+  const name = header?.match(/filename="([^"]+)"/)?.[1] ?? header?.match(/filename=([^;\s]+)/)?.[1]
+  return name && !/[\\/]/.test(name) ? name : null
+}
+
+/** Save a protected GET (audit export, backup archive) as a file. A plain
+ *  `<a href download>` cannot carry the step-up token, so once the grace
+ *  window lapses (or under `always`) the browser would save the 403 envelope
+ *  instead of asking. This goes through `stepUpFetch`, so the "Confirm it's
+ *  you" dialog opens, and saves the body under the plane's file name. A
+ *  non-2xx answer rejects with the plane's error message. */
+export async function stepUpDownload(path: string, fallbackName: string): Promise<void> {
+  const res = await stepUpFetch(path)
+  if (!res.ok) {
+    let message = `download failed: HTTP ${res.status}`
+    let code: string | undefined
+    try {
+      const body = (await res.json()) as { error?: { message?: string; code?: string } }
+      if (body?.error?.message) message = body.error.message
+      code = body?.error?.code
+    } catch {
+      /* not a JSON envelope */
+    }
+    throw new ConsoleApiError(res.status, message, code)
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = attachmentFileName(res.headers.get('content-disposition')) ?? fallbackName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+/** A 403 `OF_STEP_UP_REQUIRED` with its challenge. */
+export class StepUpChallengeError extends ConsoleApiError {
+  constructor(
+    message: string,
+    readonly challenge: NonNullable<ReturnType<typeof parseStepUpChallenge>>
+  ) {
+    super(403, message, 'OF_STEP_UP_REQUIRED')
+  }
+}
+
+async function consoleApiOnce<T>(path: string, options: Record<string, unknown>): Promise<T> {
   const method = String(options.method ?? 'GET').toUpperCase()
   const headers = new Headers(options.headers as HeadersInit | undefined)
   if (method !== 'GET' && method !== 'HEAD') headers.set('x-openflare-console-request', '1')
@@ -531,19 +637,32 @@ export async function consoleApi<T>(
       statusCode?: number
       data?: { error?: { message?: string; code?: string } }
     }
+    const code = e.data?.error?.code
+    const message = e.data?.error?.message ?? 'request failed'
     // The console session ended (signed out elsewhere, revoked, expired):
     // go back to the sign-in page instead of rendering a broken view.
-    if (e.statusCode === 401 && SESSION_ENDED_CODES.has(e.data?.error?.code ?? ''))
-      redirectToSignIn()
+    if (e.statusCode === 401 && SESSION_ENDED_CODES.has(code ?? '')) redirectToSignIn()
     // Signed in with the password only: finish on the sign-in page.
-    if (e.statusCode === 403 && e.data?.error?.code === SECOND_FACTOR_REQUIRED_CODE)
-      redirectToSignIn()
-    throw new ConsoleApiError(
-      e.statusCode ?? 0,
-      e.data?.error?.message ?? 'request failed',
-      e.data?.error?.code
-    )
+    if (e.statusCode === 403 && code === SECOND_FACTOR_REQUIRED_CODE) redirectToSignIn()
+    // The policy requires a second factor this principal has not set up:
+    // only the security settings work until it is enrolled.
+    if (e.statusCode === 403 && code === ENROLLMENT_REQUIRED_CODE) redirectToEnrollment()
+    if (e.statusCode === 403) {
+      const challenge = parseStepUpChallenge(e.data?.error)
+      if (challenge) throw new StepUpChallengeError(message, challenge)
+    }
+    throw new ConsoleApiError(e.statusCode ?? 0, message, code)
   }
+}
+
+/** Send the browser to the security settings, where a second factor is set
+ *  up, unless it is already there. */
+function redirectToEnrollment() {
+  if (typeof window === 'undefined') return
+  const { pathname } = window.location
+  if (pathname === '/settings' || pathname === '/settings/') return
+  if (pathname === '/sign-in' || pathname === '/sign-in/') return
+  window.location.assign('/settings#security')
 }
 
 export function useCellSelection() {
