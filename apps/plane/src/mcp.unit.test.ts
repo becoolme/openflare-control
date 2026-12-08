@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
+import {
+  MCP_OPERATION_DECISIONS,
+  OPENAPI_EXCLUDED_EXTENSION,
+  filterManagementCatalogForPrincipal,
+  isMcpOperationDenied,
+  mcpAccessPolicyFromOpenApi,
+  resolveManagementRoute,
+} from './mcp/access.js'
+import { buildOpenApiDocument } from './openapi/document.js'
 import { createCimdPinnedLookup, createOAuthApp } from './mcp/oauth.js'
 import { truncateResponse } from './mcp/truncate.js'
 import { runInQuickJsSandbox } from './mcp/sandbox.js'
@@ -200,6 +209,162 @@ describe('sandbox concurrency limiter', () => {
     releaseA()
     const releaseQueuedA = await queuedA
     releaseQueuedA()
+  })
+})
+
+describe('MCP operation access policy', () => {
+  const app = createAdminApp(adminDeps as never)
+  const policy = mcpAccessPolicyFromOpenApi(
+    app,
+    buildOpenApiDocument(app, { includeExcluded: true })
+  )
+
+  it('is derived from x-mcp in the generated OpenAPI document', () => {
+    for (const [method, path] of [
+      ['POST', '/api/v1/api-keys'],
+      ['PATCH', '/api/v1/api-keys/:id'],
+      ['DELETE', '/api/v1/api-keys/:id'],
+      ['POST', '/api/v1/cells/:cellId/token'],
+      ['POST', '/api/v1/edge/tokens'],
+      ['POST', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/api-tokens'],
+      ['POST', '/api/v1/members'],
+      ['POST', '/api/v1/members/:login/rotate'],
+      ['POST', '/api/v1/auth/sign-in'],
+      ['POST', '/api/v1/auth/mfa/totp'],
+      ['PUT', '/api/v1/auth/step-up/policy'],
+      ['POST', '/api/v1/cli-auth/exchange'],
+      ['GET', '/api/v1/cells/:cellId/render-inputs'],
+      ['GET', '/api/v1/backups/:id/download'],
+      ['POST', '/api/v1/backups'],
+      ['POST', '/api/v1/backup-destinations'],
+      ['PATCH', '/api/v1/backup-destinations/:id'],
+      ['PATCH', '/api/v1/teams/:teamId'],
+      ['POST', '/api/v1/audit-events'],
+      ['POST', '/api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url'],
+    ] as const) {
+      expect(isMcpOperationDenied(policy, method, path), `${method} ${path}`).toBe(true)
+    }
+    expect(isMcpOperationDenied(policy, 'POST', '/api/v1/cells')).toBe(false)
+    expect(isMcpOperationDenied(policy, 'GET', '/api/v1/cells')).toBe(false)
+    expect(isMcpOperationDenied(policy, 'GET', '/api/v1/backups')).toBe(false)
+  })
+
+  it('enforces every available:false decision at runtime, with no silent drops', () => {
+    const deniedDecisions = Object.entries(MCP_OPERATION_DECISIONS).filter(
+      ([, decision]) => !decision.available
+    )
+    expect(deniedDecisions.length).toBeGreaterThan(50)
+    for (const [key] of deniedDecisions) {
+      const separator = key.indexOf(' ')
+      const method = key.slice(0, separator)
+      const template = key.slice(separator + 1)
+      expect(isMcpOperationDenied(policy, method, template), key).toBe(true)
+      expect(policy.deniedOperations.has(key), key).toBe(true)
+    }
+    // Every excluded route carries an explicit decision, so the runtime deny
+    // set is exactly the declared one: a template-conversion mismatch would
+    // change the size.
+    expect(policy.deniedOperations.size).toBe(deniedDecisions.length)
+    for (const [key, decision] of Object.entries(MCP_OPERATION_DECISIONS)) {
+      if (!decision.available) continue
+      const separator = key.indexOf(' ')
+      expect(
+        isMcpOperationDenied(policy, key.slice(0, separator), key.slice(separator + 1)),
+        key
+      ).toBe(false)
+    }
+  })
+
+  it('fails closed for excluded operations without x-mcp: true and for undocumented routes', () => {
+    const synthetic = mcpAccessPolicyFromOpenApi(app, {
+      openapi: '3.1.0',
+      paths: {
+        '/api/v1/cells': {
+          get: {},
+          post: { [OPENAPI_EXCLUDED_EXTENSION]: true },
+        },
+        '/api/v1/identity': { get: { [OPENAPI_EXCLUDED_EXTENSION]: true, 'x-mcp': true } },
+        '/api/v1/cells/{cellId}': { get: { 'x-mcp': false } },
+      },
+    })
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/cells')).toBe(false)
+    expect(isMcpOperationDenied(synthetic, 'POST', '/api/v1/cells')).toBe(true)
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/identity')).toBe(false)
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/cells/:cellId')).toBe(true)
+    // Dispatchable but absent from the document: refused.
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/teams')).toBe(true)
+  })
+
+  it('resolves the serving route template after per-segment percent decoding', () => {
+    for (const path of [
+      '/api/v1/cells/a/token',
+      '/api/v1/cells/%61/token',
+      '/api/v1/cells/a/%74oken',
+      '/%61pi/v1/cells/a/token',
+    ]) {
+      expect(resolveManagementRoute(policy.routes, 'POST', path), path).toEqual({
+        method: 'POST',
+        path: '/api/v1/cells/:cellId/token',
+      })
+    }
+    // Encoded slashes remain inside one path parameter; they do not become a
+    // traversal or an extra segment under Hono's matching semantics.
+    expect(resolveManagementRoute(policy.routes, 'POST', '/api/v1/cells/a%2Fb/token')).toEqual({
+      method: 'POST',
+      path: '/api/v1/cells/:cellId/token',
+    })
+    expect(resolveManagementRoute(policy.routes, 'POST', '/api/v1//cells/a/token')).toBeNull()
+    expect(resolveManagementRoute(policy.routes, 'POST', '/api/v1/cells/a/token/')).toBeNull()
+  })
+
+  it('removes denied operations for every principal and applies API-key scopes', async () => {
+    const catalog = buildManagementCatalog(app)
+    const pool = {
+      query: async (text: string) => {
+        if (text.includes('plane_api_keys')) return { rows: [{ scopes: ['cells:read'] }] }
+        return { rows: [] }
+      },
+    }
+    const principal = {
+      type: 'api-key' as const,
+      id: 'key-id',
+      credentialFingerprint: 'fingerprint',
+    }
+    const filtered = await filterManagementCatalogForPrincipal(
+      catalog,
+      principal,
+      { pool: pool as never },
+      policy
+    )
+    const operations = new Set(
+      filtered.operations.map((operation) => `${operation.method} ${operation.path}`)
+    )
+    expect(operations.has('POST /api/v1/api-keys')).toBe(false)
+    expect(operations.has('POST /api/v1/auth/sign-in')).toBe(false)
+    expect(operations.has('POST /api/v1/cells/:cellId/token')).toBe(false)
+    expect(operations.has('GET /api/v1/cells')).toBe(true)
+    expect(operations.has('POST /api/v1/cells')).toBe(false)
+    expect(operations.has('GET /api/v1/identity')).toBe(true)
+    expect(filtered.paths['/api/v1/api-keys']).toBeUndefined()
+  })
+
+  it('keeps only the narrow worker-token surface in the catalog', async () => {
+    const catalog = buildManagementCatalog(app)
+    const pool = {
+      query: async (text: string) => {
+        if (text.includes('plane_worker_tokens')) return { rows: [{ scopes: ['logs:read'] }] }
+        return { rows: [] }
+      },
+    }
+    const filtered = await filterManagementCatalogForPrincipal(
+      catalog,
+      { type: 'worker-token', id: 'token-id', credentialFingerprint: 'fingerprint' },
+      { pool: pool as never },
+      policy
+    )
+    expect(filtered.operations.map((operation) => `${operation.method} ${operation.path}`)).toEqual(
+      ['GET /api/v1/cells/:cellId/logs']
+    )
   })
 })
 

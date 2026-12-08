@@ -286,6 +286,11 @@ removed before deletion) so the action is observable.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
    signature. See [image-pinning.md](image-pinning.md) for the enforcement
    model, third-party digest inventory and pin-update procedure.
+   `release-assets` also publishes `upgrade-fixture.json` for the
+   previous-release upgrade e2e. After the workflow completes, the
+   **Upgrade e2e** workflow must pass for the new tag (two previous stable
+   releases upgrading to it) before the release is considered accepted; see
+   [upgrades.md](upgrades.md#previous-release-upgrade-e2e).
 
 3. `--verify` anonymously checks that every image carries the tag, then checks
    the installer asset contract on the release: all installer assets present, published

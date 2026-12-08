@@ -1,10 +1,11 @@
 # Changelog
 
-## 2026-12-08 — unreleased: passkeys as a second factor
+## 2026-12-08 — unreleased: passkeys as a second factor and mediated container exec
 
 - **Passkeys (WebAuthn) as a second factor.** Settings → Two-factor authentication registers, names, renames and removes passkeys (several per principal, up to 20), alongside or instead of the authenticator app. Sign-in offers the passkey first, with the app and recovery codes as fallbacks. Registration re-asks the password; user verification is required, attestation is `none`; challenges are kept by the plane, bound to the session and purpose, single-use and valid for 5 minutes; signature-counter regressions are refused unless the authenticator always reports zero. Recovery codes come with the first factor of either kind. Removing the last factor still ends other sessions and the member's MCP grants; removing one of several does not.
 - **New setting `CONSOLE_PUBLIC_ORIGIN`** (plane) — the console's origin as browsers open it, for example `https://console.example.com` (`http://localhost` for development). It is the passkey relying party. Unset, passkeys are unavailable and the console explains why; an invalid value stops the plane at startup. Passkeys stay bound to that origin.
 - **API:** `POST /api/v1/auth/mfa/passkeys/options`, `POST /api/v1/auth/mfa/passkeys`, `PATCH`/`DELETE /api/v1/auth/mfa/passkeys/{id}` and `POST /api/v1/auth/verify/options`. `POST /api/v1/auth/verify`, `DELETE /api/v1/auth/mfa/totp` and `POST /api/v1/auth/mfa/recovery-codes` also accept `{method: "passkey", response}`. Sign-in and session responses report `secondFactorMethods`; `GET /api/v1/auth/mfa` reports `passkeys`.
+- **Mediated read-only container exec.** Team deployers (when member container deploys are enabled), master tokens and `containers:write` keys can run fixed read-only templates through `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec`: `readFile`, `listDirectory`, or `postgresDump`. There is no shell and no arbitrary argv; the plane validates the template, mints a generic `CONTAINER_EXEC` cell op with deadline and concurrency limits, audits the invocation, and returns bounded base64 stdout/stderr through `GET .../exec/{execId}` after strict ack validation; `GET .../exec` lists the 50 most recent operations without their output. Starting an operation and reading its output are the new `containers.exec` step-up action (sensitive reads). Output is capped at 512 KiB stdout and 64 KiB stderr with truthful byte counts/truncation flags. Cells must opt in with `[standalone] exec = true` and report `containerExec`; cell-init enablement is deliberately left to the runtime-pin follow-up so current pinned runtimes never see an unknown config key. This primitive is the foundation for logical database dumps and later debugging surfaces.
 
 ## 2026-12-08 — 0.12.1: console two-factor authentication and release gate repairs
 
@@ -25,6 +26,10 @@
 - **D1 imports CSV** through the existing transfer artifact and IMPORT path.
 - **Five more notification channels**: Telegram, ntfy, Pushover, Lark and Mattermost.
 - **Runtime pin advances to OpenFlare `9215aa4` (`of-v0.1.19`)**, which removes the experimental WebSocket detach/reattach path. Kubernetes cells must drop `[ingress.websocket] hibernation` and `hibernationReplayBytes` before upgrading; the shipped configs already do.
+
+### Metrics
+
+- **User-defined metric alert rules.** Teams and operators are no longer limited to the four compile-time alert rules: `GET/POST/PATCH/DELETE /api/v1/metrics/alert-rules` manages threshold rules over any metrics bucket — plain or ratio-of-two metrics, optional counter rate, per-label match/groupBy and a "for" duration with the same slot semantics as the built-ins. Team rules are written by team deployers and constrained to the container/tenant buckets with the team label forced server-side; platform-global rules need the master admin token. Rule identity (bucket/metric/denominator) is immutable after creation. Firing and resolving notify through the new `alert.firing` / `alert.resolved` notification events (subscribable per channel), and disabling or deleting a rule resolves its open alerts on the next round. Rules are bounded (50 per team, 200 subjects per rule, a per-round subject and time budget) and isolated: a failing rule is logged and keeps its alert state, and never stops the built-in alerts. The console gains an Alerts page for rule management and alert state.
 
 ### Notification channels
 
