@@ -101,6 +101,9 @@ export interface GitCommitStatusDeliveryRow {
   targetUrl: string | null
   deploymentId: string | null
   previewId: string | null
+  /** GitHub App installation the runner mints a status token for. */
+  installationId: string | null
+  connectionId: string | null
   attempts: number
   maxAttempts: number
 }
@@ -378,10 +381,12 @@ export async function claimNextGitCommitStatusDelivery(
     targetUrl: nullableText(row.target_url),
     deploymentId: nullableText(row.deployment_id),
     previewId: nullableText(row.preview_id),
+    installationId: nullableText(row.installation_id),
+    connectionId: nullableText(row.connection_id),
     attempts: Number(row.attempts),
     maxAttempts: Number(row.max_attempts),
   }
-  const connectionId = nullableText(row.connection_id)
+  const connectionId = delivery.connectionId
   if (delivery.provider !== 'github' && connectionId && options.connectionCipher) {
     const connection = await pool.query(
       `select connection_id, base_url, token_username, access_token

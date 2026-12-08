@@ -466,6 +466,31 @@ test('commit status delivery failures are reported for retry, redacted, and neve
   )
 })
 
+test('commit status delivery with an invalid repository shape fails permanently before minting a token', async () => {
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'github',
+    installationId: null,
+    repoOwner: 'octo-org',
+    repoName: '../../orgs/x',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'success',
+    description: 'deployment succeeded',
+    targetUrl: null,
+  }
+  const github = githubMock()
+  const plane = planeMock({ commitStatus: delivery })
+  const fixture = serviceFixture({ plane, github })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: false, statusId: delivery.statusId })
+  assert.deepEqual(fixture.github.calls, [])
+  const finish = /** @type {Record<string, any>} */ (
+    fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
+  )
+  assert.equal(finish?.result?.permanent, true)
+})
+
 test('commit status delivery uses the connection token handed out for a forge', async () => {
   const forge = fakeForgeProvider()
   const delivery = {

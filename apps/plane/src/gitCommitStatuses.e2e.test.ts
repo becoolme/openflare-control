@@ -61,6 +61,7 @@ maybe('commit status outbox', () => {
     state: 'pending' as const,
     description: 'deployment queued',
     targetUrl: null,
+    installationId: '424242',
     ...overrides,
   })
 
@@ -80,6 +81,8 @@ maybe('commit status outbox', () => {
 
     const delivered = await claimNextGitCommitStatusDelivery(pool, 'runner-a')
     expect(delivered).not.toBeNull()
+    // The runner mints the GitHub status token from the delivery's installation.
+    expect(delivered?.installationId).toBe('424242')
     await finishGitCommitStatusDelivery(pool, delivered!.statusId, 'runner-a', {
       delivered: true,
     })

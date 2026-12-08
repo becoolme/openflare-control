@@ -2,7 +2,11 @@ import { stageCapture } from './stageLogs.mjs'
 import { join } from 'node:path'
 import { isPreviewFetchRef } from './gitClone.mjs'
 import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
-import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
+import {
+  isValidCommitSha,
+  validateArtifactDeploymentResult,
+  validateGitDeploymentJob,
+} from './job.mjs'
 import { buildLogTailMetadata } from './logTail.mjs'
 import { GitHubProvider } from './providers/github.mjs'
 import { GitProviderRegistry } from './providers/index.mjs'
@@ -156,22 +160,6 @@ export class GitRunnerService {
     )
     if (!delivery) return { claimed: false }
     const statusId = String(delivery.statusId)
-    /** @type {import('./providers/index.mjs').GitProvider} */
-    let provider
-    try {
-      provider = this.providers.get(String(delivery.provider))
-    } catch (error) {
-      const message = conciseText(this.formatErrorForLog(error), 500)
-      await this.planeClient
-        .finishCommitStatus(statusId, this.config.runnerId, {
-          delivered: false,
-          error: message,
-          permanent: true,
-        })
-        .catch(() => {})
-      this.logger.warn(`commit status delivery failed: ${message}`)
-      return { claimed: true, delivered: false, statusId }
-    }
     // The provider contract only needs repository scope plus its credential
     // source; the delivery row carries exactly those fields.
     const job = /** @type {import('./job.mjs').GitDeploymentJob} */ ({
@@ -185,6 +173,29 @@ export class GitRunnerService {
       repository: `${delivery.repoOwner}/${delivery.repoName}`,
       commitSha: delivery.commitSha,
     })
+    /** @type {import('./providers/index.mjs').GitProvider} */
+    let provider
+    try {
+      // Same shape checks as a claimed deployment job before any credential
+      // is minted or a forge URL is built from plane-supplied fields.
+      provider = this.providers.forJob(job)
+      if (!isValidCommitSha(job.commitSha)) {
+        throw new RunnerError('PLANE_JOB_INVALID', 'commit status delivery has an invalid commit', {
+          step: 'claim',
+        })
+      }
+    } catch (error) {
+      const message = conciseText(this.formatErrorForLog(error), 500)
+      await this.planeClient
+        .finishCommitStatus(statusId, this.config.runnerId, {
+          delivered: false,
+          error: message,
+          permanent: true,
+        })
+        .catch(() => {})
+      this.logger.warn(`commit status delivery failed: ${message}`)
+      return { claimed: true, delivered: false, statusId }
+    }
     try {
       const credential = await provider.createCloneCredential(job)
       for (const secret of credential.secrets) this.redactor.add(secret)
@@ -220,10 +231,18 @@ export class GitRunnerService {
   /** Poll the commit-status outbox alongside (not inside) the job loop. */
   startCommitStatusPolling() {
     if (!this.config.commitStatusEnabled || this.commitStatusTimer) return
+    let inFlight = false
     this.commitStatusTimer = setInterval(() => {
-      void this.runCommitStatusOnce().catch((error) => {
-        this.logger.error(`commit status poll failed: ${this.formatErrorForLog(error)}`)
-      })
+      // A slow forge must not stack overlapping claims behind each other.
+      if (inFlight) return
+      inFlight = true
+      void this.runCommitStatusOnce()
+        .catch((error) => {
+          this.logger.error(`commit status poll failed: ${this.formatErrorForLog(error)}`)
+        })
+        .finally(() => {
+          inFlight = false
+        })
     }, this.config.pollIntervalMs)
   }
 
