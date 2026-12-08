@@ -347,6 +347,10 @@ keys hold no team memberships, so a key broad enough to pass its
 
 `GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
+### Release advisories
+
+`GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
+
 ### Cells
 
 | Method | Path                                   | Purpose                                                                                               |

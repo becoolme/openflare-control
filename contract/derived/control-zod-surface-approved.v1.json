@@ -160,6 +160,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/system/advisories/{id}/dismiss"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/teams/{teamId}"
     },
     {
@@ -728,6 +732,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/system/advisories"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams"
     },
     {
@@ -1217,6 +1225,10 @@
     {
       "method": "POST",
       "path": "/api/v1/notifications/channels/{channelId}/test"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/system/advisories/{id}/dismiss"
     },
     {
       "method": "POST",
