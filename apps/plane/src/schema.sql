@@ -86,6 +86,17 @@ create table if not exists plane_cli_auth_codes (
   expires_at timestamptz not null,
   used_at timestamptz
 );
+-- Concurrency-safe single approval: two requests for the same PKCE challenge
+-- must not both insert a code under READ COMMITTED. Older deployments relied
+-- on a `where not exists` guard, which a concurrent uncommitted row defeats,
+-- so deduplicate any rows it already produced before enforcing the constraint.
+-- Keep the newest-expiring row per challenge, breaking ties by code hash so
+-- repeated boots pick the same survivor.
+delete from plane_cli_auth_codes older
+  using plane_cli_auth_codes newer
+ where older.challenge = newer.challenge
+   and (older.expires_at, older.code_hash) < (newer.expires_at, newer.code_hash);
+create unique index if not exists plane_cli_auth_codes_challenge on plane_cli_auth_codes(challenge);
 
 create table if not exists plane_backup_destinations (
   id text primary key,
@@ -120,6 +131,35 @@ alter table plane_backup_jobs add column if not exists uploads jsonb not null de
 -- by the job sweeper instead of staying 'running' (and blocking enqueue).
 alter table plane_backup_jobs add column if not exists lease_expires_at timestamptz;
 alter table plane_backup_jobs add column if not exists heartbeat_at timestamptz;
+-- Backups are serialized infrastructure work: at most one job may be pending or
+-- running. Both enqueue paths insert straight into this table, so this partial
+-- unique index — not a check-then-insert read — is what makes enqueue
+-- single-flight under concurrency. Handlers map its 23505 to OF_BACKUP_BUSY.
+--
+-- A database upgraded from a build with the old check-then-insert race may
+-- already hold duplicate active rows. Keep the oldest and fail the rest, or
+-- index creation would refuse to start the plane.
+do $$
+begin
+  -- Only needed on the upgrade that first installs the index; later boots are
+  -- no-ops because the index already enforces the invariant.
+  if to_regclass('plane_backup_jobs_one_active') is null then
+    update plane_backup_jobs j
+       set status = 'failed',
+           finished_at = now(),
+           error = 'superseded duplicate active backup job left by a concurrent enqueue before backups were made single-flight'
+     where j.id in (
+       select id from (
+         select id, row_number() over (order by requested_at, id) as ordinal
+           from plane_backup_jobs
+          where status in ('pending','running')
+       ) ranked
+       where ranked.ordinal > 1
+     );
+  end if;
+end $$;
+create unique index if not exists plane_backup_jobs_one_active
+  on plane_backup_jobs ((true)) where status in ('pending','running');
 
 create table if not exists plane_edge_tokens (
   token_hash text primary key,
@@ -1228,6 +1268,29 @@ create table if not exists plane_metric_alerts (
   detail jsonb not null default '{}',
   primary key (rule, subject)
 );
+
+-- User-defined alert rules (team-scoped or platform-global when team_id is
+-- null). Firing/resolved state lives in plane_metric_alerts under
+-- rule = 'user:<rule_id>' so rule deletion/disabling resolves through the
+-- same candidate-diffs logic as the built-in rules.
+create table if not exists plane_alert_rules (
+  rule_id text primary key,
+  team_id text references plane_teams(team_id) on delete cascade,
+  name text not null,
+  bucket text not null check (bucket in ('host','cell','container','worker','tenant','resource')),
+  metric text not null,
+  denominator_metric text,
+  match jsonb not null default '{}',
+  group_by jsonb not null default '[]',
+  comparison text not null check (comparison in ('gt','lt')),
+  threshold double precision not null,
+  for_ms bigint not null,
+  rate boolean not null default false,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists plane_alert_rules_team on plane_alert_rules(team_id);
 create or replace function plane_usage_report_cpu(report jsonb)
 returns table(team_id text, cpu_ms numeric)
 language sql immutable parallel safe as $$
@@ -2176,3 +2239,57 @@ create table if not exists plane_step_up_policy (
   updated_at timestamptz not null default now(),
   updated_by text
 );
+
+-- Signed release-advisory feed. A single row keeps the last accepted signed
+-- envelope and therefore the highest revision seen; the plane re-verifies the
+-- signature and freshness on every read instead of trusting a parsed cache.
+create table if not exists plane_advisory_feed_state (
+  id smallint primary key default 1 check (id = 1),
+  revision bigint not null check (revision > 0),
+  envelope jsonb not null,
+  issued_at timestamptz not null,
+  expires_at timestamptz not null,
+  fetched_at timestamptz not null default now()
+);
+
+-- Per-administrator advisory acknowledgement. Dismissal is intentionally
+-- scoped to the acting principal: one operator hiding a banner must not hide
+-- the same security notice from everyone else.
+create table if not exists plane_advisory_dismissals (
+  actor text not null check (length(actor) between 1 and 200),
+  advisory_id text not null check (advisory_id ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'),
+  dismissed_at timestamptz not null default now(),
+  primary key (actor, advisory_id)
+);
+
+-- Mediated read-only container exec operations. The command is fixed-template
+-- metadata for audit/history; `result` is copied from the verified terminal
+-- cell op so team readback does not depend on the op payload. Rows share the
+-- op's lifetime: op_id cascades, so op retention deletes the exec row and its
+-- result together with the op. Output may contain sensitive application data,
+-- just like container logs.
+create table if not exists plane_container_execs (
+  id text primary key,
+  op_id text not null references plane_cell_ops(id) on delete cascade,
+  team_id text not null,
+  cluster_id text not null,
+  container_id text not null,
+  container_name text not null default '',
+  command jsonb not null,
+  replica smallint check (replica between 0 and 7),
+  timeout_ms integer not null check (timeout_ms between 1000 and 120000),
+  status text not null default 'PENDING'
+    check (status in ('PENDING','RUNNING','DONE','FAILED','EXPIRED')),
+  result jsonb,
+  error text,
+  created_by text,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz
+);
+create unique index if not exists plane_container_execs_op
+  on plane_container_execs (op_id);
+create index if not exists plane_container_execs_container
+  on plane_container_execs (container_id, created_at desc);
+create index if not exists plane_container_execs_active_cell
+  on plane_container_execs (cluster_id) where status in ('PENDING','RUNNING');

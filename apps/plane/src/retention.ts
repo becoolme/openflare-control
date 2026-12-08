@@ -79,6 +79,8 @@ export interface RetentionReport {
   /** PENDING ops whose dispatch deadline passed (never executed). */
   expiredD1OpsDeleted: number
   expiredCellOpsDeleted: number
+  /** Browser Run rows whose sealed runner token was removed before deletion. */
+  browserRunTokensScrubbed: number
   resourceHistoryDeleted: number
   metricsDeleted: number
   assetManifestsDeleted: number
@@ -199,6 +201,18 @@ export async function pruneRetention(
     `update plane_oauth_tokens set principal_credential=null
      where principal_credential is not null and (revoked_at is not null or refresh_token_expires_at<=now())`
   )
+  // Browser Run ops carry the runner bearer token so the loopback cell can
+  // call tenant ingress. Terminal rows lose it on ACK; a PENDING row keeps it
+  // only until its dispatch deadline. Scrub independently of the configured
+  // ops window so an unacknowledged op cannot retain the secret for days.
+  const browserRunTokensScrubbed =
+    (
+      await pool.query(
+        `update plane_cell_ops set payload = payload - 'token'
+          where kind='BROWSER_RUN' and payload ? 'token'
+            and (status <> 'PENDING' or (expires_at is not null and expires_at <= now()))`
+      )
+    ).rowCount ?? 0
   let gitStageLogsDeleted = 0
   let logsDeleted = 0
   if (cfg.logRetentionDays > 0) {
@@ -294,6 +308,7 @@ export async function pruneRetention(
     cellOpsDeleted,
     expiredD1OpsDeleted,
     expiredCellOpsDeleted,
+    browserRunTokensScrubbed,
     // Metrics now live in the sqlite store; the fields stay for API shape.
     metricsDeleted: 0,
     resourceHistoryDeleted: 0,

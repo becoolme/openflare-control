@@ -62,6 +62,9 @@ export interface AdminDeps {
   d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed. Absent in tests that do not exercise it;
+      the route then reports a neutral 503 instead of inventing advisories. */
+  advisories?: import('../advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
       Only safe when every request reaches the plane through a proxy that
       overwrites the header. */

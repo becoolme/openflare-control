@@ -149,6 +149,9 @@ importers:
       nodemailer:
         specifier: ^10.6.0
         version: 10.6.0
+      openflare-advisory-feed:
+        specifier: workspace:*
+        version: link:../../packages/advisory-feed
       openflare-control:
         specifier: workspace:*
         version: link:../../packages/control
@@ -181,7 +184,13 @@ importers:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.5)(happy-dom@20.14.6)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
 
-  apps/updater: {}
+  apps/updater:
+    dependencies:
+      openflare-advisory-feed:
+        specifier: workspace:*
+        version: link:../../packages/advisory-feed
+
+  packages/advisory-feed: {}
 
   packages/control:
     dependencies:
