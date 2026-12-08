@@ -1,0 +1,72 @@
+import type { WrittenLogRecord } from './types.js'
+
+export interface TailFilter {
+  teamIds?: readonly string[]
+  workerIds?: readonly string[]
+  cellId?: string
+  level?: string
+  q?: string
+}
+
+interface Subscription extends TailFilter {
+  send: (record: WrittenLogRecord) => void
+}
+
+export function tailMatches(filter: TailFilter, record: WrittenLogRecord): boolean {
+  if (filter.teamIds?.length && !filter.teamIds.includes(record.teamId)) return false
+  if (filter.workerIds?.length && !filter.workerIds.includes(record.workerId)) return false
+  if (filter.cellId && filter.cellId !== record.cellId) return false
+  if (filter.level && filter.level !== record.level) return false
+  if (filter.q && !record.message.toLowerCase().includes(filter.q.toLowerCase())) return false
+  return true
+}
+
+export class TailHub {
+  private readonly subscriptions = new Set<Subscription>()
+  private readonly drainUntil = new Map<string, number>()
+
+  constructor(private readonly opts: { now?: () => number; fastDrainTtlMs?: number } = {}) {}
+
+  publish(records: readonly WrittenLogRecord[]): void {
+    for (const record of records) {
+      for (const subscription of this.subscriptions) {
+        if (tailMatches(subscription, record)) {
+          this.mark(record.workerId)
+          subscription.send(record)
+        }
+      }
+    }
+  }
+
+  subscribe(filter: TailFilter, send: (record: WrittenLogRecord) => void): () => void {
+    const subscription: Subscription = { ...filter, send }
+    this.subscriptions.add(subscription)
+    for (const worker of filter.workerIds ?? []) this.mark(worker)
+    return () => {
+      this.subscriptions.delete(subscription)
+      for (const worker of filter.workerIds ?? []) this.mark(worker)
+    }
+  }
+
+  private mark(workerId: string): void {
+    const now = this.opts.now?.() ?? Date.now()
+    this.drainUntil.set(workerId, now + (this.opts.fastDrainTtlMs ?? 60_000))
+  }
+
+  fastDrain(): string[] {
+    const now = this.opts.now?.() ?? Date.now()
+    const workers = new Set<string>()
+    for (const subscription of this.subscriptions) {
+      for (const worker of subscription.workerIds ?? []) workers.add(worker)
+    }
+    for (const [worker, until] of this.drainUntil) {
+      if (until <= now) this.drainUntil.delete(worker)
+      else workers.add(worker)
+    }
+    return [...workers].sort()
+  }
+
+  get size(): number {
+    return this.subscriptions.size
+  }
+}

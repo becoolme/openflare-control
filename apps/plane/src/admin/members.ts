@@ -110,6 +110,8 @@ export async function authorizeMemberRoute(
   if (read && /^\/api\/v1\/teams\/[a-z0-9-]+\/usage$/.test(url.pathname)) return
   // Alert list: the route filters to the member's own teams.
   if (read && url.pathname === '/api/v1/metrics/alerts') return
+  // Observability reads fan out over the member's team grants in the handler.
+  if (read && url.pathname.startsWith('/api/v1/observability/')) return
   // Team-scoped project surface: any grant reads, deployers write.
   const projectPath = url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
   if (projectPath) {

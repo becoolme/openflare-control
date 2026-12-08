@@ -15,6 +15,7 @@ import { MemoryAssetStore } from './assetStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { testLogStore, TailHub } from './logstore/index.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -75,6 +76,8 @@ maybe('management API edges', () => {
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     const deps = {
       metrics: testMetricsStore(),
+      logstore: testLogStore(),
+      tailHub: new TailHub(),
       store: createPlaneStore(pool),
       pool,
       bundleStore: new MemoryBundles(),
@@ -592,13 +595,60 @@ maybe('management API edges', () => {
             kind: 'k',
             message: 'm',
             truncated: true,
+            invocationId: 'inv-edge-1',
+            meta: {
+              trigger: 'http',
+              method: 'GET',
+              url: 'https://example.test/path?token=secret',
+              status: 200,
+              cpuMs: 1,
+              wallMs: 4,
+              scriptVersion: 'v-edge',
+              clientIp: '203.0.113.8',
+              geo: { country: 'DE', asn: 64500 },
+              headers: { authorization: 'secret', 'user-agent': 'edge-test' },
+            },
+            fields: { cacheStatus: 'HIT' },
           },
         ],
       },
       json
     )
     expect(log.body.data.accepted).toBe(1)
+    expect(log.body.data.fastDrain).toEqual([])
     expect((await call(app, 'GET', `${base}/logs?limit=1`)).status).toBe(200)
+    const observability = await call(
+      app,
+      'GET',
+      `/api/v1/observability/logs?team=${team}&workers=${team}:${worker}&where=${encodeURIComponent('fields.cacheStatus = HIT')}`
+    )
+    expect(observability.status).toBe(200)
+    expect(observability.body.data.logs).toHaveLength(1)
+    expect(observability.body.data.logs[0]).toMatchObject({
+      invocationId: 'inv-edge-1',
+      trigger: 'http',
+      clientIp: '203.0.113.8',
+      country: 'DE',
+      asn: 64500,
+    })
+    expect(observability.body.data.logs[0].meta.url).not.toContain('secret')
+    expect(observability.body.data.logs[0].meta.headers).toEqual({ 'user-agent': 'edge-test' })
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}`)).body.data
+        .invocations[0]
+    ).toMatchObject({ invocationId: 'inv-edge-1', workerId: `${team}:${worker}` })
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/invocations/inv-edge-1?team=${team}`)).status
+    ).toBe(200)
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/logs/stats?team=${team}&groupBy=level`)).body
+        .data.buckets.length
+    ).toBeGreaterThan(0)
+    expect(
+      (await call(app, 'GET', `/api/v1/observability/fields?team=${team}`)).body.data.fields
+    ).toContain('cacheStatus')
+    const [legacyCount] = (await pool.query('select count(*)::int as count from plane_logs')).rows
+    expect(legacyCount.count).toBe(0)
     expect((await call(app, 'POST', '/api/v1/maintenance/prune', { keepPerCell: -1 })).status).toBe(
       400
     )

@@ -17,6 +17,7 @@ import { envSecret, requireEnvSecret } from './envSecret.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
+import { openLogStore, TailHub } from './logstore/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
 import {
@@ -347,6 +348,8 @@ if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const metrics = openMetrics(process.env)
+const logstore = openLogStore(process.env)
+const tailHub = new TailHub()
 const tlsProbeSettings = parseTlsProbeConfig()
 const secrets = createSecretsCipher(secretsKey)
 
@@ -374,6 +377,8 @@ const certExpiryWarnDays = intEnv(
 )
 const app = createApp({
   metrics,
+  logstore,
+  tailHub,
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
   defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
@@ -484,6 +489,24 @@ if (retention.sweepMs > 0) {
   }, retention.sweepMs)
   timer.unref()
 }
+
+// UTC-day log-store retention and size-cap maintenance. Deleting whole day
+// files is cheap and independent of the PostgreSQL deployment-retention sweep.
+const logsMaintainMs = Number(process.env.PLANE_LOGS_MAINTAIN_MS ?? 300_000)
+if (!Number.isSafeInteger(logsMaintainMs) || logsMaintainMs < 1000) {
+  throw new Error('PLANE_LOGS_MAINTAIN_MS must be an integer >= 1000')
+}
+const logsMaintainTimer = setInterval(() => {
+  try {
+    const report = logstore.maintain()
+    if (report.deletedFiles) {
+      console.log(`[openflare-plane] logstore maintenance ${JSON.stringify(report)}`)
+    }
+  } catch (error) {
+    console.error('[openflare-plane] logstore maintenance failed:', error)
+  }
+}, logsMaintainMs)
+logsMaintainTimer.unref()
 
 // Pull request previews: expire past-TTL previews, remove previews of
 // projects that disabled them or were unbound, and retry failed teardowns.
@@ -643,8 +666,10 @@ const shutdown = async (signal: string): Promise<void> => {
   jobSweeper.stop()
   await metricsRunner.stop()
   await notificationLoop?.stop()
+  clearInterval(logsMaintainTimer)
   await pool.end()
   metrics.close()
+  logstore.close()
   process.exit(0)
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))

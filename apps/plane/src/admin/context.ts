@@ -18,6 +18,10 @@ export interface AdminDeps {
   pool: Pool
   store: OfControlStore
   metrics: import('../metrics/store.js').MetricsStore
+  /** Plane-local observability log store. */
+  logstore?: import('../logstore/index.js').LogStore
+  /** In-process live-log fanout fed by successful ingest. */
+  tailHub?: import('../logstore/index.js').TailHub
   bundleStore: BundleStore
   adminToken?: string
   /** Console admin password (CONSOLE_AUTH_PASSWORD[_FILE]). Absent: admin

@@ -2,6 +2,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { type AdminDeps, mapLog, parse, readJsonOrEmpty, rows } from './context.js'
 import { pruneRetention, retentionFromEnv } from '../retention.js'
+import { LOG_CURSOR_PATTERN } from '../logstore/index.js'
 
 const logId = z
   .string()
@@ -16,6 +17,14 @@ const historyCursor = z
     const [time, id] = value.split(':')
     return logTime.safeParse(time).success && logId.safeParse(id).success
   })
+const legacyCompatibleCursor = z
+  .string()
+  .max(38)
+  .refine((value) => historyCursor.safeParse(value).success || LOG_CURSOR_PATTERN.test(value))
+const legacyCompatibleAfterId = z
+  .string()
+  .max(38)
+  .refine((value) => logId.safeParse(value).success || LOG_CURSOR_PATTERN.test(value))
 export const logQuery = z
   .object({
     workerId: z.string().min(1).max(128).optional(),
@@ -27,8 +36,8 @@ export const logQuery = z
       .transform((n) => Math.max(1, Math.min(n, 1000))),
     since: logTime.optional(),
     until: logTime.optional(),
-    before: historyCursor.optional(),
-    afterId: logId.optional(),
+    before: legacyCompatibleCursor.optional(),
+    afterId: legacyCompatibleAfterId.optional(),
     level: z.string().min(1).max(32).optional(),
     outcome: z.string().min(1).max(64).optional(),
     kind: z.string().min(1).max(32).optional(),
@@ -47,6 +56,39 @@ export async function listLogs(
   owner: string | undefined,
   q: LogQuery
 ) {
+  if (deps.logstore) {
+    const page = deps.logstore.query({
+      cellId: cell,
+      workerIds: owner ? [owner] : undefined,
+      level: q.level,
+      outcome: q.outcome,
+      kind: q.kind,
+      q: q.q,
+      since: q.since,
+      until: q.until,
+      before: q.before && LOG_CURSOR_PATTERN.test(q.before) ? q.before : undefined,
+      after: q.afterId && LOG_CURSOR_PATTERN.test(q.afterId) ? q.afterId : undefined,
+      limit: q.limit,
+    })
+    return {
+      logs: page.logs.map((row) => ({
+        id: row.id,
+        workerId: row.workerId,
+        bootId: row.bootId,
+        seq: row.seq,
+        tsMs: row.tsMs,
+        level: row.level,
+        kind: row.kind,
+        message: row.message,
+        outcome: row.outcome,
+        status: row.status,
+        code: row.code,
+        truncated: row.truncated,
+      })),
+      hasMore: page.hasMore,
+      nextCursor: page.nextCursor,
+    }
+  }
   const values: (string | number)[] = [cell]
   const param = (value: string | number) => '$' + values.push(value)
   const where = ['cell_id=$1']

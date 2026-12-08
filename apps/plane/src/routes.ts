@@ -1,6 +1,8 @@
 import { resolveMount } from './r2Mounts.js'
 import { storeCellReport } from './resourceHistory.js'
 import type { MetricsStore } from './metrics/store.js'
+import type { LogStore, TailHub } from './logstore/index.js'
+import { parsePushRecords } from './logstore/push.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
@@ -137,6 +139,10 @@ export interface AppDeps {
   pool: Pool
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Plane-local observability log store. Undefined only in legacy tests. */
+  logstore?: LogStore
+  /** In-process live-log fanout fed by successful ingest. */
+  tailHub?: TailHub
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
   adminToken?: string
@@ -1834,7 +1840,9 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   // Log ingest: dedupe by (cell, worker, boot, seq), never fail the cell's
-  // push because of one malformed record.
+  // push because of one malformed record. Production writes the plane-local
+  // observability store; the PostgreSQL fallback remains only for legacy unit
+  // tests that construct AppDeps without the new dependency.
   app.post('/api/internal/clusters/:clusterId/of/logs', async (c) => {
     try {
       const cellId = await auth(c, deps)
@@ -1844,8 +1852,68 @@ export function createApp(deps: AppDeps): Hono {
         records?: unknown
       }
       const records = Array.isArray(body.records) ? body.records.slice(0, 500) : []
-      const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
       const bootId = typeof body.bootId === 'string' ? body.bootId.slice(0, 128) : ''
+      if (deps.logstore) {
+        const workerIds = [
+          ...new Set(
+            records
+              .filter((raw) => raw && typeof raw === 'object')
+              .map((raw) => String((raw as Record<string, unknown>).workerId ?? ''))
+              .filter(Boolean)
+          ),
+        ]
+        const teams = new Map<string, string>()
+        if (workerIds.length) {
+          const workers = await deps.pool.query<{ id: string; team_id: string }>(
+            'select id,team_id from plane_workers where cluster_id=$1 and id=any($2::text[])',
+            [cellId, workerIds]
+          )
+          for (const row of workers.rows) teams.set(row.id, row.team_id)
+          const containerIds = workerIds
+            .filter((id) => id.startsWith('ctr:'))
+            .map((id) => id.slice(4))
+          if (containerIds.length) {
+            const containers = await deps.pool.query<{ container_id: string; team_id: string }>(
+              'select container_id,team_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
+              [cellId, containerIds]
+            )
+            for (const row of containers.rows) teams.set(`ctr:${row.container_id}`, row.team_id)
+          }
+        }
+        const parsed = parsePushRecords(records, (workerId) => teams.get(workerId))
+        const written = deps.logstore.writeBatch(cellId, bootId, parsed.records)
+        deps.tailHub?.publish(written)
+        const drainCandidates = deps.tailHub?.fastDrain() ?? []
+        const fastDrain: string[] = []
+        if (drainCandidates.length) {
+          const direct = drainCandidates.filter((worker) => !worker.startsWith('ctr:'))
+          const containers = drainCandidates
+            .filter((worker) => worker.startsWith('ctr:'))
+            .map((worker) => worker.slice(4))
+          if (direct.length) {
+            const owned = await deps.pool.query<{ id: string }>(
+              'select id from plane_workers where cluster_id=$1 and id=any($2::text[])',
+              [cellId, direct]
+            )
+            fastDrain.push(...owned.rows.map((row) => row.id))
+          }
+          if (containers.length) {
+            const owned = await deps.pool.query<{ container_id: string }>(
+              'select container_id from plane_containers where cluster_id=$1 and container_id=any($2::text[])',
+              [cellId, containers]
+            )
+            fastDrain.push(...owned.rows.map((row) => `ctr:${row.container_id}`))
+          }
+        }
+        return c.json({
+          data: {
+            accepted: written.length,
+            dropped: records.length - written.length,
+            fastDrain: fastDrain.sort(),
+          },
+        })
+      }
+      const podId = typeof body.podId === 'string' ? body.podId.slice(0, 128) : null
       const params: (string | number | boolean | null)[] = [cellId, podId, bootId]
       const values: string[] = []
       const bind = (value: string | number | boolean | null) => '$' + params.push(value)
