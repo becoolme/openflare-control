@@ -33,6 +33,12 @@ maybe('commit status outbox', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    await pool.query(
+      `insert into plane_github_installations
+         (installation_id, app_id, account_login, account_type, private_key_secret_ref, webhook_secret_ref)
+       values ('424242','123456','status-outbox-test','Organization','env-file:GITHUB_APP_PRIVATE_KEY_FILE','env-file:GITHUB_WEBHOOK_SECRET_FILE')
+       on conflict (installation_id) do nothing`
+    )
   })
 
   afterAll(async () => {
