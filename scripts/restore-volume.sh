@@ -272,8 +272,13 @@ assert_target_not_in_use() {
 }
 
 acquire_apply_lock() {
-  local root="${OPENFLARE_RESTORE_LOCK_DIR:-${TMPDIR:-/tmp}/openflare-restore-locks}"
-  mkdir -p "$root"
+  # Root runs keep locks out of world-writable /tmp so another local user
+  # cannot pre-create (or plant) the lock directory.
+  local default_root="${TMPDIR:-/tmp}/openflare-restore-locks"
+  [ "$(id -u)" != 0 ] || default_root='/run/openflare-restore-locks'
+  local root="${OPENFLARE_RESTORE_LOCK_DIR:-$default_root}"
+  mkdir -p -m 700 "$root"
+  [ -d "$root" ] && [ ! -L "$root" ] || die "lock root is not a directory: ${root}"
   local candidate="${root}/$(safe_name "$TARGET_VOLUME").lock"
   if ! mkdir "$candidate" 2>/dev/null; then
     die "another apply is already running for ${TARGET_VOLUME} (lock: ${candidate}); if no restore is running, remove the stale lock directory"
