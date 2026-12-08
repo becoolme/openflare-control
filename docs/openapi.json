@@ -11412,6 +11412,160 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_domains_by_hostname_tls_check",
+        "summary": "Probe a verified custom container domain TLS state now",
+        "description": "Manual retry for certificate verification. It shares the per-host issuance lock with post-deploy audits and the automatic sweep; inconclusive probe-runner failures return 503 and leave stored state unchanged.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hostname",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "cached": {
+                          "type": "boolean"
+                        },
+                        "tlsStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "ACTIVE",
+                                "PENDING",
+                                "FAILED"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tlsError": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsErrorKind": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsCheckedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "certExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsActionRequired": {
+                          "type": "boolean"
+                        },
+                        "tlsNextRetryAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsStale": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "cached",
+                        "tlsStatus",
+                        "tlsError",
+                        "tlsErrorKind",
+                        "tlsCheckedAt",
+                        "certExpiresAt",
+                        "tlsActionRequired",
+                        "tlsNextRetryAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_domains_by_hostname_verify",
@@ -13252,6 +13406,57 @@
                               },
                               "kind": {
                                 "type": "string"
+                              },
+                              "tlsStatus": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "ACTIVE",
+                                      "PENDING",
+                                      "FAILED"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "tlsError": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsErrorKind": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsCheckedAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "certExpiresAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsActionRequired": {
+                                "type": "boolean"
+                              },
+                              "tlsNextRetryAt": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "tlsStale": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
@@ -17163,7 +17368,8 @@
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_hostnames_by_hostname_tls_check",
-        "summary": "Create tls check",
+        "summary": "Probe a verified custom worker hostname TLS state now",
+        "description": "Runs the same locked probe+persist pipeline as the sweep. A fresh non-actionable verdict is returned cached; an actionable verdict is retried so retry-now performs a new handshake. Inconclusive probe-runner failures return 503 and leave stored state unchanged.",
         "tags": [
           "cells",
           "teams",
@@ -17205,7 +17411,92 @@
         ],
         "responses": {
           "200": {
-            "$ref": "#/components/responses/Untyped"
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "cached": {
+                          "type": "boolean"
+                        },
+                        "tlsStatus": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "ACTIVE",
+                                "PENDING",
+                                "FAILED"
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "tlsError": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsErrorKind": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsCheckedAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "certExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsActionRequired": {
+                          "type": "boolean"
+                        },
+                        "tlsNextRetryAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "tlsStale": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "cached",
+                        "tlsStatus",
+                        "tlsError",
+                        "tlsErrorKind",
+                        "tlsCheckedAt",
+                        "certExpiresAt",
+                        "tlsActionRequired",
+                        "tlsNextRetryAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
           },
           "default": {
             "$ref": "#/components/responses/Error"
@@ -17225,7 +17516,7 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify": {
@@ -25667,6 +25958,57 @@
                     "value",
                     "expiresAt"
                   ]
+                },
+                "tlsStatus": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "ACTIVE",
+                        "PENDING",
+                        "FAILED"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "tlsError": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tlsErrorKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tlsCheckedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "certExpiresAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tlsActionRequired": {
+                  "type": "boolean"
+                },
+                "tlsNextRetryAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "tlsStale": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -25812,6 +26154,90 @@
           "spec": {
             "type": "object",
             "properties": {}
+          },
+          "tlsAudit": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "version": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "failed",
+                      "unknown"
+                    ]
+                  },
+                  "error": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "checkedAt": {
+                    "type": "string"
+                  },
+                  "hostnames": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "hostname": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "errorKind": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "certExpiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "actionRequired": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "hostname",
+                        "status",
+                        "error",
+                        "errorKind",
+                        "certExpiresAt",
+                        "actionRequired"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "version",
+                  "status",
+                  "error",
+                  "checkedAt",
+                  "hostnames"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -25820,7 +26246,8 @@
           "createdBy",
           "createdAt",
           "active",
-          "spec"
+          "spec",
+          "tlsAudit"
         ]
       },
       "ContainerInput": {

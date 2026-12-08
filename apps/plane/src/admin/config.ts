@@ -24,7 +24,11 @@ import {
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
 import { assertHostnameWritesSafe } from '../hostnames.js'
-import { mapTlsWireFields, probeAndPersistTlsState } from '../tlsVerification.js'
+import {
+  mapTlsWireFields,
+  probeAndPersistTlsState,
+  tlsActionRequiredForRow,
+} from '../tlsVerification.js'
 import { TLS_CHECK_FRESH_MS } from '../tlsProbe.js'
 import {
   lockWorkerEnvBeforeCell,
@@ -389,7 +393,8 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           const updated = await client.query(
             `update plane_hostnames set status='VERIFIED', verified_at=now(),
         last_checked_at=now(), verification_error=null, verification_token=null, verification_expires_at=null,
-        tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null
+        tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null,
+        tls_action_required=false, tls_next_retry_at=null
         where id=$1 and worker_id=$2 and verification_token=$3 and verification_expires_at > now()`,
             [challenge.id, id, challenge.verification_token]
           )
@@ -426,7 +431,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
       const [row] = await rows(
         deps,
         `select id, hostname, kind, status, verified_at, tls_status, tls_error, tls_error_kind,
-           tls_checked_at, cert_expires_at
+           tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at, route_enabled
            from plane_hostnames where worker_id=$1 and hostname=$2`,
         [id, host]
       )
@@ -443,8 +448,19 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           'Verify DNS ownership first — the edge never routes unverified hostnames, so there is nothing to probe'
         )
       }
+      if (row.route_enabled === false) {
+        throw new OfControlError(
+          409,
+          'Enable the hostname route first — the edge does not serve disabled routes, so there is nothing to probe'
+        )
+      }
       const checkedAt = row.tls_checked_at ? new Date(String(row.tls_checked_at)) : null
-      if (row.tls_status && checkedAt && Date.now() - checkedAt.getTime() < TLS_CHECK_FRESH_MS) {
+      if (
+        row.tls_status &&
+        checkedAt &&
+        Date.now() - checkedAt.getTime() < TLS_CHECK_FRESH_MS &&
+        !tlsActionRequiredForRow(row)
+      ) {
         return c.json({
           data: {
             hostname: host,
@@ -459,6 +475,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           probe: tls.probe,
           probeConfig: tls.probeConfig,
           pendingWindowMs: tls.pendingWindowMs,
+          intervalMs: tls.intervalMs,
         },
         {
           id: String(row.id),
@@ -467,6 +484,13 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           tls_status: (row.tls_status as string | null) ?? null,
         }
       )
+      if (state.outcome === 'unknown') {
+        throw new OfControlError(
+          503,
+          `TLS check inconclusive; stored state left unchanged: ${state.error}`,
+          'OF_TLS_CHECK_UNKNOWN'
+        )
+      }
       return c.json({
         data: {
           hostname: host,
@@ -476,6 +500,8 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           tlsErrorKind: state.errorKind,
           tlsCheckedAt: state.checkedAt.toISOString(),
           certExpiresAt: state.certExpiresAt?.toISOString() ?? null,
+          tlsActionRequired: state.actionRequired,
+          tlsNextRetryAt: state.nextRetryAt?.toISOString() ?? null,
           tlsStale: false,
         },
       })

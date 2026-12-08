@@ -42,6 +42,13 @@ import {
   workerId,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { TLS_CHECK_FRESH_MS } from '../tlsProbe.js'
+import {
+  mapTlsWireFields,
+  probeAndPersistTlsState,
+  tlsActionRequiredForRow,
+} from '../tlsVerification.js'
+import { scheduleContainerTlsAudit } from '../containerTlsAudit.js'
 import type { Series } from '../metrics/types.js'
 import {
   CONTAINER_VOLUME_RETENTION_MS,
@@ -252,7 +259,9 @@ async function hostnamesOf(db: Db, containerIds: string[]): Promise<Map<string, 
   const list = await rows(
     db,
     `select container_id, hostname, container_port, status, kind,
-            verification_token, verification_expires_at
+            verification_token, verification_expires_at,
+            tls_status, tls_error, tls_error_kind, tls_checked_at, cert_expires_at,
+            tls_action_required, tls_next_retry_at
        from plane_hostnames where container_id = any($1::text[]) order by hostname`,
     [containerIds]
   )
@@ -310,7 +319,7 @@ function mapPublicPort(
   }
 }
 
-const mapHostname = (r: Row) => ({
+const mapHostname = (r: Row, tlsIntervalMs?: number) => ({
   hostname: s(r.hostname),
   portName: s(r.container_port),
   status: s(r.status),
@@ -324,6 +333,18 @@ const mapHostname = (r: Row) => ({
         },
       }
     : {}),
+  ...mapTlsWireFields(
+    {
+      tls_status: r.tls_status,
+      tls_error: r.tls_error,
+      tls_error_kind: r.tls_error_kind,
+      tls_checked_at: r.tls_checked_at,
+      cert_expires_at: r.cert_expires_at,
+      tls_action_required: r.tls_action_required,
+      tls_next_retry_at: r.tls_next_retry_at,
+    },
+    tlsIntervalMs
+  ),
 })
 
 function mapContainer(
@@ -332,7 +353,8 @@ function mapContainer(
   secrets: Row[],
   runtime: ContainerRuntimeView | null,
   publicPorts: Row[] = [],
-  pool: OfPublicTcpCapability | null = null
+  pool: OfPublicTcpCapability | null = null,
+  tlsIntervalMs?: number
 ) {
   const mappedPorts = publicPorts.map((p) => mapPublicPort(p, pool, runtime))
   const spec = r.spec ? (r.spec as ContainerSpec) : null
@@ -358,7 +380,7 @@ function mapContainer(
               ? templateConnectionOf(s(r.template_id), s(r.name), spec, mappedPorts)
               : null,
           },
-    hostnames: hostnames.map(mapHostname),
+    hostnames: hostnames.map((host) => mapHostname(host, tlsIntervalMs)),
     publicPorts: mappedPorts,
     secrets: secrets.map((x) => s(x.key)),
     /** Runner-reported state; null until the cell first reports it. */
@@ -392,9 +414,10 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
   createdAt: iso(r.created_at),
   active: s(r.deployment_id) === activeId,
   spec: publicSpec(r.spec as ContainerSpec),
+  tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
 })
 
-async function viewOf(db: Db, team: string, cell: string, name: string) {
+async function viewOf(db: Db, team: string, cell: string, name: string, tlsIntervalMs?: number) {
   const row = await loadContainer(db, team, cell, name)
   const id = s(row.container_id)
   // Sequential: `db` may be a single PoolClient.
@@ -409,7 +432,8 @@ async function viewOf(db: Db, team: string, cell: string, name: string) {
     secrets,
     runtime.get(id) ?? null,
     ports.get(id) ?? [],
-    pool
+    pool,
+    tlsIntervalMs
   )
 }
 
@@ -539,6 +563,22 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       reservedWorkerLabels: deps.reservedWorkerLabels,
       previewDomain: deps.previewDomain,
     })
+
+  const scheduleTlsAudit = (containerId: string, deploymentId: string) => {
+    const tls = deps.tlsVerification
+    if (!tls) return
+    scheduleContainerTlsAudit(
+      {
+        pool: deps.pool,
+        probe: tls.probe,
+        probeConfig: tls.probeConfig,
+        pendingWindowMs: tls.pendingWindowMs,
+        intervalMs: tls.intervalMs,
+      },
+      containerId,
+      deploymentId
+    )
+  }
 
   /**
    * Run a mutation of one existing container: per-container xact lock, row
@@ -780,7 +820,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         }
       )
     )
-    const container = await viewOf(deps, team, cell, body.name)
+    scheduleTlsAudit(containerId, s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
     return c.json(
       {
         data: {
@@ -844,7 +885,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             secrets.filter((x) => x.container_id === r.container_id),
             runtime.get(s(r.container_id)) ?? null,
             publicPorts.get(s(r.container_id)) ?? [],
-            pool
+            pool,
+            deps.tlsVerification?.intervalMs
           )
         ),
       },
@@ -853,7 +895,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.get(`${base}/:name`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    return c.json({ data: { container: await viewOf(deps, team, cell, name) } })
+    return c.json({
+      data: { container: await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs) },
+    })
   })
 
   // ---------------------------------------------------------------- update
@@ -886,7 +930,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       action,
       detail: () => ({ fields: Object.keys(patch) }),
     })
-    const container = await viewOf(deps, team, cell, name)
+    scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return {
       container,
       deployment: mapDeployment(mutation.result, container.activeDeploymentId),
@@ -937,7 +982,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       },
       { action: 'container.rollback', detail: () => ({ from: body.deploymentId }) }
     )
-    const container = await viewOf(deps, team, cell, name)
+    scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return c.json({
       data: {
         container,
@@ -950,7 +996,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   app.post(`${base}/:name/restart`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const mutation = await redeploy(c, 'RESTART', (spec) => spec, { action: 'container.restart' })
-    const container = await viewOf(deps, team, cell, name)
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return c.json({
       data: {
         container,
@@ -1063,7 +1109,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const row = await loadContainer(deps, team, cell, name)
     const hosts = await hostnamesOf(deps, [s(row.container_id)])
-    return c.json({ data: { domains: (hosts.get(s(row.container_id)) ?? []).map(mapHostname) } })
+    return c.json({
+      data: {
+        domains: (hosts.get(s(row.container_id)) ?? []).map((host) =>
+          mapHostname(host, deps.tlsVerification?.intervalMs)
+        ),
+      },
+    })
   })
 
   app.post(`${base}/:name/domains`, async (c) => {
@@ -1138,7 +1190,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const updated = await client.query(
         `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
                 verification_error=null, verification_token=null, verification_expires_at=null,
-                tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null
+                tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null,
+        tls_action_required=false, tls_next_retry_at=null
           where id=$1 and container_id=$2 and verification_token=$3 and verification_expires_at > now()`,
         [challenge.id, locked.container_id, challenge.verification_token]
       )
@@ -1146,6 +1199,97 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
     })
     return c.json({ data: { hostname: host, status: 'VERIFIED', revision: mutation.revision } })
+  })
+
+  /** Manual retry for a container custom hostname. This is the same
+   * probe+persist pipeline as the worker endpoint and the sweep, including the
+   * per-host issuance lock. */
+  app.post(`${base}/:name/domains/:hostname/tls-check`, async (c) => {
+    const tls = deps.tlsVerification
+    if (!tls) {
+      throw new OfControlError(
+        503,
+        'TLS verification is not configured on this plane',
+        'OF_TLS_PROBE_NOT_CONFIGURED'
+      )
+    }
+    const host = normalizeHostname(c.req.param('hostname'))
+    const container = await loadContainer(
+      deps,
+      c.req.param('teamId'),
+      c.req.param('cellId'),
+      c.req.param('name')
+    )
+    const [row] = await rows(
+      deps,
+      `select id, hostname, kind, status, verified_at, tls_status, tls_error, tls_error_kind,
+         tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at, route_enabled
+         from plane_hostnames where container_id=$1 and hostname=$2`,
+      [container.container_id, host]
+    )
+    if (!row) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
+    if (row.kind !== 'CUSTOM')
+      throw new OfControlError(
+        409,
+        'Managed hostnames use the platform wildcard certificate — there is no per-hostname TLS lifecycle to check'
+      )
+    if (row.status !== 'VERIFIED')
+      throw new OfControlError(
+        409,
+        'Verify DNS ownership first — the edge never routes unverified hostnames, so there is nothing to probe'
+      )
+    if (row.route_enabled === false)
+      throw new OfControlError(
+        409,
+        'Enable the hostname route first — the edge does not serve disabled routes, so there is nothing to probe'
+      )
+    const checkedAt = row.tls_checked_at ? new Date(String(row.tls_checked_at)) : null
+    if (
+      row.tls_status &&
+      checkedAt &&
+      Date.now() - checkedAt.getTime() < TLS_CHECK_FRESH_MS &&
+      !tlsActionRequiredForRow(row)
+    ) {
+      return c.json({
+        data: { hostname: host, cached: true, ...mapTlsWireFields(row, tls.intervalMs) },
+      })
+    }
+    const state = await probeAndPersistTlsState(
+      {
+        pool: deps.pool,
+        probe: tls.probe,
+        probeConfig: tls.probeConfig,
+        pendingWindowMs: tls.pendingWindowMs,
+        intervalMs: tls.intervalMs,
+      },
+      {
+        id: String(row.id),
+        hostname: String(row.hostname),
+        verified_at: row.verified_at ? new Date(String(row.verified_at)) : null,
+        tls_status: (row.tls_status as string | null) ?? null,
+      }
+    )
+    if (state.outcome === 'unknown') {
+      throw new OfControlError(
+        503,
+        `TLS check inconclusive; stored state left unchanged: ${state.error}`,
+        'OF_TLS_CHECK_UNKNOWN'
+      )
+    }
+    return c.json({
+      data: {
+        hostname: host,
+        cached: false,
+        tlsStatus: state.status,
+        tlsError: state.error,
+        tlsErrorKind: state.errorKind,
+        tlsCheckedAt: state.checkedAt.toISOString(),
+        certExpiresAt: state.certExpiresAt?.toISOString() ?? null,
+        tlsActionRequired: state.actionRequired,
+        tlsNextRetryAt: state.nextRetryAt?.toISOString() ?? null,
+        tlsStale: false,
+      },
+    })
   })
 
   app.delete(`${base}/:name/domains/:hostname`, async (c) => {
@@ -1284,7 +1428,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.get(`${base}/:name/public-ports`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    const container = await viewOf(deps, team, cell, name)
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return c.json({ data: { publicPorts: container.publicPorts } })
   })
 

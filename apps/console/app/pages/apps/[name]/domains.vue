@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { DNS_LABEL, standalonePath, type StandaloneDomain } from '~/utils/standaloneContainers'
+import { tlsStateView } from '~/utils/hostnames'
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
@@ -58,6 +59,21 @@ async function verify(h: string) {
   }
 }
 const statusTone = (s: string | undefined) => (s === 'VERIFIED' || s === 'ACTIVE' ? 'ok' : s === 'PENDING' ? 'warn' : 'neu')
+const tlsView = (d: StandaloneDomain) =>
+  tlsStateView({ ...d, status: d.status ?? '', kind: d.kind ?? 'CUSTOM' })
+const tlsChecking = ref<string | null>(null)
+async function retryTls(h: string) {
+  tlsChecking.value = h
+  try {
+    const done = await action.run(
+      () => consoleApi(`${apiPath.value}/domains/${encodeURIComponent(h)}/tls-check`, { method: 'POST' }),
+      { success: `TLS retried for ${h}` }
+    )
+    if (done !== undefined) await Promise.all([load(), refresh()])
+  } finally {
+    tlsChecking.value = null
+  }
+}
 async function remove() {
   const h = removing.value
   if (!h) return
@@ -78,7 +94,18 @@ async function remove() {
         <tr v-if="!domains.length && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiBadge tone="neu">Internal</UiBadge> No public domain — only Workers and apps in the same environment can reach it.</td></tr>
         <template v-for="d in domains" :key="d.hostname">
           <tr :data-domain="d.hostname">
-            <td class="mono"><a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit">{{ d.hostname }}</a> <UiBadge v-if="d.status" :tone="statusTone(d.status)">{{ d.status.toLowerCase() }}</UiBadge></td>
+            <td class="mono">
+              <a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit">{{ d.hostname }}</a> <UiBadge v-if="d.status" :tone="statusTone(d.status)">{{ d.status.toLowerCase() }}</UiBadge>
+              <div v-if="d.status === 'VERIFIED'" class="sm tls-line">
+                <span class="tls-state" :class="`tls-${tlsView(d).tone}`">{{ tlsView(d).label }}</span>
+                <span v-if="tlsView(d).actionRequired" class="tls-action">action required</span>
+                <span v-if="tlsView(d).nextRetryLabel" class="dim">· {{ tlsView(d).nextRetryLabel }}</span>
+                <span v-if="tlsView(d).checkedAgo" class="dim">· checked {{ tlsView(d).checkedAgo }}<template v-if="tlsView(d).stale"> — stale</template></span>
+                <button type="button" class="tls-recheck" :disabled="tlsChecking === d.hostname" @click="retryTls(d.hostname)">{{ tlsChecking === d.hostname ? 'Checking…' : tlsView(d).actionRequired ? 'Retry now' : 'Check TLS' }}</button>
+                <div v-if="tlsView(d).detail" class="tls-detail">{{ tlsView(d).detail }}</div>
+                <div v-if="tlsView(d).hint" class="tls-hint">{{ tlsView(d).hint }}</div>
+              </div>
+            </td>
             <td class="mono sm dim">→ {{ d.portName }}</td>
             <td style="text-align: right; white-space: nowrap">
               <UiButton v-if="d.verification" variant="secondary" size="sm" :disabled="verifying === d.hostname" @click="verify(d.hostname)">{{ verifying === d.hostname ? 'Checking…' : 'Verify' }}</UiButton>
@@ -133,4 +160,39 @@ async function remove() {
 .dom-txt .mono {
   overflow-wrap: anywhere;
 }
+.tls-line {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.tls-state.tls-ok { color: var(--ok); }
+.tls-state.tls-warn { color: var(--warn); }
+.tls-state.tls-err { color: var(--err); }
+.tls-state.tls-neu { color: var(--t4); }
+.tls-action {
+  color: var(--err);
+  font-weight: 600;
+}
+.tls-recheck {
+  font-size: 11px;
+  padding: 1px 6px;
+  border: 1px solid var(--b1);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.tls-recheck:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tls-detail,
+.tls-hint {
+  flex-basis: 100%;
+  color: var(--t4);
+  overflow-wrap: anywhere;
+}
+.tls-hint { color: var(--t3); }
 </style>

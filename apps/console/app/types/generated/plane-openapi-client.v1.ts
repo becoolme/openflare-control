@@ -3116,6 +3116,48 @@ export class PlaneOpenApiClient {
     )
   }
 
+  async postCellsByCellidTeamsByTeamidContainersByNameDomainsByHostnameTlsCheck(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+      hostname: string
+    }
+  }): Promise<{
+    data: {
+      hostname: string
+      cached: boolean
+      tlsStatus: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+      tlsError: string | null
+      tlsErrorKind: string | null
+      tlsCheckedAt: string | null
+      certExpiresAt: string | null
+      tlsActionRequired: boolean
+      tlsNextRetryAt: string | null
+      tlsStale?: boolean
+    }
+  }> {
+    return this.request<{
+      data: {
+        hostname: string
+        cached: boolean
+        tlsStatus: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+        tlsError: string | null
+        tlsErrorKind: string | null
+        tlsCheckedAt: string | null
+        certExpiresAt: string | null
+        tlsActionRequired: boolean
+        tlsNextRetryAt: string | null
+        tlsStale?: boolean
+      }
+    }>(
+      'POST',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/domains/${encodeURIComponent(args.path['hostname'])}/tls-check`,
+      {},
+      undefined
+    )
+  }
+
   async postCellsByCellidTeamsByTeamidContainersByNameDomainsByHostnameVerify(args: {
     path: {
       cellId: string
@@ -3537,6 +3579,14 @@ export class PlaneOpenApiClient {
         hostname: string
         status: string
         kind: string
+        tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+        tlsError?: string | null
+        tlsErrorKind?: string | null
+        tlsCheckedAt?: string | null
+        certExpiresAt?: string | null
+        tlsActionRequired?: boolean
+        tlsNextRetryAt?: string | null
+        tlsStale?: boolean
       }>
     }
   }> {
@@ -3555,6 +3605,14 @@ export class PlaneOpenApiClient {
           hostname: string
           status: string
           kind: string
+          tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+          tlsError?: string | null
+          tlsErrorKind?: string | null
+          tlsCheckedAt?: string | null
+          certExpiresAt?: string | null
+          tlsActionRequired?: boolean
+          tlsNextRetryAt?: string | null
+          tlsStale?: boolean
         }>
       }
     }>(
@@ -4496,8 +4554,34 @@ export class PlaneOpenApiClient {
       name: string
       hostname: string
     }
-  }): Promise<unknown> {
-    return this.request<unknown>(
+  }): Promise<{
+    data: {
+      hostname: string
+      cached: boolean
+      tlsStatus: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+      tlsError: string | null
+      tlsErrorKind: string | null
+      tlsCheckedAt: string | null
+      certExpiresAt: string | null
+      tlsActionRequired: boolean
+      tlsNextRetryAt: string | null
+      tlsStale?: boolean
+    }
+  }> {
+    return this.request<{
+      data: {
+        hostname: string
+        cached: boolean
+        tlsStatus: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+        tlsError: string | null
+        tlsErrorKind: string | null
+        tlsCheckedAt: string | null
+        certExpiresAt: string | null
+        tlsActionRequired: boolean
+        tlsNextRetryAt: string | null
+        tlsStale?: boolean
+      }
+    }>(
       'POST',
       `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/workers/${encodeURIComponent(args.path['name'])}/hostnames/${encodeURIComponent(args.path['hostname'])}/tls-check`,
       {},
@@ -6503,4 +6587,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 327 as const
+export const generatedOpenApiOperationCount = 328 as const

@@ -118,8 +118,50 @@ describe('mapTlsWireFields', () => {
       tlsErrorKind: null,
       tlsCheckedAt: checked.toISOString(),
       certExpiresAt: expiry.toISOString(),
+      tlsActionRequired: false,
+      tlsNextRetryAt: null,
       tlsStale: false,
     })
+  })
+
+  it('serializes the action marker and next automatic retry', () => {
+    const checked = new Date('2026-01-15T11:59:00Z')
+    const retry = new Date('2026-01-15T12:09:00Z')
+    expect(
+      mapTlsWireFields(
+        {
+          tls_status: 'FAILED',
+          tls_error: 'no certificate issued',
+          tls_error_kind: 'no-cert',
+          tls_checked_at: checked,
+          tls_action_required: true,
+          tls_next_retry_at: retry,
+        },
+        600_000,
+        now
+      )
+    ).toMatchObject({
+      tlsStatus: 'FAILED',
+      tlsActionRequired: true,
+      tlsNextRetryAt: retry.toISOString(),
+    })
+  })
+
+  it('derives action-required for rows written before the marker column existed', () => {
+    expect(
+      mapTlsWireFields(
+        { tls_status: 'FAILED', tls_checked_at: new Date('2026-01-15T11:59:00Z') },
+        600_000,
+        now
+      ).tlsActionRequired
+    ).toBe(true)
+    expect(
+      mapTlsWireFields(
+        { tls_status: 'PENDING', tls_checked_at: new Date('2026-01-15T11:59:00Z') },
+        600_000,
+        now
+      ).tlsActionRequired
+    ).toBe(false)
   })
 
   it('flags staleness only beyond three sweep intervals', () => {

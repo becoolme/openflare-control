@@ -90,6 +90,14 @@ export type Container = {
       value: string
       expiresAt: string | null
     }
+    tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+    tlsError?: string | null
+    tlsErrorKind?: string | null
+    tlsCheckedAt?: string | null
+    certExpiresAt?: string | null
+    tlsActionRequired?: boolean
+    tlsNextRetryAt?: string | null
+    tlsStale?: boolean
   }>
   publicPorts: Array<ContainerPublicPort>
   template: {
@@ -114,6 +122,20 @@ export type ContainerDeployment = {
   createdAt: string | null
   active: boolean
   spec: Record<string, unknown>
+  tlsAudit: {
+    version: number
+    status: 'ok' | 'failed' | 'unknown'
+    error: string | null
+    checkedAt: string
+    hostnames: Array<{
+      hostname: string
+      status: string
+      error: string | null
+      errorKind: string | null
+      certExpiresAt: string | null
+      actionRequired: boolean
+    }>
+  } | null
 }
 
 export type ContainerInput = {

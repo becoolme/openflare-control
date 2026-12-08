@@ -466,6 +466,39 @@ export const Hyperdrive = named(
   'Hyperdrive configuration. The origin is masked and credentials are never returned.'
 )
 
+/** TLS verdict fields as embedded on hostname rows. Never-probed rows omit
+ * the whole field set rather than claiming a state. */
+const tlsHostnameFields = {
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable().optional(),
+  tlsError: z.string().nullable().optional(),
+  tlsErrorKind: z.string().nullable().optional(),
+  tlsCheckedAt: timestamp.optional(),
+  certExpiresAt: timestamp.optional(),
+  tlsActionRequired: z.boolean().optional(),
+  tlsNextRetryAt: timestamp.optional(),
+  tlsStale: z
+    .boolean()
+    .optional()
+    .describe(
+      'Only present when the sweep is enabled; true means the verdict is over three sweep intervals old.'
+    ),
+}
+
+const TlsCheckResult = z.looseObject({
+  hostname: z.string(),
+  cached: z
+    .boolean()
+    .describe('True when the stored verdict was fresh enough that no new handshake ran.'),
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable(),
+  tlsError: z.string().nullable(),
+  tlsErrorKind: z.string().nullable(),
+  tlsCheckedAt: timestamp,
+  certExpiresAt: timestamp,
+  tlsActionRequired: z.boolean(),
+  tlsNextRetryAt: timestamp,
+  tlsStale: z.boolean().optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -474,6 +507,7 @@ const ContainerHostname = z.looseObject({
   verification: z
     .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
     .optional(),
+  ...tlsHostnameFields,
 })
 
 export const ContainerPublicPort = named(
@@ -538,6 +572,27 @@ export const ContainerDeployment = named(
     createdAt: timestamp,
     active: z.boolean(),
     spec: z.looseObject({}),
+    tlsAudit: z
+      .looseObject({
+        version: z.number().int(),
+        status: z.enum(['ok', 'failed', 'unknown']),
+        error: z.string().nullable(),
+        checkedAt: z.string(),
+        hostnames: z.array(
+          z.looseObject({
+            hostname: z.string(),
+            status: z.string(),
+            error: z.string().nullable(),
+            errorKind: z.string().nullable(),
+            certExpiresAt: timestamp,
+            actionRequired: z.boolean(),
+          })
+        ),
+      })
+      .nullable()
+      .describe(
+        'Post-deploy TLS probe evidence; null when the container had no verified custom hostname or the audit has not completed yet.'
+      ),
   })
 )
 
@@ -894,7 +949,12 @@ export const contracts: Record<string, OperationContract> = {
       defaultHostname: z.string().nullable(),
       bindings: z.array(z.looseObject({})),
       hostnames: z.array(
-        z.looseObject({ hostname: z.string(), status: z.string(), kind: z.string() })
+        z.looseObject({
+          hostname: z.string(),
+          status: z.string(),
+          kind: z.string(),
+          ...tlsHostnameFields,
+        })
       ),
     }),
   },
@@ -987,6 +1047,12 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/hostnames/:hostname/verify`]: {
     summary: 'Verify a pending hostname',
     response: z.looseObject({ hostname: z.string(), status: z.string() }),
+  },
+  [`POST ${W}/hostnames/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom worker hostname TLS state now',
+    description:
+      'Runs the same locked probe+persist pipeline as the sweep. A fresh non-actionable verdict is returned cached; an actionable verdict is retried so retry-now performs a new handshake. Inconclusive probe-runner failures return 503 and leave stored state unchanged.',
+    response: TlsCheckResult,
   },
   [`DELETE ${W}/hostnames/:hostname`]: {
     summary: 'Detach a hostname',
@@ -1678,6 +1744,12 @@ export const contracts: Record<string, OperationContract> = {
   [`DELETE ${C}/:name/public-ports/:portName`]: {
     summary: 'Stop exposing a public TCP port (host port enters a 24h cooldown)',
     response: deletedWithRevision,
+  },
+  [`POST ${C}/:name/domains/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom container domain TLS state now',
+    description:
+      'Manual retry for certificate verification. It shares the per-host issuance lock with post-deploy audits and the automatic sweep; inconclusive probe-runner failures return 503 and leave stored state unchanged.',
+    response: TlsCheckResult,
   },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',

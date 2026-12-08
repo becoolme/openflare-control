@@ -197,6 +197,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
@@ -876,7 +877,8 @@
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],
-      "mfa": ["mfa"]
+      "mfa": ["mfa"],
+      "tls-verification": ["workers", "containers"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

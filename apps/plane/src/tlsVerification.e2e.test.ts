@@ -17,7 +17,7 @@ import { createPlaneStore } from './store.js'
 import { createApp } from './routes.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
-import { runTlsVerificationSweep } from './tlsVerification.js'
+import { probeAndPersistTlsState, runTlsVerificationSweep } from './tlsVerification.js'
 import type { TlsProbeResult } from './tlsProbe.js'
 
 const url = process.env.DATABASE_URL
@@ -50,6 +50,7 @@ class MemoryBundles implements BundleStore {
 maybe('TLS verification lifecycle', () => {
   const dns = new Map<string, string[][]>()
   const probeResults = new Map<string, TlsProbeResult>()
+  const probeThrows = new Set<string>()
   let probeCalls: string[] = []
   let pool: Pool
   let app: ReturnType<typeof createApp>
@@ -136,6 +137,7 @@ maybe('TLS verification lifecycle', () => {
       tlsVerification: {
         probe: async (hostname) => {
           probeCalls.push(hostname)
+          if (probeThrows.has(hostname)) throw new Error('resolver exploded')
           return (
             probeResults.get(hostname) ??
             failResult('dns', 'DNS resolution failed (ENOTFOUND): the hostname does not resolve')
@@ -275,6 +277,88 @@ maybe('TLS verification lifecycle', () => {
     const res = await tlsCheck(name, host)
     expect(res.body.data.tlsStatus).toBe('FAILED')
     expect(res.body.data.tlsErrorKind).toBe('timeout')
+  })
+
+  it('leaves stored state unchanged when the probe runner fails inconclusively', async () => {
+    const name = `unknown${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, okResult())
+    expect((await tlsCheck(name, host)).body.data.tlsStatus).toBe('ACTIVE')
+    probeThrows.add(host)
+    await ageVerdict(host, null, 60)
+    const before = await pool.query(
+      `select tls_status, tls_error, tls_error_kind, tls_checked_at, cert_expires_at,
+              tls_action_required, tls_next_retry_at
+         from plane_hostnames where hostname=$1`,
+      [host]
+    )
+    const res = await tlsCheck(name, host)
+    expect(res.status).toBe(503)
+    expect(res.body.error.code).toBe('OF_TLS_CHECK_UNKNOWN')
+    probeThrows.delete(host)
+    const after = await pool.query(
+      `select tls_status, tls_error, tls_error_kind, tls_checked_at, cert_expires_at,
+              tls_action_required, tls_next_retry_at
+         from plane_hostnames where hostname=$1`,
+      [host]
+    )
+    expect(after.rows[0]).toEqual(before.rows[0])
+  })
+
+  it('serializes concurrent probes for the same hostname through the issuance lock', async () => {
+    const name = `locked${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    const [row] = (
+      await pool.query(
+        'select id, hostname, verified_at, tls_status from plane_hostnames where hostname=$1',
+        [host]
+      )
+    ).rows
+    let running = 0
+    let maxRunning = 0
+    let calls = 0
+    const deps = {
+      pool,
+      probe: async () => {
+        calls += 1
+        running += 1
+        maxRunning = Math.max(maxRunning, running)
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        running -= 1
+        return okResult()
+      },
+      probeConfig: { timeoutMs: 1000, port: 443 },
+      pendingWindowMs: 30 * 60_000,
+      intervalMs: 600_000,
+    }
+    await Promise.all([
+      probeAndPersistTlsState(deps, row),
+      probeAndPersistTlsState(deps, row),
+      probeAndPersistTlsState(deps, row),
+    ])
+    expect(calls).toBe(3)
+    expect(maxRunning).toBe(1)
+  })
+
+  it('marks completed failures actionable and exposes the next automatic retry', async () => {
+    const name = `action${suffix}`
+    const host = await createWorkerWithCustomHost(name)
+    probeResults.set(host, failResult('no-cert', 'no certificate issued'))
+    const res = await tlsCheck(name, host)
+    expect(res.status).toBe(200)
+    expect(res.body.data.tlsStatus).toBe('PENDING')
+    expect(res.body.data.tlsNextRetryAt).toEqual(expect.any(String))
+    expect(new Date(res.body.data.tlsNextRetryAt).getTime()).toBeGreaterThan(Date.now())
+    await ageVerdict(host, 31 * 60, 60)
+    const failed = await tlsCheck(name, host)
+    expect(failed.body.data.tlsStatus).toBe('FAILED')
+    expect(failed.body.data.tlsActionRequired).toBe(true)
+    const retry = await tlsCheck(name, host)
+    expect(retry.body.data.cached).toBe(false)
+    expect(retry.body.data.tlsStatus).toBe('FAILED')
+    const row = (await detail(name)).body.data.hostnames.find((h: any) => h.hostname === host)
+    expect(row.tlsActionRequired).toBe(true)
+    expect(row.tlsNextRetryAt).toEqual(expect.any(String))
   })
 
   it('rejects checks for unknown, managed and unverified hostnames', async () => {

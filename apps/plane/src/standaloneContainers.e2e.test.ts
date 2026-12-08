@@ -16,6 +16,9 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { collectRenderInputs } from './renderInputs.js'
 import { testMetricsStore } from './metrics/testing.js'
+import type { TlsProbeResult } from './tlsProbe.js'
+import { auditContainerTls } from './containerTlsAudit.js'
+import { runTlsVerificationSweep } from './tlsVerification.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -42,6 +45,7 @@ maybe('standalone containers e2e', () => {
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
+  const tlsProbeResults = new Map<string, TlsProbeResult>()
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
 
   async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
@@ -83,6 +87,16 @@ maybe('standalone containers e2e', () => {
       signing: resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef'),
       defaultWorkerDomain: 'apps.example.test',
       resolveHostnameTxt: async () => [['txt-ok']],
+      tlsVerification: {
+        probe: async (hostname) =>
+          tlsProbeResults.get(hostname) ?? {
+            ok: true,
+            certExpiresAt: new Date(Date.now() + 60 * 86_400_000),
+          },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+        intervalMs: 600_000,
+      },
       resolveImageDigest: async (image, opts) => {
         resolved.push(image)
         resolvedCredentials.push(opts?.credential)
@@ -218,6 +232,110 @@ maybe('standalone containers e2e', () => {
     expect(taken.status).toBe(400)
   })
 
+  it('completes a deploy when the custom domain TLS check fails and records the audit', async () => {
+    const host = 'shop.customer.test'
+    // Outside the issuance grace window, a DNS failure is a concrete FAILED
+    // verdict rather than propagation-pending evidence.
+    await pool.query(
+      `update plane_hostnames set verified_at=now()-interval '31 minutes' where hostname=$1`,
+      [host]
+    )
+    tlsProbeResults.set(host, {
+      ok: false,
+      kind: 'dns',
+      error: 'DNS resolution failed (ENOTFOUND): the hostname does not resolve',
+      certExpiresAt: null,
+    })
+    const res = await call('POST', `${base}/shop/deployments`, {})
+    expect(res.status).toBe(201)
+    expect(res.body.data.container.status).toBe('ACTIVE')
+    const deploymentId = res.body.data.deployment.deploymentId
+    expect(deploymentId).toMatch(/^dep_/)
+
+    let audit: any = null
+    let domain: any = null
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const [dep] = (
+        await pool.query(
+          'select tls_audit from plane_container_deployments where deployment_id=$1',
+          [deploymentId]
+        )
+      ).rows
+      const [hostRow] = (
+        await pool.query(
+          `select tls_status, tls_error_kind, tls_action_required, tls_next_retry_at
+             from plane_hostnames where hostname=$1`,
+          [host]
+        )
+      ).rows
+      audit = dep?.tls_audit ?? null
+      domain = hostRow ?? null
+      if (audit && domain?.tls_status) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(audit).toMatchObject({ version: 1, status: 'failed' })
+    expect(audit.hostnames).toContainEqual(
+      expect.objectContaining({ hostname: host, status: 'FAILED', errorKind: 'dns' })
+    )
+    expect(domain).toMatchObject({
+      tls_status: 'FAILED',
+      tls_error_kind: 'dns',
+      tls_action_required: true,
+    })
+    expect(domain.tls_next_retry_at).toBeTruthy()
+    const listed = await call('GET', `${base}/shop/deployments`)
+    expect(
+      listed.body.data.deployments.find((d: any) => d.deploymentId === deploymentId).tlsAudit
+    ).toMatchObject({
+      status: 'failed',
+    })
+    const detail = await call('GET', `${base}/shop`)
+    const row = detail.body.data.container.hostnames.find((h: any) => h.hostname === host)
+    expect(row).toMatchObject({ tlsStatus: 'FAILED', tlsActionRequired: true })
+    expect(row.tlsNextRetryAt).toEqual(expect.any(String))
+    const manual = await call('POST', `${base}/shop/domains/${host}/tls-check`)
+    expect(manual.status).toBe(200)
+    expect(manual.body.data).toMatchObject({
+      hostname: host,
+      cached: false,
+      tlsStatus: 'FAILED',
+      tlsActionRequired: true,
+    })
+    tlsProbeResults.delete(host)
+  })
+
+  it('serializes a post-deploy audit and the retry sweep for the same hostname', async () => {
+    const host = 'shop.customer.test'
+    const [target] = (
+      await pool.query(`select container_id from plane_hostnames where hostname=$1`, [host])
+    ).rows
+    const activeDeploymentId = (await call('GET', `${base}/shop`)).body.data.container
+      .activeDeploymentId
+    let running = 0
+    let maxRunning = 0
+    let calls = 0
+    const deps = {
+      pool,
+      probe: async () => {
+        calls += 1
+        running += 1
+        maxRunning = Math.max(maxRunning, running)
+        await new Promise((resolve) => setTimeout(resolve, 30))
+        running -= 1
+        return { ok: true, certExpiresAt: new Date(Date.now() + 60 * 86_400_000) } as TlsProbeResult
+      },
+      probeConfig: { timeoutMs: 1000, port: 443 },
+      pendingWindowMs: 30 * 60_000,
+      intervalMs: 600_000,
+    }
+    await Promise.all([
+      auditContainerTls(deps, target.container_id, activeDeploymentId),
+      runTlsVerificationSweep(deps, { batchSize: 100, concurrency: 1 }),
+    ])
+    expect(calls).toBeGreaterThanOrEqual(2)
+    expect(maxRunning).toBe(1)
+  })
+
   it('deploys, edits vars/secrets, restarts and rolls back', async () => {
     const first = (await call('GET', `${base}/shop`)).body.data.container.activeDeploymentId
     const patched = await call('PATCH', `${base}/shop`, { image: `ghcr.io/acme/api@${DIGEST2}` })
@@ -259,6 +377,7 @@ maybe('standalone containers e2e', () => {
       'SECRETS',
       'CONFIG',
       'UPDATE',
+      'DEPLOY',
       'CREATE',
     ])
     expect((await call('POST', `${base}/shop/rollback`, { deploymentId: 'dep_x' })).status).toBe(

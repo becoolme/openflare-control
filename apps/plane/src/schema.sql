@@ -436,6 +436,11 @@ alter table plane_hostnames add column if not exists tls_error text;
 alter table plane_hostnames add column if not exists tls_error_kind text;
 alter table plane_hostnames add column if not exists tls_checked_at timestamptz;
 alter table plane_hostnames add column if not exists cert_expires_at timestamptz;
+-- Operator remediation metadata derived from the persisted verdict. A probe
+-- whose outcome is unknown never rewrites these fields; only a completed
+-- handshake classification may set or clear them.
+alter table plane_hostnames add column if not exists tls_action_required boolean not null default false;
+alter table plane_hostnames add column if not exists tls_next_retry_at timestamptz;
 
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers
@@ -1605,6 +1610,10 @@ create table if not exists plane_container_deployments (
 );
 create index if not exists plane_container_deployments_container
   on plane_container_deployments(container_id, created_at desc);
+-- Post-deploy TLS audit summary. The audit is asynchronous best-effort
+-- evidence about custom hostnames attached to the container; NULL means the
+-- audit has not completed (or there was no verified custom hostname to audit).
+alter table plane_container_deployments add column if not exists tls_audit jsonb;
 -- Container secrets live apart from the worker-keyed plane_secrets (whose
 -- primary key and cascade are on worker_id). Values are SecretsCipher
 -- ciphertext; render-inputs exposes them as `ctrsec:<containerId>:<NAME>`.
