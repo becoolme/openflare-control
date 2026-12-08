@@ -192,7 +192,14 @@ maybe('meter ingest e2e', () => {
       { headers: json }
     )
     expect((await series.json()).data.points).toEqual([
-      { startMs: anchor, requests: 126, errors: 3, responseBytes: 12288, cronInvocations: 0 },
+      {
+        startMs: anchor,
+        requests: 126,
+        errors: 3,
+        responseBytes: 12288,
+        cronInvocations: 0,
+        subrequests: { kv: 9 },
+      },
     ])
     const filtered = await app.request(
       `/api/v1/cells/${cell}/usage?windowMs=604800000&teamId=${TEAM}`,
