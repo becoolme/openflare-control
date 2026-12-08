@@ -171,7 +171,7 @@ OPENFLARE_WORKER_BASE_DOMAIN=example.com
 - `example.com` 的 Universal SSL 不覆盖它；
 - DNS-01 还可能落在不同 zone/token 权限边界内。
 
-拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。当前 console 使用 Basic Auth，风险较低；未来若引入 Cookie 会话，必须使用独立 worker 根域或严格的 `__Host-` Cookie 约束。
+拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。console 的登录会话使用 `__Host-of_session` Cookie（`Secure`、`Path=/`、不带 `Domain`），子域 worker 无法覆盖它；仍建议 worker 使用独立根域。
 
 ### 6.3 保留子域名
 
@@ -1526,7 +1526,7 @@ openflare-git-builder   # ephemeral build image
 - runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
-- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `e9749349934cdd40e430b1afa5cc2cb6465b322c`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `9215aa49fd7b77328103925e122bd6ef069fd671`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖完整十二镜像 train，包括 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
 启用要求：

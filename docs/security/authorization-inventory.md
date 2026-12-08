@@ -7,15 +7,241 @@ it must fail if any boundary below is widened.
 
 ## Principals
 
-| Principal        | Credential                                                                                                                    | Decided in                                        | Reach                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                  | `admin/index.ts` (constant-time compare)          | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                           |
-| Scoped API key   | `ofk_` + 48 hex                                                                                                               | `authorizeApiKey` in `admin/apiKeys.ts`           | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                    |
-| MCP OAuth client | OAuth access token → delegated API key                                                                                        | `mcp/`                                            | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                        |
-| Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from the console)                                                             | `authorizeMember` in `admin/members.ts`           | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. |
-| Worker token     | `ofw_` + 64 hex                                                                                                               | `authorizeWorkerToken` in `admin/workerTokens.ts` | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name.                                                                                                                                                                                                                  |
-| Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                          | `routes.ts` internal routes                       | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                 |
-| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback) | `gitRunnerAuth.ts`                                | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                         |
+| Principal        | Credential                                                                                                                        | Decided in                                        | Reach                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Master operator  | `PLANE_ADMIN_TOKEN` (Bearer)                                                                                                      | `admin/index.ts` (constant-time compare)          | Everything under `/api/v1`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Scoped API key   | `ofk_` + 48 hex                                                                                                                   | `authorizeApiKey` in `admin/apiKeys.ts`           | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                                                                                                     |
+| MCP OAuth client | OAuth access token → delegated API key                                                                                            | `mcp/`                                            | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                                                                                                         |
+| Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from a console in deprecated legacy mode)                                         | `authorizeMember` in `admin/members.ts`           | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. Refused once the member holds a second factor ([Second factor](#second-factor)). |
+| Console session  | `ofs_` + 64 hex, sent by the console server as `Authorization: Session <token>` (the browser holds it only in an HttpOnly cookie) | `resolveSession` in `admin/authSessions.ts`       | The signed-in principal: an `admin` session is the master operator; a member session is exactly that member (same allow-list as `ofm_`). Every non-GET also requires `x-openflare-console-request: 1`. See [Console sessions](#console-sessions).                                                                                                                                                                                                                                      |
+| Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts` | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                                                                                                                               |
+| Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                       | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+
+## Console sessions
+
+Browsers sign in to the console instead of sending a reusable credential on
+every request. The console server relays `{login, password}` and the browser's
+address to `POST /api/v1/auth/sign-in`, the one management route that needs no
+credential header (the password is the credential). The plane checks it (`admin` with
+`CONSOLE_AUTH_PASSWORD`, compared in constant time, or a member's `ofm_`
+credential), then returns a random `ofs_` token once and stores only its
+SHA-256 in `plane_console_sessions`.
+
+- A session resolves to its principal on every request. Each row stores the
+  fingerprint of the credential that opened it (`credential_fingerprint`: the
+  member's credential hash, or an HMAC of `CONSOLE_AUTH_PASSWORD` keyed by
+  the admin token), and the session is valid only while that still matches.
+  Revoking or rotating a member credential, or changing the console password
+  or admin token, therefore ends the affected sessions, including one whose
+  sign-in raced the rotation; signing out or revoking a session takes effect
+  on the next request. Expired (7 days), idle (12 hours) and revoked sessions get
+  `401 OF_SESSION_INVALID`.
+- `ofs_` tokens are only accepted under the `Session` scheme, never as a
+  Bearer credential. Session management
+  (`/api/v1/auth/session`, `/auth/sessions`, `/auth/sessions/:id`,
+  `/auth/sessions/revoke-others`, `/auth/sign-out`) only acts on the calling
+  principal's own sessions; another principal's session id is a 404. These,
+  `/auth/verify`, `/auth/verify/options` and the caller's own second-factor
+  routes (`/auth/mfa`, `/auth/mfa/totp`, `/auth/mfa/totp/confirm`,
+  `/auth/mfa/passkeys`, `/auth/mfa/passkeys/options`,
+  `/auth/mfa/passkeys/:id`, `/auth/mfa/recovery-codes`) are
+  the only `/api/v1/auth/` routes on a member's allow-list.
+- Sign-in refuses any `Authorization` header except the master bearer the
+  console uses to relay the client address (`403
+OF_SIGN_IN_AUTHORIZATION_REFUSED`), so a session or member credential can
+  never be exchanged for a new token. The console recognises its own
+  sign-in/sign-out paths after percent-decoding, so an encoded spelling still
+  gets the cookie handling instead of being proxied.
+- A session's `aal` (authentication assurance level) is `1` for password
+  sign-in and `2` once a second factor was verified. See
+  [Second factor](#second-factor).
+- Failed sign-ins are limited per (login, client address) and per client
+  address, IPv6 grouped by /64 (five failures in five minutes, then a lockout
+  from one minute doubling to one hour), and per login across all addresses
+  (50 failures in an hour, then 15 minutes doubling to one hour). Locked keys
+  and keys with strikes are never evicted from the in-memory table. The
+  relayed `x-openflare-client-ip` is honoured only with the master token; the
+  console strips any browser-supplied copy.
+- Audit events: `auth.sign_in`, `auth.sign_in_failed` (login and address,
+  never the password), `auth.sign_out`, `auth.session.revoked`.
+
+Pinned by `authSessions.e2e.test.ts` (admin session = master, member session
+= member permissions, expiry, idle expiry, revocation, credential
+fingerprints, CSRF, sign-in Authorization refusal, rate limits) and
+the console's `e2e.backend.test.ts`.
+
+### Second factor
+
+A principal (the admin or a member) may enroll one TOTP authenticator app
+(RFC 6238: SHA-1, 6 digits, 30-second steps, one step of drift either way)
+and up to 20 passkeys (WebAuthn), in any combination. "Has a second factor"
+means a confirmed TOTP factor or at least one passkey; it is one check
+(`hasSecondFactor` / `secondFactorExistsSql` in `mfa/store.ts`), so every
+rule below applies the same to a principal whose only factor is a passkey.
+Recovery codes (10) are issued with the first factor of either kind, and only
+while the principal has no unused ones.
+
+- Enrollment runs in a console session only (`403 OF_CONSOLE_SESSION_REQUIRED`
+  for Bearer callers) and needs the current password in the body
+  (`POST /api/v1/auth/mfa/totp {password}`; for a member, its `ofm_`
+  credential). A wrong one is `401 OF_REAUTH_FAILED`, audited as
+  `auth.reauth.failed`, and counts against the attempt limits below. The
+  start returns the secret and an `otpauth://` URI once, pending for 10
+  minutes; `POST /api/v1/auth/mfa/totp/confirm {code}` confirms it, issues 10
+  recovery codes (returned once), revokes the calling session and returns a
+  new `ofs_` token for an `aal=2` session with the same absolute expiry (the
+  console swaps its cookie and never shows the token), and emits
+  `auth.mfa.enrolled`. A confirmed factor is never replaced: remove it first
+  (`409 OF_MFA_ALREADY_ENROLLED`).
+- **Passkeys.** The relying party is `CONSOLE_PUBLIC_ORIGIN` (plane
+  environment): its host is the RP ID and it is the only accepted origin,
+  checked by `@simplewebauthn/server` (pinned) on every response together
+  with the RP ID hash, the challenge and the signature. It must be a bare
+  `https://` origin with a DNS name, or `http://localhost` / `*.localhost`;
+  unset, every passkey route answers `409 OF_PASSKEYS_UNAVAILABLE` and
+  `GET /api/v1/auth/mfa` says why (fail closed); set but invalid, the plane
+  does not start. Registration (`POST /api/v1/auth/mfa/passkeys/options
+{password}` then `POST /api/v1/auth/mfa/passkeys {nickname, response}`)
+  re-proves the password exactly like TOTP enrollment (same attempt buckets,
+  `auth.reauth.failed`), requires user verification, accepts attestation
+  `none` and algorithms EdDSA, ES256 and RS256, excludes credentials already
+  registered, and on success rotates the session to `aal=2` like TOTP
+  confirm and emits `auth.mfa.enrolled`. `plane_mfa_passkeys` keeps the
+  credential ID, COSE public key, signature counter, transports and backup
+  flags; nothing secret. The WebAuthn user handle is an HMAC of the
+  principal under the secrets key, so it reveals no login.
+- **Challenges** (`plane_mfa_challenges`) are random, stored server-side,
+  bound to the session that asked and to a purpose (`register`, `sign_in`,
+  `step_up`), valid for 5 minutes, and at most one per (session, purpose).
+  A response's challenge is deleted before the response is evaluated, so it
+  is used once even when the response fails; an unknown, expired or
+  foreign-session challenge fails. Expired rows are swept by retention; a
+  factor reset deletes the principal's challenges.
+- **Assertions** require user verification and a credential registered to
+  the same principal; a returned user handle must match the principal's.
+  The new signature counter is written only if it is still above the stored
+  one (one atomic update), so of two concurrent uses of one assertion only
+  one can win. A counter at or below the stored value is refused as a
+  possible clone (`sign_count_regression`), except when both are zero, as
+  authenticators that do not count (synced passkeys) report. Assertions go
+  through the same attempt buckets as codes.
+- The secret is sealed with `PLANE_SECRETS_KEY` in `plane_mfa_totp`, which
+  also keeps `last_step`: a code for a step at or before it is refused, so a
+  code works once. `plane_mfa_recovery_codes` holds only an HMAC of each
+  recovery code (keyed by the secrets key and bound to the principal); a
+  recovery code works once.
+- **Pending sessions.** Sign-in always opens an `aal=1` session and reports
+  `secondFactorRequired`. While the principal holds a confirmed factor, that
+  session is pending: `resolveSession` lets it reach only
+  `GET /api/v1/auth/session`, `POST /api/v1/auth/verify/options`,
+  `POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out`; every other
+  route answers
+  `403 OF_SECOND_FACTOR_REQUIRED` before any permission is checked.
+- `POST /api/v1/auth/verify` with `{method: "totp" | "recovery", code}` or
+  `{method: "passkey", response}` (a challenge from
+  `POST /api/v1/auth/verify/options {purpose: "sign_in"}`) revokes the
+  pending session and returns a new `ofs_` token for an `aal=2` session with
+  the same absolute expiry, so a token seen before verification is
+  worthless. A session that is not pending gets
+  `409 OF_SECOND_FACTOR_NOT_PENDING`; a wrong code `401
+OF_SECOND_FACTOR_INVALID`.
+- **Attempt limits.** Code checks (verify, confirm, remove, regenerate) and
+  the enrollment password check share limits kept in Postgres
+  (`plane_mfa_attempts`), so they hold across concurrent requests, restarts
+  and plane instances. Each attempt is counted by one atomic upsert _before_
+  it is evaluated; a locked or full bucket refuses it with `429
+OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
+  client address the session signed in from, IPv6 grouped by /64), five
+  attempts in five minutes, then a lockout from one minute doubling to one
+  hour (a session with no recorded address gets a bucket of its own); and
+  per principal across all addresses, 50 in an hour, then 15 minutes
+  doubling to one day. Failures at one address do not lock out another. The
+  account-wide ceiling does: someone holding only the password can, from
+  many addresses, lock the owner out everywhere. Each time it locks, the
+  plane records `auth.second_factor.locked` and sends the
+  `auth.second_factor.locked` notification (once per lock); the owner should
+  rotate the password. The account-wide strikes survive window resets and
+  are cleared only by a successful second-factor check or a reset of the
+  principal's factor (member reset, break-glass, or removal). A right code
+  also clears the address bucket.
+- The address is the one the session signed in from: the browser address
+  the console relays, read from the last `X-Forwarded-For` hop only when
+  `CONSOLE_TRUST_PROXY=true` (and, for direct calls to the plane, the first
+  hop only when `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`). Like sign-in throttling, the
+  per-address buckets are only as good as that address: enable these
+  settings only behind a proxy that overwrites `X-Forwarded-For`, or a
+  client can pick a fresh address per attempt and be bounded by the
+  account-wide ceiling alone.
+- Removing a factor (`DELETE /api/v1/auth/mfa/totp`,
+  `DELETE /api/v1/auth/mfa/passkeys/:id`) and regenerating recovery codes
+  (`POST /api/v1/auth/mfa/recovery-codes`) need a proof in the body (a
+  current TOTP code, a recovery code, or a passkey assertion for a
+  `step_up` challenge), on top of the step-up policy. Removals lock the
+  principal's factors and decide "last factor" in one transaction. Removing
+  the last factor also deletes the recovery codes and revokes every other
+  session of the principal and, for a member, its `ofm_`-derived MCP grants,
+  in the same transaction, so a pending session is never left behind to
+  become a full one once the factor is gone; removing one of several does
+  none of that. The response reports `lastFactor` and `sessionsRevoked`.
+  Renaming a passkey (`PATCH /api/v1/auth/mfa/passkeys/:id {nickname}`) needs
+  no proof beyond the step-up policy.
+- `DELETE /api/v1/members/:login/mfa` is master-only: it clears the member's
+  factors (app, passkeys, recovery codes, pending challenges) and revokes
+  every session of that member. The
+  admin's own factor is cleared only by the break-glass command inside the
+  plane container ([operations](../operations.md#admin-second-factor-break-glass)).
+- **Legacy Basic auth** is refused for any principal holding a factor, since
+  a browser prompt cannot carry it (`401 OF_BASIC_AUTH_DISABLED`): a member's
+  Basic credential is refused directly, and requests the console forwards
+  with the admin token for a Basic-authenticated browser carry
+  `x-openflare-legacy-basic: admin`, which the plane refuses once the admin
+  has a factor. The console checks this before serving any page.
+- **Member credentials.** Once a member holds a confirmed second factor
+  (`hasSecondFactor` in `mfa/store.ts`, the one check later factor kinds plug
+  into), its `ofm_` credential only signs in to the console, where the
+  session then asks for the factor. Everywhere else it is refused with
+  `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION` and audited as
+  `auth.member_credential.refused` (actor the member, `details.reason`
+  `second_factor_enrolled`, never the credential):
+  - as a Bearer token on `/api/v1/*` (`authorizeMember`), including the
+    console's Bearer passthrough, which forwards the header to the plane;
+  - on the MCP `/oauth/authorize` consent form (an HTML page with the same
+    message, `details.route` `/oauth/authorize`).
+
+  Confirming a member's factor revokes, in the same transaction, every MCP
+  OAuth token and unredeemed authorization code that delegates the member's
+  credential (`details.mcpGrantsRevoked` on `auth.mfa.enrolled`), and the MCP
+  liveness check refuses such grants while the factor exists. Removing the
+  factor, by the member (`DELETE /api/v1/auth/mfa/totp`) or by the master
+  (`DELETE /api/v1/members/:login/mfa`), makes the credential usable again and
+  revokes those grants once more in the same transaction
+  (`details.mcpGrantsRevoked` on `auth.mfa.removed` and `auth.mfa.reset`), so
+  a grant that raced enrollment cannot come back; revoked grants stay
+  revoked. Members without a factor are unaffected. Automation for such a
+  member needs a credential from the master admin (members cannot mint one):
+  the narrowest that does the job, a worker token (`ofw_`) for one worker or
+  an API key (`ofk_`) limited to the scopes needed.
+
+  Places that verify an `ofm_` credential: the console sign-in password step
+  (`verifyCredentials`, kept); the enrollment re-authentication (a console
+  session only); Bearer and legacy Basic in `authorizeMember` (refused with a
+  factor); MCP `/oauth/authorize` (refused) and the in-process replay of an
+  MCP grant (revoked at enrollment, and refused by `authorizeMember` anyway).
+  The CLI browser login never takes an `ofm_` (master-only approval, issues an
+  `ofk_`). The audit middleware's actor attribution and the deploy-time
+  credential re-check in `workers.ts` read the credential hash but authorize
+  nothing on their own.
+
+- **Not covered by the second factor.** The admin Bearer token used by
+  automation and operator API keys are **not** asked for a second factor;
+  treat them as secrets that bypass it. The step-up setting
+  `memberBearerAllowed` only concerns members without a factor.
+
+Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
+code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
+rotation, pending gating, replay, concurrent and per-address attempt limits,
+removal revoking other sessions, legacy Basic, member reset, break-glass).
 
 ## Tenancy boundary
 
@@ -57,6 +283,19 @@ permissions, backups, and log redaction are part of the isolation boundary.
    - `audit-events`: the platform audit log (who did what, from where). The
      route also carries its own master-token gate (`admin/audit.ts`), so no
      key, member or worker token reads it even if the matrix changes.
+   - `token`, `tokens`, `api-tokens`: every credential-issuing route — the
+     cell pull token (`POST /cells/:c/token`, the sole credential for the
+     internal render-inputs and r2-mounts pulls), edge-router tokens
+     (`/edge/tokens*`) and per-worker `ofw_` tokens
+     (`/cells/:c/teams/:t/workers/:n/api-tokens*`, list/mint/revoke). Each
+     handler also calls `requireMasterToken` (`admin/context.ts`), so the
+     invariant that a key can never mint a credential holds even if the
+     matrix changes.
+
+   Master-only segments are checked before any special-case classification
+   (containers, ops, registry credentials), so no nested route can reopen
+   them.
+
 4. Otherwise the last resource segment in the template decides the scope.
    Earlier ones (`cells`, `teams`) are containment.
 5. Templates with no resource segment (API key management, config ops) are
@@ -64,12 +303,13 @@ permissions, backups, and log redaction are part of the isolation boundary.
 
 ## Holes closed by this inventory
 
-| #   | Hole                                                                                                                                                                                                     | Fix                                                                               |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account. | Scope is derived from the matched route template; parameter positions are opaque. |
-| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                   | `members` is a master-only segment.                                               |
-| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                         |
-| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below). |
+| #   | Hole                                                                                                                                                                                                     | Fix                                                                                                                             |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account. | Scope is derived from the matched route template; parameter positions are opaque.                                               |
+| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                   | `members` is a master-only segment.                                                                                             |
+| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                                                                       |
+| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below).                                               |
+| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days. |
 
 ## Cell meter ownership
 

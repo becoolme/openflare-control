@@ -3,7 +3,7 @@ import type { Context, Hono } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
+import { type AdminDeps, isMaster, parse, readJson, rows, type Row } from './context.js'
 import { auditHint } from '../audit.js'
 
 declare module 'hono' {
@@ -254,11 +254,17 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
 /** Literal route-template segments that keep a route master-token-only even
  * though an earlier segment names an API-key resource: team membership grants
  * (`/teams/:t/members/:login`), the cell render inputs, which carry
- * decrypted tenant secrets, and the audit log. */
+ * decrypted tenant secrets, the audit log, and every credential-issuing
+ * surface: the cell pull token (`/cells/:c/token`), edge-router tokens
+ * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`).
+ * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
   'render-inputs',
   'audit-events',
+  'token',
+  'tokens',
+  'api-tokens',
 ])
 
 /** A parameter or wildcard position in a route template. Never compared
@@ -357,6 +363,10 @@ export function staticScopeRequirement(
   // tenant-chosen name in a parameter position can never impersonate a
   // structural segment.
   const segments = shape
+  // Master-only segments win over every special case below, so a future
+  // route nested under one of them (containers, ops, …) cannot reopen a
+  // credential or secret surface to keys.
+  if (segments.some((s) => MASTER_ONLY_SEGMENTS.has(s))) return none
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
@@ -567,13 +577,7 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
   // authenticated — and is then refused, because key management may not be
   // exercised by anything but the master credential.
   app.use('/api/v1/api-keys*', async (c, next) => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    const a = createHash('sha256').update(token).digest()
-    const b = createHash('sha256')
-      .update(deps.adminToken ?? '')
-      .digest()
-    if (!deps.adminToken || a.length !== b.length || !a.equals(b)) {
+    if (!isMaster(c)) {
       throw new OfControlError(
         403,
         'API key management requires the master admin token',

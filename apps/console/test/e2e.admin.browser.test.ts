@@ -17,7 +17,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -280,8 +280,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
   })
 
   async function openPage(path: string, opts: { clipboard?: boolean } = {}): Promise<Page> {
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
+    const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: `http://127.0.0.1:${h.consolePort}`,
     })
     if (opts.clipboard) {

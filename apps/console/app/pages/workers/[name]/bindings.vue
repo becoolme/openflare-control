@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { containerPath } from '~/utils/containers'
+import { workerContainersPath } from '~/utils/containers'
 
 /** Bindings tab: the active version's resource bindings, linked to each
  * resource's detail page where one exists. */
@@ -80,7 +80,9 @@ function linkFor(b: BindingInfo): string | null {
       if (split < 1) return null
       const workerId = b.resourceId.slice(0, split)
       const className = b.resourceId.slice(split + 1)
-      if (containerClassNames.value.has(className)) return containerPath({ className, workerId })
+      // A container class this worker declares opens on its Containers tab.
+      if (worker.value && workerId === worker.value.workerId && containerClassNames.value.has(className))
+        return workerContainersPath(worker.value, className)
       return `/durable-objects/${encodeURIComponent(className)}?workerId=${encodeURIComponent(workerId)}`
     }
     default:

@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson } from './context.js'
+import { type AdminDeps, isMaster, parse, readJson } from './context.js'
 import { auditHint } from '../audit.js'
 
 /**
@@ -46,13 +46,7 @@ const exchangeInput = z
 
 export function registerCliAuth(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cli-auth/approve', async (c) => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    const a = createHash('sha256').update(token).digest()
-    const b = createHash('sha256')
-      .update(deps.adminToken ?? '')
-      .digest()
-    if (!deps.adminToken || !timingSafeEqual(a, b)) {
+    if (!isMaster(c)) {
       throw new OfControlError(
         403,
         'CLI login approval requires the master admin token',

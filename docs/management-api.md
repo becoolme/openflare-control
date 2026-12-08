@@ -153,17 +153,18 @@ Report-based history starts on upgrade and is kept in the plane's SQLite metrics
 
 Administrators manage team memberships under Settings → Team members. A login can
 hold different roles in different teams. The credential is shown once at creation
-or rotation. Use it as the Basic password in the console or as a Bearer token
-against the management API. Basic-auth mutations require
-`X-OpenFlare-Console-Request: 1`.
+or rotation. Use it with the login to sign in to the console, or as a Bearer
+token against the management API. Console-session (and deprecated Basic-auth)
+mutations require `X-OpenFlare-Console-Request: 1`.
 
-| Method       | Path                                           | Request or result                                                              |
-| ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------ |
-| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}`               |
-| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                |
-| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                               |
-| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                             |
-| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member |
+| Method       | Path                                           | Request or result                                                               |
+| ------------ | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| GET / POST   | `/api/v1/members`                              | List accounts and grants, or create with `{login, teamId, role}`                |
+| POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                 |
+| DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                                |
+| PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                              |
+| DELETE       | `/api/v1/members/{login}/mfa`                  | Clear the member's second factors (app, passkeys, recovery codes), end sessions |
+| GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member  |
 
 A `viewer` can read team Worker logs, metrics and deployment state. A `deployer`
 can also read Worker source and deploy code with the current configuration.
@@ -171,11 +172,84 @@ Versions and publications attribute member deployments to `member:<login>`.
 A role change applies to subsequent requests. Publication also checks the
 credential and role inside its transaction.
 
+### Second factor
+
+Console principals (the admin and members) can add a TOTP authenticator app
+and passkeys (WebAuthn). Enrolling, removing, renaming and regenerating need a
+console session (`Authorization: Session <ofs_…>`, sent by the console
+server); Bearer callers get `403 OF_CONSOLE_SESSION_REQUIRED`.
+A proof goes in the body as `{method: "totp" | "recovery", code}` or
+`{method: "passkey", response}`, where `response` is the browser's WebAuthn
+assertion for a challenge from `POST /api/v1/auth/verify/options`.
+
+| Method | Path                                | Request or result                                                                                                                      |
+| ------ | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/mfa`                  | `{totp: {enrolled, confirmedAt, pendingExpiresAt}, passkeys: {available, rpId, origin, unavailableReason, max, items}, recoveryCodes}` |
+| POST   | `/api/v1/auth/mfa/totp`             | `{password}`: start enrollment, returns `{secret, otpauthUri, expiresAt}` (pending for 10 minutes; 409 when a factor is confirmed)     |
+| POST   | `/api/v1/auth/mfa/totp/confirm`     | `{code}`: confirm, return `recoveryCodes` once (10 for the first factor, else none) and a new `token` for an `aal: 2` session          |
+| DELETE | `/api/v1/auth/mfa/totp`             | proof: remove the app; when it was the last factor, also the recovery codes and the principal's other sessions (`sessionsRevoked`)     |
+| POST   | `/api/v1/auth/mfa/passkeys/options` | `{password}`: registration options (challenge valid for 5 minutes); `409 OF_PASSKEYS_UNAVAILABLE` without `CONSOLE_PUBLIC_ORIGIN`      |
+| POST   | `/api/v1/auth/mfa/passkeys`         | `{nickname, response}`: register; returns the `passkey`, `recoveryCodes` (first factor only) and a new `token` for an `aal: 2` session |
+| PATCH  | `/api/v1/auth/mfa/passkeys/{id}`    | `{nickname}`: rename                                                                                                                   |
+| DELETE | `/api/v1/auth/mfa/passkeys/{id}`    | proof: remove one passkey; the last factor also clears recovery codes and other sessions, as for the app                               |
+| POST   | `/api/v1/auth/mfa/recovery-codes`   | proof: replace the recovery codes and return the new ones once                                                                         |
+| POST   | `/api/v1/auth/verify/options`       | `{purpose: "sign_in" \| "step_up"}`: assertion options for the principal's passkeys (challenge valid for 5 minutes)                    |
+| POST   | `/api/v1/auth/verify`               | proof on a pending session: returns a new `token` for an `aal: 2` session; the pending one is revoked                                  |
+
+Passkeys need `CONSOLE_PUBLIC_ORIGIN` on the plane (see
+[console.md](console.md#passkeys-and-console_public_origin)): its host is
+the relying party ID and it is the only accepted origin. Registration and
+every assertion require user verification; attestation is `none`. A
+challenge is bound to the session and purpose that asked for it, and is
+deleted when a response presents it, whether or not that response holds.
+Nicknames are required (1–64 characters) and unique per principal, ignoring
+case; a principal holds at most 20 passkeys. A passkey whose signature counter
+goes backwards is refused (`401 OF_SECOND_FACTOR_INVALID`) unless the
+authenticator always reports zero. Registration errors: an expired or reused
+challenge is `409 OF_PASSKEY_CHALLENGE_INVALID`, a response that does not
+verify is `400 OF_PASSKEY_REGISTRATION_FAILED`, and `409` with
+`OF_PASSKEY_LIMIT`, `OF_PASSKEY_ALREADY_REGISTERED` or
+`OF_PASSKEY_NICKNAME_TAKEN` for the limits above.
+
+After a password sign-in, `POST /api/v1/auth/sign-in` and
+`GET /api/v1/auth/session` report `secondFactorRequired: true` while the
+session still needs verifying, with `secondFactorMethods` listing what the
+principal can use (`passkey`, `totp`, `recovery`); until then every other route answers
+`403 OF_SECOND_FACTOR_REQUIRED`. Enrollment (app or passkey) needs the current password (for a
+member, its `ofm_` credential); a wrong one is `401 OF_REAUTH_FAILED`. Wrong
+codes and passkey responses get `401 OF_SECOND_FACTOR_INVALID`. Attempts are counted before they are
+checked, per principal and client address (five in five minutes) and per
+principal across all addresses (50 in an hour, then a lock from 15 minutes
+doubling to a day, which locks every address and sends the
+`auth.second_factor.locked` notification); past either, `429
+OF_SECOND_FACTOR_RATE_LIMITED` with `Retry-After`. A member's or a Basic-authenticated admin's legacy Basic
+credential stops working once that principal has a factor
+(`401 OF_BASIC_AUTH_DISABLED`).
+
+Once a member has a confirmed second factor, its `ofm_` credential only signs
+in to the console. As a Bearer token (directly or through the console) it gets
+`403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, audited as
+`auth.member_credential.refused`, and the MCP OAuth authorize page refuses it
+too. Confirming the factor also revokes the member's MCP OAuth tokens and
+unredeemed codes made from the credential, and removing the factor (by the
+member or a master reset) revokes them again and makes the credential usable
+once more. Before a member turns on two-factor authentication, scripts that
+use its `ofm_` credential need another credential from the master admin: the
+narrowest that does the job, a worker token (`ofw_`) for one worker or an API
+key (`ofk_`) limited to the scopes needed. Members without a factor are
+unaffected. The admin token and API keys are
+not asked for a second factor. See
+[security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
+
 ### Operator API keys and scopes
 
 `GET/POST /api/v1/api-keys` and `PATCH/DELETE /api/v1/api-keys/{id}` manage
 plural operator credentials. Key management always requires the master admin
-token, including for a key with `*` scope. Plaintext is returned only by the
+token, including for a key with `*` scope. The same holds for every other
+credential-issuing route: the cell pull token (`POST /api/v1/cells/{cellId}/token`),
+edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
+(`.../workers/{name}/api-tokens*`) answer 403 `OF_CREDENTIAL_MASTER_ONLY` to
+any API key, member or worker token. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `hyperdrive`, `workflows`, `durable-objects`, `domains`,
@@ -279,7 +353,7 @@ keys hold no team memberships, so a key broad enough to pass its
 | ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts                                        |
 | POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
-| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token; plaintext returned once                                             |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
 | GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                                                                |
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |

@@ -296,7 +296,14 @@ maybe('d1 transfer management+internal API', () => {
     expect(sha256(bytes)).toBe(digest)
     // Tampered signature and expiry both fail closed — uniformly 401,
     // since the signature is the only credential this endpoint consults.
-    const tampered = path.replace(/sig=[0-9a-f]{2}/, 'sig=00')
+    // Flip the first signature nibble so the value always changes (a fixed
+    // replacement like `sig=00` is a no-op whenever the real signature
+    // already starts with those characters).
+    const tampered = path.replace(
+      /sig=([0-9a-f])/,
+      (_m, c: string) => `sig=${c === '0' ? '1' : '0'}`
+    )
+    expect(tampered).not.toBe(path)
     expect((await app.request(tampered)).status).toBe(401)
     const expired = path.replace(/exp=\d+/, 'exp=1')
     expect((await app.request(expired)).status).toBe(401)
