@@ -1,4 +1,5 @@
 import { registerGitStageLogs } from './gitStageLogs.js'
+import { readDeploymentCommitStatuses, registerGitCommitStatuses } from './gitCommitStatuses.js'
 import { gitWorkerScope, registerGitBuildEnvironment } from './gitBuildEnvironment.js'
 import { registerGitCatalog } from './gitCatalog.js'
 import { randomBytes } from 'node:crypto'
@@ -530,8 +531,13 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
         where deployment_id=$1 order by event_id asc limit 500`,
       [jobId]
     )
+    const statuses = await readDeploymentCommitStatuses(deps, jobId)
     return c.json({
-      data: { job: mapGitDeployment(job), events: events.map(mapGitDeploymentEvent) },
+      data: {
+        job: mapGitDeployment(job),
+        events: events.map(mapGitDeploymentEvent),
+        ...statuses,
+      },
     })
   })
 
@@ -651,4 +657,6 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     })
     return c.json({ data: { job } })
   })
+
+  registerGitCommitStatuses(app, deps)
 }

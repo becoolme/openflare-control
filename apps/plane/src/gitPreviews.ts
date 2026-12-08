@@ -31,6 +31,7 @@ import {
   type GitWebhookOutcome,
   type GitWebhookPreviewHandler,
 } from './gitDeployments.js'
+import { enqueueGitCommitStatus, previewCommitStatus } from './gitCommitStatuses.js'
 import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { claimHostname, validateManagedHostname } from './hostnames.js'
 import { mutateCellAndPublish } from './publish.js'
@@ -96,6 +97,8 @@ export interface PreviewDeps {
   /** Zone previews are served under; undefined disables preview creation. */
   previewDomain?: string
   reservedWorkerLabels?: readonly string[]
+  /** Console origin used as the target link on blocked-preview statuses. */
+  consoleBaseUrl?: string | null
   secrets: SecretsCipher
 }
 
@@ -278,6 +281,24 @@ export async function upsertPreview(
         extra.approvedSha ?? null,
       ]
     )
+    if (status === 'AWAITING_APPROVAL' || status === 'QUOTA_BLOCKED' || status === 'BLOCKED') {
+      const mapping = previewCommitStatus(status, reason)
+      const consoleBase = deps.consoleBaseUrl?.replace(/\/+$/, '')
+      await enqueueGitCommitStatus(client, {
+        provider: text(binding.provider) || pr.provider,
+        repoOwner: text(binding.repo_owner),
+        repoName: text(binding.repo_name),
+        commitSha: pr.headSha,
+        context: 'openflare/preview',
+        state: mapping.state,
+        description: mapping.description,
+        targetUrl: consoleBase ? `${consoleBase}/workers/${encodeURIComponent(workerName)}` : null,
+        previewId,
+        teamId: text(binding.team_id),
+        installationId: nullableText(binding.installation_id),
+        connectionId: nullableText(binding.connection_id),
+      })
+    }
   }
 
   // Fork gating: only an exact, approved head SHA ever builds.

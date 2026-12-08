@@ -9,8 +9,28 @@ interface JobEvent {
   message: string | null
   logRef: string | null
 }
+interface JobCommitStatus {
+  statusId: string
+  context: string
+  state: string
+  description: string
+  status: string
+  attempts: number
+  maxAttempts: number
+  lastError: string | null
+  lastStatusCode: number | null
+}
+interface JobCommitStatusSummary {
+  total: number
+  pending: number
+  sending: number
+  delivered: number
+  failed: number
+}
 const props = defineProps<{ job: GitDeploymentJobInfo }>()
 const events = ref<JobEvent[]>([])
+const commitStatuses = ref<JobCommitStatus[]>([])
+const commitStatusSummary = ref<JobCommitStatusSummary | null>(null)
 const expanded = ref(false)
 const error = ref('')
 const busy = ref(false)
@@ -29,10 +49,16 @@ async function load() {
       encodeURIComponent(teamId) +
       '/workers/' +
       encodeURIComponent(workerName)
-    const data = await consoleApi<{ events: JobEvent[] }>(
-      base + '/git-deploy/jobs/' + encodeURIComponent(deploymentId)
-    )
-    if (request === generation) events.value = data.events
+    const data = await consoleApi<{
+      events: JobEvent[]
+      commitStatuses?: JobCommitStatus[]
+      commitStatusSummary?: JobCommitStatusSummary
+    }>(base + '/git-deploy/jobs/' + encodeURIComponent(deploymentId))
+    if (request === generation) {
+      events.value = data.events
+      commitStatuses.value = data.commitStatuses ?? []
+      commitStatusSummary.value = data.commitStatusSummary ?? null
+    }
   } catch (e) {
     if (request === generation) error.value = e instanceof Error ? e.message : String(e)
   } finally {
@@ -83,6 +109,38 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
           <code v-if="event.logRef">{{ event.logRef }}</code></li
         ></ol
       >
+      <div v-if="commitStatusSummary && commitStatusSummary.total" class="gde-statuses">
+        <div class="muted" style="font-size: 12px">
+          Commit statuses · {{ commitStatusSummary.delivered }} delivered ·
+          {{ commitStatusSummary.pending + commitStatusSummary.sending }} queued
+          <span
+            v-if="commitStatusSummary.failed"
+            style="color: var(--err); font-weight: 600"
+            role="alert"
+          >
+            · {{ commitStatusSummary.failed }} failed</span
+          >
+        </div>
+        <ul class="gde-status-list">
+          <li v-for="status in commitStatuses" :key="status.statusId">
+            <UiBadge
+              :tone="
+                status.status === 'failed' ? 'err' : status.status === 'delivered' ? 'ok' : 'info'
+              "
+              dot
+              >{{ status.status }}</UiBadge
+            >
+            <code>{{ status.context }}</code>
+            <span>{{ status.state }} · {{ status.description }}</span>
+            <span v-if="status.attempts" class="pnl-sub"
+              >· attempt {{ status.attempts }}/{{ status.maxAttempts }}</span
+            >
+            <span v-if="status.lastError" style="color: var(--err)">
+              · {{ status.lastError }}
+            </span>
+          </li>
+        </ul>
+      </div>
     </div>
   </details>
   <GitStageLogs :job="job" />
@@ -106,6 +164,23 @@ function eventTone(state: string): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
 .gde-time {
   margin-right: 6px;
   color: var(--t3);
+  font-size: 12.5px;
+}
+.gde-statuses {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--b1);
+}
+.gde-status-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--t2);
   font-size: 12.5px;
 }
 </style>

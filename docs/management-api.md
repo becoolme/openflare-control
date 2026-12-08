@@ -551,6 +551,11 @@ partial streams are withheld. Each stage stores up to 4 MiB after redaction.
 `PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
 events or build tails. Failed log delivery leaves those channels available.
 
+`GET /jobs/{id}` also returns `commitStatuses` (one row per forge status target
+with its delivery `status`, attempts and last error) and
+`commitStatusSummary` counts, so a provider outage that is still retrying is
+visible next to the deployment events.
+
 ### Pull request previews
 
 Under `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy`:

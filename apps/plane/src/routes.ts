@@ -683,6 +683,7 @@ export function createApp(deps: AppDeps): Hono {
     handler: createPreviewHandler({
       ...(previewDomain ? { previewDomain } : {}),
       ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
+      ...(deps.consolePublicOrigin ? { consoleBaseUrl: deps.consolePublicOrigin } : {}),
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>

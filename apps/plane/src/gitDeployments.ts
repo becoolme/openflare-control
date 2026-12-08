@@ -11,6 +11,7 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import { enqueueDeploymentCommitStatus } from './gitCommitStatuses.js'
 import { enqueueNotification } from './notifications/outbox.js'
 
 export const GIT_DEPLOYMENT_STATUSES = [
@@ -802,6 +803,19 @@ async function insertDeploymentEvent(
       JSON.stringify(metadata),
     ]
   )
+  // Every durable state event doubles as a commit-status checkpoint. The
+  // payload digest makes repeated events for the same state a no-op, so the
+  // hook is safe for non-transition events (cancel requested, resource
+  // resolution) as well as real edges.
+  const current = await client.query(
+    `select deployment_id, provider, repo_owner, repo_name, commit_sha, ref,
+            worker_name, status, error_code, metadata, installation_id,
+            connection_id, team_id
+       from plane_git_deployments where deployment_id=$1`,
+    [deploymentId]
+  )
+  const row = current.rows[0] as SqlRow | undefined
+  if (row) await enqueueDeploymentCommitStatus(client, row)
 }
 
 /** Append an event inside a caller-owned transaction (used by the artifact deploy fence). */
