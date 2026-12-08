@@ -594,6 +594,11 @@ partial streams are withheld. Each stage stores up to 4 MiB after redaction.
 `PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
 events or build tails. Failed log delivery leaves those channels available.
 
+`GET /jobs/{id}` also returns `commitStatuses` (one row per forge status target
+with its delivery `status`, attempts and last error) and
+`commitStatusSummary` counts, so a provider outage that is still retrying is
+visible next to the deployment events.
+
 Changed-file routing for monorepos records `SKIPPED` jobs in this history. See
 `docs/git-monorepo-routing.md` for `rootDirectory`, `watchPaths`, root build
 inputs, the compare-API fallback and the `[redeploy-all]` commit tag.
@@ -781,6 +786,19 @@ The reference plane encrypts secret values in Postgres with AES-256-GCM
 Values written before encryption are re-sealed on their first read. The port
 still keeps values out of `desired` and out of secret-name reads; only
 `render-inputs` reveals them.
+
+**Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
+Traefik `acme.json` document as the raw request body, with optional
+`?dryRun=1` and repeated `hostname=` (or one comma-separated `hostnames=`)
+parameters for names that are being configured but have no stored row yet.
+Valid entries that cover a configured hostname are stored; the response
+separates `imported`, `skipped` and `invalid` entries with safe reasons, and
+never echoes key material. `GET /api/v1/certificates` lists metadata only.
+Both routes are master-token-only. Imported private keys are sealed with
+`PLANE_SECRETS_KEY`; the `tls-materializer` loads the certificates into
+Traefik's file provider and removes them when they enter the renewal takeover
+window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
+renew before expiry. See [acme-json-import.md](acme-json-import.md).
 
 ### Bundles
 

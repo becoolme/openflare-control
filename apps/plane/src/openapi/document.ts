@@ -38,6 +38,12 @@ export const OPENAPI_EXCLUSIONS: ReadonlyArray<{
     path: '/api/v1/cells/:cellId/render-inputs',
     reason: 'Cell-controller render inputs carrying decrypted tenant secrets.',
   },
+  {
+    method: 'GET',
+    path: '/api/v1/cells/:cellId/certificates',
+    reason:
+      'Cell-side imported-certificate material (including private keys) for the trusted tls-materializer.',
+  },
 ]
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const

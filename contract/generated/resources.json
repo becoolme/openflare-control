@@ -2004,6 +2004,52 @@
       ]
     },
     {
+      "id": "domains-tls",
+      "owner": "domains-tls",
+      "api": [
+        {
+          "key": "GET /api/v1/cells/{cellId}/certificates",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/certificates",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/certificates/import",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "domains-tls-typed",
+          "source": "contract/definitions/domains-tls-typed.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.invalid-choice",
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.null",
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.omit",
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.wrong-type",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.above-max-length",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.max-length",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.null",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.omit",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.wrong-type"
+      ]
+    },
+    {
       "id": "durable-objects",
       "owner": "durable-objects",
       "api": [

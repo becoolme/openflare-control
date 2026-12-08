@@ -483,6 +483,31 @@ alter table plane_hostnames add column if not exists tls_error_kind text;
 alter table plane_hostnames add column if not exists tls_checked_at timestamptz;
 alter table plane_hostnames add column if not exists cert_expires_at timestamptz;
 
+-- Certificates imported from an operator's existing Traefik acme.json store.
+-- The private key is sealed with PLANE_SECRETS_KEY exactly like worker
+-- secrets. A row is an accelerator while the normal ACME resolvers renew in
+-- the background: the tls-materializer stops loading it once it enters the
+-- takeover window, so the resolver issues a fresh certificate before expiry.
+create table if not exists plane_certificates (
+  fingerprint text primary key check (fingerprint ~ '^[0-9a-f]{64}$'),
+  hostnames text[] not null check (cardinality(hostnames) > 0),
+  -- Configured hostnames this certificate was imported for. `hostnames` keeps
+  -- every SAN so a wildcard certificate remains usable for new names; this
+  -- column is what the operator asked the import to cover.
+  matched_hostnames text[] not null default '{}',
+  certificate_pem text not null,
+  private_key_enc text not null,
+  source text not null default 'ACME_JSON',
+  source_resolver text,
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  imported_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table plane_certificates
+  add column if not exists matched_hostnames text[] not null default '{}';
+create index if not exists plane_certificates_not_after on plane_certificates (not_after);
+
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers
 -- to externally mounted files (`file:/run/secrets/...`) or to an environment
@@ -2068,6 +2093,47 @@ create index if not exists plane_git_previews_team
 create index if not exists plane_git_previews_sweep
   on plane_git_previews (expires_at)
   where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
+
+-- Commit-status outbox. Deploy state changes enqueue one row per
+-- (provider, repository, commit, context); the oldest pending row is claimed
+-- by a trusted git-runner, which owns the forge credentials. The external id
+-- is deterministic so repeated reconciler passes coalesce onto the same row,
+-- and payload_digest/delivered_digest make an unchanged status a no-op.
+create table if not exists plane_git_commit_statuses (
+  status_id text primary key check (status_id ~ '^cs[a-z0-9]{24}$'),
+  external_id text not null unique check (external_id ~ '^[0-9a-f]{64}$'),
+  provider text not null check (provider ~ '^[a-z][a-z0-9-]{1,31}$'),
+  deployment_id text references plane_git_deployments(deployment_id) on delete cascade,
+  preview_id text references plane_git_previews(preview_id) on delete set null,
+  team_id text,
+  repo_owner text not null check (length(repo_owner) between 1 and 255),
+  repo_name text not null check (length(repo_name) between 1 and 255),
+  commit_sha text not null check (commit_sha ~ '^[0-9a-f]{40}$'),
+  context text not null check (length(context) between 1 and 100),
+  state text not null check (state in ('pending','success','failure','error')),
+  description text not null check (length(description) between 1 and 140),
+  target_url text check (target_url is null or length(target_url) <= 2048),
+  installation_id text references plane_github_installations(installation_id) on delete cascade,
+  connection_id text references plane_git_connections(connection_id) on delete cascade,
+  payload_digest text not null check (payload_digest ~ '^[0-9a-f]{64}$'),
+  delivered_digest text check (delivered_digest is null or delivered_digest ~ '^[0-9a-f]{64}$'),
+  status text not null default 'pending'
+    check (status in ('pending','sending','delivered','failed')),
+  attempts integer not null default 0 check (attempts >= 0),
+  max_attempts integer not null default 8 check (max_attempts between 1 and 100),
+  next_attempt_at timestamptz not null default now(),
+  lease_expires_at timestamptz,
+  runner_id text check (runner_id is null or length(runner_id) <= 128),
+  last_error text check (last_error is null or length(last_error) <= 1000),
+  last_status_code integer check (last_status_code is null or last_status_code between 0 and 599),
+  delivered_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists plane_git_commit_statuses_due
+  on plane_git_commit_statuses (status, next_attempt_at);
+create index if not exists plane_git_commit_statuses_deployment
+  on plane_git_commit_statuses (deployment_id, created_at desc);
 
 -- Webhook receipt outcomes gain the preview lifecycle results and the
 -- changed-file routing result. The original inline check is replaced by a

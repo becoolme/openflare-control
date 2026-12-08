@@ -293,6 +293,19 @@
       "runtimeSchemas": ["DeletionDesired", "DoClassDesired"]
     },
     {
+      "id": "domains-tls",
+      "owner": "domains-tls",
+      "api": [
+        "GET /api/v1/cells/{cellId}/certificates",
+        "GET /api/v1/certificates",
+        "POST /api/v1/certificates/import"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "edge-tokens",
       "owner": "edge-tokens",
       "api": [
@@ -871,6 +884,7 @@
     "control": {
       "binding-examples": ["vectorize", "service-bindings", "teams"],
       "d1-insights-typed": ["d1"],
+      "domains-tls-typed": ["domains-tls"],
       "extended-binding-smokes": [
         "analytics-engine",
         "flagship",
