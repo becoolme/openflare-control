@@ -63,6 +63,9 @@ const PUBLIC_ROUTES = new Set([
   'POST /oauth/token',
   'POST /oauth/revoke',
   `POST ${CLI_AUTH_EXCHANGE_PATH}`,
+  // Console sign-in: the login and password in the body are the credential;
+  // it is rate limited per login and per client address.
+  'POST /api/v1/auth/sign-in',
 ])
 
 function concretePath(template: string): string {

@@ -3,7 +3,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { chromium, type Page } from 'playwright'
 import { expect, it } from 'vitest'
-import { api, bootHarness, PASSWORD } from './harness.js'
+import { api, bootHarness, signedInContext } from './harness.js'
 
 const hasApp = Boolean(process.env.DATABASE_URL) && existsSync('.output/public/index.html')
 
@@ -116,15 +116,28 @@ it.skipIf(!hasApp)(
         "update plane_cells set capabilities=coalesce(capabilities,'{}'::jsonb)||$1::jsonb where cell_id='local'",
         [JSON.stringify({ workflows: true })]
       )
-      const page = await browser.newPage({
-        httpCredentials: { username: 'admin', password: PASSWORD },
-      })
+      const page = await (await signedInContext(browser, harness.consolePort)).newPage()
       const workflow = await page.request.post(origin + worker + '/workflows', {
         headers: { 'x-openflare-console-request': '1', 'if-none-match': '*' },
         data: { name: 'shop-flow', className: 'Process', binding: 'FLOW' },
       })
       expect(workflow.ok(), await workflow.text()).toBe(true)
+      const checkThemes = async (target: Page) => {
+        for (const theme of ['dark', 'light']) {
+          await target.evaluate((t) => {
+            document.documentElement.dataset.theme = t
+          }, theme)
+          await checkControls(target)
+        }
+      }
+      // The sign-in page sends a signed-in browser onward: check it signed out.
+      const signedOut = await (await browser.newContext()).newPage()
+      await signedOut.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' })
+      await signedOut.getByRole('button', { name: 'Sign in' }).waitFor()
+      await checkThemes(signedOut)
+      await signedOut.context().close()
       for (const path of consoleRoutes(kv.namespace.namespace_id)) {
+        if (path === '/sign-in') continue
         await page.goto(origin + path, { waitUntil: 'domcontentloaded' })
         await page.getByRole('main').first().waitFor()
         await page
@@ -133,12 +146,7 @@ it.skipIf(!hasApp)(
         // controls must be styled by the design system in BOTH themes — the
         // browser-default white background is a legit input well in light but
         // an unstyled signal in dark, so the same page is checked both ways
-        for (const theme of ['dark', 'light']) {
-          await page.evaluate((t) => {
-            document.documentElement.dataset.theme = t
-          }, theme)
-          await checkControls(page)
-        }
+        await checkThemes(page)
       }
       await page.goto(origin + '/r2')
       await page.getByRole('button', { name: 'Create bucket', exact: true }).click()

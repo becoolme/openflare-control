@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
 import { GitHubAppClient } from '../../git-runner/lib/githubApp.mjs'
 import { createCatalogServer } from '../../git-runner/lib/catalogServer.mjs'
-import { api, AUTH, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { adminCookie, api, bootHarness, type Harness, signedInContext } from './harness.js'
 
 const run = !!process.env.DATABASE_URL && existsSync('.output/public/index.html')
 
@@ -138,8 +138,7 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
   })
 
   async function openPage(path: string): Promise<Page> {
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
+    const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: `http://127.0.0.1:${h.consolePort}`,
     })
     const page = await ctx.newPage()
@@ -197,7 +196,7 @@ describe.skipIf(!run)('git deploy browser e2e (gap coverage)', () => {
       {
         method: 'PUT',
         headers: {
-          authorization: AUTH,
+          cookie: await adminCookie(h.consolePort),
           'x-openflare-console-request': '1',
           'content-type': 'application/json',
           'if-match': '"' + revision + '"',

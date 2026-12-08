@@ -171,7 +171,7 @@ OPENFLARE_WORKER_BASE_DOMAIN=example.com
 - `example.com` 的 Universal SSL 不覆盖它；
 - DNS-01 还可能落在不同 zone/token 权限边界内。
 
-拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。当前 console 使用 Basic Auth，风险较低；未来若引入 Cookie 会话，必须使用独立 worker 根域或严格的 `__Host-` Cookie 约束。
+拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。console 的登录会话使用 `__Host-of_session` Cookie（`Secure`、`Path=/`、不带 `Domain`），子域 worker 无法覆盖它；仍建议 worker 使用独立根域。
 
 ### 6.3 保留子域名
 

@@ -97,6 +97,9 @@ services:
       PLANE_SIGNING_SECRET_FILE: /run/secrets/plane_signing_secret
       PLANE_SECRETS_KEY_FILE: /run/secrets/plane_secrets_key
       PLANE_BACKUP_TOKEN_FILE: /run/secrets/plane_backup_token
+      # The console's admin sign-in password: the plane verifies it on
+      # POST /api/v1/auth/sign-in and issues a console session.
+      CONSOLE_AUTH_PASSWORD_FILE: /run/secrets/console_auth_password
       PLANE_BACKUP_DIR: /backups-ro
       # Public age recipients for container volume backups (the same value
       # backup-runner seals system backups with). Cells encrypt volume
@@ -128,6 +131,7 @@ services:
       - github_webhook_secret
       - git_runner_token
       - plane_backup_token
+      - console_auth_password
     ports: ['${PLANE_BIND:-127.0.0.1}:8787:8787']
     volumes:
       - 'plane-bundles:/data/bundles'
@@ -171,7 +175,14 @@ services:
       PLANE_URL: http://plane:8787
       # M9: file-backed secrets.
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
+      # Read only with CONSOLE_LEGACY_BASIC_AUTH=true (deprecated Basic gate);
+      # browsers otherwise sign in on /sign-in against the plane.
       CONSOLE_AUTH_PASSWORD_FILE: /run/secrets/console_auth_password
+      CONSOLE_LEGACY_BASIC_AUTH: ${CONSOLE_LEGACY_BASIC_AUTH:-}
+      # The tls profile publishes the console through Traefik, which sets
+      # X-Forwarded-Proto/-For (and drops client-supplied ones): the session
+      # cookie is Secure and sign-in rate limits key on the real client.
+      CONSOLE_TRUST_PROXY: ${CONSOLE_TRUST_PROXY:-true}
       # Optional in-panel updater control plane. The browser never sees this
       # token; the console server injects it after its own auth check.
       # Deliberately a plain env interpolation, not the file-backed secret:

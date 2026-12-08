@@ -15,7 +15,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, bootHarness, signedInContext, type Harness } from './harness.js'
 import { formatViolations, lintPage, violationKey, type Violation } from './ui-lint/index.js'
 
 const run =
@@ -89,8 +89,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
   const url = (path: string) => `http://127.0.0.1:${h.consolePort}${path}`
 
   async function openPage(path: string) {
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
+    const ctx = await signedInContext(browser, h.consolePort, {
       viewport: { width: 1280, height: 860 },
       colorScheme: 'light',
     })

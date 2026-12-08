@@ -89,7 +89,11 @@ const readComposeStates = () => {
 const serviceStateSummary = (state) =>
   `${state.Service}(${state.State}${state.Health ? `/${state.Health}` : ''},exit=${state.ExitCode})`
 
-function curlEdge(host, path, { headers = [], cacert = issuanceRootPath } = {}) {
+function curlEdge(
+  host,
+  path,
+  { headers = [], cacert = issuanceRootPath, method, data, withHeaders = false } = {}
+) {
   const marker = '__OPENFLARE_CURL_STATUS__:'
   const args = [
     '-sS',
@@ -103,6 +107,9 @@ function curlEdge(host, path, { headers = [], cacert = issuanceRootPath } = {}) 
     `\\n${marker}%{http_code}`,
   ]
   for (const header of headers) args.push('--header', header)
+  if (method) args.push('--request', method)
+  if (data !== undefined) args.push('--data-binary', data)
+  if (withHeaders) args.push('--dump-header', '-')
   args.push(`https://${host}${path}`)
   let output
   try {
@@ -112,9 +119,17 @@ function curlEdge(host, path, { headers = [], cacert = issuanceRootPath } = {}) 
   }
   const index = output.lastIndexOf(`\n${marker}`)
   if (index < 0) throw new Error(`curl status marker missing for ${host}${path}`)
+  let body = output.slice(0, index)
+  let responseHeaders = ''
+  if (withHeaders) {
+    const split = body.indexOf('\r\n\r\n')
+    responseHeaders = split < 0 ? body : body.slice(0, split)
+    body = split < 0 ? '' : body.slice(split + 4)
+  }
   return {
     status: Number(output.slice(index + marker.length + 1).trim()),
-    body: output.slice(0, index),
+    body,
+    headers: responseHeaders,
   }
 }
 
@@ -217,20 +232,34 @@ await waitFor(
 console.log('tls-edge e2e: DNS-01 certificates present in acme.json')
 
 // (c) HTTPS through the real edge to the console route, verified against the
-// ephemeral Pebble issuance chain. The console then applies its normal Basic
-// auth gate before proxying to the plane.
+// ephemeral Pebble issuance chain. The console signs the admin in and, since
+// Traefik terminated TLS, issues the Secure `__Host-` session cookie.
 await waitFor(
   () => {
-    const response = curlEdge(consoleHost, '/api/v1/cells', {
-      headers: [`authorization: Basic ${Buffer.from(`admin:${CONSOLE_PW}`).toString('base64')}`],
-    })
-    return response.status === 200 && response
+    const response = curlEdge(consoleHost, '/api/v1/cells')
+    return response.status === 401 && response
   },
   'HTTPS console route through Traefik',
   90_000,
   1000
 )
-console.log('tls-edge e2e: console HTTPS route verified with Pebble chain')
+const signIn = curlEdge(consoleHost, '/api/v1/auth/sign-in', {
+  method: 'POST',
+  headers: ['content-type: application/json', 'x-openflare-console-request: 1'],
+  data: JSON.stringify({ login: 'admin', password: CONSOLE_PW }),
+  withHeaders: true,
+})
+assert.equal(signIn.status, 201, `console sign-in: ${signIn.status} ${signIn.body.slice(0, 160)}`)
+const sessionCookie = signIn.headers
+  .split('\r\n')
+  .find((line) => /^set-cookie: __Host-of_session=ofs_/i.test(line))
+assert.ok(sessionCookie, 'console sign-in over HTTPS must set the __Host- session cookie')
+assert.match(sessionCookie, /; HttpOnly; SameSite=Strict; Secure$/)
+const signedIn = curlEdge(consoleHost, '/api/v1/cells', {
+  headers: [`cookie: ${sessionCookie.slice('set-cookie: '.length).split(';')[0]}`],
+})
+assert.equal(signedIn.status, 200, `console session: ${signedIn.status}`)
+console.log('tls-edge e2e: console HTTPS route and session sign-in verified with Pebble chain')
 
 // (e) The remote-cell plane ingress is restricted to /api/internal/. A valid
 // management bearer token must not make /api/v1 available at the public edge.

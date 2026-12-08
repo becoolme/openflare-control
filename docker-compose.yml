@@ -30,6 +30,9 @@ services:
       PLANE_ADMIN_TOKEN: ${PLANE_ADMIN_TOKEN:?set PLANE_ADMIN_TOKEN}
       PLANE_SIGNING_SECRET: ${PLANE_SIGNING_SECRET:?set PLANE_SIGNING_SECRET}
       PLANE_SECRETS_KEY: ${PLANE_SECRETS_KEY:?set PLANE_SECRETS_KEY}
+      # The console's admin sign-in password: the plane verifies it on
+      # POST /api/v1/auth/sign-in and issues a console session.
+      CONSOLE_AUTH_PASSWORD: ${CONSOLE_AUTH_PASSWORD:?set CONSOLE_AUTH_PASSWORD}
       PLANE_BUNDLE_DIR: /data/bundles
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
@@ -53,10 +56,15 @@ services:
     environment:
       PLANE_URL: http://plane:8787
       PLANE_ADMIN_TOKEN: ${PLANE_ADMIN_TOKEN:?set PLANE_ADMIN_TOKEN}
+      # Read only with CONSOLE_LEGACY_BASIC_AUTH=true (deprecated Basic gate).
       CONSOLE_AUTH_PASSWORD: ${CONSOLE_AUTH_PASSWORD:?set CONSOLE_AUTH_PASSWORD}
+      CONSOLE_LEGACY_BASIC_AUTH: ${CONSOLE_LEGACY_BASIC_AUTH:-}
+      # Set to true when a TLS reverse proxy fronts the console, so it trusts
+      # X-Forwarded-Proto/-For for the session cookie and sign-in rate limits.
+      CONSOLE_TRUST_PROXY: ${CONSOLE_TRUST_PROXY:-}
       PORT: '8788'
-    # Loopback by default: the console proxies the admin API with an injected
-    # credential, so it is a full management gateway. Basic auth protects it;
+    # Loopback by default. Browsers sign in on /sign-in; the session cookie
+    # is Secure (`__Host-of_session`) except on plain-HTTP localhost, so
     # expose off-host only behind TLS (CONSOLE_BIND=0.0.0.0).
     ports: ['${CONSOLE_BIND:-127.0.0.1}:8788:8788']
 

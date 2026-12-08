@@ -9,9 +9,16 @@ import ThemeToggle from './ThemeToggle.vue'
 defineProps<{ crumbs: Crumb[] }>()
 const { cells, cellId, refresh } = useCellSelection()
 const { teams, teamId, refresh: refreshTeams } = useTeamSelection()
+const auth = useConsoleAuth()
+const signingOut = ref(false)
+async function signOut() {
+  signingOut.value = true
+  await auth.signOut()
+}
 onMounted(() => {
   refresh()
   refreshTeams()
+  void auth.refresh()
   window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -156,6 +163,14 @@ function goFirst() {
       >Docs</a
     >
     <ThemeToggle />
+    <span v-if="auth.principal.value" class="acct" data-test="account">
+      <span class="mono acct-login" :title="`Signed in as ${auth.principal.value.login}`">{{
+        auth.principal.value.login
+      }}</span>
+      <UiButton size="sm" data-test="sign-out" :loading="signingOut" @click="signOut"
+        >Sign out</UiButton
+      >
+    </span>
     <Teleport to="body">
       <div
         v-if="paletteOpen"
@@ -223,6 +238,24 @@ function goFirst() {
 </template>
 
 <style>
+.acct {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.acct-login {
+  font-size: 12px;
+  color: var(--t3);
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .acct-login {
+    display: none;
+  }
+}
 .pal-item,
 .pal-item:visited {
   color: inherit;

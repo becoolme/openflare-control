@@ -57,6 +57,18 @@ export type BackupableVolume = {
   active: boolean
 }
 
+export type ConsoleSession = {
+  id: string
+  current: boolean
+  aal: number
+  createdAt: string | null
+  lastSeenAt: string | null
+  expiresAt: string | null
+  idleExpiresAt: string | null
+  ip: string | null
+  userAgent: string | null
+}
+
 export type Container = {
   containerId: string
   name: string

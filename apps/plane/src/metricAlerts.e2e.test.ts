@@ -109,6 +109,11 @@ maybe('metric alerts e2e', () => {
     // Mounted without the /api/v1 auth middleware: the route itself must not
     // fall through to the unfiltered list for an unknown credential.
     const bare = new Hono()
+    // Stand-in for the middleware's master verdict, which the route reads.
+    bare.use('*', async (c, next) => {
+      if (c.req.header('authorization') === `Bearer ${TOKEN}`) c.set('masterPrincipal', true)
+      await next()
+    })
     registerMetricsRoutes(bare, { pool, adminToken: TOKEN, metrics: testMetricsStore() } as any)
     bare.onError((err: any, c) => c.json({ error: err.message }, err.status ?? 500))
     const res = await bare.request('/api/v1/metrics/alerts', {

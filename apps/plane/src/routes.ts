@@ -140,6 +140,10 @@ export interface AppDeps {
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
   adminToken?: string
+  /** Console admin password for session sign-in (CONSOLE_AUTH_PASSWORD[_FILE]). */
+  consolePassword?: string
+  /** Console session lifetimes (defaults: 12 h idle, 7 d absolute). */
+  consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
   /** Scoped trusted git-runner credential. Undefined uses the explicit admin-token transition fallback. */
   gitRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */

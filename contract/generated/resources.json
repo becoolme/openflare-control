@@ -372,6 +372,72 @@
       ]
     },
     {
+      "id": "auth-sessions",
+      "owner": "auth-sessions",
+      "api": [
+        {
+          "key": "DELETE /api/v1/auth/sessions/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/auth/session",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/auth/sessions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/sessions/revoke-others",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/sign-in",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/sign-out",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "auth-sessions",
+          "source": "contract/definitions/auth-sessions.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.POST_api_v1_auth_sign_in.body.login.above-max-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.login.below-min-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.login.max-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.login.min-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.login.null",
+        "derived.operation.POST_api_v1_auth_sign_in.body.login.omit",
+        "derived.operation.POST_api_v1_auth_sign_in.body.login.wrong-type",
+        "derived.operation.POST_api_v1_auth_sign_in.body.password.above-max-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.password.below-min-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.password.max-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.password.min-length",
+        "derived.operation.POST_api_v1_auth_sign_in.body.password.null",
+        "derived.operation.POST_api_v1_auth_sign_in.body.password.omit",
+        "derived.operation.POST_api_v1_auth_sign_in.body.password.wrong-type"
+      ]
+    },
+    {
       "id": "backups",
       "owner": "backups",
       "api": [

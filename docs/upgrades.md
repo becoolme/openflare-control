@@ -6,7 +6,7 @@ does not, and how to recover when something goes wrong.
 ## Architecture
 
 ```
-browser ──HTTPS + Basic auth──▶ console ──internal network + token──▶ updater ──▶ docker.sock
+browser ──HTTPS + session──▶ console ──internal network + token──▶ updater ──▶ docker.sock
                                     (no docker socket)               (never published)
 ```
 
@@ -17,7 +17,8 @@ The design deliberately does **not** follow the common pattern of mounting
   proxies a fixed small API (`status` / `check` / `start` / job polling /
   operator mode or channel switches) to the updater, injecting a server-side token the browser never sees.
   Mutations additionally require a custom header, so a cross-site form cannot
-  fire them with ambient Basic-auth credentials;
+  fire them with the ambient session cookie (which is also `SameSite=Strict`).
+  Only an administrator session may use them;
 - the **updater** is the only container with the Docker socket. It is never
   published on a host port, sits on a dedicated network no tenant container
   joins, and exposes only a fixed API — there is no endpoint that accepts a

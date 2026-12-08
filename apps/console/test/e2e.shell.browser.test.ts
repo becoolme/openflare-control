@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type BrowserContextOptions, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
@@ -115,8 +115,7 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
     path: string,
     opts: { cookies?: Record<string, string>; context?: BrowserContextOptions } = {}
   ): Promise<Page> {
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
+    const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: `http://127.0.0.1:${h.consolePort}`,
       ...opts.context,
     })
@@ -485,8 +484,10 @@ describe.skipIf(!run)('console shell + usage browser e2e', { timeout: 30_000 }, 
       'insert into plane_logs(cell_id,worker_id,seq,ts_ms,message) values ($1,$2,1,$3,$4)',
       [cellA, workerId, Date.now(), 'first-activity-' + suffix]
     )
-    const ctx = await browser.newContext({
-      httpCredentials: { username: login, password: credential },
+    const ctx = await signedInContext(browser, h.consolePort, {
+      login,
+      password: credential,
+      viaPage: true,
       baseURL: `http://127.0.0.1:${h.consolePort}`,
     })
     try {
