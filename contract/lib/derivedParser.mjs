@@ -38,7 +38,8 @@ export function validString(field) {
   if (pattern === '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$') return 'valid.name'
   if (pattern === '^vol_[0-9a-z]{1,64}$') return 'vol_contract'
   if (pattern === STEP_UP_ACTION_PATTERN) return 'workers.delete'
-  if (pattern === '^\\/[^\\s?#]*$') return '/api/v1/cells/c1/teams/t1/workers/app'
+  if (pattern === '^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$')
+    return '/api/v1/cells/c1/teams/t1/workers/app'
   if (c.minLength && c.minLength > 1) return 'a'.repeat(c.minLength)
   return 'valid'
 }

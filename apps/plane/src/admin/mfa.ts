@@ -192,7 +192,9 @@ const stepUpResource = z
   .string()
   .min(1)
   .max(2048)
-  .regex(/^\/[^\s?#]*$/)
+  // A request path: printable ASCII without query or fragment, as the
+  // middleware compares it with the URL path byte for byte.
+  .regex(/^\/[\x21\x22\x24-\x3e\x40-\x7e]*$/)
 /** `sign_in`: the pending session's second step. `step_up`: a factor proof
  * from a verified session: with `action` and `resource`, confirming one
  * protected action; without, the inline proof of removing a factor or
@@ -760,10 +762,17 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
    * Replace `session` with a new aal 2 session (new token, same absolute
    * expiry, same client details); the old token stops working. Runs inside
    * the caller's transaction.
+   *
+   * `stepUp: 'verified'` is for a proof of an existing factor (sign-in
+   * verify): the new session's step-up time is now, opening the grace
+   * window. `'carry'` is for enrolling a factor (app confirm, passkey
+   * registration): adding a factor proves nothing about the existing ones,
+   * so the step-up time carries over unchanged.
    */
   async function rotateToVerified(
     db: PoolClient,
-    session: ConsoleSession
+    session: ConsoleSession,
+    stepUp: 'verified' | 'carry'
   ): Promise<{ token: string; idHash: string; row: Record<string, unknown> }> {
     const token = 'ofs_' + randomBytes(32).toString('hex')
     const idHash = sha256(token)
@@ -781,7 +790,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       `insert into plane_console_sessions
          (id_hash, principal_kind, login, aal, step_up_at, expires_at, idle_expires_at,
           ip, user_agent, credential_fingerprint)
-       values ($1, $2, $3, 2, now(), $4,
+       values ($1, $2, $3, 2, case when $9::boolean then now() else $10::timestamptz end, $4,
                least($4::timestamptz, now() + make_interval(secs => $5::double precision)),
                $6, $7, $8)
        returning *`,
@@ -794,6 +803,8 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
         previous.ip,
         previous.user_agent,
         previous.credential_fingerprint,
+        stepUp === 'verified',
+        previous.step_up_at ?? null,
       ]
     )
     return { token, idHash, row: inserted.rows[0]! }
@@ -956,7 +967,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       const issued = await issueRecoveryCodesIfNone(deps, db, principal)
       // The session that just proved the factor is replaced by a verified
       // one under a new token, like the sign-in verify step.
-      const rotated = await rotateToVerified(db, session)
+      const rotated = await rotateToVerified(db, session, 'carry')
       // The bare member credential stops authenticating API calls once a
       // factor exists; MCP grants made from it end with it.
       const mcpGrantsRevoked =
@@ -1210,7 +1221,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       const issued = await issueRecoveryCodesIfNone(deps, db, principal)
       // The session that just registered the factor is replaced by a
       // verified one under a new token, as after confirming TOTP.
-      const rotated = await rotateToVerified(db, session)
+      const rotated = await rotateToVerified(db, session, 'carry')
       // The bare member credential stops authenticating API calls once a
       // factor exists; MCP grants made from it end with it.
       const mcpGrantsRevoked =
@@ -1510,7 +1521,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
     // Rotate: the verified session gets a new token; the password-only one
     // is revoked, so a token observed before verification is worthless.
     const { token, idHash, row } = await withTransaction(deps, async (db) => {
-      const rotated = await rotateToVerified(db, session)
+      const rotated = await rotateToVerified(db, session, 'verified')
       await insertAuditEvent(db, {
         actorKind: auditActorOf(principal).kind,
         actorId: auditActorOf(principal).id,

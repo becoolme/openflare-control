@@ -298,7 +298,11 @@ maybe('step-up enforcement e2e', () => {
     const createKey = () =>
       call('POST', '/api/v1/api-keys', session(token), { label: 'su', scopes: ['workers:read'] })
 
-    // Enrolling just proved a factor: inside the grace window.
+    // Enrolling proves the new factor only: the grace window is not open yet.
+    const first = await createKey()
+    expect(first.status, first.text).toBe(403)
+    expect(first.body.error.code).toBe('OF_STEP_UP_REQUIRED')
+    expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
     expect((await createKey()).status).toBe(201)
 
     await expireGrace(token)
@@ -352,15 +356,65 @@ maybe('step-up enforcement e2e', () => {
     expect(denied.map((e) => e.details.stepUpAction)).toEqual(
       expect.arrayContaining(['api_keys.create', 'cli_auth.approve', 'audit.read'])
     )
-    expect(denied.find((e) => e.details.stepUpAction === 'api_keys.create').details).toMatchObject({
-      mode: 'grace',
-      reason: 'grace_expired',
-    })
+    expect(
+      denied
+        .filter((e) => e.details.stepUpAction === 'api_keys.create')
+        .map((e) => [e.details.mode, e.details.reason])
+    ).toEqual([
+      ['grace', 'never_verified'],
+      ['grace', 'grace_expired'],
+    ])
     const [succeeded] = (await audit('auth.step_up.succeeded', since)).filter(
       (e) => e.actor_id === 'master'
     )
     expect(succeeded.details).toMatchObject({ method: 'totp' })
     expect(JSON.stringify([...denied, succeeded])).not.toContain(token)
+  })
+
+  it('enrolling a factor does not open or extend the grace window', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newDeployer('enroll-grace')
+    // A factorless session has never stepped up; enrolling keeps it that way.
+    const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
+    const never = await addRegistry(session(token))
+    expect(never.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'registry_credentials.create',
+    })
+
+    // A session whose grace window has lapsed: removing the factor and
+    // enrolling a new one carries the old step-up time over.
+    expect((await stepUp(token, 'member', login, secret)).status).toBe(200)
+    expect((await addRegistry(session(token))).status).toBeLessThan(300)
+    await expireGrace(token)
+    const removed = await call('DELETE', '/api/v1/auth/mfa/totp', session(token), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(removed.status, removed.text).toBe(200)
+    const lapsed = await pool.query(
+      'select step_up_at from plane_console_sessions where id_hash=$1',
+      [sha256(token)]
+    )
+    const reenrolled = await enroll(token, credential)
+    const carried = await pool.query(
+      'select step_up_at from plane_console_sessions where id_hash=$1',
+      [sha256(reenrolled.token)]
+    )
+    expect(carried.rows[0].step_up_at).toEqual(lapsed.rows[0].step_up_at)
+    const expired = await addRegistry(session(reenrolled.token))
+    expect(expired.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'registry_credentials.create',
+    })
+    const denied = (await audit('auth.step_up.denied', since, 'denied')).filter(
+      (e) => e.actor_id === login
+    )
+    expect(denied.map((e) => e.details.reason)).toEqual(['never_verified', 'grace_expired'])
+
+    // A sign-in verify does open it.
+    const verified = await verifiedSession('member', login, credential, reenrolled.secret)
+    expect((await addRegistry(session(verified))).status).toBeLessThan(300)
   })
 
   it('the grace window follows grace_minutes', async () => {
@@ -387,8 +441,10 @@ maybe('step-up enforcement e2e', () => {
   })
 
   it('always: a single-use token bound to the session, the action and the resource', async () => {
-    const since = new Date(Date.now() - 1000)
+    // The database clock: earlier cases' events stay out of the window.
+    const since: Date = (await pool.query('select now() as t')).rows[0].t
     const { secret, token } = await adminWithTotp()
+    expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
     await setPolicy({
       actions: { 'members.revoke': 'always', 'members.credential.rotate': 'always' },
     })
@@ -505,6 +561,12 @@ maybe('step-up enforcement e2e', () => {
     for (const body of [
       { purpose: 'step_up', action: 'Members Revoke', resource: target },
       { purpose: 'step_up', action: 'members.revoke', resource: 'https://evil.test/x' },
+      // Request paths are printable ASCII.
+      { purpose: 'step_up', action: 'members.revoke', resource: `${target} ` },
+      { purpose: 'step_up', action: 'members.revoke', resource: `${target}\t` },
+      { purpose: 'step_up', action: 'members.revoke', resource: `${target}\u00e9` },
+      { purpose: 'step_up', action: 'members.revoke', resource: `${target}\u0001` },
+      { purpose: 'step_up', action: 'members.revoke', resource: `${target}?x=1` },
       { purpose: 'step_up', extra: true },
     ])
       expect((await verify(body)).status, JSON.stringify(body)).toBe(400)
@@ -650,6 +712,34 @@ maybe('step-up enforcement e2e', () => {
     expect(
       (await call('GET', '/api/v1/auth/session', session(token))).body.data.enrollmentRequired
     ).toBe(false)
+  })
+
+  it('legacy Basic stops for a factorless login while require_enrollment covers it', async () => {
+    await clearSecondFactors(pool, 'admin', 'admin')
+    const legacy = { ...admin, 'x-openflare-legacy-basic': 'admin' }
+    expect((await call('GET', '/api/v1/identity', legacy)).status).toBe(200)
+
+    await setPolicy({ requireEnrollment: 'admin' })
+    const refused = await call('GET', '/api/v1/identity', legacy)
+    expect(refused.status).toBe(401)
+    expect(refused.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
+    // The admin token itself is unaffected.
+    expect((await call('GET', '/api/v1/identity', admin)).status).toBe(200)
+
+    // Members: Basic stops once the policy covers everyone.
+    const { login, credential } = await newMember('legacy-basic')
+    const basic: Headers = {
+      authorization: `Basic ${Buffer.from(`${login}:${credential}`).toString('base64')}`,
+    }
+    expect((await call('GET', '/api/v1/identity', basic)).status).toBe(200)
+    await setPolicy({ requireEnrollment: 'everyone' })
+    const member = await call('GET', '/api/v1/identity', basic)
+    expect(member.status).toBe(401)
+    expect(member.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
+
+    await setPolicy({ requireEnrollment: 'off' })
+    expect((await call('GET', '/api/v1/identity', legacy)).status).toBe(200)
+    expect((await call('GET', '/api/v1/identity', basic)).status).toBe(200)
   })
 
   it('sign_in_required off: no factor at sign-in, but protected actions still ask', async () => {

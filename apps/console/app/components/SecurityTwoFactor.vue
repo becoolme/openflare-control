@@ -240,13 +240,14 @@ function submitGated() {
       method.value === 'passkey'
         ? await passkeyProof('step_up')
         : { method: method.value, code: code.value.trim() }
+    let message: string
     if (action.kind === 'regenerate') {
       const result = await consoleApi<{ recoveryCodes: string[] }>(
         '/api/v1/auth/mfa/recovery-codes',
         { method: 'POST', body }
       )
       issued.value = result.recoveryCodes
-      note.value = 'New recovery codes issued; the previous ones no longer work.'
+      message = 'New recovery codes issued; the previous ones no longer work.'
     } else {
       const path =
         action.kind === 'remove-totp'
@@ -258,13 +259,18 @@ function submitGated() {
         action.kind === 'remove-totp'
           ? 'Authenticator app removed.'
           : `Passkey "${action.passkey.nickname}" removed.`
-      note.value = result.lastFactor
+      message = result.lastFactor
         ? `${what} Two-factor authentication is off; your other sessions were signed out.`
         : what
     }
     gated.value = null
     code.value = ''
-    await reload()
+    // The note describes the new state: show it once the factor list is fresh.
+    try {
+      await reload()
+    } finally {
+      note.value = message
+    }
   })
 }
 

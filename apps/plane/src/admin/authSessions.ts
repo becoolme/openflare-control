@@ -167,15 +167,18 @@ export function mapSession(row: Record<string, unknown>, currentHash?: string) {
 /**
  * Legacy HTTP Basic stops working for a principal that holds a second
  * factor: a browser credential prompt cannot carry the factor, so Basic
- * would bypass it. Members are checked in `authorizeMember`; the admin's
- * Basic login is checked on requests the console marks with
- * {@link LEGACY_BASIC_HEADER}.
+ * would bypass it. It also stops working for a principal without one while
+ * the step-up policy requires it to enroll: enrolling needs a console
+ * session, and Basic would skip the enrollment gate that sessions get.
+ * Members are checked in `authorizeMember`; the admin's Basic login is
+ * checked on requests the console marks with {@link LEGACY_BASIC_HEADER}.
  */
 export async function legacyBasicPermitted(
   deps: AdminDeps,
   principal: SessionPrincipal
 ): Promise<boolean> {
-  return !(await hasSecondFactor(deps.pool, principal.kind, principal.login))
+  if (await hasSecondFactor(deps.pool, principal.kind, principal.login)) return false
+  return !enrollmentRequired(await loadStepUpPolicy(deps.pool), principal.kind)
 }
 
 /** The admin sessions' credential fingerprint: an HMAC of the console

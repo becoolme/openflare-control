@@ -12312,7 +12312,7 @@
                   "minLength": 1,
                   "maxLength": 2048,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[^\\s?#]*$"
+                  "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                 }
               }
             ],
@@ -12469,7 +12469,7 @@
                   "minLength": 1,
                   "maxLength": 2048,
                   "stringFormat": "regex",
-                  "pattern": "^\\/[^\\s?#]*$"
+                  "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                 }
               }
             ]
@@ -12717,7 +12717,7 @@
             "minLength": 1,
             "maxLength": 2048,
             "stringFormat": "regex",
-            "pattern": "^\\/[^\\s?#]*$"
+            "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
           }
         }
       ],

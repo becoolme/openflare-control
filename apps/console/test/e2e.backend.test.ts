@@ -593,6 +593,16 @@ maybe('console backend e2e (real plane + real console server)', () => {
         const res = await post(spelling, enrolledSession, { code: '000000' })
         expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
       }
+      // Enrolling proves the new factor, not a step-up: adding another factor
+      // (always protected) asks first. A step-up keeps the session token.
+      const proof = await post('/api/v1/auth/verify', enrolledSession, {
+        purpose: 'step_up',
+        method: 'totp',
+        code: await code(secret),
+      })
+      expect(proof.status).toBe(200)
+      expect(await proof.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+      expect(proof.headers.getSetCookie()).toEqual([])
       // Registering a passkey also rotates the session: the console answers it
       // itself (no passkey relying party here, so the plane refuses it) and
       // only POST is allowed.

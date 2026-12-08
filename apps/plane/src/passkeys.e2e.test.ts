@@ -287,6 +287,16 @@ maybe('passkeys as a second factor e2e', () => {
     }
   }
 
+  /** Confirm the factor again on `token`'s session (an unbound step-up),
+   * which opens the grace window: enrolling a factor does not. */
+  async function confirmFactor(token: string, authenticator: SoftAuthenticator) {
+    const res = await call('POST', '/api/v1/auth/verify', session(token), {
+      purpose: 'step_up',
+      ...(await stepUpProof(token, authenticator)),
+    })
+    expect(res.status, res.text).toBe(200)
+  }
+
   async function audit(action: string, since: Date, outcome = 'success'): Promise<any[]> {
     const { rows } = await pool.query(
       `select action, outcome, actor_kind, actor_id, resource_id, details
@@ -487,6 +497,9 @@ maybe('passkeys as a second factor e2e', () => {
     expect(verified.body.data.session.aal).toBe(2)
 
     // A second passkey: the first is excluded, no new recovery codes.
+    // Adding a second passkey is protected; registering the first one did
+    // not open the grace window.
+    await confirmFactor(data.token, first)
     const secondOptions = await registrationOptions(data.token, credential)
     expect(secondOptions.excludeCredentials).toEqual([
       { id: first.id, type: 'public-key', transports: ['internal'] },
@@ -964,6 +977,7 @@ maybe('passkeys as a second factor e2e', () => {
 
     // Removing one of two passkeys changes nothing else.
     const phone = new SoftAuthenticator()
+    await confirmFactor(enrolled.token, laptop)
     const second = await register(enrolled.token, credential, phone, 'Phone')
     const elsewhere = await signInWithPasskey(login, credential, laptop)
     const current = second.token
@@ -1076,6 +1090,7 @@ maybe('passkeys as a second factor e2e', () => {
       key,
       'Key'
     )
+    await confirmFactor(token, key)
     const started = await call('POST', '/api/v1/auth/mfa/totp', session(token), {
       password: credential,
     })
