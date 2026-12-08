@@ -109,8 +109,14 @@ id = "pod-0"
 dir = "/run/of/pod-delivery"
 readyz = "http://127.0.0.1:9091"
 
-# Provider counters are separate from routable pods. Requires a cell image
-# supporting meter_sources; older controllers fail closed on this config.
-# [[meter_sources]]
-# id = "provider-0"
-# base = "http://127.0.0.1:9493"
+# Provider binding-subrequest counters (of_worker_subrequests_total) are
+# exposed only on of-provider's own loopback metrics listener, never on the
+# of-host pod exposition. The meter shipper scrapes this extra source with
+# the same delta/commit-on-push discipline as pod counters and attributes
+# every series by its worker_id label; the control plane merges both batch
+# streams into one per-worker usage ledger. of-provider shares this netns
+# (network_mode service:of-host here, same pod in k8s), so the loopback
+# origin below is the only scrape target needed.
+[[meter_sources]]
+id = "provider-0"
+base = "http://127.0.0.1:9493"
