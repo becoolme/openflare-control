@@ -8,6 +8,8 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { boundedLogin, branchFromRef, isValidForgePathSegment, optionalSha } from './forge.js'
 import {
+  collectPushChangedFiles,
+  isRedeployAllCommit,
   objectOrNull,
   parseJsonObject,
   printableHeader,
@@ -43,11 +45,25 @@ const userSchema = z
   })
   .passthrough()
 
+const pushCommitSchema = z
+  .object({
+    id: z.string().max(64).optional(),
+    message: z.string().max(100_000).optional(),
+    added: z.array(z.string()).optional(),
+    modified: z.array(z.string()).optional(),
+    removed: z.array(z.string()).optional(),
+  })
+  .passthrough()
+
 const pushPayloadSchema = z
   .object({
     ref: z.string().min(1).max(512),
     before: z.string().regex(shaHex).nullable().optional(),
     after: z.string().regex(shaHex),
+    forced: z.boolean().optional(),
+    total_commits: z.number().int().nonnegative().optional(),
+    commits: z.array(pushCommitSchema).max(10_000).optional(),
+    head_commit: pushCommitSchema.nullable().optional(),
     repository: z
       .object({
         name: z.string().min(1).max(100),
@@ -84,6 +100,10 @@ function parsePush(deliveryId: string, payload: unknown): GitWebhookEvent {
     throw invalidPushPayload()
   }
   const actor = body.pusher ?? body.sender
+  const changedFiles = collectPushChangedFiles(body.commits, {
+    totalCommits: body.total_commits,
+    forced: body.forced,
+  })
   return {
     provider: 'gitea',
     deliveryId,
@@ -96,6 +116,8 @@ function parsePush(deliveryId: string, payload: unknown): GitWebhookEvent {
     commitSha: body.after,
     beforeCommitSha: body.before ?? null,
     actorLogin: boundedLogin(actor?.login ?? actor?.username),
+    ...(changedFiles ? { changedFiles } : {}),
+    ...(isRedeployAllCommit(body.head_commit?.message) ? { redeployAll: true } : {}),
     metadata: {},
   }
 }

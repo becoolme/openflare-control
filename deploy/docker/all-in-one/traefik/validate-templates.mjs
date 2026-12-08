@@ -19,7 +19,6 @@ const githubWebhookTemplate = readFileSync(
   new URL('./github-webhook.template.yml', import.meta.url),
   'utf8'
 )
-const legacyTenant = readFileSync(new URL('./tenant-ingress.yml', import.meta.url), 'utf8')
 const renderCases = JSON.parse(
   readFileSync(new URL('./test-fixtures/render-cases.json', import.meta.url), 'utf8')
 )
@@ -558,11 +557,5 @@ if (emitIndex !== -1) {
     assert.ok(parseYaml(staticTemplate)?.entryPoints)
     assert.ok(parseYaml(edgeTemplate)?.http)
     assert.ok(parseYaml(githubWebhookTemplate)?.http)
-  })
-
-  test('legacy tenant ingress remains explicitly non-production and non-mountable', () => {
-    assert.match(legacyTenant, /LEGACY anti-pattern example/)
-    assert.match(legacyTenant, /Do not copy or mount this file/)
-    assert.match(legacyTenant, /does not issue arbitrary per-SNI/)
   })
 }

@@ -24,6 +24,7 @@ import {
   policyFormFrom,
   policyPayload,
   policySummary,
+  restoreApplyCommand,
   restoreCommand,
   settingsPayload,
   unavailableReason,
@@ -37,6 +38,8 @@ const policy: VolumeBackupPolicy = {
   intervalHours: 6,
   dailyAtUtc: null,
   stopContainer: true,
+  beforeDeploy: false,
+  beforeDeployMode: 'always',
   retentionCount: 7,
   retentionDays: 30,
   destinationId: null,
@@ -66,6 +69,17 @@ const backup = (over: Partial<VolumeBackup> = {}): VolumeBackup => ({
   startedAt: null,
   finishedAt: '2026-12-07T10:01:00.000Z',
   deletedAt: null,
+  protected: false,
+  protectedAt: null,
+  protectedBy: null,
+  payloadKind: 'volume-tar',
+  payloadFacts: {
+    description: 'Raw archive of a container volume mount path (tar + zstd + age).',
+    needsLiveContainer: false,
+    restartAfterWrite: true,
+    consistencyMode: 'crash-consistent',
+    restore: { strategy: 'volume-swap', validation: 'volume-shape', stage: 'docker-volume' },
+  },
   ...over,
 })
 
@@ -104,6 +118,12 @@ describe('volume backup helpers', () => {
         stopContainer: false,
       })
     ).toBe('daily 03:00 UTC · keep 7')
+    expect(policySummary({ ...policy, beforeDeploy: true })).toBe(
+      'every 6h · keep 7 / 30d · stops container · backup before deploys'
+    )
+    expect(policySummary({ ...policy, beforeDeploy: true, beforeDeployMode: 'image-major' })).toBe(
+      'every 6h · keep 7 / 30d · stops container · backup before major upgrades'
+    )
   })
 
   it('explains why a volume cannot be backed up', () => {
@@ -132,6 +152,8 @@ describe('volume backup helpers', () => {
       enabled: true,
       intervalHours: 24,
       stopContainer: true,
+      beforeDeploy: false,
+      beforeDeployMode: 'always',
       retentionCount: 7,
       retentionDays: 0,
       destinationId: null,
@@ -172,16 +194,22 @@ describe('volume backup helpers', () => {
     ).toHaveLength(3)
   })
 
-  it('builds a copyable restore command only for intact successful backups', () => {
+  it('builds staged prepare and apply commands only for intact successful backups', () => {
     const cmd = restoreCommand(backup({ downloadUrl: "https://s3/x?sig=a'b" }))!
     expect(cmd).toContain('./scripts/restore-volume.sh')
     expect(cmd).toContain(`'https://s3/x?sig=a'\\''b'`)
     expect(cmd).toContain(`--sha256 ${'a'.repeat(64)}`)
     expect(cmd).toContain('--volume-id vol_pg')
+    expect(cmd).toContain('--prepare')
+    expect(cmd).toContain('--plan-out')
+    expect(cmd).toContain('restore-plan-vbk_1.json')
     expect(restoreCommand(backup())).toContain("'2026-12-07T10-00-00-000Z-vbk_1.tar.zst.age'")
     expect(restoreCommand(backup({ status: 'FAILED' }))).toBeNull()
     expect(restoreCommand(backup({ deletedAt: '2026-12-08T00:00:00Z' }))).toBeNull()
     expect(restoreCommand(backup({ sha256: null }))).toBeNull()
+    expect(restoreApplyCommand(backup())).toContain('--apply')
+    expect(restoreApplyCommand(backup())).toContain('restore-plan-vbk_1.json')
+    expect(restoreApplyCommand(backup())).toContain('--confirm')
   })
 
   it('splits the error code off the failure message', () => {
@@ -350,6 +378,8 @@ describe('Backups → Apps', () => {
       enabled: true,
       dailyAtUtc: 2,
       stopContainer: true,
+      beforeDeploy: false,
+      beforeDeployMode: 'always',
       retentionCount: 7,
       retentionDays: 14,
       destinationId: null,
@@ -377,7 +407,7 @@ describe('Backups → Apps', () => {
     expect(w.text()).toContain('OF_VOLUME_BACKUP_BUSY')
   })
 
-  it('opens the history with key, sha256, error code and a copyable restore command', async () => {
+  it('opens the history with key, sha256, error code and staged restore commands', async () => {
     api.mockImplementation(async (path: string) =>
       path.endsWith('/history')
         ? {
@@ -407,13 +437,54 @@ describe('Backups → Apps', () => {
     expect(done.text()).toContain('a'.repeat(64))
     await done
       .findAll('button')
-      .find((b) => b.text().includes('Copy restore command'))!
+      .find((b) => b.text().includes('Copy prepare command'))!
       .trigger('click')
     expect(copy.mock.calls[0]![0]).toContain("'https://s3.example/obj?X-Amz-Signature=abc'")
+    expect(copy.mock.calls[0]![0]).toContain('--prepare')
+    await done
+      .findAll('button')
+      .find((b) => b.text().includes('Copy apply command'))!
+      .trigger('click')
+    expect(copy.mock.calls[1]![0]).toContain('--apply')
+    expect(copy.mock.calls[1]![0]).toContain('restore-plan-vbk_2.json')
     const failed = w.get('[data-backup="vbk_3"]')
     expect(failed.text()).toContain('E_VOLUME_BACKUP_NO_SPACE')
     expect(failed.text()).toContain('disk full')
-    expect(failed.text()).not.toContain('Copy restore command')
+    expect(failed.text()).not.toContain('Copy prepare command')
+  })
+
+  it('protects and unprotects a successful backup from retention', async () => {
+    let protectedFlag = false
+    api.mockImplementation(async (path: string, opts?: { method?: string }) => {
+      if (path.endsWith('/history'))
+        return { backups: [backup({ id: 'vbk_2', protected: protectedFlag })] }
+      if (path.endsWith('/protection')) {
+        protectedFlag = JSON.parse(opts!.body!).protected
+        return { backup: backup({ id: 'vbk_2', protected: protectedFlag }) }
+      }
+      return listing([volume()])
+    })
+    const w = mountIt(VolumeBackups)
+    await flushPromises()
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'History')!
+      .trigger('click')
+    await flushPromises()
+    let entry = w.get('[data-backup="vbk_2"]')
+    expect(entry.find('[data-protected]').exists()).toBe(false)
+    await entry
+      .findAll('button')
+      .find((b) => b.text() === 'Protect from retention')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_2/protection',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ protected: true }) })
+    )
+    entry = w.get('[data-backup="vbk_2"]')
+    expect(entry.find('[data-protected]').exists()).toBe(true)
+    expect(entry.text()).toContain('Unprotect')
   })
 })
 
