@@ -878,7 +878,7 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       await explorer.getByRole('button', { name: 'id default' }).getAttribute('aria-pressed')
     ).toBe('true')
     await nameInput.fill(`O'Brien; SELECT ✓`)
-    await explorer.getByRole('button', { name: 'note default' }).click()
+    await explorer.getByRole('button', { name: 'profile default' }).click()
     await explorer.getByRole('button', { name: 'Insert', exact: true }).click()
     await shown(explorer.getByText('1 row inserted'))
     const insert = await cell.waitFor(
