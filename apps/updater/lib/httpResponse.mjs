@@ -6,7 +6,7 @@
  * @property {() => Promise<unknown>} [json]
  */
 
-/** Bounded JSON consumption for outbound HTTP responses. Content-Length is
+/** Bounded body consumption for outbound HTTP responses. Content-Length is
  * checked first, but chunked bodies are capped while streaming before the
  * runtime can buffer an unbounded response in memory. */
 export class HttpResponseTooLargeError extends Error {
@@ -59,6 +59,15 @@ export async function readBoundedResponseBody(response, maxBytes, what = 'respon
   }
   if (tooLarge) throw new HttpResponseTooLargeError(what, maxBytes)
   return Buffer.concat(chunks)
+}
+
+/**
+ * @param {BoundedResponseLike} response
+ * @param {number} maxBytes
+ * @param {string} [what]
+ */
+export async function readBoundedResponseText(response, maxBytes, what = 'response') {
+  return (await readBoundedResponseBody(response, maxBytes, what)).toString('utf8')
 }
 
 /**

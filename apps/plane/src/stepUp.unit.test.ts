@@ -118,6 +118,11 @@ describe('step-up action catalog', () => {
       expect(action?.mutation).toBe(false)
       expect(action?.category).toBe('sensitive_reads')
     }
+    // Starting a mediated container exec is the same sensitive read as
+    // reading its output.
+    expect(
+      stepUpActionForRoute('POST', '/api/v1/cells/:cellId/teams/:teamId/containers/:name/exec')?.id
+    ).toBe('containers.exec')
   })
 
   it('binds only registered routes, each to exactly one action', () => {

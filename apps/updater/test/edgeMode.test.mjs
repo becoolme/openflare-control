@@ -246,11 +246,11 @@ test('rejects an invalid target mode', async () => {
 
 // B5 fault injection: an edge render failure must end the job in a visible
 // FAILED state at the step that failed, with the cause, never left RUNNING.
-async function runSwitchWithFailingExec(failWhen) {
+async function runSwitchWithFailingExec(failWhen, { extraEnv = '' } = {}) {
   const { envFile, configRoot } = await makeDeployment()
   await writeFile(
     envFile,
-    'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n'
+    `OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only\nOPENFLARE_TRAEFIK_TRUSTED_IPS=\nOPENFLARE_WORKER_BASE_DOMAIN=example.com\n${extraEnv}`
   )
   const fx = fixtures()
   const baseExec = fx.execTextImpl
@@ -300,5 +300,28 @@ test('cell-init client-IP render failure fails the job at the restart step', asy
   assert.ok(
     !fx.calls.some((c) => c.startsWith('exec:docker') && c.includes('of-host')),
     'the of-host chain is not recreated after a failed render'
+  )
+})
+
+test('edge-mode failure redacts env-file secret values from the log and stored error', async () => {
+  const secret = 'edge-mode-secret-value-0123456789'
+  const fx = await runSwitchWithFailingExec(
+    (cmd, args) =>
+      cmd === 'node' && args.some((a) => a.endsWith('all-in-one-reconcile.mjs'))
+        ? `reconcile exited 1: interpolation failed for OPENFLARE_API_TOKEN=${secret}`
+        : null,
+    { extraEnv: `OPENFLARE_API_TOKEN=${secret}\n` }
+  )
+  assert.equal(fx.job.status, 'FAILED')
+  assert.equal(
+    fx.job.error.includes(secret),
+    false,
+    'the stored error never contains the env-file secret'
+  )
+  assert.match(fx.job.error ?? '', /\[redacted\]/)
+  assert.ok(fx.job.log.some((line) => /error: .*\[redacted\]/.test(line)))
+  assert.ok(
+    fx.job.log.every((line) => !line.includes(secret)),
+    'no log line contains the env-file secret'
   )
 })

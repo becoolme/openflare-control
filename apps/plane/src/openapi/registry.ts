@@ -18,6 +18,7 @@ import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
+import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
@@ -58,6 +59,7 @@ import {
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
+import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
 
 /**
  * Typed request/response contracts for the stable management surface.
@@ -85,6 +87,7 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
 named('ContainerPatch', patchContainerInput)
+named('ContainerExecInput', containerExecInput)
 
 /** ISO-8601 timestamp; `null` where the column is unset. */
 const timestamp = z.string().nullable()
@@ -184,6 +187,30 @@ export const StepUpPolicy = named(
   }),
   'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
     'whose modes match exactly, otherwise `custom`.'
+)
+
+export const AlertRule = named(
+  'AlertRule',
+  z.looseObject({
+    ruleId: z.string(),
+    teamId: z.string().nullable(),
+    name: z.string(),
+    bucket: z.enum(['host', 'cell', 'container', 'worker', 'tenant', 'resource']),
+    metric: z.string(),
+    denominatorMetric: z.string().nullable(),
+    match: z.record(z.string(), z.string()),
+    groupBy: z.array(z.string()),
+    comparison: z.enum(['gt', 'lt']),
+    threshold: z.number(),
+    forMs: z.number().int(),
+    rate: z.boolean(),
+    enabled: z.boolean(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'User-defined metric alert rule. `teamId: null` marks a platform-global rule ' +
+    '(admin token only); team rules are constrained to the container/tenant buckets ' +
+    'with the team label forced into `match`.'
 )
 
 export const BackupSettings = named(
@@ -571,6 +598,49 @@ export const ContainerRollbackPlan = named(
   })
 )
 
+const containerExecFields = {
+  execId: z.string(),
+  opId: z.string(),
+  containerId: z.string(),
+  containerName: z.string(),
+  command: z.looseObject({}),
+  replica: z.number().int().nullable(),
+  timeoutMs: z.number().int(),
+  status: z.enum(['PENDING', 'RUNNING', 'DONE', 'FAILED', 'EXPIRED']),
+  error: z.string().nullable(),
+  createdBy: z.string().nullable(),
+  createdAt: timestamp,
+  startedAt: timestamp,
+  finishedAt: timestamp,
+}
+
+export const ContainerExecSummary = named(
+  'ContainerExecSummary',
+  z.looseObject(containerExecFields),
+  'A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output.'
+)
+
+export const ContainerExec = named(
+  'ContainerExec',
+  z.looseObject({
+    ...containerExecFields,
+    result: z
+      .looseObject({
+        instance: z.string(),
+        exitCode: z.number().int(),
+        stdoutBase64: z.string(),
+        stderrBase64: z.string(),
+        stdoutBytes: z.number().int(),
+        stderrBytes: z.number().int(),
+        stdoutTruncated: z.boolean(),
+        stderrTruncated: z.boolean(),
+        durationMs: z.number().int(),
+      })
+      .nullable(),
+  }),
+  'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
+)
+
 export const Op = named(
   'Op',
   z.looseObject({
@@ -797,6 +867,37 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
     }),
+  },
+  // ------------------------------------------------------------- metrics
+  'GET /api/v1/metrics/alert-rules': {
+    summary: 'List user-defined metric alert rules',
+    description:
+      'The admin token sees every rule; a member session sees the rules of its own teams. API keys are refused.',
+    response: z.looseObject({ rules: z.array(AlertRule) }),
+  },
+  'POST /api/v1/metrics/alert-rules': {
+    summary: 'Create a user-defined metric alert rule',
+    description:
+      'Platform-global rules (`teamId: null`) require the admin token. Team rules need the deployer role ' +
+      'and are limited to the container/tenant buckets; the team label is forced into `match` server-side. ' +
+      'With `rate: true` the test is the per-second difference of a counter. Firing rules notify through ' +
+      'the `alert.firing` notification event.',
+    body: alertRuleInput,
+    status: 201,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'PATCH /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Update a user-defined metric alert rule',
+    description:
+      'Tunable fields only: identity (bucket/metric/denominatorMetric) is immutable — delete and recreate ' +
+      'the rule to change what it measures. Invisible rules answer 404.',
+    body: alertRulePatch,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'DELETE /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Delete a user-defined metric alert rule',
+    description: 'Open alerts of the rule resolve on the next evaluation round.',
+    response: z.looseObject({ deleted: z.literal(true) }),
   },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
@@ -1747,5 +1848,25 @@ export const contracts: Record<string, OperationContract> = {
       rollbackRetention: z.number().int(),
       prunedDeployments: z.number().int(),
     }),
+  },
+  [`POST ${C}/:name/exec`]: {
+    summary: 'Run a mediated read-only fixed-template command in a container',
+    description:
+      'No shell and no arbitrary argv: `readFile`, `listDirectory`, or `postgresDump`. ' +
+      'Requires the cell `containerExec` capability. 409 `OF_CONTAINER_EXEC_UNSUPPORTED` / `_BUSY`. ' +
+      'Output is returned through the plane only, base64-encoded and truncation-aware.',
+    body: containerExecInput,
+    status: 202,
+    response: z.looseObject({ exec: ContainerExec }),
+  },
+  [`GET ${C}/:name/exec`]: {
+    summary: 'List recent mediated exec operations of a container',
+    description:
+      'Returns the 50 most recent operations without their output; read one operation to get its bounded output.',
+    response: z.looseObject({ execs: z.array(ContainerExecSummary) }),
+  },
+  [`GET ${C}/:name/exec/:execId`]: {
+    summary: 'Get a mediated exec operation and bounded output',
+    response: z.looseObject({ exec: ContainerExec }),
   },
 }
