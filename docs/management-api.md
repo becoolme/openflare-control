@@ -163,6 +163,7 @@ mutations require `X-OpenFlare-Console-Request: 1`.
 | POST         | `/api/v1/members/{login}/rotate`               | Replace the credential and return the new value                                |
 | DELETE       | `/api/v1/members/{login}`                      | Revoke all access and reserve the audit identity                               |
 | PUT / DELETE | `/api/v1/teams/{team}/members/{login}`         | Grant or change `{role}`, or remove the membership                             |
+| DELETE       | `/api/v1/members/{login}/mfa`                  | Clear the member's second factor and recovery codes and end its sessions       |
 | GET          | `/api/v1/identity`, `/api/v1/identity/workers` | Introspect the caller's credential, or list the Workers visible to that member |
 
 A `viewer` can read team Worker logs, metrics and deployment state. A `deployer`
@@ -170,6 +171,33 @@ can also read Worker source and deploy code with the current configuration.
 Versions and publications attribute member deployments to `member:<login>`.
 A role change applies to subsequent requests. Publication also checks the
 credential and role inside its transaction.
+
+### Second factor
+
+Console principals (the admin and members) can add a TOTP authenticator app.
+Enrolling, removing and regenerating need a console session
+(`Authorization: Session <ofs_…>`, sent by the console server); Bearer
+callers get `403 OF_CONSOLE_SESSION_REQUIRED`.
+Codes go in the body as `{method: "totp" | "recovery", code}`.
+
+| Method | Path                              | Request or result                                                                                                |
+| ------ | --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/mfa`                | `{totp: {enrolled, confirmedAt, pendingExpiresAt}, recoveryCodes: {remaining}}`                                  |
+| POST   | `/api/v1/auth/mfa/totp`           | Start enrollment: `{secret, otpauthUri, expiresAt}` (pending for 10 minutes; 409 when a factor is confirmed)     |
+| POST   | `/api/v1/auth/mfa/totp/confirm`   | `{code}`: confirm, return 10 `recoveryCodes` once and raise the session to `aal: 2`                              |
+| DELETE | `/api/v1/auth/mfa/totp`           | `{method, code}`: remove the factor and its recovery codes                                                       |
+| POST   | `/api/v1/auth/mfa/recovery-codes` | `{method, code}`: replace the recovery codes and return the new ones once                                        |
+| POST   | `/api/v1/auth/verify`             | `{method, code}` on a pending session: returns a new `token` for an `aal: 2` session; the pending one is revoked |
+
+After a password sign-in, `POST /api/v1/auth/sign-in` and
+`GET /api/v1/auth/session` report `secondFactorRequired: true` while the
+session still needs verifying; until then every other route answers
+`403 OF_SECOND_FACTOR_REQUIRED`. Wrong codes get `401 OF_SECOND_FACTOR_INVALID`
+and, after five failures in five minutes, `429 OF_SECOND_FACTOR_RATE_LIMITED`
+with `Retry-After`. A member's or a Basic-authenticated admin's legacy Basic
+credential stops working once that principal has a factor
+(`401 OF_BASIC_AUTH_DISABLED`). See
+[security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
 
 ### Operator API keys and scopes
 

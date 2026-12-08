@@ -27,6 +27,7 @@ export function createProxy({
   planeUrl,
   adminToken,
   forwardAuthorization = false,
+  extraHeaders = {},
   unavailableCode = 'PLANE_UNAVAILABLE',
   unavailableMessage,
 }) {
@@ -37,6 +38,9 @@ export function createProxy({
       if (!HOP_BY_HOP.has(key)) headers[key] = value
     }
     if (!forwardAuthorization) headers.authorization = `Bearer ${adminToken}`
+    // Fixed console-set headers win over any client-supplied copy.
+    for (const key of Object.keys(extraHeaders)) delete headers[key]
+    Object.assign(headers, extraHeaders)
     delete headers.host
     delete headers.cookie
     // Only the console's own sign-in call may relay a client address.

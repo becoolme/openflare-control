@@ -4,7 +4,11 @@
  * session token lives in an HttpOnly cookie; the page never holds it).
  */
 import type { WorkerHostname } from '~/utils/hostnames'
-import { SESSION_ENDED_CODES, redirectToSignIn } from '~/composables/useConsoleAuth'
+import {
+  SECOND_FACTOR_REQUIRED_CODE,
+  SESSION_ENDED_CODES,
+  redirectToSignIn,
+} from '~/composables/useConsoleAuth'
 import type { ContainerDeclaration } from '~/utils/containers'
 
 export interface CellInfo {
@@ -530,6 +534,9 @@ export async function consoleApi<T>(
     // The console session ended (signed out elsewhere, revoked, expired):
     // go back to the sign-in page instead of rendering a broken view.
     if (e.statusCode === 401 && SESSION_ENDED_CODES.has(e.data?.error?.code ?? ''))
+      redirectToSignIn()
+    // Signed in with the password only: finish on the sign-in page.
+    if (e.statusCode === 403 && e.data?.error?.code === SECOND_FACTOR_REQUIRED_CODE)
       redirectToSignIn()
     throw new ConsoleApiError(
       e.statusCode ?? 0,

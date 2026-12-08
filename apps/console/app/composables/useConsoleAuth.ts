@@ -27,6 +27,9 @@ export interface ConsoleSessionInfo {
 /** Error codes that mean "this browser is not signed in (any more)". */
 export const SESSION_ENDED_CODES = new Set(['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID'])
 
+/** The session holds only the password step; the second factor is owed. */
+export const SECOND_FACTOR_REQUIRED_CODE = 'OF_SECOND_FACTOR_REQUIRED'
+
 const principal = ref<ConsolePrincipal | null>(null)
 const legacyBasicAuth = ref(false)
 const loaded = ref(false)
@@ -64,8 +67,11 @@ async function load() {
     legacyBasicAuth.value = body?.data?.legacyBasicAuth === true
     if (!legacyBasicAuth.value) {
       const res = await fetch('/api/v1/auth/session', { credentials: 'same-origin' })
-      const session = await readJson<{ data?: { principal?: ConsolePrincipal } }>(res)
-      principal.value = res.ok ? (session?.data?.principal ?? null) : null
+      const session = await readJson<{
+        data?: { principal?: ConsolePrincipal; secondFactorRequired?: boolean }
+      }>(res)
+      principal.value =
+        res.ok && !session?.data?.secondFactorRequired ? (session?.data?.principal ?? null) : null
     }
   } catch {
     principal.value = null

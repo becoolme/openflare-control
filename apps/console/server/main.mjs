@@ -13,7 +13,8 @@
  *
  * CONSOLE_LEGACY_BASIC_AUTH=true keeps the deprecated HTTP Basic gate
  * (admin:CONSOLE_AUTH_PASSWORD, with the admin token injected for every
- * request) for one release.
+ * request) for one release. It is refused for an admin with a second factor:
+ * Basic cannot carry one, so the plane turns the relayed login away.
  *
  * M9: `<NAME>_FILE` takes precedence over `<NAME>` (Docker Compose secrets),
  * keeping the values out of the container environment.
@@ -30,9 +31,11 @@ import { readBoundedResponseJson } from './httpResponse.mjs'
 import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
+  LEGACY_BASIC_HEADER,
   SESSION_PATH,
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
+  VERIFY_PATH,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -106,6 +109,44 @@ const wantsAuth = (req) => {
   return got.length !== expectedAuth.length || !timingSafeEqual(got, expectedAuth)
 }
 
+const sendSecondFactorRequired = (res) =>
+  sendJson(res, 403, {
+    data: null,
+    error: {
+      code: 'OF_SECOND_FACTOR_REQUIRED',
+      message: 'finish signing in with your second factor',
+    },
+  })
+
+/** Legacy Basic mode: is the admin still allowed in without a second
+ *  factor? Answers the request itself (401/503) when not. */
+async function legacyAdminPermitted(res) {
+  let response
+  try {
+    response = await fetch(planeUrl + SESSION_PATH, {
+      headers: { authorization: `Bearer ${adminToken}`, [LEGACY_BASIC_HEADER]: 'admin' },
+      redirect: 'manual',
+    })
+    await response.body?.cancel()
+  } catch {
+    response = null
+  }
+  if (response?.ok) return true
+  if (response?.status === 401) {
+    res
+      .writeHead(401, {
+        'content-type': 'text/plain',
+        'www-authenticate': 'Basic realm="openflare-console"',
+      })
+      .end(
+        'Basic sign-in is disabled for an admin with a second factor; unset CONSOLE_LEGACY_BASIC_AUTH and sign in through the console'
+      )
+    return false
+  }
+  res.writeHead(503, { 'content-type': 'text/plain' }).end('identity service unavailable')
+  return false
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -148,7 +189,14 @@ function sendFile(req, res, file, status = 200) {
   return true
 }
 
-const proxy = createProxy({ planeUrl, adminToken })
+// Every admin-token request in legacy Basic mode tells the plane it relays a
+// Basic browser login, so the plane can refuse it once the admin enrolled a
+// second factor.
+const proxy = createProxy({
+  planeUrl,
+  adminToken,
+  extraHeaders: { [LEGACY_BASIC_HEADER]: 'admin' },
+})
 const scopedProxy = createProxy({ planeUrl, forwardAuthorization: true })
 
 // Basic-auth browsers resend credentials cross-site. A custom header is not
@@ -265,7 +313,8 @@ function serveSpa(req, res, url) {
   res.writeHead(404, { 'content-type': 'text/plain' }).end('not found')
 }
 
-/** The session's principal, asked of the plane: `{ principal }`, or
+/** The session's principal, asked of the plane: `{ principal, pending }`
+ *  (`pending`: password-only, the second factor is still owed), or
  *  `{ status }` when the session is not usable. */
 async function sessionPrincipal(token) {
   try {
@@ -279,7 +328,9 @@ async function sessionPrincipal(token) {
     }
     const body = await readBoundedResponseJson(response, 64 * 1024, 'session response')
     const principal = body?.data?.principal
-    return principal ? { principal } : { status: 502 }
+    return principal
+      ? { principal, pending: body?.data?.secondFactorRequired === true }
+      : { status: 502 }
   } catch {
     return { status: 502 }
   }
@@ -346,7 +397,7 @@ async function signIn(req, res) {
       retryAfter ? { 'retry-after': retryAfter } : {}
     )
   }
-  const { token, principal, session } = result.data
+  const { token, principal, session, secondFactorRequired } = result.data
   // Signing in again from the same browser ends the session it replaces.
   const previous = readSessionToken(req.headers.cookie, mode)
   if (previous) {
@@ -362,7 +413,7 @@ async function signIn(req, res) {
   sendJson(
     res,
     201,
-    { data: { principal, session } },
+    { data: { principal, session, secondFactorRequired: secondFactorRequired === true } },
     {
       // A secure sign-in also retires a leftover plain-HTTP development cookie.
       'set-cookie': [
@@ -370,6 +421,77 @@ async function signIn(req, res) {
         ...(mode === 'secure' ? clearSessionCookies('local') : []),
       ],
     }
+  )
+}
+
+/** POST /api/v1/auth/verify: the second sign-in step. The plane checks the
+ *  code and replaces the password-only session with a new one; the console
+ *  swaps the cookie, and the new token never reaches the page. */
+async function verify(req, res) {
+  if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
+  const mode = cookieMode(req, trustProxy)
+  const token = mode ? readSessionToken(req.headers.cookie, mode) : null
+  if (!token) return sessionRequired(res)
+  const body = await readSmallBody(req, 4 * 1024)
+  if (!body) {
+    return sendJson(res, 413, {
+      data: null,
+      error: { code: 'OF_REQUEST_TOO_LARGE', message: 'verification request is too large' },
+    })
+  }
+  let upstream
+  try {
+    upstream = await fetch(planeUrl + VERIFY_PATH, {
+      method: 'POST',
+      headers: {
+        authorization: `Session ${token}`,
+        'content-type': 'application/json',
+        'x-openflare-console-request': '1',
+      },
+      body,
+      redirect: 'manual',
+    })
+  } catch {
+    return sendJson(res, 502, {
+      data: null,
+      error: { code: 'PLANE_UNAVAILABLE', message: 'the control plane is unreachable' },
+    })
+  }
+  const result = await readBoundedResponseJson(upstream, 64 * 1024, 'verify response').catch(
+    () => null
+  )
+  if (upstream.status !== 200 || !result?.data?.token) {
+    const retryAfter = upstream.headers.get('retry-after')
+    return sendJson(
+      res,
+      upstream.status === 200 ? 502 : upstream.status,
+      result ?? {
+        data: null,
+        error: { code: 'OF_SECOND_FACTOR_FAILED', message: 'verification failed' },
+      },
+      {
+        ...(retryAfter ? { 'retry-after': retryAfter } : {}),
+        // The plane already forgot the session: drop the cookie too.
+        ...(upstream.status === 401 && result?.error?.code === 'OF_SESSION_INVALID'
+          ? { 'set-cookie': clearSessionCookies(mode) }
+          : {}),
+      }
+    )
+  }
+  const { token: rotated, principal, session, aal, recoveryCodesRemaining } = result.data
+  const maxAge = (Date.parse(session?.expiresAt ?? '') - Date.now()) / 1000
+  sendJson(
+    res,
+    200,
+    {
+      data: {
+        principal,
+        session,
+        aal,
+        ...(recoveryCodesRemaining !== undefined ? { recoveryCodesRemaining } : {}),
+      },
+    },
+    { 'set-cookie': [sessionCookie(mode, rotated, Number.isFinite(maxAge) ? maxAge : 0)] }
   )
 }
 
@@ -409,7 +531,7 @@ async function handleSessionRequest(req, res, url) {
       error: { code: 'OF_BAD_PATH', message: 'malformed request path' },
     })
   }
-  if (canonical === SIGN_IN_PATH || canonical === SIGN_OUT_PATH) {
+  if (canonical === SIGN_IN_PATH || canonical === SIGN_OUT_PATH || canonical === VERIFY_PATH) {
     if (method !== 'POST') {
       return sendJson(
         res,
@@ -418,6 +540,7 @@ async function handleSessionRequest(req, res, url) {
         { allow: 'POST' }
       )
     }
+    if (canonical === VERIFY_PATH) return verify(req, res)
     return canonical === SIGN_IN_PATH ? signIn(req, res) : signOut(req, res)
   }
   const mode = cookieMode(req, trustProxy)
@@ -445,6 +568,7 @@ async function handleSessionRequest(req, res, url) {
           error: { code: 'OF_FORBIDDEN', message: 'updates need an admin session' },
         })
       }
+      if (who.pending) return sendSecondFactorRequired(res)
       return serveUpdate(req, res, update)
     }
     req.headers.authorization = `Session ${token}`
@@ -481,6 +605,8 @@ async function handleSessionRequest(req, res, url) {
     res.writeHead(503, { 'content-type': 'text/plain' }).end('identity service unavailable')
     return
   }
+  // A password-only session finishes signing in on the sign-in page.
+  if (who.pending) return redirect(signInLocation(url))
   if (who.principal.kind !== 'admin' && !memberPage(path)) return redirect('/workspace')
   serveSpa(req, res, url)
 }
@@ -514,7 +640,7 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH].includes(
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, VERIFY_PATH].includes(
       canonicalPath(new URL(url, 'http://console.local').pathname)
     )
     const bearerTarget =
@@ -584,11 +710,15 @@ const server = createServer(async (req, res) => {
       return
     }
     const update = updateTarget(url, req.method ?? 'GET')
+    const target = update ? null : proxyTarget(url)
+    // Proxied API calls carry the legacy marker and the plane refuses them
+    // itself; the updater and the pages ask first.
+    const path = new URL(url, 'http://console.local').pathname
+    if (!target && !publicStatic(path) && !(await legacyAdminPermitted(res))) return
     if (update) {
       await serveUpdate(req, res, update)
       return
     }
-    const target = proxyTarget(url)
     if (target) {
       if (mutationMethod(req) && !hasConsoleRequestHeader(req)) {
         sendCsrfRequired(res)

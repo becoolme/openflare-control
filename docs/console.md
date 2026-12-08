@@ -87,6 +87,32 @@ set it when the proxy overwrites those headers and the console port is not
 reachable around it. The all-in-one compose file sets it for its Traefik
 edge.
 
+### Two-factor authentication
+
+Settings → Two-factor authentication (Workspace for members) adds an
+authenticator app:
+
+1. **Set up authenticator app** shows a QR code and the key as text. The
+   setup expires after 10 minutes.
+2. Enter the 6-digit code from the app and select **Turn on**. The console
+   shows 10 recovery codes once, with **Copy** and **Download**. The plane
+   keeps only their hashes; Settings shows how many are left.
+3. **Regenerate recovery codes** and **Remove** each ask for a current code
+   from the app or a recovery code.
+
+With a factor enrolled, sign-in has a second step: after the password, enter
+the code from the app, or select **Use a recovery code**. Each recovery code
+works once. Until that step succeeds the session can only finish or cancel
+the sign-in: pages redirect back to `/sign-in` and API calls get
+`403 OF_SECOND_FACTOR_REQUIRED`. A successful verification replaces the
+session cookie with a new one. Failed codes are limited like failed
+passwords (`429` with `Retry-After`).
+
+The administrator can reset a member who lost the app
+(`DELETE /api/v1/members/{login}/mfa`), which also ends that member's
+sessions. An administrator who lost the app and every recovery code uses the
+break-glass command in [operations.md](operations.md#admin-second-factor-break-glass).
+
 ### Legacy Basic auth (deprecated)
 
 `CONSOLE_LEGACY_BASIC_AUTH=true` restores the previous HTTP Basic gate
@@ -94,7 +120,9 @@ edge.
 for one transition period. The console then injects the admin token for the
 administrator as before, shows a deprecation banner, and has no sign-out or
 session revocation. Unset it to switch to sign-in sessions. The mode will be
-removed in a later release.
+removed in a later release. Basic auth stops working for any login with a second factor, since a
+browser prompt cannot carry the code: the console answers `401` until the
+factor is removed or `CONSOLE_LEGACY_BASIC_AUTH` is unset.
 
 ## Worker API tokens
 

@@ -12,7 +12,10 @@ describe('console proxy surface', () => {
   })
 
   it('injects the admin token server-side and strips cookies', () => {
-    expect(source).toContain('createProxy({ planeUrl, adminToken })')
+    expect(source).toMatch(/createProxy\(\{\s*planeUrl,\s*adminToken,/)
+    // Legacy Basic requests say so, letting the plane refuse an admin with
+    // a second factor.
+    expect(source).toContain("extraHeaders: { [LEGACY_BASIC_HEADER]: 'admin' }")
     expect(proxySource).toContain('authorization = `Bearer ${adminToken}`')
     expect(proxySource).toContain('delete headers.cookie')
   })
