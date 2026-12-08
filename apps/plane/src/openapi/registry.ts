@@ -543,17 +543,32 @@ export const ContainerDeployment = named(
   })
 )
 
+const containerExecFields = {
+  execId: z.string(),
+  opId: z.string(),
+  containerId: z.string(),
+  containerName: z.string(),
+  command: z.looseObject({}),
+  replica: z.number().int().nullable(),
+  timeoutMs: z.number().int(),
+  status: z.enum(['PENDING', 'RUNNING', 'DONE', 'FAILED', 'EXPIRED']),
+  error: z.string().nullable(),
+  createdBy: z.string().nullable(),
+  createdAt: timestamp,
+  startedAt: timestamp,
+  finishedAt: timestamp,
+}
+
+export const ContainerExecSummary = named(
+  'ContainerExecSummary',
+  z.looseObject(containerExecFields),
+  'A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output.'
+)
+
 export const ContainerExec = named(
   'ContainerExec',
   z.looseObject({
-    execId: z.string(),
-    opId: z.string(),
-    containerId: z.string(),
-    containerName: z.string(),
-    command: z.looseObject({}),
-    replica: z.number().int().nullable(),
-    timeoutMs: z.number().int(),
-    status: z.enum(['PENDING', 'RUNNING', 'DONE', 'FAILED', 'EXPIRED']),
+    ...containerExecFields,
     result: z
       .looseObject({
         instance: z.string(),
@@ -567,11 +582,6 @@ export const ContainerExec = named(
         durationMs: z.number().int(),
       })
       .nullable(),
-    error: z.string().nullable(),
-    createdBy: z.string().nullable(),
-    createdAt: timestamp,
-    startedAt: timestamp,
-    finishedAt: timestamp,
   }),
   'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
 )
@@ -1741,7 +1751,9 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${C}/:name/exec`]: {
     summary: 'List recent mediated exec operations of a container',
-    response: z.looseObject({ execs: z.array(ContainerExec) }),
+    description:
+      'Returns the 50 most recent operations without their output; read one operation to get its bounded output.',
+    response: z.looseObject({ execs: z.array(ContainerExecSummary) }),
   },
   [`GET ${C}/:name/exec/:execId`]: {
     summary: 'Get a mediated exec operation and bounded output',

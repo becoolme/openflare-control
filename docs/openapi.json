@@ -11484,6 +11484,7 @@
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_exec",
         "summary": "List recent mediated exec operations of a container",
+        "description": "Returns the 50 most recent operations without their output; read one operation to get its bounded output.",
         "tags": [
           "cells",
           "teams",
@@ -11529,7 +11530,7 @@
                         "execs": {
                           "type": "array",
                           "items": {
-                            "$ref": "#/components/schemas/ContainerExec"
+                            "$ref": "#/components/schemas/ContainerExecSummary"
                           }
                         }
                       },
@@ -26142,6 +26143,36 @@
               "EXPIRED"
             ]
           },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "result": {
             "anyOf": [
               {
@@ -26199,36 +26230,6 @@
                 "type": "null"
               }
             ]
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "createdBy": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "createdAt": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "startedAt": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "finishedAt": {
-            "type": [
-              "string",
-              "null"
-            ]
           }
         },
         "required": [
@@ -26240,12 +26241,12 @@
           "replica",
           "timeoutMs",
           "status",
-          "result",
           "error",
           "createdBy",
           "createdAt",
           "startedAt",
-          "finishedAt"
+          "finishedAt",
+          "result"
         ],
         "description": "A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data."
       },
@@ -26331,6 +26332,100 @@
           "command"
         ],
         "additionalProperties": false
+      },
+      "ContainerExecSummary": {
+        "type": "object",
+        "properties": {
+          "execId": {
+            "type": "string"
+          },
+          "opId": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "command": {
+            "type": "object",
+            "properties": {}
+          },
+          "replica": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "execId",
+          "opId",
+          "containerId",
+          "containerName",
+          "command",
+          "replica",
+          "timeoutMs",
+          "status",
+          "error",
+          "createdBy",
+          "createdAt",
+          "startedAt",
+          "finishedAt"
+        ],
+        "description": "A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output."
       },
       "ContainerInput": {
         "type": "object",

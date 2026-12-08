@@ -223,6 +223,10 @@ maybe('container exec e2e', () => {
     expect(Buffer.from(readback.body.data.exec.result.stdoutBase64, 'base64').byteLength).toBe(
       512 * 1024
     )
+    const listed = await call('GET', `${base}/db/exec`)
+    const entry = listed.body.data.execs.find((e: any) => e.execId === execId)
+    expect(entry).toMatchObject({ status: 'DONE', error: null })
+    expect(entry).not.toHaveProperty('result')
     const op = await pool.query('select status,result from plane_cell_ops where id=$1', [
       created.body.data.exec.opId,
     ])

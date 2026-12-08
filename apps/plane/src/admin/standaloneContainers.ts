@@ -406,7 +406,9 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
 
 const newExecId = () => 'cex_' + randomBytes(10).toString('hex')
 
-function mapContainerExec(r: Row) {
+/** Exec operation without its output: the list response never carries
+ * `result`, which can be about 768 KiB of base64 per row. */
+function mapContainerExecSummary(r: Row) {
   return {
     execId: s(r.id),
     opId: s(r.op_id),
@@ -416,13 +418,16 @@ function mapContainerExec(r: Row) {
     replica: r.replica == null ? null : Number(r.replica),
     timeoutMs: Number(r.timeout_ms),
     status: s(r.status),
-    result: r.result ?? null,
     error: r.error == null ? null : s(r.error),
     createdBy: r.created_by == null ? null : s(r.created_by),
     createdAt: iso(r.created_at),
     startedAt: iso(r.started_at),
     finishedAt: iso(r.finished_at),
   }
+}
+
+function mapContainerExec(r: Row) {
+  return { ...mapContainerExecSummary(r), result: r.result ?? null }
 }
 
 async function loadContainerExec(db: Db, containerId: string, execId: string): Promise<Row> {
@@ -1130,11 +1135,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     await expireContainerExecs(deps.pool)
     const list = await rows(
       deps,
-      `select * from plane_container_execs where container_id=$1
+      `select id, op_id, container_id, container_name, command, replica, timeout_ms, status,
+              error, created_by, created_at, started_at, finished_at
+         from plane_container_execs where container_id=$1
         order by created_at desc, id desc limit 50`,
       [s(container.container_id)]
     )
-    return c.json({ data: { execs: list.map(mapContainerExec) } })
+    return c.json({ data: { execs: list.map(mapContainerExecSummary) } })
   })
 
   app.get(`${base}/:name/exec/:execId`, async (c) => {

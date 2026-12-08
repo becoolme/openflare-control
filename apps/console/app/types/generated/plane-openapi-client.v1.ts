@@ -10,6 +10,7 @@ import type {
   ContainerDeployment,
   ContainerExec,
   ContainerExecInput,
+  ContainerExecSummary,
   ContainerInput,
   ContainerPatch,
   ContainerPublicPort,
@@ -3142,12 +3143,12 @@ export class PlaneOpenApiClient {
     }
   }): Promise<{
     data: {
-      execs: Array<ContainerExec>
+      execs: Array<ContainerExecSummary>
     }
   }> {
     return this.request<{
       data: {
-        execs: Array<ContainerExec>
+        execs: Array<ContainerExecSummary>
       }
     }>(
       'GET',

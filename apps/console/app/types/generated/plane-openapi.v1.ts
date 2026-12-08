@@ -125,6 +125,11 @@ export type ContainerExec = {
   replica: number | null
   timeoutMs: number
   status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'EXPIRED'
+  error: string | null
+  createdBy: string | null
+  createdAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
   result: {
     instance: string
     exitCode: number
@@ -136,11 +141,6 @@ export type ContainerExec = {
     stderrTruncated: boolean
     durationMs: number
   } | null
-  error: string | null
-  createdBy: string | null
-  createdAt: string | null
-  startedAt: string | null
-  finishedAt: string | null
 }
 
 export type ContainerExecInput = {
@@ -160,6 +160,22 @@ export type ContainerExecInput = {
       }
   replica?: number
   timeoutMs?: number
+}
+
+export type ContainerExecSummary = {
+  execId: string
+  opId: string
+  containerId: string
+  containerName: string
+  command: Record<string, unknown>
+  replica: number | null
+  timeoutMs: number
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'EXPIRED'
+  error: string | null
+  createdBy: string | null
+  createdAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
 }
 
 export type ContainerInput = {
