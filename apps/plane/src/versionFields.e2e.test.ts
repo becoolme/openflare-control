@@ -826,6 +826,76 @@ maybe('version-scoped fields', () => {
     expect((await call('POST', path + '/versions/' + candidate + '/activate', {})).status).toBe(200)
     expect((await detail()).jsonVars).toEqual(vars)
   })
+  it('refuses typed variables the runtime JSON parser cannot read at every intake path', async () => {
+    const target = 'jsonlim-' + suffix
+    const root = '/api/v1/cells/' + target
+    const path = root + '/teams/' + target + '/workers/app'
+    await call('POST', '/api/v1/cells', { cellId: target })
+    await call('POST', '/api/v1/teams', { teamId: target, name: target })
+    await call('POST', root + '/workers', { teamId: target, name: 'app' })
+    await store.recordCellCapabilities(target, { cron: true, assets: false, jsonBindings: true })
+    const nest = (levels: number): unknown => {
+      let value: unknown = 1
+      for (let i = 0; i < levels; i++) value = { k: value }
+      return value
+    }
+    const modules = [
+      {
+        name: 'main.js',
+        type: 'esModule',
+        text: 'export default {fetch(){return new Response()}}',
+      },
+    ]
+    const deploy = (vars: Record<string, unknown>) =>
+      call('POST', path + '/deploy-source', { compatibilityDate: '2025-04-01', vars, modules })
+
+    // Deploy-time `vars`: depth 64 is stored, 65 and lone surrogates are not.
+    const ok = await deploy({ DEEP: nest(64), PAIR: ['😀'] })
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201)
+    const base = ok.body.data.version.versionId
+    expect(ok.body.data.version.jsonVars).toEqual({ DEEP: nest(64), PAIR: ['😀'] })
+    for (const [vars, message] of [
+      [{ DEEP: nest(65) }, 'vars.DEEP nests deeper than 64 levels'],
+      [{ LONE: ['\ud800'] }, 'vars.LONE contains a lone UTF-16 surrogate'],
+      [{ LONE: { '\udc00': 1 } }, 'vars.LONE contains a lone UTF-16 surrogate'],
+      [{ BIG: ['字'.repeat(5500)] }, 'vars.BIG exceeds the JSON binding limit'],
+    ] as const) {
+      const refused = await deploy(vars)
+      expect(refused.status).toBe(400)
+      expect(refused.body.error.message).toBe(message)
+    }
+
+    // POST .../json-vars and deploy-source's `jsonVars` patch share one schema.
+    const jsonVars = (value: Record<string, unknown>) =>
+      call('POST', path + '/json-vars', { baseVersionId: base, jsonVars: value, activate: false })
+    const patch = (value: Record<string, unknown>) =>
+      call('POST', path + '/deploy-source', {
+        baseVersionId: base,
+        jsonVars: value,
+        modules,
+        activate: false,
+        publish: false,
+      })
+    for (const [send, prefix] of [
+      [jsonVars, 'jsonVars.'],
+      [patch, ''],
+    ] as const) {
+      for (const [value, field] of [
+        [{ DEEP: nest(65) }, 'DEEP'],
+        [{ LONE: 'x\ud800'.split('') }, 'LONE'],
+        [{ KEY: { '\ud800': true } }, 'KEY'],
+      ] as const) {
+        const refused = await send(value)
+        expect(refused.status).toBe(400)
+        expect(refused.body.error.message).toBe(`Invalid request: ${prefix}${field}`)
+      }
+      // Both senders stage the same config, so the second may dedupe (200).
+      const accepted = await send({ DEEP: nest(64) })
+      expect([200, 201], JSON.stringify(accepted.body)).toContain(accepted.status)
+    }
+    expect((await call('GET', path)).body.data.worker.activeVersionId).toBe(base)
+  })
+
   it('pins name-based R2 routes across retries, removal, and same-name recreation', async () => {
     const target = 'r2-' + suffix
     const root = '/api/v1/cells/' + target
