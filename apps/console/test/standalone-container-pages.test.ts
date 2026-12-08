@@ -99,6 +99,10 @@ function mountPage(page: Component) {
       global: {
         components: {
           ContainerSpecForm,
+          ComposeImportReview: defineComponent({
+            props: { cell: String, team: String },
+            setup: () => () => h('div', { 'data-compose-review-stub': '' }),
+          }),
           StandalonePublicAccess,
           UiBadge,
           UiBanner,
@@ -123,18 +127,33 @@ function mountPage(page: Component) {
 }
 
 describe('new app source chooser', () => {
-  it('asks for a source first and offers only an image', async () => {
+  it('asks for a source first and offers image and compose import', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
     expect(w.find('form').exists()).toBe(false)
     const cards = w.findAll('[data-source-chooser] [data-source]')
-    expect(cards.map((c) => c.attributes('data-source'))).toEqual(['image'])
+    expect(cards.map((c) => c.attributes('data-source'))).toEqual(['image', 'compose'])
     expect(cards[0]!.text()).toContain('Deploy an image')
     expect(JSON.parse(cards[0]!.attributes('data-to')!)).toEqual({
       path: '/apps/new',
       query: { team: 'team-1', source: 'image' },
     })
+    expect(cards[1]!.text()).toContain('Import compose')
+    expect(JSON.parse(cards[1]!.attributes('data-to')!)).toEqual({
+      path: '/apps/new',
+      query: { team: 'team-1', source: 'compose' },
+    })
+  })
+
+  it('opens the compose review screen for ?source=compose', async () => {
+    routeQuery = { team: 'team-1', source: 'compose' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    expect(w.find('[data-compose-review-stub]').exists()).toBe(true)
+    expect(w.find('form').exists()).toBe(false)
+    expect(w.text()).toContain('Review a compose file')
   })
 
   it('opens the image form for ?source=image', async () => {

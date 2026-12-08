@@ -185,6 +185,37 @@ describe('standalone container overview', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  it('stops polling after unmount while a refresh is still in flight', async () => {
+    current = planeContainer({
+      runtime: {
+        deploymentId: 'dep_1',
+        desiredReplicas: 1,
+        readyReplicas: 0,
+        error: null,
+        observedAt: null,
+        instances: [],
+      },
+    })
+    let finishRefresh!: () => void
+    refresh.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRefresh = resolve
+        })
+    )
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    // The page leaves before the cell answers the poll.
+    w.unmount()
+    finishRefresh()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('does not poll once converged', async () => {
     mountPage(OverviewPage)
     await flushPromises()
