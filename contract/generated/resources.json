@@ -3314,6 +3314,103 @@
       "parserCases": []
     },
     {
+      "id": "mfa",
+      "owner": "mfa",
+      "api": [
+        {
+          "key": "DELETE /api/v1/auth/mfa/totp",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/members/{login}/mfa",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/auth/mfa",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/mfa/recovery-codes",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/mfa/totp",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/mfa/totp/confirm",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/verify",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "mfa",
+          "source": "contract/definitions/mfa.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.above-max-length",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.below-min-length",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.max-length",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.min-length",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.null",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.omit",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.wrong-type",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.invalid-choice",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.null",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.omit",
+        "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.wrong-type",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.above-max-length",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.below-min-length",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.max-length",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.min-length",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.null",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.omit",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.wrong-type",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.invalid-choice",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.null",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.omit",
+        "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.wrong-type",
+        "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.above-max-length",
+        "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.below-min-length",
+        "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.max-length",
+        "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.min-length",
+        "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.null",
+        "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.omit",
+        "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify.body.code.above-max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.code.below-min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.code.max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.code.min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.code.null",
+        "derived.operation.POST_api_v1_auth_verify.body.code.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.code.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify.body.method.invalid-choice",
+        "derived.operation.POST_api_v1_auth_verify.body.method.null",
+        "derived.operation.POST_api_v1_auth_verify.body.method.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.method.wrong-type"
+      ]
+    },
+    {
       "id": "notifications",
       "owner": "notifications",
       "api": [

@@ -465,6 +465,23 @@
       "runtimeSchemas": []
     },
     {
+      "id": "mfa",
+      "owner": "mfa",
+      "api": [
+        "DELETE /api/v1/auth/mfa/totp",
+        "DELETE /api/v1/members/{login}/mfa",
+        "GET /api/v1/auth/mfa",
+        "POST /api/v1/auth/mfa/recovery-codes",
+        "POST /api/v1/auth/mfa/totp",
+        "POST /api/v1/auth/mfa/totp/confirm",
+        "POST /api/v1/auth/verify"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "notifications",
       "owner": "notifications",
       "api": [
@@ -853,7 +870,8 @@
       "d1-csv-import-asset": ["d1"],
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],
-      "step-up": ["step-up"]
+      "step-up": ["step-up"],
+      "mfa": ["mfa"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

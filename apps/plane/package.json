@@ -12,6 +12,7 @@
     "start": "node dist/main.js",
     "migrate": "tsx src/migrate.ts",
     "migrate:hostnames": "tsx src/migrateHostnames.ts",
+    "mfa:break-glass": "tsx src/mfaBreakGlass.ts",
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",

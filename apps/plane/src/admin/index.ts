@@ -1,7 +1,13 @@
 import { authorizeMember, registerMembers } from './members.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
-import { authorizeSession, registerAuthSessions } from './authSessions.js'
+import {
+  LEGACY_BASIC_HEADER,
+  authorizeSession,
+  legacyBasicPermitted,
+  registerAuthSessions,
+} from './authSessions.js'
+import { registerMfa } from './mfa.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { registerProjects } from './projects.js'
@@ -107,6 +113,17 @@ export function createAdminApp(deps: AdminDeps): Hono {
     if (isAdminToken(token, expected)) {
       c.set('masterPrincipal', true)
       c.set('auditActor', { kind: 'admin', id: 'master' })
+      // The console relays a legacy Basic browser login with the admin
+      // token; that login cannot carry a second factor.
+      if (
+        c.req.header(LEGACY_BASIC_HEADER) === 'admin' &&
+        !(await legacyBasicPermitted(normalizedDeps, { kind: 'admin', login: 'admin' }))
+      )
+        throw new OfControlError(
+          401,
+          'Basic credentials are disabled for this login; sign in through the console',
+          'OF_BASIC_AUTH_DISABLED'
+        )
     } else {
       if (!expected) throw new OfControlError(401, 'Invalid management token')
       if (header.startsWith('Session '))
@@ -154,6 +171,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
   registerAuthSessions(app, normalizedDeps)
+  registerMfa(app, normalizedDeps)
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)
   // Machine-readable description of this surface, behind the same /api/v1

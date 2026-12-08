@@ -48,9 +48,8 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   )
   if (!account || (basic && credentials.login !== account.login))
     throw new OfControlError(401, 'Invalid management token')
-  // Phase-2 hook: once a member can enroll a second factor, the ambient
-  // Basic credential must stop working for that member (a browser prompt
-  // cannot carry the factor). Today nobody has one, so Basic stays allowed.
+  // A member who holds a second factor cannot use the ambient Basic
+  // credential: a browser prompt cannot carry the factor.
   if (
     basic &&
     !(await legacyBasicPermitted(deps, { kind: 'member', login: String(account.login) }))
@@ -70,6 +69,12 @@ const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]>
   ['DELETE', /^\/api\/v1\/auth\/sessions\/[^/]+$/],
   ['POST', /^\/api\/v1\/auth\/sessions\/revoke-others$/],
   ['POST', /^\/api\/v1\/auth\/sign-out$/],
+  ['POST', /^\/api\/v1\/auth\/verify$/],
+  ['GET', /^\/api\/v1\/auth\/mfa$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/totp$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/totp\/confirm$/],
+  ['DELETE', /^\/api\/v1\/auth\/mfa\/totp$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/recovery-codes$/],
 ]
 
 export function memberAuthRoute(method: string, pathname: string): boolean {

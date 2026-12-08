@@ -166,6 +166,29 @@ create index if not exists plane_console_sessions_principal
   on plane_console_sessions(principal_kind, login, created_at desc);
 create index if not exists plane_console_sessions_expiry
   on plane_console_sessions(expires_at);
+-- Second factors (one TOTP factor per principal; the operator is
+-- ('admin','admin')). The secret is sealed with the plane secrets cipher.
+-- A row with confirmed_at null is a pending enrollment (expires after 10
+-- minutes). last_step is the last accepted time step: codes at or before it
+-- are refused, so a code cannot be replayed.
+create table if not exists plane_mfa_totp (
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  secret_sealed text not null,
+  confirmed_at timestamptz,
+  last_step bigint,
+  created_at timestamptz not null default now(),
+  primary key (principal_kind, login)
+);
+-- Single-use recovery codes; only a keyed hash of each code is stored.
+create table if not exists plane_mfa_recovery_codes (
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  code_hash text not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now(),
+  primary key (principal_kind, login, code_hash)
+);
 create table if not exists plane_team_members (
   team_id text not null references plane_teams(team_id) on delete cascade,
   login text not null references plane_members(login),

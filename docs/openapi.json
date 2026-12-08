@@ -802,6 +802,403 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/auth/mfa": {
+      "get": {
+        "operationId": "get_auth_mfa",
+        "summary": "Describe the caller's second factors",
+        "description": "Console sessions, member credentials and the master token (which describes the admin).",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "totp": {
+                          "type": "object",
+                          "properties": {
+                            "enrolled": {
+                              "type": "boolean"
+                            },
+                            "confirmedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "pendingExpiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "enrolled",
+                            "confirmedAt",
+                            "pendingExpiresAt"
+                          ]
+                        },
+                        "recoveryCodes": {
+                          "type": "object",
+                          "properties": {
+                            "remaining": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "remaining"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "totp",
+                        "recoveryCodes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/auth/mfa/recovery-codes": {
+      "post": {
+        "operationId": "post_auth_mfa_recovery_codes",
+        "summary": "Regenerate recovery codes",
+        "description": "Console session only; needs a current TOTP or recovery code in the body. Replaces every recovery code with ten new ones, returned once. Audited as `auth.recovery_codes.regenerated`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "totp",
+                      "recovery"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "method",
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "recoveryCodes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "recoveryCodes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/auth/mfa/totp": {
+      "delete": {
+        "operationId": "delete_auth_mfa_totp",
+        "summary": "Remove the authenticator app",
+        "description": "Console session only; needs a current TOTP or recovery code in the body. Deletes the factor and every recovery code. Audited as `auth.mfa.removed` and notified.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "totp",
+                      "recovery"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "method",
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "removed": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "recoveryCodesDeleted": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "removed",
+                        "recoveryCodesDeleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      },
+      "post": {
+        "operationId": "post_auth_mfa_totp",
+        "summary": "Start enrolling an authenticator app",
+        "description": "Console session only. Issues a new secret, valid for 10 minutes until confirmed; calling again replaces a pending secret. One factor per principal: 409 OF_MFA_ALREADY_ENROLLED once one is confirmed. The secret is returned here only and stored sealed.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "secret": {
+                          "type": "string"
+                        },
+                        "otpauthUri": {
+                          "type": "string"
+                        },
+                        "expiresAt": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "secret",
+                        "otpauthUri",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/auth/mfa/totp/confirm": {
+      "post": {
+        "operationId": "post_auth_mfa_totp_confirm",
+        "summary": "Confirm an authenticator app enrollment",
+        "description": "Console session only. Checks a code against the pending secret, then enables the factor, raises the calling session to aal 2 and returns ten recovery codes, once. Audited as `auth.mfa.enrolled`.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "enrolled": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "aal": {
+                          "type": "number",
+                          "const": 2
+                        },
+                        "recoveryCodes": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "enrolled",
+                        "aal",
+                        "recoveryCodes"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/auth/session": {
       "get": {
         "operationId": "get_auth_session",
@@ -854,12 +1251,16 @@
                               "type": "null"
                             }
                           ]
+                        },
+                        "secondFactorRequired": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "principal",
                         "aal",
-                        "session"
+                        "session",
+                        "secondFactorRequired"
                       ]
                     }
                   },
@@ -1114,12 +1515,16 @@
                         },
                         "session": {
                           "$ref": "#/components/schemas/ConsoleSession"
+                        },
+                        "secondFactorRequired": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "token",
                         "principal",
-                        "session"
+                        "session",
+                        "secondFactorRequired"
                       ]
                     }
                   },
@@ -1398,6 +1803,119 @@
                   "properties": {
                     "data": {
                       "$ref": "#/components/schemas/StepUpPolicy"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/auth/verify": {
+      "post": {
+        "operationId": "post_auth_verify",
+        "summary": "Verify the second factor of a pending session",
+        "description": "Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once) or an unused recovery code. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Failures share a per-principal limit (429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After). Audited as `auth.second_factor.succeeded` / `.failed`; codes are never recorded.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "totp",
+                      "recovery"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "method",
+                  "code"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "principal": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "admin",
+                                "member"
+                              ]
+                            },
+                            "login": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "login"
+                          ]
+                        },
+                        "aal": {
+                          "type": "number",
+                          "const": 2
+                        },
+                        "session": {
+                          "$ref": "#/components/schemas/ConsoleSession"
+                        },
+                        "recoveryCodesRemaining": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "token",
+                        "principal",
+                        "aal",
+                        "session"
+                      ]
                     }
                   },
                   "required": [
@@ -19615,6 +20133,82 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/members/{login}/mfa": {
+      "delete": {
+        "operationId": "delete_members_by_login_mfa",
+        "summary": "Reset a member's second factor",
+        "description": "Master token only. Deletes the member's authenticator app and recovery codes and ends every console session of that member. Audited as `auth.mfa.reset`.",
+        "tags": [
+          "members"
+        ],
+        "parameters": [
+          {
+            "name": "login",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "login": {
+                          "type": "string"
+                        },
+                        "totpRemoved": {
+                          "type": "boolean"
+                        },
+                        "recoveryCodesDeleted": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "sessionsRevoked": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "login",
+                        "totpRemoved",
+                        "recoveryCodesDeleted",
+                        "sessionsRevoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/members/{login}/rotate": {
       "post": {
         "operationId": "post_members_by_login_rotate",
@@ -19782,7 +20376,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -19818,7 +20412,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -19854,7 +20448,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -19890,7 +20484,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -19926,7 +20520,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -19962,7 +20556,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -19998,7 +20592,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20034,7 +20628,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20070,7 +20664,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20111,7 +20705,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20427,7 +21021,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 9,
+                    "maxItems": 12,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -21400,7 +21994,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21436,7 +22030,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21472,7 +22066,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21508,7 +22102,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21544,7 +22138,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21580,7 +22174,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21616,7 +22210,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21652,7 +22246,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21688,7 +22282,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21729,7 +22323,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 9,
+                        "maxItems": 12,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22069,7 +22663,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 9,
+                    "maxItems": 12,
                     "type": "array",
                     "items": {
                       "type": "string",

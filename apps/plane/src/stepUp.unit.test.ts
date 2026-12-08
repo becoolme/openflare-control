@@ -161,16 +161,7 @@ describe('step-up action catalog', () => {
       expect(stepUpAction(id)?.routes.length, id).toBeGreaterThan(0)
     expect(stepUpAction('auth.policy.update')?.routes).toEqual(['PUT /api/v1/auth/step-up/policy'])
     const reserved = STEP_UP_ACTIONS.filter((a) => a.routes.length === 0).map((a) => a.id)
-    expect(reserved.sort()).toEqual(
-      [
-        'auth.mfa.enroll',
-        'auth.mfa.remove',
-        'auth.recovery_codes.regenerate',
-        'members.mfa.reset',
-        'backups.restore',
-        'installation.update.start',
-      ].sort()
-    )
+    expect(reserved.sort()).toEqual(['backups.restore', 'installation.update.start'].sort())
   })
 
   it('resolves ids from the matched route template, never from parameter values', async () => {
@@ -208,10 +199,17 @@ describe('step-up action catalog', () => {
     const body = stepUpCatalogBody()
     expect(body.categories.map((c) => c.id)).toEqual(Object.keys(STEP_UP_CATEGORIES))
     expect(body.categories.flatMap((c) => c.actions).length).toBe(STEP_UP_ACTIONS.length)
-    const reserved = body.categories
-      .flatMap((c) => c.actions)
-      .find((a) => a.id === 'auth.mfa.enroll')
-    expect(reserved).toMatchObject({ reserved: true, alwaysProtected: true, risk: 'critical' })
+    const actions = body.categories.flatMap((c) => c.actions)
+    expect(actions.find((a) => a.id === 'auth.mfa.enroll')).toMatchObject({
+      reserved: false,
+      alwaysProtected: true,
+      risk: 'critical',
+    })
+    expect(actions.find((a) => a.id === 'backups.restore')).toMatchObject({
+      reserved: true,
+      alwaysProtected: false,
+      risk: 'critical',
+    })
   })
 })
 

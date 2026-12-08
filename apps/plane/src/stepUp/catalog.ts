@@ -85,6 +85,11 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
       "Ends the caller's own session. It only removes access, so confirming it would add friction without protecting anything.",
   },
   {
+    route: 'POST /api/v1/auth/verify',
+    reason:
+      'Is itself the second-factor check that raises a password-only session to aal 2; nothing stronger exists yet to step up with.',
+  },
+  {
     route: 'DELETE /api/v1/auth/sessions/:id',
     reason:
       "Revokes one of the caller's own sessions. Revoking must stay possible without a second factor so a stolen session can be cut off at once.",
@@ -130,10 +135,25 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Change the step-up policy',
       ['PUT /api/v1/auth/step-up/policy'],
     ],
-    ['auth.mfa.enroll', 'critical', 'Enroll a second factor (authenticator app or passkey)', []],
-    ['auth.mfa.remove', 'critical', 'Remove a second factor', []],
-    ['auth.recovery_codes.regenerate', 'critical', 'Regenerate recovery codes', []],
-    ['members.mfa.reset', 'critical', "Reset a member's second factors", []],
+    [
+      'auth.mfa.enroll',
+      'critical',
+      'Enroll a second factor (authenticator app or passkey)',
+      ['POST /api/v1/auth/mfa/totp', 'POST /api/v1/auth/mfa/totp/confirm'],
+    ],
+    ['auth.mfa.remove', 'critical', 'Remove a second factor', ['DELETE /api/v1/auth/mfa/totp']],
+    [
+      'auth.recovery_codes.regenerate',
+      'critical',
+      'Regenerate recovery codes',
+      ['POST /api/v1/auth/mfa/recovery-codes'],
+    ],
+    [
+      'members.mfa.reset',
+      'critical',
+      "Reset a member's second factors",
+      ['DELETE /api/v1/members/:login/mfa'],
+    ],
   ],
   identity: [
     ['members.create', 'high', 'Create a member and its credential', ['POST /api/v1/members']],

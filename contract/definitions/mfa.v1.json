@@ -1,0 +1,248 @@
+{
+  "schemaVersion": 1,
+  "id": "mfa",
+  "version": 1,
+  "owner": "mfa",
+  "operations": [
+    {
+      "id": "auth.verify",
+      "method": "POST",
+      "path": "/api/v1/auth/verify",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/mfa.e2e.test.ts", "apps/plane/src/mfa.unit.test.ts"],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.get",
+      "method": "GET",
+      "path": "/api/v1/auth/mfa",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/mfa.e2e.test.ts", "apps/plane/src/mfa.unit.test.ts"],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.start",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/mfa.e2e.test.ts", "apps/plane/src/mfa.unit.test.ts"],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/mfa.e2e.test.ts", "apps/plane/src/mfa.unit.test.ts"],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/mfa.e2e.test.ts", "apps/plane/src/mfa.unit.test.ts"],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.recovery-codes.regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/mfa.e2e.test.ts", "apps/plane/src/mfa.unit.test.ts"],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "members.mfa.reset",
+      "method": "DELETE",
+      "path": "/api/v1/members/{login}/mfa",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/mfa.e2e.test.ts", "apps/plane/src/mfa.unit.test.ts"],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "auth.verify",
+      "method": "POST",
+      "path": "/api/v1/auth/verify",
+      "io": "body",
+      "fields": ["code", "method"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+    },
+    {
+      "operation": "auth.mfa.totp.confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm",
+      "io": "body",
+      "fields": ["code"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+    },
+    {
+      "operation": "auth.mfa.totp.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "io": "body",
+      "fields": ["code", "method"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+    },
+    {
+      "operation": "auth.mfa.recovery-codes.regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes",
+      "io": "body",
+      "fields": ["code", "method"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "auth.verify",
+      "method": "POST",
+      "path": "/api/v1/auth/verify",
+      "fields": [
+        "aal",
+        "principal.kind",
+        "principal.login",
+        "recoveryCodesRemaining",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent",
+        "token"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.get",
+      "method": "GET",
+      "path": "/api/v1/auth/mfa",
+      "fields": [
+        "recoveryCodes.remaining",
+        "totp.confirmedAt",
+        "totp.enrolled",
+        "totp.pendingExpiresAt"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.totp.start",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "fields": ["expiresAt", "otpauthUri", "secret"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.totp.confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm",
+      "fields": ["aal", "enrolled", "recoveryCodes[]"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.totp.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "fields": ["recoveryCodesDeleted", "removed"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.recovery-codes.regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes",
+      "fields": ["recoveryCodes[]"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "members.mfa.reset",
+      "method": "DELETE",
+      "path": "/api/v1/members/{login}/mfa",
+      "fields": ["login", "recoveryCodesDeleted", "sessionsRevoked", "totpRemoved"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    }
+  ]
+}

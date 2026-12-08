@@ -63,6 +63,26 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description: 'Team usage crossed 80% or 100% of a monthly quota.',
   },
+  'auth.mfa.removed': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description:
+      "A console principal's second factor was removed by its owner or reset by the admin.",
+  },
+  'auth.recovery_code.used': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description: 'A second-factor recovery code was used.',
+  },
+  'auth.mfa.break_glass': {
+    scope: 'global',
+    severity: 'error',
+    emitted: true,
+    description:
+      "The admin's second factor was cleared with the break-glass command inside the plane container.",
+  },
 } as const satisfies Record<
   string,
   {
