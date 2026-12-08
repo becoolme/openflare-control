@@ -5,6 +5,7 @@ import type { Series, SeriesPoint } from '../metrics/types.js'
 import { type AdminDeps, isMaster, parse } from './context.js'
 import { teamRole } from './members.js'
 import { pgAlertStateStore } from '../metrics/alerts.js'
+import { recordAudit } from '../audit.js'
 import {
   alertRuleInput,
   alertRulePatch,
@@ -134,16 +135,16 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   })
 
   /* ------------------------------------------------------ user-defined rules
-   * Same credential model as the alerts list: the admin token or a member
-   * session; API keys are refused by the missing `metrics` scope. Members
+   * Same credential model as the alerts list: the master principal (admin
+   * token or admin console session) or a member (session or credential); API keys are refused by the missing `metrics` scope. Members
    * read the rules of teams they belong to and write them as deployers;
    * platform-global rules (teamId null) belong to the admin token alone.
    */
   type Actor = { admin: boolean; login: string | undefined }
   const actor = (c: Context): Actor => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    const admin = isAdminToken(token, deps.adminToken ?? '')
+    // The master principal is resolved by the /api/v1/* auth middleware
+    // (master token or admin console session), like the alerts list above.
+    const admin = isMaster(c)
     const login = admin ? undefined : (c.get('member') as { login?: string } | undefined)?.login
     if (!admin && !login)
       throw new OfControlError(
@@ -238,7 +239,6 @@ async function writeAlertRuleAudit(
   action: string,
   rule: AlertRule
 ): Promise<void> {
-  const { recordAudit } = await import('../audit.js')
   await recordAudit(
     c,
     {

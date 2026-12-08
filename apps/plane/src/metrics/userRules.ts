@@ -16,6 +16,14 @@
  * difference between consecutive slots, for the counter metrics (cpu_seconds,
  * net_*_bytes); slots after a counter reset carry no rate and do not count as
  * breaching, so a restart resolves instead of false-firing.
+ *
+ * Rules run on the metrics maintenance round (`PLANE_METRICS_MAINTAIN_MS`,
+ * default five minutes); the window itself is still read in one-minute
+ * slots. Evaluation is bounded: at most `MAX_RULES_PER_SCOPE` rules per team
+ * (platform-global rules count as one scope), `MAX_CANDIDATES_PER_RULE`
+ * subjects per rule and a per-round candidate and time budget. A rule that
+ * throws, is truncated or is skipped for budget is reported in `held`, so
+ * the shared diff keeps its previous alert state instead of resolving it.
  */
 import type { Pool } from 'pg'
 import { z } from 'zod'
@@ -37,6 +45,25 @@ export const TEAM_RULE_LABEL: Partial<Record<RuleBucket, string>> = {
 const MIN = 60_000
 export const RULE_FOR_MS = { min: MIN, max: 24 * 60 * MIN }
 const SLOT_MS = MIN
+
+/** Bounds that keep one team (or one rule) from starving the round. */
+export interface UserRuleLimits {
+  /** Rules per team; platform-global rules (teamId null) share one scope. */
+  rulesPerScope: number
+  /** Subjects (groupBy combinations) one rule may yield per round. */
+  candidatesPerRule: number
+  /** Subjects all rules together may yield per round. */
+  candidatesPerRound: number
+  /** Wall-clock budget for one round of user rules. */
+  roundBudgetMs: number
+}
+
+export const USER_RULE_LIMITS: UserRuleLimits = {
+  rulesPerScope: 50,
+  candidatesPerRule: 200,
+  candidatesPerRound: 5_000,
+  roundBudgetMs: 5_000,
+}
 
 const metricName = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/)
 const labelName = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/)
@@ -163,39 +190,67 @@ export async function listAlertRules(pool: Pick<Pool, 'query'>): Promise<AlertRu
 }
 
 export async function createAlertRule(
-  pool: Pick<Pool, 'query'>,
-  input: z.infer<typeof alertRuleInput>
+  pool: Pick<Pool, 'connect'>,
+  input: z.infer<typeof alertRuleInput>,
+  limits: Pick<UserRuleLimits, 'rulesPerScope'> = USER_RULE_LIMITS
 ): Promise<AlertRule> {
   const { match, groupBy } = validateRuleSemantics(input)
   const ruleId = `ar_${crypto.randomUUID().replaceAll('-', '')}`
   const teamId = input.teamId ?? null
-  if (teamId) {
-    const { rowCount } = await pool.query('select 1 from plane_teams where team_id=$1', [teamId])
-    if (!rowCount) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+  const client = await pool.connect()
+  try {
+    await client.query('begin')
+    // Serialize creates per scope so concurrent requests cannot both pass
+    // the cap check; the lock ends with the transaction.
+    await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+      `plane-alert-rules:${teamId ?? ''}`,
+    ])
+    if (teamId) {
+      const { rowCount } = await client.query('select 1 from plane_teams where team_id=$1', [
+        teamId,
+      ])
+      if (!rowCount) throw new OfControlError(404, 'Team not found', 'OF_TEAM_NOT_FOUND')
+    }
+    const { rows: counted } = await client.query(
+      'select count(*)::int as n from plane_alert_rules where team_id is not distinct from $1',
+      [teamId]
+    )
+    if (Number(counted[0]?.n ?? 0) >= limits.rulesPerScope)
+      throw new OfControlError(
+        409,
+        `${teamId ? 'This team' : 'The platform'} already has ${limits.rulesPerScope} alert rules; delete one before creating another`,
+        'OF_ALERT_RULE_LIMIT'
+      )
+    const { rows } = await client.query(
+      `insert into plane_alert_rules
+         (rule_id, team_id, name, bucket, metric, denominator_metric, match, group_by,
+          comparison, threshold, for_ms, rate, enabled)
+       values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13)
+       returning *`,
+      [
+        ruleId,
+        teamId,
+        input.name,
+        input.bucket,
+        input.metric,
+        input.denominatorMetric ?? null,
+        JSON.stringify(match),
+        JSON.stringify(groupBy),
+        input.comparison,
+        input.threshold,
+        input.forMs,
+        input.rate === true,
+        input.enabled !== false,
+      ]
+    )
+    await client.query('commit')
+    return mapRow(rows[0])
+  } catch (error) {
+    await client.query('rollback').catch(() => {})
+    throw error
+  } finally {
+    client.release()
   }
-  const { rows } = await pool.query(
-    `insert into plane_alert_rules
-       (rule_id, team_id, name, bucket, metric, denominator_metric, match, group_by,
-        comparison, threshold, for_ms, rate, enabled)
-     values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11,$12,$13)
-     returning *`,
-    [
-      ruleId,
-      teamId,
-      input.name,
-      input.bucket,
-      input.metric,
-      input.denominatorMetric ?? null,
-      JSON.stringify(match),
-      JSON.stringify(groupBy),
-      input.comparison,
-      input.threshold,
-      input.forMs,
-      input.rate === true,
-      input.enabled !== false,
-    ]
-  )
-  return mapRow(rows[0])
 }
 
 export async function patchAlertRule(
@@ -369,13 +424,79 @@ export function evaluateRule(store: MetricsStore, rule: AlertRule, now: number):
   return out
 }
 
-/** All enabled rules' candidates; disabled rules yield nothing, which is
- *  exactly what resolves their open alerts in the shared diff. */
+export interface UserRuleEvaluation {
+  candidates: RuleCandidate[]
+  /** Rules whose previous alert state must be kept this round: the rule
+   *  threw, was truncated at the per-rule cap, or was skipped for budget.
+   *  Without this, their missing candidates would resolve open alerts. */
+  held: Set<`user:${string}`>
+}
+
+export interface EvaluateUserRulesOptions {
+  limits?: Partial<UserRuleLimits>
+  /** Monotonic clock for the round budget (tests inject one). */
+  clock?: () => number
+  log?: (msg: string, extra?: Record<string, unknown>) => void
+}
+
+const defaultLog = (msg: string, extra?: Record<string, unknown>) =>
+  console.warn(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : '')
+
+/** All enabled rules' candidates; disabled and deleted rules yield nothing,
+ *  which is exactly what resolves their open alerts in the shared diff.
+ *
+ *  Each rule is isolated: a rule that throws is logged and held, and the
+ *  other rules (and the built-in alerts evaluated by the caller) still run.
+ *  The round starts at a rotating offset so a budget that runs out does not
+ *  always skip the same rules. */
 export async function evaluateUserRules(
   store: MetricsStore,
   pool: Pick<Pool, 'query'>,
-  now: number
-): Promise<RuleCandidate[]> {
+  now: number,
+  options: EvaluateUserRulesOptions = {}
+): Promise<UserRuleEvaluation> {
+  const limits = { ...USER_RULE_LIMITS, ...options.limits }
+  const clock = options.clock ?? (() => performance.now())
+  const log = options.log ?? defaultLog
   const rules = (await listAlertRules(pool)).filter((r) => r.enabled)
-  return rules.flatMap((rule) => evaluateRule(store, rule, now))
+  const candidates: RuleCandidate[] = []
+  const held = new Set<`user:${string}`>()
+  const started = clock()
+  const offset = rules.length ? Math.floor(now / SLOT_MS) % rules.length : 0
+  const skipped: string[] = []
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[(offset + i) % rules.length]!
+    const id = `user:${rule.ruleId}` as const
+    if (
+      candidates.length >= limits.candidatesPerRound ||
+      clock() - started >= limits.roundBudgetMs
+    ) {
+      held.add(id)
+      skipped.push(rule.ruleId)
+      continue
+    }
+    let out: RuleCandidate[]
+    try {
+      out = evaluateRule(store, rule, now)
+    } catch (error) {
+      held.add(id)
+      log('alert rule evaluation failed', {
+        ruleId: rule.ruleId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      continue
+    }
+    const room = Math.min(limits.candidatesPerRule, limits.candidatesPerRound - candidates.length)
+    if (out.length > room) {
+      held.add(id)
+      log('alert rule truncated', { ruleId: rule.ruleId, subjects: out.length, kept: room })
+      // Deterministic: the same subjects survive every round.
+      out = out.sort((a, b) => (a.subject < b.subject ? -1 : a.subject > b.subject ? 1 : 0))
+      out = out.slice(0, room)
+    }
+    candidates.push(...out)
+  }
+  if (skipped.length)
+    log('alert rule round budget exhausted', { skipped: skipped.length, rules: rules.length })
+  return { candidates, held }
 }

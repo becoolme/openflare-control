@@ -260,6 +260,82 @@ maybe('metric alerts e2e', () => {
     ).toBe(404)
   })
 
+  it('caps rules per team with a 409 and leaves other teams unaffected', async () => {
+    for (let i = 0; i < 50; i++) {
+      const res = await call(
+        '/api/v1/metrics/alert-rules',
+        undefined,
+        'POST',
+        ruleBody({ name: `cap ${i}` })
+      )
+      expect(res.status, `rule ${i}`).toBe(201)
+    }
+    const over = await call(
+      '/api/v1/metrics/alert-rules',
+      undefined,
+      'POST',
+      ruleBody({ name: 'cap 50' })
+    )
+    expect(over.status).toBe(409)
+    expect(over.body.error.code).toBe('OF_ALERT_RULE_LIMIT')
+    const { rows } = await pool.query(
+      'select count(*)::int as n from plane_alert_rules where team_id=$1',
+      [teamA]
+    )
+    expect(rows[0].n).toBe(50)
+    // The cap is per team: another team can still create rules.
+    expect(
+      (await call('/api/v1/metrics/alert-rules', undefined, 'POST', ruleBody({ teamId: teamB })))
+        .status
+    ).toBe(201)
+    await pool.query('delete from plane_alert_rules')
+  })
+
+  it('accepts an admin console session as the master principal for rules', async () => {
+    const password = 'metric-alerts-console-password-0123456789'
+    const consoleApp = createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: {
+        put: async () => ({ key: 'x', sha256: 'f'.repeat(64) }),
+        get: async () => null,
+      },
+      adminToken: TOKEN,
+      consolePassword: password,
+      secrets: createSecretsCipher('test-secrets-cipher-key-0001'),
+    })
+    const request = async (path: string, init: RequestInit) => {
+      const res = await consoleApp.request(path, init)
+      const text = await res.text()
+      return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+    }
+    const signIn = await request('/api/v1/auth/sign-in', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'admin', password }),
+    })
+    expect(signIn.status, JSON.stringify(signIn.body)).toBe(201)
+    const headers = {
+      authorization: `Session ${signIn.body.data.token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    }
+    const created = await request('/api/v1/metrics/alert-rules', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(ruleBody({ name: 'console rule' })),
+    })
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const ruleId = created.body.data.rule.ruleId
+    // An admin session sees rules outside any team grant, like the token.
+    const listed = await request('/api/v1/metrics/alert-rules', { headers })
+    expect(listed.body.data.rules.map((r: any) => r.ruleId)).toContain(ruleId)
+    expect(
+      (await request(`/api/v1/metrics/alert-rules/${ruleId}`, { method: 'DELETE', headers })).status
+    ).toBe(200)
+  })
+
   it('enforces the member/admin split on rules', async () => {
     const deployer = await call('/api/v1/members', undefined, 'POST', {
       login: `dpl${tag}`,

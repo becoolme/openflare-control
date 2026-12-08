@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import type { Pool } from 'pg'
 import { join } from 'node:path'
-import { evaluateRule, validateRuleSemantics, type AlertRule } from './userRules.js'
+import {
+  createAlertRule,
+  evaluateRule,
+  evaluateUserRules,
+  validateRuleSemantics,
+  type AlertRule,
+} from './userRules.js'
 import { bucketDefaults } from './config.js'
 import { MetricsStore } from './store.js'
 import type { BucketName, Point } from './types.js'
@@ -235,5 +242,173 @@ describe('evaluateRule', () => {
     store.write('container', flat)
     const c3 = evaluateRule(store, rateRule, NOW)[0]!
     expect(c3.firing).toBe(false)
+  })
+})
+
+/** The plane_alert_rules row a rule maps from, for a fake pool. */
+const dbRow = (r: AlertRule) => ({
+  rule_id: r.ruleId,
+  team_id: r.teamId,
+  name: r.name,
+  bucket: r.bucket,
+  metric: r.metric,
+  denominator_metric: r.denominatorMetric,
+  match: r.match,
+  group_by: r.groupBy,
+  comparison: r.comparison,
+  threshold: r.threshold,
+  for_ms: r.forMs,
+  rate: r.rate,
+  enabled: r.enabled,
+  created_at: new Date(r.createdAt),
+  updated_at: new Date(r.updatedAt),
+})
+const rulesPool = (rules: AlertRule[]) =>
+  ({ query: async () => ({ rows: rules.map(dbRow) }) }) as unknown as Pick<Pool, 'query'>
+// The same minute for every round below: the rotating start offset is then
+// fixed, and `NOW / MIN` is a multiple of every rule count used here.
+const ROUND = NOW
+
+describe('evaluateUserRules', () => {
+  it('isolates a throwing rule: it is logged and held, the others still evaluate', async () => {
+    writeMemRatio(6, 0.95)
+    const good = rule({ ruleId: 'ar_good' })
+    const bad = rule({ ruleId: 'ar_bad', metric: 'cpu_seconds', denominatorMetric: null })
+    const failing = new Proxy(store, {
+      get(target, prop) {
+        if (prop !== 'query') {
+          const value = Reflect.get(target, prop) as unknown
+          return typeof value === 'function' ? value.bind(target) : value
+        }
+        return (bucket: BucketName, q: { metric: string }) => {
+          if (q.metric === 'cpu_seconds') throw new Error('corrupt bucket')
+          return target.query(bucket, q as Parameters<MetricsStore['query']>[1])
+        }
+      },
+    })
+    const logs: Array<[string, Record<string, unknown> | undefined]> = []
+    const out = await evaluateUserRules(failing, rulesPool([bad, good]), ROUND, {
+      log: (msg, extra) => logs.push([msg, extra]),
+    })
+    expect(out.candidates.map((c) => [c.rule, c.firing])).toEqual([['user:ar_good', true]])
+    expect([...out.held]).toEqual(['user:ar_bad'])
+    expect(logs).toEqual([
+      ['alert rule evaluation failed', { ruleId: 'ar_bad', error: 'corrupt bucket' }],
+    ])
+  })
+
+  it('skips disabled rules without holding them, so their alerts resolve', async () => {
+    writeMemRatio(6, 0.95)
+    const out = await evaluateUserRules(store, rulesPool([rule({ enabled: false })]), ROUND)
+    expect(out.candidates).toEqual([])
+    expect(out.held.size).toBe(0)
+  })
+
+  it('caps the subjects of one rule deterministically and holds the rule', async () => {
+    for (const id of ['ctr-3', 'ctr-1', 'ctr-2'])
+      writeMemRatio(6, 0.95, { ...ctrLabels, container_id: id })
+    const logs: string[] = []
+    const out = await evaluateUserRules(store, rulesPool([rule()]), ROUND, {
+      limits: { candidatesPerRule: 2 },
+      log: (msg) => logs.push(msg),
+    })
+    expect(out.candidates.map((c) => c.subject)).toEqual([
+      'container:team-a:ctr-1:i-0',
+      'container:team-a:ctr-2:i-0',
+    ])
+    expect([...out.held]).toEqual(['user:ar_test'])
+    expect(logs).toEqual(['alert rule truncated'])
+  })
+
+  it('stops at the per-round subject budget and holds the rules it skipped', async () => {
+    writeMemRatio(6, 0.95)
+    writeMemRatio(6, 0.95, { ...ctrLabels, container_id: 'ctr-2' })
+    const rules = [rule({ ruleId: 'ar_a' }), rule({ ruleId: 'ar_b' })]
+    const out = await evaluateUserRules(store, rulesPool(rules), ROUND, {
+      limits: { candidatesPerRound: 2 },
+      log: () => {},
+    })
+    expect(out.candidates.map((c) => c.rule)).toEqual(['user:ar_a', 'user:ar_a'])
+    expect([...out.held]).toEqual(['user:ar_b'])
+  })
+
+  it('stops at the per-round time budget and rotates the starting rule', async () => {
+    writeMemRatio(6, 0.95)
+    const rules = [rule({ ruleId: 'ar_a' }), rule({ ruleId: 'ar_b' })]
+    // Every clock read advances 10 ms; the budget admits only the first rule.
+    const ticking = () => {
+      let t = 0
+      return () => (t += 10)
+    }
+    const first = await evaluateUserRules(store, rulesPool(rules), ROUND, {
+      limits: { roundBudgetMs: 15 },
+      clock: ticking(),
+      log: () => {},
+    })
+    expect(first.candidates.map((c) => c.rule)).toEqual(['user:ar_a'])
+    expect([...first.held]).toEqual(['user:ar_b'])
+    // The next round starts one rule further, so ar_b is not starved.
+    const next = await evaluateUserRules(store, rulesPool(rules), ROUND + MIN, {
+      limits: { roundBudgetMs: 15 },
+      clock: ticking(),
+      log: () => {},
+    })
+    expect(next.candidates.map((c) => c.rule)).toEqual(['user:ar_b'])
+    expect([...next.held]).toEqual(['user:ar_a'])
+  })
+})
+
+describe('createAlertRule', () => {
+  const input = {
+    name: 'mem',
+    teamId: 'team-a',
+    bucket: 'container' as const,
+    metric: 'memory_bytes',
+    comparison: 'gt' as const,
+    threshold: 0.9,
+    forMs: 5 * MIN,
+  }
+  function fakePool(existing: number) {
+    const sql: string[] = []
+    let released = 0
+    const client = {
+      query: async (text: string, params: unknown[] = []) => {
+        sql.push(text.trim().split(/\s+/).slice(0, 2).join(' '))
+        if (text.startsWith('select 1 from plane_teams')) return { rowCount: 1, rows: [{}] }
+        if (text.includes('count(*)')) return { rows: [{ n: existing }] }
+        if (text.includes('insert into plane_alert_rules'))
+          return { rows: [dbRow(rule({ ruleId: String(params[0]) }))] }
+        return { rows: [] }
+      },
+      release: () => {
+        released++
+      },
+    }
+    return {
+      pool: { connect: async () => client } as never,
+      sql,
+      released: () => released,
+    }
+  }
+
+  it('refuses a rule past the per-team cap with 409 and rolls back', async () => {
+    const fake = fakePool(3)
+    await expect(createAlertRule(fake.pool, input, { rulesPerScope: 3 })).rejects.toMatchObject({
+      status: 409,
+      errorCode: 'OF_ALERT_RULE_LIMIT',
+    })
+    expect(fake.sql).toContain('rollback')
+    expect(fake.sql.some((q) => q.startsWith('insert'))).toBe(false)
+    expect(fake.released()).toBe(1)
+  })
+
+  it('creates under the cap inside one locked transaction', async () => {
+    const fake = fakePool(2)
+    const created = await createAlertRule(fake.pool, input, { rulesPerScope: 3 })
+    expect(created.ruleId).toMatch(/^ar_[0-9a-f]{32}$/)
+    expect(fake.sql[0]).toBe('begin')
+    expect(fake.sql[1]).toBe('select pg_advisory_xact_lock(hashtext($1))')
+    expect(fake.sql.at(-1)).toBe('commit')
+    expect(fake.released()).toBe(1)
   })
 })

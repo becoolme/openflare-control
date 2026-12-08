@@ -880,7 +880,8 @@
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],
-      "mfa": ["mfa"]
+      "mfa": ["mfa"],
+      "metrics-alert-rules": ["metrics"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

@@ -154,11 +154,14 @@ function describeFields(schema: any, prefix = '', out: FieldInfo[] = [], depth =
     return out
   }
   if (type === 'record') {
+    // Like array elements: a value schema such as `z.enum(...).nullable()`
+    // accepts null per key, so its nullability belongs to `<prefix>.*`.
+    const value = unwrap(current.def.valueType)
     const row = fieldInfo(
       `${prefix}.*`,
       current.def.valueType,
       unwrapped.optional,
-      unwrapped.nullable,
+      unwrapped.nullable || value.nullable,
       unwrapped.defaulted
     )
     if (unwrapped.defaulted && unwrapped.defaultValue !== undefined)

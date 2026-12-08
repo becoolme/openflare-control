@@ -880,6 +880,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/notifications/channels/:channelId/test'],
     ],
     ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
+    [
+      'metrics.alert_rule.create',
+      'low',
+      'Create a metric alert rule',
+      ['POST /api/v1/metrics/alert-rules'],
+    ],
+    [
+      'metrics.alert_rule.update',
+      'low',
+      'Change or disable a metric alert rule',
+      ['PATCH /api/v1/metrics/alert-rules/:ruleId'],
+    ],
+    [
+      'metrics.alert_rule.delete',
+      'low',
+      'Delete a metric alert rule',
+      ['DELETE /api/v1/metrics/alert-rules/:ruleId'],
+    ],
   ],
 }
 

@@ -3329,7 +3329,13 @@
           ]
         }
       ],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "metrics-alert-rules",
+          "source": "contract/definitions/metrics-alert-rules.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
         "derived.operation.PATCH_api_v1_metrics_alert_rules_ruleId.body.comparison.invalid-choice",
