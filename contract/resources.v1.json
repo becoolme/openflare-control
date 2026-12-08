@@ -96,7 +96,8 @@
         "POST /api/v1/backups",
         "POST /api/v1/backups/volumes/{volumeId}/run",
         "PUT /api/v1/backups/settings",
-        "PUT /api/v1/backups/volumes/policies"
+        "PUT /api/v1/backups/volumes/policies",
+        "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection"
       ],
       "bindings": [],
       "runtime": [],
@@ -291,6 +292,19 @@
       "runtime": ["DurableObject"],
       "inventory": ["durable-objects"],
       "runtimeSchemas": ["DeletionDesired", "DoClassDesired"]
+    },
+    {
+      "id": "domains-tls",
+      "owner": "domains-tls",
+      "api": [
+        "GET /api/v1/cells/{cellId}/certificates",
+        "GET /api/v1/certificates",
+        "POST /api/v1/certificates/import"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
     },
     {
       "id": "edge-tokens",
@@ -871,6 +885,7 @@
     "control": {
       "binding-examples": ["vectorize", "service-bindings", "teams"],
       "d1-insights-typed": ["d1"],
+      "domains-tls-typed": ["domains-tls"],
       "extended-binding-smokes": [
         "analytics-engine",
         "flagship",
@@ -894,6 +909,7 @@
       "queue-response": ["queues"],
       "container-public-tcp-typed": ["containers"],
       "container-exec": ["containers"],
+      "container-pre-deploy-backups": ["containers"],
       "d1-csv-import-asset": ["d1"],
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],

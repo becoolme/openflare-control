@@ -85,7 +85,7 @@ const digest = (d: StandaloneDeployment) => {
             <UiBadge v-if="d.tlsAudit?.status" :tone="d.tlsAudit.status === 'ok' ? 'ok' : d.tlsAudit.status === 'failed' ? 'err' : 'warn'" style="margin-left: 4px">{{ tlsAuditLabel(d) }}</UiBadge>
             <div v-if="d.tlsAudit?.error" class="muted sm" style="max-width: 420px; overflow-wrap: anywhere">{{ d.tlsAudit.error }}</div>
           </td>
-          <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div></td>
+          <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">backed up before deploy: {{ d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }}</div></td>
           <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
           <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>
           <td style="text-align: right"><UiButton v-if="d.deploymentId !== activeId" variant="secondary" size="sm" @click="target = d">Roll back</UiButton></td>

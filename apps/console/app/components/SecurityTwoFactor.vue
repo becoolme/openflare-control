@@ -34,7 +34,7 @@ type Gated =
   | { kind: 'remove-totp' }
   | { kind: 'remove-passkey'; passkey: PasskeyItem }
 
-const { principal, legacyBasicAuth, refresh: refreshAuth } = useConsoleAuth()
+const { principal, legacyBasicAuth, enrollmentRequired, refresh: refreshAuth } = useConsoleAuth()
 const toasts = useToasts()
 const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
@@ -240,13 +240,14 @@ function submitGated() {
       method.value === 'passkey'
         ? await passkeyProof('step_up')
         : { method: method.value, code: code.value.trim() }
+    let message: string
     if (action.kind === 'regenerate') {
       const result = await consoleApi<{ recoveryCodes: string[] }>(
         '/api/v1/auth/mfa/recovery-codes',
         { method: 'POST', body }
       )
       issued.value = result.recoveryCodes
-      note.value = 'New recovery codes issued; the previous ones no longer work.'
+      message = 'New recovery codes issued; the previous ones no longer work.'
     } else {
       const path =
         action.kind === 'remove-totp'
@@ -258,13 +259,18 @@ function submitGated() {
         action.kind === 'remove-totp'
           ? 'Authenticator app removed.'
           : `Passkey "${action.passkey.nickname}" removed.`
-      note.value = result.lastFactor
+      message = result.lastFactor
         ? `${what} Two-factor authentication is off; your other sessions were signed out.`
         : what
     }
     gated.value = null
     code.value = ''
-    await reload()
+    // The note describes the new state: show it once the factor list is fresh.
+    try {
+      await reload()
+    } finally {
+      note.value = message
+    }
   })
 }
 
@@ -290,7 +296,7 @@ const proofLabel: Record<ProofMethod, string> = {
 </script>
 
 <template>
-  <section v-if="!legacyBasicAuth" class="card pnl" data-test="security-two-factor">
+  <section v-if="!legacyBasicAuth" id="security" class="card pnl" data-test="security-two-factor">
     <header class="pnl-h"
       ><h3 class="pnl-t">Two-factor authentication</h3
       ><span class="pnl-sub">A passkey or an authenticator app code after your password</span
@@ -303,6 +309,14 @@ const proofLabel: Record<ProofMethod, string> = {
           >Regenerate recovery codes</UiButton
         ></div
       ></header
+    >
+    <UiBanner
+      v-if="enrollmentRequired && status && !anyFactor"
+      tone="warn"
+      icon="lock"
+      data-test="mfa-enrollment-required"
+      >Set up a passkey or an authenticator app to continue. The security policy requires a second
+      factor for this account; the rest of the console is unavailable until one is on.</UiBanner
     >
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>

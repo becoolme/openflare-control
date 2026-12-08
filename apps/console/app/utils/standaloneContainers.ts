@@ -158,6 +158,14 @@ export interface StandaloneTlsAudit {
   }[]
 }
 
+export interface PreDeployBackup {
+  backupId: string
+  volumeId: string
+  status: string
+  bytes: number | null
+  sha256: string | null
+}
+
 export interface StandaloneDeployment {
   deploymentId: string
   /** CREATE, CONFIG, RESTART, ROLLBACK, … */
@@ -168,6 +176,8 @@ export interface StandaloneDeployment {
   spec?: { image?: string; imageDigest?: string | null } | null
   /** Post-deploy TLS evidence; null when no verified custom domain existed. */
   tlsAudit?: StandaloneTlsAudit | null
+  /** Volume backups a deploy waited for before it started. */
+  preDeployBackups?: PreDeployBackup[]
   /** Older mocked shape. */
   status?: string
   image?: string

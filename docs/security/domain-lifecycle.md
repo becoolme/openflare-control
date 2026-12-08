@@ -134,6 +134,13 @@ team's DELETE on the owner's path returns 404.
 - `DELETE /api/v1/cells/:cellId` refuses with `409 OF_CELL_NOT_EMPTY` while
   live standalone containers remain on the cell. Workers and endpoints are
   removed with the cell as before.
+- The delete locks the `plane_cells` row before cleanup, so a missing cell
+  returns `404 OF_CELL_NOT_FOUND` before any delete instead of committing the
+  cleanup first, and it serialises with writers that hold the same cell lock.
+  It also removes `plane_r2_mounts` (the only table with encrypted remote
+  credentials for the cell) and purges the cell's soft-deleted containers,
+  retained volumes, container status and tombstones. A re-created cell id
+  therefore starts without the old cell's resources or volume records.
 
 **Tests** (`4. route index and cell removal`, plus the updated route-index
 case in `edgeMultiServer.e2e.test.ts`):

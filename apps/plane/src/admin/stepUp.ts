@@ -10,36 +10,33 @@ import {
   stepUpPolicyUpdateInput,
   type StepUpPolicy,
 } from '../stepUp/policy.js'
-import { type AdminDeps, iso, isAdminToken, parse, readJson, rows } from './context.js'
+import { type AdminDeps, iso, isAdminToken, isMaster, parse, readJson, rows } from './context.js'
+import { STEP_UP_POLICY_COLUMNS as POLICY_COLUMNS } from '../stepUp/enforce.js'
 
 /**
- * Step-up action catalog and policy (2FA step-up design, #374). Master token
- * only: no API key (not even `*`), member or worker token may read or change
- * which actions need a second factor.
+ * Step-up action catalog and policy (2FA step-up design, #374). Master only
+ * (the admin token or an admin console session): no API key (not even `*`),
+ * member or worker token may read or change which actions need a second
+ * factor.
  *
  *   GET /api/v1/auth/step-up/actions   the catalog, grouped by category
  *   GET /api/v1/auth/step-up/policy    the effective policy
- *   PUT /api/v1/auth/step-up/policy    partial update, audited
+ *   PUT /api/v1/auth/step-up/policy    partial update, audited; itself the
+ *                                      always-protected `auth.policy.update`
  *
- * This phase stores and serves the policy; nothing enforces it yet.
+ * Enforcement: stepUp/enforce.ts.
  */
 
 const PREFIX = '/api/v1/auth/step-up'
 
 function requireMaster(c: Context, deps: AdminDeps): void {
+  if (isMaster(c)) return
   const header = c.req.header('authorization') ?? ''
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (!deps.adminToken || !isAdminToken(token, deps.adminToken)) {
-    throw new OfControlError(
-      403,
-      'The step-up policy requires the master admin token',
-      'OF_STEP_UP_MASTER_ONLY'
-    )
+    throw new OfControlError(403, 'The step-up policy requires the admin', 'OF_STEP_UP_MASTER_ONLY')
   }
 }
-
-const POLICY_COLUMNS =
-  'require_enrollment, sign_in_required, grace_minutes, member_bearer_allowed, actions, updated_at, updated_by'
 
 function policyBody(policy: StepUpPolicy, row?: Record<string, unknown>) {
   return {

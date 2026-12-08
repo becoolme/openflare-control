@@ -29,6 +29,7 @@ import { registerFlagship } from './flagship.js'
 import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
+import { registerCertificates } from './certificates.js'
 import { registerLogs } from './logs.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
@@ -52,6 +53,7 @@ import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
 import { registerStepUp } from './stepUp.js'
+import { stepUpMiddleware } from '../stepUp/enforce.js'
 import { registerSystemAdvisories } from './systemAdvisories.js'
 import {
   OPENAPI_PATH,
@@ -136,6 +138,10 @@ export function createAdminApp(deps: AdminDeps): Hono {
     }
     await next()
   })
+  // Step-up: after authentication (the principal is known) and after route
+  // matching (Hono resolves every handler up front, so the catalog action of
+  // the matched route is known here), before any handler runs.
+  app.use('/api/v1/*', stepUpMiddleware(normalizedDeps.pool))
 
   registerCells(app, normalizedDeps)
   registerMembers(app, normalizedDeps)
@@ -148,6 +154,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerEnvironments(app, normalizedDeps)
   registerProjects(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
+  registerCertificates(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)
