@@ -203,6 +203,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
@@ -920,6 +921,7 @@
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],
       "mfa": ["mfa"],
+      "tls-verification": ["workers", "containers"],
       "metrics-alert-rules": ["metrics"],
       "system-advisories": ["system-advisories"]
     },

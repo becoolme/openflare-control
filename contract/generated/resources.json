@@ -1065,6 +1065,11 @@
           "typed": false
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
           "schema": null,
           "typed": false
@@ -1199,6 +1204,11 @@
           "repo": "control",
           "id": "container-rollback",
           "source": "contract/definitions/container-rollback.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "tls-verification",
+          "source": "contract/definitions/tls-verification.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -6501,8 +6511,8 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
@@ -6728,6 +6738,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "tls-verification",
+          "source": "contract/definitions/tls-verification.v1.json"
+        },
         {
           "repo": "runtime",
           "id": "runtime.ack.tailConsumers",

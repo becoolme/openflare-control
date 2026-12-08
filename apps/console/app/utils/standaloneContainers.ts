@@ -144,6 +144,21 @@ export interface TemplateConnection {
   cli: string
 }
 
+export interface StandaloneTlsAudit {
+  version?: number
+  status?: 'ok' | 'failed' | 'unknown'
+  error?: string | null
+  checkedAt?: string
+  hostnames?: {
+    hostname: string
+    status: string
+    error: string | null
+    errorKind: string | null
+    certExpiresAt: string | null
+    actionRequired: boolean
+  }[]
+}
+
 export interface PreDeployBackup {
   backupId: string
   volumeId: string
@@ -163,6 +178,8 @@ export interface StandaloneDeployment {
   imageDigest?: string | null
   envKeys?: string[]
   spec?: { image?: string; imageDigest?: string | null } | null
+  /** Post-deploy TLS evidence; null when no verified custom domain existed. */
+  tlsAudit?: StandaloneTlsAudit | null
   /** Volume backups a deploy waited for before it started. */
   preDeployBackups?: PreDeployBackup[]
   /** Older mocked shape. */
@@ -193,6 +210,15 @@ export interface StandaloneDomain {
   status?: string
   kind?: string
   verification?: { name: string; value: string; expiresAt?: string | null } | null
+  /** TLS verification lifecycle, absent while the plane has never probed. */
+  tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+  tlsError?: string | null
+  tlsErrorKind?: string | null
+  tlsCheckedAt?: string | null
+  certExpiresAt?: string | null
+  tlsActionRequired?: boolean
+  tlsNextRetryAt?: string | null
+  tlsStale?: boolean
 }
 
 export interface StandaloneInstance {

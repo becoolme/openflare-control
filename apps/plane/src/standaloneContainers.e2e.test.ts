@@ -21,6 +21,9 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { collectRenderInputs } from './renderInputs.js'
 import { testMetricsStore } from './metrics/testing.js'
+import type { TlsProbeResult } from './tlsProbe.js'
+import { auditContainerTls } from './containerTlsAudit.js'
+import { runTlsVerificationSweep } from './tlsVerification.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -49,6 +52,7 @@ maybe('standalone containers e2e', () => {
   const cipher = createSecretsCipher('test-secrets-cipher-key-0001')
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
+  const tlsProbeResults = new Map<string, TlsProbeResult>()
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
 
   async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
@@ -107,6 +111,16 @@ maybe('standalone containers e2e', () => {
       signing,
       defaultWorkerDomain: 'apps.example.test',
       resolveHostnameTxt: async () => [['txt-ok']],
+      tlsVerification: {
+        probe: async (hostname) =>
+          tlsProbeResults.get(hostname) ?? {
+            ok: true,
+            certExpiresAt: new Date(Date.now() + 60 * 86_400_000),
+          },
+        probeConfig: { timeoutMs: 1000, port: 443 },
+        pendingWindowMs: 30 * 60_000,
+        intervalMs: 600_000,
+      },
       resolveImageDigest: async (image, opts) => {
         resolved.push(image)
         resolvedCredentials.push(opts?.credential)
@@ -240,6 +254,151 @@ maybe('standalone containers e2e', () => {
       portName: 'nope',
     })
     expect(taken.status).toBe(400)
+  })
+
+  it('completes a deploy when the custom domain TLS check fails and records the audit', async () => {
+    const host = 'shop.customer.test'
+    // Outside the issuance grace window, a DNS failure is a concrete FAILED
+    // verdict rather than propagation-pending evidence.
+    await pool.query(
+      `update plane_hostnames set verified_at=now()-interval '31 minutes' where hostname=$1`,
+      [host]
+    )
+    tlsProbeResults.set(host, {
+      ok: false,
+      kind: 'dns',
+      error: 'DNS resolution failed (ENOTFOUND): the hostname does not resolve',
+      certExpiresAt: null,
+    })
+    const res = await call('POST', `${base}/shop/deployments`, {})
+    expect(res.status).toBe(201)
+    expect(res.body.data.container.status).toBe('ACTIVE')
+    const deploymentId = res.body.data.deployment.deploymentId
+    expect(deploymentId).toMatch(/^dep_/)
+
+    let audit: any = null
+    let domain: any = null
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const [dep] = (
+        await pool.query(
+          'select tls_audit from plane_container_deployments where deployment_id=$1',
+          [deploymentId]
+        )
+      ).rows
+      const [hostRow] = (
+        await pool.query(
+          `select tls_status, tls_error_kind, tls_action_required, tls_next_retry_at
+             from plane_hostnames where hostname=$1`,
+          [host]
+        )
+      ).rows
+      audit = dep?.tls_audit ?? null
+      domain = hostRow ?? null
+      if (audit && domain?.tls_status) break
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+    expect(audit).toMatchObject({ version: 1, status: 'failed' })
+    expect(audit.hostnames).toContainEqual(
+      expect.objectContaining({ hostname: host, status: 'FAILED', errorKind: 'dns' })
+    )
+    expect(domain).toMatchObject({
+      tls_status: 'FAILED',
+      tls_error_kind: 'dns',
+      tls_action_required: true,
+    })
+    expect(domain.tls_next_retry_at).toBeTruthy()
+    const listed = await call('GET', `${base}/shop/deployments`)
+    expect(
+      listed.body.data.deployments.find((d: any) => d.deploymentId === deploymentId).tlsAudit
+    ).toMatchObject({
+      status: 'failed',
+    })
+    const detail = await call('GET', `${base}/shop`)
+    const row = detail.body.data.container.hostnames.find((h: any) => h.hostname === host)
+    expect(row).toMatchObject({ tlsStatus: 'FAILED', tlsActionRequired: true })
+    expect(row.tlsNextRetryAt).toEqual(expect.any(String))
+    // Right after the audit the per-host minimum interval answers from the
+    // stored verdict; past it, retry-now performs a fresh handshake.
+    const throttled = await call('POST', `${base}/shop/domains/${host}/tls-check`)
+    expect(throttled.status).toBe(200)
+    expect(throttled.body.data).toMatchObject({ hostname: host, cached: true, tlsStatus: 'FAILED' })
+    await pool.query(
+      `update plane_hostnames set tls_checked_at=now()-interval '31 seconds' where hostname=$1`,
+      [host]
+    )
+    const manual = await call('POST', `${base}/shop/domains/${host}/tls-check`)
+    expect(manual.status).toBe(200)
+    expect(manual.body.data).toMatchObject({
+      hostname: host,
+      cached: false,
+      tlsStatus: 'FAILED',
+      tlsActionRequired: true,
+    })
+    tlsProbeResults.delete(host)
+  })
+
+  it('serializes a post-deploy audit and the retry sweep for the same hostname', async () => {
+    const host = 'shop.customer.test'
+    const [target] = (
+      await pool.query(`select container_id from plane_hostnames where hostname=$1`, [host])
+    ).rows
+    const activeDeploymentId = (await call('GET', `${base}/shop`)).body.data.container
+      .activeDeploymentId
+    const calls = new Map<string, number>()
+    const running = new Map<string, number>()
+    let maxRunningForHost = 0
+    let releaseGate!: () => void
+    const gate = new Promise<void>((resolve) => (releaseGate = resolve))
+    let auditStarted!: () => void
+    const started = new Promise<void>((resolve) => (auditStarted = resolve))
+    const deps = {
+      pool,
+      // Lift the per-host minimum interval so only the lock decides who probes.
+      minProbeIntervalMs: 0,
+      probe: async (hostname: string) => {
+        calls.set(hostname, (calls.get(hostname) ?? 0) + 1)
+        // Other hostnames in the shared database stay untouched: a throwing
+        // probe is inconclusive and persists nothing.
+        if (hostname !== host) throw new Error('not under test')
+        running.set(hostname, (running.get(hostname) ?? 0) + 1)
+        maxRunningForHost = Math.max(maxRunningForHost, running.get(hostname)!)
+        auditStarted()
+        await gate
+        running.set(hostname, running.get(hostname)! - 1)
+        return { ok: true, certExpiresAt: new Date(Date.now() + 60 * 86_400_000) } as TlsProbeResult
+      },
+      probeConfig: { timeoutMs: 1000, port: 443 },
+      pendingWindowMs: 30 * 60_000,
+      intervalMs: 600_000,
+    }
+    const audit = auditContainerTls(deps, target.container_id, activeDeploymentId)
+    await started
+    // The sweep reaches the hostname while the audit holds its lock: it skips
+    // it instead of queueing a connection behind the handshake.
+    const sweep = await runTlsVerificationSweep(deps, { batchSize: 10_000, concurrency: 1 })
+    expect(calls.get(host)).toBe(1)
+    expect(sweep.skipped).toBeGreaterThanOrEqual(1)
+    releaseGate()
+    const report = await audit
+    expect(maxRunningForHost).toBe(1)
+    expect(report?.hostnames.find((h) => h.hostname === host)?.status).toBe('ACTIVE')
+
+    // A hostname locked elsewhere is recorded as skipped, not waited on.
+    const holder = await pool.connect()
+    const key = `openflare/tls-probe/${host}`
+    try {
+      await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+      const before = calls.get(host)
+      const skipped = await auditContainerTls(deps, target.container_id, activeDeploymentId)
+      expect(calls.get(host)).toBe(before)
+      expect(skipped?.hostnames.find((h) => h.hostname === host)).toMatchObject({
+        status: 'UNKNOWN',
+        error: expect.stringContaining('skipped'),
+      })
+    } finally {
+      await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      holder.release()
+    }
   })
 
   it('deploys, edits vars/secrets, restarts and rolls back', async () => {

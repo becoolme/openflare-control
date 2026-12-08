@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 148,
+  "scopedTeamRouteCount": 149,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -830,6 +830,15 @@
     {
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
       "scopes": [
         "cellId",
         "teamId",

@@ -259,6 +259,22 @@ describe('standalone container deployments', () => {
               createdAt: '2026-12-07T00:00:00Z',
               active: true,
               spec: { image: 'postgres:18' },
+              tlsAudit: {
+                version: 1,
+                status: 'failed',
+                error: 'no certificate issued',
+                checkedAt: '2026-12-07T00:01:00Z',
+                hostnames: [
+                  {
+                    hostname: 'api.example.com',
+                    status: 'FAILED',
+                    error: 'no certificate issued',
+                    errorKind: 'no-cert',
+                    certExpiresAt: null,
+                    actionRequired: true,
+                  },
+                ],
+              },
             },
           ],
         }
@@ -270,6 +286,8 @@ describe('standalone container deployments', () => {
     const rows = w.findAll('[data-deployment]')
     expect(rows.map((r) => r.attributes('data-deployment'))).toEqual(['dep_2', 'dep_1'])
     expect(rows[0]!.text()).toContain('config change')
+    expect(rows[0]!.text()).toContain('TLS action required')
+    expect(rows[0]!.text()).toContain('no certificate issued')
     expect(rows[1]!.text()).toContain('created')
     expect(rows[1]!.text()).toContain('aaaaaaaaaaaa')
     expect(rows[1]!.text()).toContain('admin')
@@ -311,6 +329,45 @@ describe('standalone container domains', () => {
     await flushPromises()
     expect(w.find('[data-no-http]').exists()).toBe(true)
     expect(w.find('input').exists()).toBe(false)
+  })
+
+  it('shows TLS action required with the next retry and retries now', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    api.mockResolvedValue({
+      domains: [
+        {
+          hostname: 'api.example.com',
+          portName: 'http',
+          status: 'VERIFIED',
+          tlsStatus: 'FAILED',
+          tlsErrorKind: 'dns',
+          tlsError: 'the hostname does not resolve',
+          tlsActionRequired: true,
+          tlsNextRetryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+        },
+      ],
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    const row = w.get('[data-domain="api.example.com"]')
+    expect(row.text()).toContain('TLS failed')
+    expect(row.text()).toContain('action required')
+    expect(row.text()).toContain('retry in 8m')
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Retry now')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/domains/api.example.com/tls-check`, {
+      method: 'POST',
+    })
+    expect(refresh).toHaveBeenCalled()
   })
 
   it('shows the TXT record for a pending domain and verifies it', async () => {

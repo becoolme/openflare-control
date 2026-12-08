@@ -1080,6 +1080,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify"
     },
     {
@@ -6095,6 +6099,13 @@
           "defaulted": false
         },
         {
+          "path": "containers[].hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "containers[].hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -6121,6 +6132,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "containers[].hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "containers[].hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "containers[].hostnames[].verification.expiresAt",
@@ -6367,6 +6431,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -6393,6 +6464,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "container.hostnames[].verification.expiresAt",
@@ -6701,6 +6825,84 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.checkedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.hostnames[].actionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.hostnames[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.hostnames[].errorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].tlsAudit.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ok", "failed", "unknown"]
+          },
+          "values": ["ok", "failed", "unknown"]
+        },
+        {
+          "path": "deployments[].tlsAudit.version",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         }
       ]
     },
@@ -7173,6 +7375,13 @@
           "defaulted": false
         },
         {
+          "path": "hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -7192,6 +7401,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "secretKeys[]",
@@ -10518,6 +10780,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -10544,6 +10813,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "container.hostnames[].verification.expiresAt",
@@ -10844,6 +11166,84 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.checkedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].actionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].errorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ok", "failed", "unknown"]
+          },
+          "values": ["ok", "failed", "unknown"]
+        },
+        {
+          "path": "deployment.tlsAudit.version",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "revision",
@@ -14874,6 +15274,13 @@
           "defaulted": false
         },
         {
+          "path": "services[].container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "services[].container.hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -14900,6 +15307,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "services[].container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "services[].container.hostnames[].verification.expiresAt",
@@ -15200,6 +15660,84 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.checkedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.hostnames[].actionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.hostnames[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.hostnames[].errorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.tlsAudit.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ok", "failed", "unknown"]
+          },
+          "values": ["ok", "failed", "unknown"]
+        },
+        {
+          "path": "services[].deployment.tlsAudit.version",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "services[].name",
@@ -15980,6 +16518,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -16006,6 +16551,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "container.hostnames[].verification.expiresAt",
@@ -16306,6 +16904,84 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.checkedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].actionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].errorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ok", "failed", "unknown"]
+          },
+          "values": ["ok", "failed", "unknown"]
+        },
+        {
+          "path": "deployment.tlsAudit.version",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "generatedSecrets[].name",
@@ -16639,6 +17315,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -16665,6 +17348,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "container.hostnames[].verification.expiresAt",
@@ -16967,6 +17703,84 @@
           "defaulted": false
         },
         {
+          "path": "deployment.tlsAudit.checkedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].actionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].errorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ok", "failed", "unknown"]
+          },
+          "values": ["ok", "failed", "unknown"]
+        },
+        {
+          "path": "deployment.tlsAudit.version",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
           "path": "revision",
           "type": "number",
           "optional": false,
@@ -16976,6 +17790,88 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "cached",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tlsActionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tlsCheckedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsErrorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsNextRetryAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tlsStatus",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         }
       ]
     },
@@ -17446,6 +18342,13 @@
           "defaulted": false
         },
         {
+          "path": "container.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "container.hostnames[].hostname",
           "type": "string",
           "optional": false,
@@ -17472,6 +18375,59 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsActionRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsCheckedAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsError",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsErrorKind",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsNextRetryAt",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "container.hostnames[].tlsStatus",
+          "type": "enum",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         },
         {
           "path": "container.hostnames[].verification.expiresAt",
@@ -17772,6 +18728,84 @@
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.checkedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].actionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].error",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].errorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.hostnames[].status",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.tlsAudit.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ok", "failed", "unknown"]
+          },
+          "values": ["ok", "failed", "unknown"]
+        },
+        {
+          "path": "deployment.tlsAudit.version",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
         },
         {
           "path": "revision",
@@ -19014,6 +20048,88 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "cached",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "certExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "hostname",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tlsActionRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tlsCheckedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsError",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsErrorKind",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsNextRetryAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "tlsStale",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "tlsStatus",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "PENDING", "FAILED"]
+          },
+          "values": ["ACTIVE", "PENDING", "FAILED"]
         }
       ]
     },

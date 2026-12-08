@@ -101,6 +101,14 @@ const CAUSES: Record<string, string> = {
   ROLLBACK: 'rollback',
 }
 const causeLabel = (d: StandaloneDeployment) => (d.cause ? (CAUSES[d.cause] ?? d.cause.toLowerCase().replace(/_/g, ' ')) : d.status ?? '—')
+const tlsAuditLabel = (d: StandaloneDeployment) => {
+  const audit = d.tlsAudit
+  if (!audit?.status) return ''
+  if (audit.status === 'failed') {
+    return audit.hostnames?.some((h) => h.actionRequired) ? 'TLS action required' : 'TLS failed'
+  }
+  return `TLS ${audit.status}`
+}
 const digest = (d: StandaloneDeployment) => {
   const ref = deploymentImage(d)
   if (!ref) return { name: '—', sha: '' }
@@ -119,7 +127,11 @@ const digest = (d: StandaloneDeployment) => {
         <tr v-if="loading && !deployments.length"><td colspan="5" style="padding: 14px 16px"><UiSkeleton :lines="3" label="Loading deployments…" /></td></tr>
         <tr v-else-if="!deployments.length && !loadError"><td colspan="5" class="muted" style="padding: 14px 16px">No deployments yet.</td></tr>
         <tr v-for="d in deployments" :key="d.deploymentId" :data-deployment="d.deploymentId">
-          <td class="mono sm">{{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">active</UiBadge></td>
+          <td class="mono sm">
+            {{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">active</UiBadge>
+            <UiBadge v-if="d.tlsAudit?.status" :tone="d.tlsAudit.status === 'ok' ? 'ok' : d.tlsAudit.status === 'failed' ? 'err' : 'warn'" style="margin-left: 4px">{{ tlsAuditLabel(d) }}</UiBadge>
+            <div v-if="d.tlsAudit?.error" class="muted sm" style="max-width: 420px; overflow-wrap: anywhere">{{ d.tlsAudit.error }}</div>
+          </td>
           <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">backed up before deploy: {{ d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }}</div></td>
           <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
           <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>

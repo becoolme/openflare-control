@@ -15,6 +15,9 @@ export interface WorkerHostname {
   tlsErrorKind?: string | null
   tlsCheckedAt?: string | null
   certExpiresAt?: string | null
+  /** Persisted operator-attention marker and the sweep's next automatic retry. */
+  tlsActionRequired?: boolean
+  tlsNextRetryAt?: string | null
   tlsStale?: boolean
   kind: string
 }
@@ -91,6 +94,10 @@ export interface TlsStateView {
   stale?: boolean
   /** Compact age of the last check, e.g. "5m ago". */
   checkedAgo?: string
+  /** Persisted plane verdict needs operator remediation. */
+  actionRequired?: boolean
+  /** Compact automatic retry deadline, e.g. "retry in 8m". */
+  nextRetryLabel?: string
 }
 
 /** Certificates this close to expiry should already have renewed — the
@@ -107,6 +114,17 @@ export function relativeAge(iso: string, nowMs: number = Date.now()): string {
   if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m ago`
   if (ms < 90_000 * 60 * 24) return `${Math.round(ms / 3_600_000)}h ago`
   return `${Math.round(ms / 86_400_000)}d ago`
+}
+
+/** Compact future deadline for the automatic retry. Past timestamps mean the
+ * sweep is already due — do not render a negative duration as reassurance. */
+export function relativeDeadline(iso: string, nowMs: number = Date.now()): string {
+  const ms = new Date(iso).getTime() - nowMs
+  if (!Number.isFinite(ms) || ms <= 0) return 'retry due now'
+  if (ms < 90_000) return 'retry in 1m'
+  if (ms < 3_600_000) return `retry in ${Math.round(ms / 60_000)}m`
+  if (ms < 90_000 * 60 * 24) return `retry in ${Math.round(ms / 3_600_000)}h`
+  return `retry in ${Math.round(ms / 86_400_000)}d`
 }
 
 /** UTC-pinned: certificate instants render as their UTC date — a
@@ -174,12 +192,19 @@ export function tlsStateView(
   const nowMs = opts.nowMs ?? Date.now()
   const checkedAgo = host.tlsCheckedAt ? relativeAge(host.tlsCheckedAt, nowMs) : undefined
   const stale = host.tlsStale === true
+  const marker = {
+    ...(host.tlsActionRequired === true ? { actionRequired: true } : {}),
+    ...(host.tlsNextRetryAt
+      ? { nextRetryLabel: relativeDeadline(host.tlsNextRetryAt, nowMs) }
+      : {}),
+  }
   if (!host.tlsStatus) {
     return {
       state: 'untested',
       tone: 'neu',
       label: 'TLS not yet checked',
       ...(checkedAgo ? { checkedAgo } : {}),
+      ...marker,
     }
   }
   if (host.tlsStatus === 'ACTIVE') {
@@ -200,6 +225,7 @@ export function tlsStateView(
       ...(expiringSoon ? { expiringSoon: true } : {}),
       ...(stale ? { stale: true } : {}),
       ...(checkedAgo ? { checkedAgo } : {}),
+      ...marker,
     }
   }
   if (host.tlsStatus === 'PENDING') {
@@ -211,6 +237,7 @@ export function tlsStateView(
       hint: tlsHint(host.tlsErrorKind, 'pending', opts.edgeTarget),
       ...(stale ? { stale: true } : {}),
       ...(checkedAgo ? { checkedAgo } : {}),
+      ...marker,
     }
   }
   return {
@@ -221,5 +248,6 @@ export function tlsStateView(
     hint: tlsHint(host.tlsErrorKind, 'failed', opts.edgeTarget),
     ...(stale ? { stale: true } : {}),
     ...(checkedAgo ? { checkedAgo } : {}),
+    ...marker,
   }
 }

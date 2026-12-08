@@ -813,6 +813,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${CONTAINER}/domains/:hostname/verify`],
     ],
     [
+      'containers.domain.tls_check',
+      'low',
+      'Check a container custom domain certificate',
+      [`POST ${CONTAINER}/domains/:hostname/tls-check`],
+    ],
+    [
       'r2.bucket.domain.add',
       'medium',
       'Add a custom domain to an R2 bucket',
