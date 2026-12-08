@@ -3,7 +3,7 @@
   "info": {
     "title": "OpenFlare management API",
     "version": "v1",
-    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console."
+    "description": "The `/api/v1` management API of the OpenFlare reference plane. Generated from the\nregistered routes by `pnpm sync:openapi`; prose reference: docs/management-api.md.\n\nEvery success response is `{\"data\": ...}`; failures are\n`{\"data\": null, \"error\": {\"code\", \"message\"}}`. Operations marked\n`x-openflare-typed: false` document path, auth and scope only.\n\n`x-openflare-scope` lists the API-key scopes of which any one admits the call\n(`*` grants all). `x-openflare-scope-check` says how they are applied:\n`scope` (any listed scope), `deferred` (a listed scope admits the request,\nthen the exact scope is checked per operation kind), `op-kind` (the scope\nimplied by the stored operation kind), `any-key` (any valid API key) and\n`master-only` (API keys are refused; also flagged `x-openflare-master-only`).\nConsole member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach\nnarrower, separately documented subsets. A member credential is refused\n(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second\nfactor; it then only signs in to the console.\n\nStep-up: when the step-up policy protects the matched operation and the caller is a\nconsole session (or a member credential), a request without a recent second-factor\nconfirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries\n`action`, `label`, `methods`, `mode` and `resource`; confirm with\n`POST /api/v1/auth/verify` (`purpose: \"step_up\"`) and retry, sending the returned\ntoken as `x-openflare-step-up` in `always` mode. The master token, API keys and\nworker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions)."
   },
   "tags": [
     {
@@ -2077,6 +2077,9 @@
                               "recovery"
                             ]
                           }
+                        },
+                        "enrollmentRequired": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2084,7 +2087,8 @@
                         "aal",
                         "session",
                         "secondFactorRequired",
-                        "secondFactorMethods"
+                        "secondFactorMethods",
+                        "enrollmentRequired"
                       ]
                     }
                   },
@@ -2357,6 +2361,9 @@
                               "recovery"
                             ]
                           }
+                        },
+                        "enrollmentRequired": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -2364,7 +2371,8 @@
                         "principal",
                         "session",
                         "secondFactorRequired",
-                        "secondFactorMethods"
+                        "secondFactorMethods",
+                        "enrollmentRequired"
                       ]
                     }
                   },
@@ -2675,8 +2683,8 @@
     "/api/v1/auth/verify": {
       "post": {
         "operationId": "post_auth_verify",
-        "summary": "Verify the second factor of a pending session",
-        "description": "Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), an unused recovery code, or a passkey assertion (`{method: \"passkey\", response}`) answering the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed whatever the outcome, user verification is required, the origin and RP ID must match CONSOLE_PUBLIC_ORIGIN, and a signature counter that does not rise (unless it stays zero) is refused. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Every attempt is counted before it is checked, per principal and client address (five in five minutes) and per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a day, audited as `auth.second_factor.locked` and notified); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as `auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key material); codes are never recorded.",
+        "summary": "Verify a second factor (sign-in or step-up)",
+        "description": "Session credential only. Without `purpose` (or `purpose: \"sign_in\"`), for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), an unused recovery code, or a passkey assertion (`{method: \"passkey\", response}`) answering the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed whatever the outcome, user verification is required, the origin and RP ID must match CONSOLE_PUBLIC_ORIGIN, and a signature counter that does not rise (unless it stays zero) is refused. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Every attempt is counted before it is checked, per principal and client address (five in five minutes) and per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a day, audited as `auth.second_factor.locked` and notified); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as `auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key material); codes are never recorded. With `purpose: \"step_up\"`, `action` and `resource` (from an OF_STEP_UP_REQUIRED answer), a verified session confirms one protected action: a passkey must answer the challenge issued for that same action and resource. The session keeps its token; its step-up time is renewed in place (opening the policy grace window), and for an action in `always` mode a single-use `stepUpToken` is returned, valid for two minutes for this session, action and resource only, to send as `x-openflare-step-up` when retrying the request. 409 OF_SECOND_FACTOR_NOT_ENROLLED for a principal without a factor. Audited as `auth.step_up.succeeded` / `.failed`; repeated failures are rate limited as above and notified (`auth.second_factor.repeated_failures`).",
         "tags": [
           "management"
         ],
@@ -2700,6 +2708,25 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 64
+                      },
+                      "purpose": {
+                        "type": "string",
+                        "enum": [
+                          "sign_in",
+                          "step_up"
+                        ]
+                      },
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120,
+                        "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                      },
+                      "resource": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                       }
                     },
                     "required": [
@@ -2788,6 +2815,25 @@
                           "type",
                           "response"
                         ]
+                      },
+                      "purpose": {
+                        "type": "string",
+                        "enum": [
+                          "sign_in",
+                          "step_up"
+                        ]
+                      },
+                      "action": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120,
+                        "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                      },
+                      "resource": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                       }
                     },
                     "required": [
@@ -2810,48 +2856,106 @@
                   "type": "object",
                   "properties": {
                     "data": {
-                      "type": "object",
-                      "properties": {
-                        "token": {
-                          "type": "string"
-                        },
-                        "principal": {
+                      "anyOf": [
+                        {
                           "type": "object",
                           "properties": {
-                            "kind": {
-                              "type": "string",
-                              "enum": [
-                                "admin",
-                                "member"
+                            "token": {
+                              "type": "string"
+                            },
+                            "principal": {
+                              "type": "object",
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "admin",
+                                    "member"
+                                  ]
+                                },
+                                "login": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "kind",
+                                "login"
                               ]
                             },
-                            "login": {
-                              "type": "string"
+                            "aal": {
+                              "type": "number",
+                              "const": 2
+                            },
+                            "session": {
+                              "$ref": "#/components/schemas/ConsoleSession"
+                            },
+                            "recoveryCodesRemaining": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
                             }
                           },
                           "required": [
-                            "kind",
-                            "login"
+                            "token",
+                            "principal",
+                            "aal",
+                            "session"
                           ]
                         },
-                        "aal": {
-                          "type": "number",
-                          "const": 2
-                        },
-                        "session": {
-                          "$ref": "#/components/schemas/ConsoleSession"
-                        },
-                        "recoveryCodesRemaining": {
-                          "type": "integer",
-                          "minimum": -9007199254740991,
-                          "maximum": 9007199254740991
+                        {
+                          "type": "object",
+                          "properties": {
+                            "purpose": {
+                              "type": "string",
+                              "const": "step_up"
+                            },
+                            "aal": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            "action": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "resource": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "stepUpAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "stepUpToken": {
+                              "type": "string",
+                              "pattern": "^ofsu_[0-9a-f]{64}$"
+                            },
+                            "stepUpTokenExpiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "recoveryCodesRemaining": {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            }
+                          },
+                          "required": [
+                            "purpose",
+                            "aal",
+                            "action",
+                            "resource",
+                            "stepUpAt"
+                          ]
                         }
-                      },
-                      "required": [
-                        "token",
-                        "principal",
-                        "aal",
-                        "session"
                       ]
                     }
                   },
@@ -2882,7 +2986,7 @@
       "post": {
         "operationId": "post_auth_verify_options",
         "summary": "Get a passkey challenge",
-        "description": "Console session only. `purpose: \"sign_in\"` is for a pending session (409 OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: \"step_up\"` is for a verified session, to prove a passkey for removing a factor or regenerating recovery codes. Returns WebAuthn request options (user verification required) for the caller's passkeys and stores the challenge server-side, bound to this session and purpose, for 5 minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, 404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.",
+        "description": "Console session only. `purpose: \"sign_in\"` is for a pending session (409 OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: \"step_up\"` is for a verified session: with `action` and `resource` (both from an OF_STEP_UP_REQUIRED answer) to confirm that protected action, without them to prove a passkey inline for removing a factor or regenerating recovery codes. `action` and `resource` apply to `step_up` only, come together and must name a cataloged action and a path one of its routes serves (400 OF_STEP_UP_ACTION_INVALID). Returns WebAuthn request options (user verification required) for the caller's passkeys and stores the challenge server-side, bound to this session, purpose, action and resource, for 5 minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, 404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.",
         "tags": [
           "management"
         ],
@@ -2899,6 +3003,18 @@
                       "sign_in",
                       "step_up"
                     ]
+                  },
+                  "action": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120,
+                    "pattern": "^[a-z0-9_]+(\\.[a-z0-9_]+)+$"
+                  },
+                  "resource": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048,
+                    "pattern": "^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$"
                   }
                 },
                 "required": [
@@ -11525,6 +11641,280 @@
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": false
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_exec",
+        "summary": "List recent mediated exec operations of a container",
+        "description": "Returns the 50 most recent operations without their output; read one operation to get its bounded output.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "execs": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainerExecSummary"
+                          }
+                        }
+                      },
+                      "required": [
+                        "execs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_exec",
+        "summary": "Run a mediated read-only fixed-template command in a container",
+        "description": "No shell and no arbitrary argv: `readFile`, `listDirectory`, or `postgresDump`. Requires the cell `containerExec` capability. 409 `OF_CONTAINER_EXEC_UNSUPPORTED` / `_BUSY`. Output is returned through the plane only, base64-encoded and truncation-aware.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ContainerExecInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "exec": {
+                          "$ref": "#/components/schemas/ContainerExec"
+                        }
+                      },
+                      "required": [
+                        "exec"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec/{execId}": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_exec_by_execId",
+        "summary": "Get a mediated exec operation and bounded output",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "execId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "exec": {
+                          "$ref": "#/components/schemas/ContainerExec"
+                        }
+                      },
+                      "required": [
+                        "exec"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs": {
@@ -21320,6 +21710,385 @@
         "x-mcp": false
       }
     },
+    "/api/v1/metrics/alert-rules": {
+      "get": {
+        "operationId": "get_metrics_alert_rules",
+        "summary": "List user-defined metric alert rules",
+        "description": "The admin token sees every rule; a member session sees the rules of its own teams. API keys are refused.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "rules": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/AlertRule"
+                          }
+                        }
+                      },
+                      "required": [
+                        "rules"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      },
+      "post": {
+        "operationId": "post_metrics_alert_rules",
+        "summary": "Create a user-defined metric alert rule",
+        "description": "Platform-global rules (`teamId: null`) require the admin token. Team rules need the deployer role and are limited to the container/tenant buckets; the team label is forced into `match` server-side. With `rate: true` the test is the per-second difference of a counter. Firing rules notify through the `alert.firing` notification event.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "teamId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "bucket": {
+                    "type": "string",
+                    "enum": [
+                      "host",
+                      "cell",
+                      "container",
+                      "worker",
+                      "tenant",
+                      "resource"
+                    ]
+                  },
+                  "metric": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "denominatorMetric": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                  },
+                  "match": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "groupBy": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    }
+                  },
+                  "comparison": {
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt"
+                    ]
+                  },
+                  "threshold": {
+                    "type": "number"
+                  },
+                  "forMs": {
+                    "type": "integer",
+                    "minimum": 60000,
+                    "maximum": 86400000
+                  },
+                  "rate": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "bucket",
+                  "metric",
+                  "comparison",
+                  "threshold",
+                  "forMs"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "rule": {
+                          "$ref": "#/components/schemas/AlertRule"
+                        }
+                      },
+                      "required": [
+                        "rule"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/metrics/alert-rules/{ruleId}": {
+      "delete": {
+        "operationId": "delete_metrics_alert_rules_by_ruleId",
+        "summary": "Delete a user-defined metric alert rule",
+        "description": "Open alerts of the rule resolve on the next evaluation round.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "ruleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "deleted": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "deleted"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      },
+      "patch": {
+        "operationId": "patch_metrics_alert_rules_by_ruleId",
+        "summary": "Update a user-defined metric alert rule",
+        "description": "Tunable fields only: identity (bucket/metric/denominatorMetric) is immutable — delete and recreate the rule to change what it measures. Invisible rules answer 404.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "ruleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "match": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "groupBy": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                    }
+                  },
+                  "comparison": {
+                    "type": "string",
+                    "enum": [
+                      "gt",
+                      "lt"
+                    ]
+                  },
+                  "threshold": {
+                    "type": "number"
+                  },
+                  "forMs": {
+                    "type": "integer",
+                    "minimum": 60000,
+                    "maximum": 86400000
+                  },
+                  "rate": {
+                    "type": "boolean"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "rule": {
+                          "$ref": "#/components/schemas/AlertRule"
+                        }
+                      },
+                      "required": [
+                        "rule"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": true
+      }
+    },
     "/api/v1/metrics/alerts": {
       "get": {
         "operationId": "get_metrics_alerts",
@@ -21453,7 +22222,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21489,7 +22258,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21525,7 +22294,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21561,7 +22330,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21597,7 +22366,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21633,7 +22402,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21669,7 +22438,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21705,7 +22474,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21741,7 +22510,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21782,7 +22551,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22099,7 +22868,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 14,
+                    "maxItems": 17,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -22498,6 +23267,105 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "any-key",
         "x-openflare-typed": false
+      }
+    },
+    "/api/v1/system/advisories": {
+      "get": {
+        "operationId": "get_system_advisories",
+        "summary": "List advisories",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": true
+      }
+    },
+    "/api/v1/system/advisories/{id}/dismiss": {
+      "delete": {
+        "operationId": "delete_system_advisories_by_id_dismiss",
+        "summary": "Delete dismiss",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": true
+      },
+      "post": {
+        "operationId": "post_system_advisories_by_id_dismiss",
+        "summary": "Create dismiss",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Untyped"
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/teams": {
@@ -23076,7 +23944,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23112,7 +23980,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23148,7 +24016,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23184,7 +24052,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23220,7 +24088,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23256,7 +24124,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23292,7 +24160,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23328,7 +24196,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23364,7 +24232,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23405,7 +24273,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 14,
+                        "maxItems": 17,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23746,7 +24614,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 14,
+                    "maxItems": 17,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -25325,6 +26193,103 @@
       }
     },
     "schemas": {
+      "AlertRule": {
+        "type": "object",
+        "properties": {
+          "ruleId": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "bucket": {
+            "type": "string",
+            "enum": [
+              "host",
+              "cell",
+              "container",
+              "worker",
+              "tenant",
+              "resource"
+            ]
+          },
+          "metric": {
+            "type": "string"
+          },
+          "denominatorMetric": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "match": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "groupBy": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "comparison": {
+            "type": "string",
+            "enum": [
+              "gt",
+              "lt"
+            ]
+          },
+          "threshold": {
+            "type": "number"
+          },
+          "forMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "rate": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ruleId",
+          "teamId",
+          "name",
+          "bucket",
+          "metric",
+          "denominatorMetric",
+          "match",
+          "groupBy",
+          "comparison",
+          "threshold",
+          "forMs",
+          "rate",
+          "enabled",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "User-defined metric alert rule. `teamId: null` marks a platform-global rule (admin token only); team rules are constrained to the container/tenant buckets with the team label forced into `match`."
+      },
       "ApiKey": {
         "type": "object",
         "properties": {
@@ -25912,6 +26877,336 @@
           "active",
           "spec"
         ]
+      },
+      "ContainerExec": {
+        "type": "object",
+        "properties": {
+          "execId": {
+            "type": "string"
+          },
+          "opId": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "command": {
+            "type": "object",
+            "properties": {}
+          },
+          "replica": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "instance": {
+                    "type": "string"
+                  },
+                  "exitCode": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "stdoutBase64": {
+                    "type": "string"
+                  },
+                  "stderrBase64": {
+                    "type": "string"
+                  },
+                  "stdoutBytes": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "stderrBytes": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "stdoutTruncated": {
+                    "type": "boolean"
+                  },
+                  "stderrTruncated": {
+                    "type": "boolean"
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "instance",
+                  "exitCode",
+                  "stdoutBase64",
+                  "stderrBase64",
+                  "stdoutBytes",
+                  "stderrBytes",
+                  "stdoutTruncated",
+                  "stderrTruncated",
+                  "durationMs"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "execId",
+          "opId",
+          "containerId",
+          "containerName",
+          "command",
+          "replica",
+          "timeoutMs",
+          "status",
+          "error",
+          "createdBy",
+          "createdAt",
+          "startedAt",
+          "finishedAt",
+          "result"
+        ],
+        "description": "A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data."
+      },
+      "ContainerExecInput": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "readFile"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "type",
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "listDirectory"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "type",
+                  "path"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "postgresDump"
+                  },
+                  "database": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,63}$"
+                  },
+                  "user": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,63}$"
+                  }
+                },
+                "required": [
+                  "type",
+                  "database"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "replica": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 120000
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "additionalProperties": false
+      },
+      "ContainerExecSummary": {
+        "type": "object",
+        "properties": {
+          "execId": {
+            "type": "string"
+          },
+          "opId": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "command": {
+            "type": "object",
+            "properties": {}
+          },
+          "replica": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "execId",
+          "opId",
+          "containerId",
+          "containerName",
+          "command",
+          "replica",
+          "timeoutMs",
+          "status",
+          "error",
+          "createdBy",
+          "createdAt",
+          "startedAt",
+          "finishedAt"
+        ],
+        "description": "A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output."
       },
       "ContainerInput": {
         "type": "object",
@@ -26687,6 +27982,37 @@
               },
               "message": {
                 "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "description": "OF_STEP_UP_REQUIRED: the step-up action id to confirm."
+              },
+              "label": {
+                "type": "string",
+                "description": "OF_STEP_UP_REQUIRED: its label."
+              },
+              "methods": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "passkey",
+                    "totp",
+                    "recovery"
+                  ]
+                },
+                "description": "OF_STEP_UP_REQUIRED: the factors the caller can confirm with, in order; empty when this credential cannot step up."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "grace",
+                  "always"
+                ]
+              },
+              "resource": {
+                "type": "string",
+                "description": "OF_STEP_UP_REQUIRED: the resource path the step-up must name."
               }
             },
             "required": [

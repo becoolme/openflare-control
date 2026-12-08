@@ -3,6 +3,17 @@
 How the in-panel upgrade system works, what it guarantees, what it honestly
 does not, and how to recover when something goes wrong.
 
+## Security advisories
+
+Release notes describe what changed; signed release advisories describe whether
+the version you run is affected by a known issue. The console shows banner/modal
+advisories and Settings lists them beside the upgrade action, including the
+release that fixes them. A missing, stale or invalid signed feed is reported as
+"advisory feed unavailable" and never blocks an upgrade.
+
+Publishing, schema and key rotation are documented in
+[`docs/security/release-advisories.md`](security/release-advisories.md).
+
 ## Architecture
 
 ```
@@ -842,6 +853,54 @@ host is never touched. Run it after changing anything in
 docker build -f apps/updater/Dockerfile -t openflare-updater:test .
 bash scripts/updater-drill.sh
 ```
+
+## Previous-release upgrade e2e
+
+The drill above proves the updater mechanics against synthetic releases. The
+previous-release suite proves the stack an operator actually runs survives a
+real release-to-release upgrade:
+
+```sh
+node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+```
+
+It installs the baseline release from its published images, seeds data only
+through the public management API, then starts the upgrade through the real
+updater HTTP API and waits for the job to finish:
+
+- team, team member credential and a scoped API key;
+- a Worker with a variable, a worker secret, and KV, D1 and R2 bindings;
+- a custom hostname row;
+- D1 and object-store probe rows written through the cell.
+
+Before and after the upgrade it captures the same stable snapshot and fails
+with an explicit diff when anything did not survive: API resources, the member
+and API-key credentials, secret ciphertext, KV/D1/R2 values, the Worker ingress
+response, row counts/checksums of the seeded tables, and audit-log continuity.
+It also asserts that every release-train container converged to the candidate
+image digest and that the updater left a Postgres backup/rollback point under
+its `/state/backups` volume.
+
+Every release publishes `upgrade-fixture.json` next to `image-digests.txt`, so
+a replay uses the exact compose model, configuration manifest, env template and
+digest evidence from that tag. Older tags without the asset are resolved from
+the tagged checkout plus `image-digests.txt`; see
+[`tests/upgrade/README.md`](../tests/upgrade/README.md).
+
+`.github/workflows/upgrade-e2e.yml` runs on successful release publication and
+nightly on `main`, upgrading the two previous stable releases to the newest
+stable release. Releases are read from the GitHub releases API: only published,
+non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
+or baselines, so an unpublished tag never becomes a test leg. Release-image runs
+for rc tags or branch builds are skipped. It never publishes. The survival comparator has a known-bad
+self-check in `scripts/test/upgrade-survival.test.mjs`: a dropped row, changed
+secret, missing object or reset audit log must fail the suite.
+
+Still outside this first slice: container workloads with volumes, public TCP
+ports, Traefik routers and issued certificates for custom domains, scheduled
+backups and notification channels. Those resource families need their own
+public-API seed and survival assertions before they can be added to the same
+snapshot.
 
 ## Current integration boundary
 

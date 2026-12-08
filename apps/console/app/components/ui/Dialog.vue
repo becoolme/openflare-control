@@ -21,15 +21,22 @@ withDefaults(
     static?: boolean
     /** extra class on the panel for the wide/form variants (e.g. workflow-form, dd) */
     dlgClass?: string
+    /** stack above every other dialog: a prompt that interrupts whatever
+     *  dialog is open (the step-up confirmation) */
+    top?: boolean
   }>(),
-  { alert: false, static: false }
+  { alert: false, static: false, top: false }
 )
 const emit = defineEmits<{ close: [] }>()
 </script>
 
 <template>
   <Teleport to="body">
-    <div v-if="open" class="dlg-backdrop" @click.self="!static && emit('close')">
+    <div
+      v-if="open"
+      :class="['dlg-backdrop', { 'dlg-backdrop--top': top }]"
+      @click.self="!static && emit('close')"
+    >
       <div
         :class="['dlg', dlgClass]"
         :role="alert ? 'alertdialog' : 'dialog'"

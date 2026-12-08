@@ -26,6 +26,7 @@ const PAGE_FOR: Record<string, string> = {
   '/api-keys': 'api-keys.vue',
   '/audit': 'audit.vue',
   '/notifications': 'notifications.vue',
+  '/alerts': 'alerts.vue',
   '/settings': 'settings.vue',
   '/binding-resources': 'binding-resources.vue',
   '/browser-run': 'browser-run.vue',

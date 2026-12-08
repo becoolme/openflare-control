@@ -8,9 +8,17 @@ import type { MetricsStore } from './store.js'
 import type { Series } from './types.js'
 
 export type RuleId = 'disk_full' | 'mem_low' | 'cell_silent' | 'container_mem'
+const BUILT_IN_RULES: ReadonlySet<string> = new Set<RuleId>([
+  'disk_full',
+  'mem_low',
+  'cell_silent',
+  'container_mem',
+])
+/** Built-in rule ids, or `user:<ruleId>` for user-defined rules (metrics/userRules). */
+export type AnyRuleId = RuleId | `user:${string}`
 
 export interface AlertEvent {
-  rule: RuleId
+  rule: AnyRuleId
   subject: string
   teamId: string | null
   state: 'firing' | 'resolved'
@@ -105,7 +113,7 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
       const out = new Map<string, AlertEvent>()
       for (const r of rows) {
         out.set(stateKey(r.rule, r.subject), {
-          rule: r.rule as RuleId,
+          rule: r.rule as AnyRuleId,
           subject: r.subject as string,
           teamId: (r.team_id as string | null) ?? null,
           state: r.state as AlertEvent['state'],
@@ -146,11 +154,19 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
 }
 
 interface Candidate {
-  rule: RuleId
+  rule: AnyRuleId
   subject: string
   teamId: string | null
   firing: boolean
   detail: Record<string, unknown>
+}
+
+/** Candidates from outside the built-in rules (user-defined rules). `held`
+ *  names rules whose missing subjects must keep their previous state this
+ *  round (the rule failed, was truncated or was skipped for budget). */
+export interface ExtraCandidates {
+  candidates: Candidate[]
+  held?: ReadonlySet<string>
 }
 
 /** Per-slot samples where both series have a value, as `[firstTs, ...pairs]`. */
@@ -334,13 +350,34 @@ export async function evaluateAlerts(
   cells: () => Promise<string[]>,
   now: number,
   notify: (e: AlertEvent) => void | Promise<void>,
-  cfg: AlertConfig = DEFAULT_ALERT_CONFIG
+  cfg: AlertConfig = DEFAULT_ALERT_CONFIG,
+  extraCandidates: () => Promise<ExtraCandidates> = async () => ({ candidates: [] })
 ): Promise<AlertEvent[]> {
+  // User-defined rules share the candidate diff: a rule that stops yielding
+  // a candidate for a subject (series gone, rule disabled or deleted)
+  // resolves exactly like a built-in whose subject disappeared. A failure
+  // there must not stop the built-ins, and must not resolve the user alerts
+  // it could not evaluate, so it holds every non-built-in rule instead.
+  let extra: ExtraCandidates
+  let holdAllExtra = false
+  try {
+    extra = await extraCandidates()
+  } catch (error) {
+    console.error(
+      '[openflare-plane] user alert rules evaluation failed; built-in alerts still evaluated:',
+      error instanceof Error ? error.message : error
+    )
+    extra = { candidates: [] }
+    holdAllExtra = true
+  }
+  const held = (rule: string) =>
+    holdAllExtra ? !BUILT_IN_RULES.has(rule) : (extra.held?.has(rule) ?? false)
   const candidates = [
     ...hostRule(store, now, 'disk_full', cfg),
     ...hostRule(store, now, 'mem_low', cfg),
     ...(await cellRule(store, cells, now, cfg)),
     ...containerRule(store, now, cfg),
+    ...extra.candidates,
   ]
   const previous = await state.load()
   const changed: AlertEvent[] = []
@@ -370,7 +407,8 @@ export async function evaluateAlerts(
     }
   }
   for (const [k, prev] of previous) {
-    if (prev.state === 'firing' && !seen.has(k)) await emit({ ...prev, state: 'resolved' })
+    if (prev.state === 'firing' && !seen.has(k) && !held(prev.rule))
+      await emit({ ...prev, state: 'resolved' })
   }
   await state.prune?.(now - RESOLVED_RETENTION_MS)
   return changed

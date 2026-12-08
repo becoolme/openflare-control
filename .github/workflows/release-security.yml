@@ -34,6 +34,7 @@ jobs:
       - run: pnpm format:check
       - run: pnpm check:version
       - run: pnpm run typecheck
+      - run: pnpm --filter openflare-advisory-feed test
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test
@@ -62,7 +63,7 @@ jobs:
       - run: pnpm check:config-inventory
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
-      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q
+      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
 
   static-invariants:
     runs-on: ubuntu-24.04
@@ -197,6 +198,7 @@ jobs:
       # release operations only, token authentication, bounded JSON, digest
       # evidence, no arbitrary shell/compose input, bounded subprocess output,
       # and deadlines for wedged children.
+      - run: pnpm --filter openflare-advisory-feed test
       - run: pnpm --filter openflare-updater test
       # Backup artifacts contain the control-plane database and state. These
       # tests pin archive naming, encryption, redaction, retention and exact

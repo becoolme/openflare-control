@@ -82,9 +82,15 @@ creates records or changes Cloudflare proxy/SSL settings.
 > passkeys registered under it work only there. Unset, passkeys are
 > unavailable and the console says so (the authenticator app still works);
 > anything other than a bare `https://` origin with a domain name (or
-> `http://localhost` for development) stops the plane at startup. Moving the
-> console to another domain strands existing passkeys: users sign in with the
-> authenticator app or a recovery code and register new ones. See
+> `http://localhost` for development) stops the plane at startup.
+>
+> **Changing `CONSOLE_PUBLIC_ORIGIN` changes the relying party ID**, and every
+> passkey registered under the old one stops working. Users who also have the
+> authenticator app or a recovery code sign in with it and register new
+> passkeys. Users whose only factor is a passkey and who have no recovery
+> code left are locked out: a member needs the admin to reset its second
+> factor, and the admin needs the break-glass reset. Before moving the
+> console, make sure everyone with a passkey still holds recovery codes. See
 > [console.md](console.md#passkeys-and-console_public_origin).
 
 The plane and console speak plain HTTP. Everything on the wire is sensitive:
@@ -246,7 +252,9 @@ run. Publication pruning deletes terminal rows beyond the newest N per cell and
 never touches `PENDING`/`PARTIAL` rows (the cell may still resolve them).
 Reducing a window intentionally deletes older metrics/history; the API returns
 counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
-deadline-passed ops that can never be dispatched) so the action is observable.
+deadline-passed ops that can never be dispatched;
+`browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
+removed before deletion) so the action is observable.
 
 ## Cutting a release
 
@@ -284,6 +292,11 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
    signature. See [image-pinning.md](image-pinning.md) for the enforcement
    model, third-party digest inventory and pin-update procedure.
+   `release-assets` also publishes `upgrade-fixture.json` for the
+   previous-release upgrade e2e. After the workflow completes, the
+   **Upgrade e2e** workflow must pass for the new tag (two previous stable
+   releases upgrading to it) before the release is considered accepted; see
+   [upgrades.md](upgrades.md#previous-release-upgrade-e2e).
 
 3. `--verify` anonymously checks that every image carries the tag, then checks
    the installer asset contract on the release: all installer assets present, published
