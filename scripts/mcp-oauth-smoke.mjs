@@ -192,6 +192,35 @@ try {
     `wrong RFC 8707 audience returned HTTP ${wrongAudience.status}, expected 400`
   )
 
+  // PKCE `plain` must be refused on both the consent page and the approval
+  // submission: the error is returned to the client redirect and no
+  // authorization code is issued.
+  const plainParams = {
+    ...authorizationParams,
+    code_challenge: verifier,
+    code_challenge_method: 'plain',
+  }
+  const assertPlainRejected = (response, label) => {
+    assert(
+      response.status === 303,
+      `PKCE plain ${label} returned HTTP ${response.status}, expected 303`
+    )
+    const location = new URL(response.headers.get('location') ?? '', origin)
+    assert(
+      location.searchParams.get('error') === 'invalid_request',
+      `PKCE plain ${label} did not return invalid_request`
+    )
+    assert(!location.searchParams.has('code'), `PKCE plain ${label} issued an authorization code`)
+  }
+  assertPlainRejected(
+    await request(`/oauth/authorize?${new URLSearchParams(plainParams)}`),
+    'consent'
+  )
+  assertPlainRejected(
+    (await postForm('/oauth/authorize', { ...plainParams, credential })).response,
+    'approval'
+  )
+
   const approved = await postForm('/oauth/authorize', { ...authorizationParams, credential })
   assert(
     approved.response.status === 303,

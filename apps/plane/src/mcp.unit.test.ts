@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
 import {
+  MCP_OPERATION_DECISIONS,
+  OPENAPI_EXCLUDED_EXTENSION,
   filterManagementCatalogForPrincipal,
   isMcpOperationDenied,
   mcpAccessPolicyFromOpenApi,
@@ -232,11 +234,65 @@ describe('MCP operation access policy', () => {
       ['PUT', '/api/v1/auth/step-up/policy'],
       ['POST', '/api/v1/cli-auth/exchange'],
       ['GET', '/api/v1/cells/:cellId/render-inputs'],
+      ['GET', '/api/v1/backups/:id/download'],
+      ['POST', '/api/v1/backups'],
+      ['POST', '/api/v1/backup-destinations'],
+      ['PATCH', '/api/v1/backup-destinations/:id'],
+      ['PATCH', '/api/v1/teams/:teamId'],
+      ['POST', '/api/v1/audit-events'],
+      ['POST', '/api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url'],
     ] as const) {
       expect(isMcpOperationDenied(policy, method, path), `${method} ${path}`).toBe(true)
     }
     expect(isMcpOperationDenied(policy, 'POST', '/api/v1/cells')).toBe(false)
     expect(isMcpOperationDenied(policy, 'GET', '/api/v1/cells')).toBe(false)
+    expect(isMcpOperationDenied(policy, 'GET', '/api/v1/backups')).toBe(false)
+  })
+
+  it('enforces every available:false decision at runtime, with no silent drops', () => {
+    const deniedDecisions = Object.entries(MCP_OPERATION_DECISIONS).filter(
+      ([, decision]) => !decision.available
+    )
+    expect(deniedDecisions.length).toBeGreaterThan(50)
+    for (const [key] of deniedDecisions) {
+      const separator = key.indexOf(' ')
+      const method = key.slice(0, separator)
+      const template = key.slice(separator + 1)
+      expect(isMcpOperationDenied(policy, method, template), key).toBe(true)
+      expect(policy.deniedOperations.has(key), key).toBe(true)
+    }
+    // Every excluded route carries an explicit decision, so the runtime deny
+    // set is exactly the declared one: a template-conversion mismatch would
+    // change the size.
+    expect(policy.deniedOperations.size).toBe(deniedDecisions.length)
+    for (const [key, decision] of Object.entries(MCP_OPERATION_DECISIONS)) {
+      if (!decision.available) continue
+      const separator = key.indexOf(' ')
+      expect(
+        isMcpOperationDenied(policy, key.slice(0, separator), key.slice(separator + 1)),
+        key
+      ).toBe(false)
+    }
+  })
+
+  it('fails closed for excluded operations without x-mcp: true and for undocumented routes', () => {
+    const synthetic = mcpAccessPolicyFromOpenApi(app, {
+      openapi: '3.1.0',
+      paths: {
+        '/api/v1/cells': {
+          get: {},
+          post: { [OPENAPI_EXCLUDED_EXTENSION]: true },
+        },
+        '/api/v1/identity': { get: { [OPENAPI_EXCLUDED_EXTENSION]: true, 'x-mcp': true } },
+        '/api/v1/cells/{cellId}': { get: { 'x-mcp': false } },
+      },
+    })
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/cells')).toBe(false)
+    expect(isMcpOperationDenied(synthetic, 'POST', '/api/v1/cells')).toBe(true)
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/identity')).toBe(false)
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/cells/:cellId')).toBe(true)
+    // Dispatchable but absent from the document: refused.
+    expect(isMcpOperationDenied(synthetic, 'GET', '/api/v1/teams')).toBe(true)
   })
 
   it('resolves the serving route template after per-segment percent decoding', () => {

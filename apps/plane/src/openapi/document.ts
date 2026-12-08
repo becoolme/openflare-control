@@ -2,7 +2,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { staticScopeRequirement } from '../admin/apiKeys.js'
 import { operationId, summaryFor, tagsFor } from '../mcp/catalog.js'
-import { mcpOperationDecision } from '../mcp/access.js'
+import { OPENAPI_EXCLUDED_EXTENSION, mcpOperationDecision } from '../mcp/access.js'
 import { components, contracts, type OperationContract } from './registry.js'
 
 /**
@@ -232,6 +232,9 @@ export function buildOpenApiDocument(
     .sort((a, b) => a.path.localeCompare(b.path) || a.method.localeCompare(b.method))
   for (const { method, path } of routes) {
     const op = operation(method, path, defs)
+    // Only the runtime (`includeExcluded`) document carries excluded routes;
+    // MCP treats them as denied unless they hold an explicit `x-mcp: true`.
+    if (isExcluded(method, path)) op[OPENAPI_EXCLUDED_EXTENSION] = true
     for (const tag of op.tags as string[]) tags.add(tag)
     ;(paths[openApiPath(path)] ??= {})[method.toLowerCase()] = op
   }

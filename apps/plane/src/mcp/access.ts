@@ -5,11 +5,21 @@ import type { CatalogOperation, ManagementCatalog } from './catalog.js'
 
 /** Exact operation decision. Sensitive operations must carry an explicit one:
  * `available: false` is a hard MCP refusal; `available: true` records that a
- * credential-looking but write-only management operation was reviewed. */
+ * sensitive-looking (credential, master-only or excluded) operation was
+ * reviewed and is safe to expose. */
 export interface McpOperationDecision {
   available: boolean
   reason: string
 }
+
+const documentTemplate = (openApiPath: string): string =>
+  openApiPath.replace(/\{([^{}]+)\}/g, ':$1')
+
+export const mcpOperationKey = (method: string, template: string): string => `${method} ${template}`
+
+/** Marks an operation the public document deliberately omits; set only when
+ * building the runtime (`includeExcluded`) document. */
+export const OPENAPI_EXCLUDED_EXTENSION = 'x-openflare-excluded'
 
 const authUnavailable: McpOperationDecision = {
   available: false,
@@ -18,6 +28,21 @@ const authUnavailable: McpOperationDecision = {
 const secretUnavailable: McpOperationDecision = {
   available: false,
   reason: 'operations whose response can carry a persistent secret are not available via MCP',
+}
+const authzUnavailable: McpOperationDecision = {
+  available: false,
+  reason:
+    'operations that change authorization settings or audit history are not available via MCP',
+}
+const exportUnavailable: McpOperationDecision = {
+  available: false,
+  reason:
+    'operations that create, return or link to data archives, or change where backup data is sent, are not available via MCP',
+}
+const reviewedAllowed: McpOperationDecision = {
+  available: true,
+  reason:
+    'reviewed: ordinary management operation; neither mints, reveals nor exports credentials or data archives',
 }
 const writeOnlySecretAllowed: McpOperationDecision = {
   available: true,
@@ -98,6 +123,52 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/cells/:cellId/teams/:teamId/workers/:name/git-deploy/previews/:previewId/link':
     secretUnavailable,
 
+  // Team authorization settings (member container-deploy permission) and the
+  // audit log. The audit list endpoint also serves the full CSV/NDJSON export
+  // on the same route template, so it is refused as a data export.
+  'PATCH /api/v1/teams/:teamId': authzUnavailable,
+  'POST /api/v1/audit-events': authzUnavailable,
+  'GET /api/v1/audit-events': exportUnavailable,
+
+  // Data archives and backup data flow. A backup archive is a full plane dump;
+  // a D1 export produces a whole-database archive and its download link is a
+  // bearer capability (the signature is the credential) usable outside the MCP
+  // session; destinations and volume
+  // policies decide where backup data is copied; triggering a backup produces
+  // an archive that leaves the plane through those destinations.
+  'POST /api/v1/backups': exportUnavailable,
+  'GET /api/v1/backups/:id/download': exportUnavailable,
+  'POST /api/v1/backup-destinations': exportUnavailable,
+  'PATCH /api/v1/backup-destinations/:id': exportUnavailable,
+  'DELETE /api/v1/backup-destinations/:id': exportUnavailable,
+  'PUT /api/v1/backups/volumes/policies': exportUnavailable,
+  'POST /api/v1/backups/volumes/:volumeId/run': exportUnavailable,
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/export': exportUnavailable,
+  'POST /api/v1/cells/:cellId/d1/databases/:databaseId/exports/:opId/download-url':
+    exportUnavailable,
+
+  // Reviewed backup bookkeeping: history/status reads, schedule/retention
+  // settings and removal of history rows or volume policies. None returns
+  // archive bytes or secret material (destination secret keys are write-only).
+  'GET /api/v1/backups': reviewedAllowed,
+  'GET /api/v1/backups/:id': reviewedAllowed,
+  'DELETE /api/v1/backups/:id': reviewedAllowed,
+  'GET /api/v1/backups/settings': reviewedAllowed,
+  'PUT /api/v1/backups/settings': reviewedAllowed,
+  'GET /api/v1/backups/volumes': reviewedAllowed,
+  'DELETE /api/v1/backups/volumes/policies': reviewedAllowed,
+  'GET /api/v1/backups/volumes/:volumeId/history': reviewedAllowed,
+  'GET /api/v1/backup-destinations': reviewedAllowed,
+
+  // Reviewed master-only operations that are ordinary reads or maintenance.
+  // `enrollment-info` returns the plane's public verification key only.
+  'GET /api/v1/enrollment-info': reviewedAllowed,
+  'GET /api/v1/worker-compatibility': reviewedAllowed,
+  'GET /api/v1/cron/preview': reviewedAllowed,
+  'GET /api/v1/metrics/host': reviewedAllowed,
+  'GET /api/v1/metrics/alerts': reviewedAllowed,
+  'POST /api/v1/maintenance/prune': reviewedAllowed,
+
   // Credential-looking operations reviewed as write-only secret configuration.
   // They neither mint a control-plane credential nor return secret material.
   'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets': writeOnlySecretAllowed,
@@ -123,28 +194,93 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'PUT /api/v1/cells/:cellId/pg/:pgId/credential': writeOnlySecretAllowed,
 }
 
+/** Substrings that mark a credential, authentication, authorization or data
+ * export-looking route family. Matched against every segment (path parameter
+ * names included) so a new route under such a family cannot ship without a
+ * reviewed decision. */
+const SENSITIVE_SEGMENT_SUBSTRINGS = [
+  'auth',
+  'api-keys',
+  'members',
+  'oauth',
+  'mcp',
+  'session',
+  'login',
+  'mfa',
+  'passkey',
+  'sso',
+  'saml',
+  'oidc',
+  'grant',
+  'rotate',
+  'reveal',
+  'enroll',
+  'bootstrap',
+  'backup',
+  'download',
+  'export',
+  'token',
+  'secret',
+  'credential',
+  'password',
+  'invit', // invite, invitation
+] as const
+
 /** A conservative path heuristic used by the OpenAPI unit test. It cannot know
  * what a future response contains; its job is to force an explicit review
- * decision whenever a credential/auth-looking route family changes. */
+ * decision whenever a credential/auth-looking route family changes. The test
+ * additionally requires a decision for every master-only and every
+ * OpenAPI-excluded route (see `requiresExplicitMcpDecisionForOperation`). */
 export function requiresExplicitMcpDecision(path: string): boolean {
   if (path === '/api/v1/cells/:cellId/render-inputs') return true
   return path
     .split('/')
     .filter(Boolean)
-    .some(
-      (segment) =>
-        segment === 'auth' ||
-        segment === 'api-keys' ||
-        segment === 'cli-auth' ||
-        segment === 'members' ||
-        segment === 'oauth' ||
-        segment === 'mcp' ||
-        segment.includes('token') ||
-        segment.includes('credential') ||
-        segment.includes('secret') ||
-        segment.includes('password') ||
-        segment.includes('invite')
-    )
+    .some((raw) => {
+      const isParam = raw.startsWith(':')
+      const segment = (isParam ? raw.slice(1) : raw).toLowerCase()
+      if (SENSITIVE_SEGMENT_SUBSTRINGS.some((needle) => segment.includes(needle))) return true
+      // Static segments naming key material (`api-keys`, `signing-key`, ...).
+      // Parameter names such as `:key` (an env var name) are not key material.
+      return !isParam && /keys?$/.test(segment)
+    })
+}
+
+/** Default-on guard: an operation needs an explicit decision when it is
+ * master-only, deliberately excluded from the public OpenAPI document, or its
+ * path matches the sensitive-segment heuristic. */
+export function requiresExplicitMcpDecisionForOperation(operation: {
+  path: string
+  scopeCheck?: unknown
+  excluded?: boolean
+}): boolean {
+  return (
+    operation.excluded === true ||
+    operation.scopeCheck === 'master-only' ||
+    requiresExplicitMcpDecision(operation.path)
+  )
+}
+
+/** Operations in a runtime (`includeExcluded`) OpenAPI document that need an
+ * explicit `x-mcp` decision but carry none. The OpenAPI unit test requires this
+ * to be empty, so a new master-only, excluded or sensitive-looking route
+ * cannot ship without a reviewed MCP decision. */
+export function missingMcpDecisions(document: OpenApiDocument): string[] {
+  const missing: string[] = []
+  for (const [openApiPath, item] of Object.entries(document.paths)) {
+    for (const [method, operation] of Object.entries(item)) {
+      const op = operation as Record<string, unknown>
+      const template = documentTemplate(openApiPath)
+      const needsDecision = requiresExplicitMcpDecisionForOperation({
+        path: template,
+        scopeCheck: op['x-openflare-scope-check'],
+        excluded: op[OPENAPI_EXCLUDED_EXTENSION] === true,
+      })
+      if (needsDecision && typeof op['x-mcp'] !== 'boolean')
+        missing.push(mcpOperationKey(method.toUpperCase(), template))
+    }
+  }
+  return missing.sort()
 }
 
 export function mcpOperationDecision(
@@ -212,12 +348,20 @@ export function resolveManagementRoute(
   return null
 }
 
-const documentTemplate = (openApiPath: string): string =>
-  openApiPath.replace(/\{([^{}]+)\}/g, ':$1')
-
 export interface McpAccessPolicy {
   routes: ResolvedManagementRoute[]
+  /** Every operation present in the runtime document. A dispatchable route
+   * missing from it is refused (fail closed). */
+  knownOperations: ReadonlySet<string>
   deniedOperations: ReadonlySet<string>
+}
+
+/** Whether a generated operation object is refused via MCP: an explicit
+ * `x-mcp: false`, or an OpenAPI-excluded operation lacking an explicit
+ * `x-mcp: true` (excluded routes are internal surfaces; fail closed). */
+export function isOpenApiOperationMcpDenied(operation: Record<string, unknown>): boolean {
+  if (operation['x-mcp'] === false) return true
+  return operation[OPENAPI_EXCLUDED_EXTENSION] === true && operation['x-mcp'] !== true
 }
 
 /** Build runtime MCP access state from a generated OpenAPI document. The
@@ -235,25 +379,25 @@ export function mcpAccessPolicyFromOpenApi(
         !route.path.includes('*')
     )
     .map((route) => ({ method: route.method, path: route.path }))
+  const known = new Set<string>()
   const denied = new Set<string>()
   for (const [openApiPath, item] of Object.entries(document.paths)) {
     for (const [method, operation] of Object.entries(item)) {
-      if ((operation as Record<string, unknown>)['x-mcp'] === false) {
-        denied.add(`${method.toUpperCase()} ${documentTemplate(openApiPath)}`)
-      }
+      const key = mcpOperationKey(method.toUpperCase(), documentTemplate(openApiPath))
+      known.add(key)
+      if (isOpenApiOperationMcpDenied(operation as Record<string, unknown>)) denied.add(key)
     }
   }
-  return { routes, deniedOperations: denied }
+  return { routes, knownOperations: known, deniedOperations: denied }
 }
-
-export const mcpOperationKey = (method: string, template: string): string => `${method} ${template}`
 
 export function isMcpOperationDenied(
   policy: McpAccessPolicy,
   method: string,
   template: string
 ): boolean {
-  return policy.deniedOperations.has(mcpOperationKey(method, template))
+  const key = mcpOperationKey(method, template)
+  return policy.deniedOperations.has(key) || !policy.knownOperations.has(key)
 }
 
 const withOperations = (

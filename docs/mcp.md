@@ -74,11 +74,17 @@ management credential and available through MCP. MCP is intentionally narrower
 than the management API even for the master admin token: operations that mint,
 rotate, reveal or revoke control-plane credentials; manage sign-in, sessions,
 multi-factor authentication, step-up policy or team membership; exchange CLI
-credentials; expose render inputs; or return persistent generated application
-secrets are hard-denied before dispatch with `OF_MCP_OPERATION_DENIED`. The
+credentials; expose render inputs; return persistent generated application
+secrets; change team authorization settings; write or export the audit log; or
+create, return or link to data archives (backup triggers and downloads, D1
+exports and their signed download links) or change where backup data is sent
+(backup destinations, volume backup policies) are hard-denied before dispatch
+with `OF_MCP_OPERATION_DENIED`. The
 decision is made on the resolved route template, so percent-encoding or a
 tenant-controlled path parameter cannot bypass it. Unresolvable `/api/v1`
-paths fail closed instead of reaching the normal router through the MCP
+paths, routes deliberately excluded from the public OpenAPI document that lack
+an explicit `x-mcp: true`, and dispatchable routes absent from the generated
+document all fail closed instead of reaching the normal router through the MCP
 bridge.
 
 Use a least-privilege scoped API key for production MCP access; treat the
@@ -91,10 +97,20 @@ Every management request attempted through `execute` is recorded in the audit
 log as `mcp.execute`, including successful reads, ordinary authorization
 failures and pre-dispatch MCP denials. Entries carry method, resolved route
 template, status, MCP client, delegated principal and `via=mcp`; they never
-carry request bodies, query values or response bodies. Operations declare MCP
-availability with the generated OpenAPI extension `x-mcp`; the OpenAPI tests
-require an explicit decision for credential/auth-looking routes so a new
-sensitive route cannot appear without review.
+carry request bodies, query values or response bodies. Rows for refused calls
+(denied operations and unknown routes) share a process-wide budget of 300 per
+minute, reusing the credential-failure audit budget mechanism, so a looping
+agent cannot flood the audit table; dispatched calls are always recorded.
+
+Operations declare MCP availability with the generated OpenAPI extension
+`x-mcp`. The OpenAPI tests require an explicit decision for every
+`master-only` operation, every route excluded from the public document, and
+every route whose path segments contain a credential, authentication or export
+keyword (for example `oauth`, `session`, `mfa`, `sso`, `grant`, `rotate`,
+`reveal`, `backup`, `download`, `export`, `token`, `secret`, `credential`) or
+a static segment ending in `key`/`keys`, so a new sensitive route cannot appear
+without review. Every `x-mcp: false` decision is asserted to be enforced by
+the runtime policy.
 
 Non-master management credentials are encrypted with `PLANE_SECRETS_KEY`
 before being stored in OAuth grant rows. Access/refresh tokens and
@@ -134,7 +150,9 @@ client identifier.
 `scripts/mcp-oauth-smoke.mjs` exercises the externally visible OAuth and MCP
 path over real HTTP. It checks protected-resource and authorization-server
 discovery, dynamic public-client registration, S256-only PKCE metadata,
-positive and negative RFC 8707 audience binding, the unauthenticated
+rejection of a submitted `plain` PKCE challenge on both the consent and
+approval requests, positive and negative RFC 8707 audience binding, the
+unauthenticated
 `401`/`WWW-Authenticate` challenge, principal-filtered search output and the
 hard denial for a credential-producing route. Run it against a deployed plane
 with a management credential supplied only through the environment:

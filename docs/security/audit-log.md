@@ -104,7 +104,11 @@ policy. These rows use `resource_kind=management_api` and contain only the
 method, resolved route template, status, delegated principal in
 `details.principal`, `details.via=mcp` and, for pre-dispatch refusals, a
 stable reason. They never contain concrete paths, query values, request bodies
-or response bodies. The MCP caller's address is used as `source_ip`.
+or response bodies. The MCP caller's address is used as `source_ip`. Rows for
+pre-dispatch refusals (`operation_not_available_via_mcp`, `route_not_found`)
+share a process-wide budget of 300 per minute, like credential failures, and a
+suppressed count is logged when the budget is exceeded; dispatched requests
+are always recorded.
 
 The console reports events that never reach the plane through
 `POST /api/v1/audit-events`, restricted to `console.*` and `update.*`

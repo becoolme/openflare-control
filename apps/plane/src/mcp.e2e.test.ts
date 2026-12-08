@@ -308,6 +308,17 @@ maybe('MCP OAuth and meta-tools', () => {
         'POST',
         '/api/v1/cells/cell/teams/team/workers/worker/git-deploy/previews/0123456789abcdef01234567/link',
       ],
+      ['GET', '/api/v1/backups/0123456789abcdef01234567ab/download'],
+      ['POST', '/api/v1/backups'],
+      ['POST', '/api/v1/backup-destinations'],
+      ['PATCH', '/api/v1/backup-destinations/0123456789abcdef'],
+      ['PATCH', '/api/v1/teams/team'],
+      ['POST', '/api/v1/audit-events'],
+      ['POST', '/api/v1/cells/cell/d1/databases/db/export'],
+      [
+        'POST',
+        '/api/v1/cells/cell/d1/databases/db/exports/00000000-0000-4000-8000-000000000000/download-url',
+      ],
     ]
     const response = await mcp(token.access_token, 'tools/call', {
       name: 'execute',
@@ -360,6 +371,40 @@ maybe('MCP OAuth and meta-tools', () => {
       expect(row.details.reason).toBe('operation_not_available_via_mcp')
     }
     expect(rows.filter((row) => row.resource_id === '/api/v1/cells/:cellId/token').length).toBe(3)
+  })
+
+  it('budgets audit rows for refused execute calls without dropping dispatched ones', async () => {
+    const budgetedApp = createTestApp({ refusalAuditBudget: 2 })
+    const { token } = await completeOAuthFlow(ADMIN_TOKEN, budgetedApp)
+    const {
+      rows: [before],
+    } = await pool.query('select coalesce(max(id), 0)::int as id from plane_audit_events')
+    const response = await mcp(
+      token.access_token,
+      'tools/call',
+      {
+        name: 'execute',
+        arguments: {
+          code: `async () => {
+            const out = []
+            for (let i = 0; i < 4; i += 1)
+              out.push((await openflare.request({ method: 'POST', path: '/api/v1/api-keys', body: {} })).status)
+            out.push((await openflare.request({ method: 'GET', path: '/api/v1/no-such-route' })).status)
+            out.push((await openflare.request({ method: 'GET', path: '/api/v1/cells' })).status)
+            return out
+          }`,
+        },
+      },
+      1,
+      budgetedApp
+    )
+    expect(JSON.parse(response.body.result.content[0].text)).toEqual([403, 403, 403, 403, 404, 200])
+    const { rows } = await pool.query(
+      `select outcome from plane_audit_events
+        where action='mcp.execute' and id>$1 order by id`,
+      [before.id]
+    )
+    expect(rows.map((row) => row.outcome)).toEqual(['denied', 'denied', 'success'])
   })
 
   it('preserves the delegated API-key permission model inside execute', async () => {

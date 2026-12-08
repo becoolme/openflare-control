@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import { insertAuditEvent, type AuditVia } from '../audit.js'
+import { FailureBudget, insertAuditEvent, type AuditVia } from '../audit.js'
 import type { ManagementCatalog } from './catalog.js'
 import {
   bearerChallenge,
@@ -504,11 +504,20 @@ async function recordMcpExecuteAudit(
   }
 }
 
+/** Per-app MCP execute access state: the route policy plus a process-wide
+ * budget for audit rows of refused calls (denied or unknown route), reusing
+ * the credential-failure budget mechanism so a looping agent cannot flood the
+ * audit table. Successful and dispatched calls are always recorded. */
+interface McpExecuteAccess {
+  policy: McpAccessPolicy
+  refusalAuditBudget: FailureBudget
+}
+
 function makeManagementRequester(
   adminApp: Hono,
   credential: string,
   via: AuditVia,
-  accessPolicy: McpAccessPolicy,
+  access: McpExecuteAccess,
   deps: McpPrincipalDeps,
   token: OAuthTokenRecord,
   callerIp: string | null
@@ -526,23 +535,25 @@ function makeManagementRequester(
     const headers = validateHeaders(request.headers)
     headers.authorization = `Bearer ${credential}`
 
-    const route = resolveManagementRoute(accessPolicy.routes, method, path)
+    const route = resolveManagementRoute(access.policy.routes, method, path)
     if (!route) {
-      await recordMcpExecuteAudit(deps, token, callerIp, {
-        method,
-        routeTemplate: null,
-        status: 404,
-        reason: 'route_not_found',
-      })
+      if (access.refusalAuditBudget.take())
+        await recordMcpExecuteAudit(deps, token, callerIp, {
+          method,
+          routeTemplate: null,
+          status: 404,
+          reason: 'route_not_found',
+        })
       return managementApiError(404, 'OF_MCP_ROUTE_NOT_FOUND', 'management API route not found')
     }
-    if (isMcpOperationDenied(accessPolicy, method, route.path)) {
-      await recordMcpExecuteAudit(deps, token, callerIp, {
-        method,
-        routeTemplate: route.path,
-        status: 403,
-        reason: 'operation_not_available_via_mcp',
-      })
+    if (isMcpOperationDenied(access.policy, method, route.path)) {
+      if (access.refusalAuditBudget.take())
+        await recordMcpExecuteAudit(deps, token, callerIp, {
+          method,
+          routeTemplate: route.path,
+          status: 403,
+          reason: 'operation_not_available_via_mcp',
+        })
       return managementApiError(403, 'OF_MCP_OPERATION_DENIED', 'operation not available via MCP')
     }
 
@@ -642,7 +653,7 @@ async function callTool(
   input: Record<string, unknown>,
   adminApp: Hono,
   catalog: ManagementCatalog,
-  accessPolicy: McpAccessPolicy,
+  access: McpExecuteAccess,
   token: OAuthTokenRecord,
   deps: McpPrincipalDeps,
   runSandbox: <T>(operation: () => Promise<T>) => Promise<T>,
@@ -659,7 +670,7 @@ async function callTool(
         credentialFingerprint: token.credentialFingerprint,
       },
       deps,
-      accessPolicy
+      access.policy
     )
     const value = await runSandbox(() =>
       runInQuickJsSandbox({
@@ -692,7 +703,7 @@ async function callTool(
             principal: `${token.principalType}:${token.principalId}`,
             ...(callerIp ? { ip: callerIp } : {}),
           },
-          accessPolicy,
+          access,
           deps,
           token,
           callerIp
@@ -759,10 +770,17 @@ export function createMcpApp(
   config: McpOauthConfig
 ): Hono {
   const app = new Hono()
-  const accessPolicy = mcpAccessPolicyFromOpenApi(
-    adminApp,
-    buildOpenApiDocument(adminApp, { includeExcluded: true })
-  )
+  const access: McpExecuteAccess = {
+    policy: mcpAccessPolicyFromOpenApi(
+      adminApp,
+      buildOpenApiDocument(adminApp, { includeExcluded: true })
+    ),
+    refusalAuditBudget: new FailureBudget(
+      config.refusalAuditBudget ?? 300,
+      60_000,
+      'mcp.execute refusal'
+    ),
+  }
   const sandboxLimiter = new SandboxConcurrencyLimiter(
     config.sandboxMaxConcurrent ?? 4,
     config.sandboxMaxConcurrentPerPrincipal ?? 2
@@ -886,7 +904,7 @@ export function createMcpApp(
               parsed.input,
               adminApp,
               catalog,
-              accessPolicy,
+              access,
               token,
               deps,
               (operation) => runSandbox(token, operation),
