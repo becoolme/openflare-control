@@ -61,6 +61,11 @@ import {
 import { mapBackupSettings } from './admin/volumeBackups.js'
 import { VOLUME_BACKUP_OP_KIND } from './volumeBackups.js'
 import {
+  CONTAINER_EXEC_OP_KIND,
+  expireContainerExecs,
+  parseContainerExecDoneResult,
+} from './containerExec.js'
+import {
   applyVolumeBackupAck,
   auditVolumeBackupDone,
   finishFailedVolumeBackup,
@@ -1208,6 +1213,7 @@ export function createApp(deps: AppDeps): Hono {
   app.get('/api/internal/clusters/:clusterId/of/cell-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
+      await expireContainerExecs(deps.pool)
       const { rows } = await deps.pool.query(
         `select id, seq, worker_id, resource_key, kind, payload, expires_at
            from plane_cell_ops
@@ -1224,6 +1230,14 @@ export function createApp(deps: AppDeps): Hono {
           `update plane_volume_backups set status='RUNNING', started_at=coalesce(started_at, now())
             where op_id = any($1::text[]) and status='PENDING'`,
           [volumeOps]
+        )
+      }
+      const execOps = rows.filter((r) => r.kind === CONTAINER_EXEC_OP_KIND).map((r) => r.id)
+      if (execOps.length) {
+        await deps.pool.query(
+          `update plane_container_execs set status='RUNNING', started_at=coalesce(started_at, now())
+            where op_id = any($1::text[]) and status='PENDING'`,
+          [execOps]
         )
       }
       return c.json({
@@ -1630,6 +1644,16 @@ export function createApp(deps: AppDeps): Hono {
           malformed++
           continue
         }
+        // Mediated exec output is inline, so DONE is accepted only with the
+        // strict bounded result shape. A malformed result must never reach
+        // the team-facing operation row.
+        const isContainerExec = pendingLifecycle?.kind === CONTAINER_EXEC_OP_KIND
+        const execDone =
+          isContainerExec && status === 'DONE' ? parseContainerExecDoneResult(ack.result) : null
+        if (isContainerExec && status === 'DONE' && !execDone) {
+          malformed++
+          continue
+        }
         let volumeFailure: Record<string, unknown> | null = null
         const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
@@ -1698,6 +1722,27 @@ export function createApp(deps: AppDeps): Hono {
                 volumeRef,
                 volumeAckError(ack.error, ack.result)
               )
+            }
+            if (done?.kind === CONTAINER_EXEC_OP_KIND) {
+              const updated = await tx.query(
+                `update plane_container_execs
+                    set status=$2,
+                        result=case when $2='DONE' then $3::jsonb else null end,
+                        error=$4,
+                        started_at=coalesce(started_at, now()),
+                        finished_at=now()
+                  where op_id=$1 and status in ('PENDING','RUNNING')`,
+                [
+                  done.id,
+                  status,
+                  status === 'DONE' ? JSON.stringify(execDone) : null,
+                  typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+                ]
+              )
+              if (updated.rowCount !== 1) {
+                await tx.query('rollback')
+                return -1
+              }
             }
             if (done?.kind === 'R2_PROXY_DETACH') {
               const {

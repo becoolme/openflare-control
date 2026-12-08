@@ -2855,6 +2855,22 @@
               "inventoryPath": "subrequests"
             }
           ]
+        },
+        {
+          "id": "series-ledger",
+          "op": "metric",
+          "endpoint": "usageSeries",
+          "path": "{{base}}/usage/series?windowMs=86400000",
+          "wait": true,
+          "assertions": [
+            {
+              "path": "points[].subrequests.kv",
+              "op": "gte",
+              "value": 1,
+              "proof": "observation",
+              "inventoryPath": "points[].subrequests"
+            }
+          ]
         }
       ],
       "actions": [
@@ -2897,6 +2913,10 @@
         {
           "type": "recipe",
           "step": "team-ledger"
+        },
+        {
+          "type": "recipe",
+          "step": "series-ledger"
         }
       ],
       "assertions": [
@@ -2945,6 +2965,14 @@
           "value": "3",
           "proof": "event",
           "inventoryPath": "subrequests"
+        },
+        {
+          "endpoint": "usageSeries",
+          "path": "points[].subrequests.kv",
+          "op": "gte",
+          "value": 1,
+          "proof": "observation",
+          "inventoryPath": "points[].subrequests"
         }
       ]
     },

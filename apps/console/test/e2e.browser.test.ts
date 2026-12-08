@@ -950,7 +950,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await harness.pool.query(
       `insert into plane_meter_batches (cell_id,pod_id,boot_id,seq,window_start,window_end,payload)
        values ($1,'meter','traffic',1,$2,$3,$4)`,
-      [cell, new Date(start), new Date(end), { entries: [{ workerId, requests: 5, errors: 2 }] }]
+      [
+        cell,
+        new Date(start),
+        new Date(end),
+        { entries: [{ workerId, requests: 5, errors: 2, subrequests: { kv: 3 } }] },
+      ]
     )
     await harness.pool.query(
       `insert into plane_logs (cell_id,worker_id,seq,ts_ms,message) values
@@ -960,6 +965,8 @@ maybe('console browser e2e (real chromium clicks)', () => {
     )
     const page = await openPage('/workers/' + worker + '?team=' + team)
     try {
+      // Binding subrequest counts fold into the same traffic interval row.
+      await page.getByRole('cell', { name: 'kv 3', exact: true }).waitFor()
       await page.getByRole('link', { name: 'View logs' }).click()
       const endRow = page.getByRole('cell', { name: 'interval end', exact: true })
       await endRow.waitFor()

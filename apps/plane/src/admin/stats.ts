@@ -185,16 +185,32 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
         data: workerLatencySeries(deps.metrics, cellId, workerId(teamId, name), windowMs, stepMs),
       })
     if (metric !== 'traffic') throw new OfControlError(400, 'metric must be traffic or latency')
+    // Subrequest counts ride the same meter entries as a binding_type->count
+    // map (scraped from of-provider's own exposition via the cell's
+    // meter_sources). Fold them per bucket with the same delta-sum semantics
+    // as the sibling counters; a point with no binding traffic carries {}.
     const samples = await rows(
       deps,
-      `select
-        floor(extract(epoch from b.window_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,
-        sum((e->>'requests')::numeric) as requests, sum((e->>'errors')::numeric) as errors,
-        sum((e->>'responseBytes')::numeric) as response_bytes,
-        sum((e->>'cronInvocations')::numeric) as crons
-      from plane_meter_batches b cross join lateral jsonb_array_elements(b.payload->'entries') e
-      where b.cell_id=$1 and b.window_start between now() - $2::bigint * interval '1 millisecond' and now()
-        and e->>'workerId'=$3 group by 1 order by 1`,
+      `with entries as materialized (
+        select floor(extract(epoch from b.window_start) * 1000 / $4::bigint)::bigint * $4::bigint as start_ms,e
+        from plane_meter_batches b cross join lateral jsonb_array_elements(b.payload->'entries') e
+        where b.cell_id=$1 and b.window_start between now() - $2::bigint * interval '1 millisecond' and now()
+          and e->>'workerId'=$3
+      ), totals as (
+        select start_ms,
+          sum((e->>'requests')::numeric) as requests, sum((e->>'errors')::numeric) as errors,
+          sum((e->>'responseBytes')::numeric) as response_bytes,
+          sum((e->>'cronInvocations')::numeric) as crons
+        from entries group by 1
+      ), calls as (
+        select start_ms,k,sum(v::numeric) as total from entries
+        cross join lateral jsonb_each_text(e->'subrequests') s(k,v) group by 1,2
+      ), kinds as (
+        select start_ms,jsonb_object_agg(k,total) as subrequests from calls group by 1
+      )
+      select totals.start_ms,requests,errors,response_bytes,crons,
+        coalesce(kinds.subrequests,'{}') as subrequests
+      from totals left join kinds using(start_ms) order by 1`,
       [cellId, windowMs, workerId(teamId, name), stepMs]
     )
     return c.json({
@@ -208,6 +224,9 @@ export function registerStats(app: Hono, deps: AdminDeps): void {
           errors: Number(row.errors),
           responseBytes: Number(row.response_bytes),
           cronInvocations: Number(row.crons),
+          subrequests: Object.fromEntries(
+            Object.entries(row.subrequests ?? {}).map(([k, v]) => [k, Number(v)])
+          ),
         })),
       },
     })

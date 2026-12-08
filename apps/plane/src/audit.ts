@@ -430,13 +430,14 @@ export class FailureBudget {
   private used = 0
   constructor(
     private readonly limit: number,
-    private readonly windowMs: number
+    private readonly windowMs: number,
+    private readonly label = 'credential-failure'
   ) {}
   take(now = Date.now()): boolean {
     if (now - this.windowStart >= this.windowMs) {
       if (this.used > this.limit)
         console.warn(
-          `[openflare-plane] audit: ${this.used - this.limit} credential-failure events suppressed`
+          `[openflare-plane] audit: ${this.used - this.limit} ${this.label} events suppressed`
         )
       this.windowStart = now
       this.used = 0
