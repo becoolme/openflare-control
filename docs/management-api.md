@@ -946,6 +946,43 @@ that no ACTIVE declaration owns returns `404`. Instance ids are the engine
 class-dir file stems — stable for the instance lifetime but not
 machine-minted resource ids.
 
+### User-defined metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
+bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+`container_mem`, `cell_silent`). A rule tests a metric — or the ratio
+`metric / denominatorMetric` — against `comparison`/`threshold` sustained for
+`forMs`. Rules are evaluated on every metrics maintenance round
+(`PLANE_METRICS_MAINTAIN_MS`, default 300000 ms) with the same one-minute slot
+semantics as the built-ins: every one-minute slot in the window must breach. `match` pins series labels, `groupBy` fans the evaluation out into
+one independently-firing subject per label combination, and `rate: true`
+tests the per-second difference of a counter instead of its level (counter
+resets carry no rate and never produce negative spikes).
+
+Scoping: platform-global rules (`teamId: null`) need the master admin token.
+Team rules are written by team deployers, are limited to the `container` and
+`tenant` buckets, and have the team label forced into `match` server-side so
+a member can neither escape to another team nor evaluate cell-wide. Members
+read their own teams' rules, the admin token reads all of them, and API keys
+are refused like the rest of the metrics surface. Rule identity —
+`bucket`/`metric`/`denominatorMetric` — is immutable after creation (`400`);
+delete and recreate the rule to change what it measures. Invisible rules
+answer `404` so their existence does not leak across teams.
+
+Firing and resolution emit the `alert.firing` / `alert.resolved`
+notification events; disabling or deleting a rule resolves its open alerts
+on the next evaluation round.
+
+Limits: a team holds at most 50 rules (platform-global rules count as one
+scope); creating one more answers `409 OF_ALERT_RULE_LIMIT`. One rule yields
+at most 200 subjects per round, and one round evaluates at most 5000 subjects
+across all rules within a 5-second budget, starting at a rotating rule so the
+same rules are not always the ones skipped. A rule that throws, is truncated
+at its subject cap or is skipped for budget is logged and keeps its previous
+alert state for that round instead of resolving; the built-in alerts are
+evaluated regardless.
+
 ### Workers Cache purge
 
 `POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache
