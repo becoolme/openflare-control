@@ -65,6 +65,23 @@ describe('OpenAPI management spec', () => {
         'x-openflare-master-only': true,
         security: [{ adminToken: [] }],
       })
+    // Credential-issuing routes never admit an API key, not even `*`.
+    const worker = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
+    for (const [method, path] of [
+      ['POST', '/api/v1/cells/:cellId/token'],
+      ['GET', '/api/v1/edge/tokens'],
+      ['POST', '/api/v1/edge/tokens'],
+      ['DELETE', '/api/v1/edge/tokens/:tokenHash'],
+      ['GET', worker + '/api-tokens'],
+      ['POST', worker + '/api-tokens'],
+      ['DELETE', worker + '/api-tokens/:tokenId'],
+    ] as const)
+      expect(op(method, path), `${method} ${path}`).toMatchObject({
+        'x-openflare-scope': [],
+        'x-openflare-scope-check': 'master-only',
+        'x-openflare-master-only': true,
+        security: [{ adminToken: [] }],
+      })
     expect(op('GET', '/api/v1/identity')).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', OPENAPI_PATH)).toMatchObject({ 'x-openflare-scope-check': 'any-key' })
     expect(op('GET', '/api/v1/cells/:cellId/ops/:id')).toMatchObject({

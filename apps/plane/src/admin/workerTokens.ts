@@ -3,7 +3,7 @@ import type { Context, Hono } from 'hono'
 import { auditHint } from '../audit.js'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, rows, workerId } from './context.js'
+import { type AdminDeps, parse, readJson, requireMasterToken, rows, workerId } from './context.js'
 
 declare module 'hono' {
   interface ContextVariableMap {
@@ -21,6 +21,14 @@ interface Grant {
   name: string
   scopes: Scope[]
 }
+/** Longest lifetime a worker token may be issued with: 90 days, the same
+ * TTL as `of login` CLI keys and the longest option the console offers.
+ * Rotation (mint a successor, revoke the predecessor) replaces long-lived
+ * tokens. A small allowance absorbs clock skew between the caller computing
+ * `now + 90d` and the plane receiving it. */
+export const WORKER_TOKEN_MAX_TTL_DAYS = 90
+const WORKER_TOKEN_MAX_TTL_MS = WORKER_TOKEN_MAX_TTL_DAYS * 86_400_000
+const WORKER_TOKEN_TTL_SKEW_MS = 5 * 60_000
 const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
 const publicColumns =
   'id,label,scopes,created_at as "createdAt",expires_at as "expiresAt",revoked_at as "revokedAt"'
@@ -89,6 +97,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { workerId: id, activeVersionId, publication } })
   })
   app.get(base + '/api-tokens', async (c) => {
+    requireMasterToken(c, deps)
     const { id } = await target(c)
     const tokens = await rows(
       deps,
@@ -98,6 +107,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { tokens } })
   })
   app.post(base + '/api-tokens', async (c) => {
+    requireMasterToken(c, deps)
     const { id, cell } = await target(c)
     const body = parse(
       z
@@ -109,8 +119,14 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    if (Date.parse(body.expiresAt) <= Date.now())
-      throw new OfControlError(400, 'Expiry must be in the future')
+    const expiresAt = Date.parse(body.expiresAt)
+    if (expiresAt <= Date.now()) throw new OfControlError(400, 'Expiry must be in the future')
+    if (expiresAt > Date.now() + WORKER_TOKEN_MAX_TTL_MS + WORKER_TOKEN_TTL_SKEW_MS)
+      throw new OfControlError(
+        400,
+        `Expiry must be at most ${WORKER_TOKEN_MAX_TTL_DAYS} days in the future`,
+        'OF_WORKER_TOKEN_TTL_EXCEEDED'
+      )
     const token = 'ofw_' + randomBytes(32).toString('hex')
     const [record] = await rows(
       deps,
@@ -127,6 +143,7 @@ export function registerWorkerTokens(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { token, record } }, 201)
   })
   app.delete(base + '/api-tokens/:tokenId', async (c) => {
+    requireMasterToken(c, deps)
     const { id } = await target(c)
     const tokenId = parse(z.string().uuid(), c.req.param('tokenId'))
     const [record] = await rows(

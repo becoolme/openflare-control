@@ -194,6 +194,85 @@ maybe('authorization negative matrix e2e', () => {
       expect((await call('GET', path, admin)).status).toBe(200)
     })
 
+    it('credential-issuing routes (cell, edge and worker tokens) are master-only', async () => {
+      const own = worker('authz-a', 'app')
+      const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
+      const minted = await ok('POST', own + '/api-tokens', {
+        label: 'existing',
+        scopes: ['logs:read'],
+        expiresAt,
+      })
+      const edge = await ok('POST', '/api/v1/edge/tokens')
+      const counts = async () => {
+        const { rows } = await pool.query(
+          `select (select count(*)::int from plane_worker_tokens) as worker,
+                  (select count(*)::int from plane_worker_tokens where revoked_at is not null) as revoked,
+                  (select count(*)::int from plane_edge_tokens) as edge,
+                  (select token_hash from plane_cell_tokens where cell_id=$1) as cell`,
+          [CELL]
+        )
+        return rows[0]
+      }
+      const before = await counts()
+      const routes: [string, string, unknown?][] = [
+        ['POST', `/api/v1/cells/${CELL}/token`],
+        ['GET', '/api/v1/edge/tokens'],
+        ['POST', '/api/v1/edge/tokens'],
+        ['DELETE', `/api/v1/edge/tokens/${edge.data.tokenHash}`],
+        ['GET', own + '/api-tokens'],
+        ['POST', own + '/api-tokens', { label: 'x', scopes: ['logs:read'], expiresAt }],
+        ['DELETE', `${own}/api-tokens/${minted.data.record.id}`],
+      ]
+      for (const scopes of [['cells:write'], ['workers:write'], ['edge:write'], ['*']]) {
+        const auth = await key(scopes)
+        for (const [method, path, body] of routes) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${scopes} ${method} ${path}`).toBe(403)
+          expect(JSON.stringify(res.body)).not.toMatch(/"token":/)
+        }
+      }
+      for (const auth of [viewerA, deployerB]) {
+        for (const [method, path, body] of routes) {
+          expect((await call(method, path, auth, body)).status, `${method} ${path}`).toBe(403)
+        }
+      }
+      // Nothing was minted, rotated or revoked by the refused calls.
+      expect(await counts()).toEqual(before)
+
+      // The master token still drives the whole surface.
+      expect((await call('POST', `/api/v1/cells/${CELL}/token`, admin)).status).toBe(201)
+      expect((await call('GET', '/api/v1/edge/tokens', admin)).status).toBe(200)
+      expect(
+        (await call('DELETE', `/api/v1/edge/tokens/${edge.data.tokenHash}`, admin)).status
+      ).toBe(200)
+      expect((await call('GET', own + '/api-tokens', admin)).status).toBe(200)
+      const revoked = await call('DELETE', `${own}/api-tokens/${minted.data.record.id}`, admin)
+      expect(revoked.status).toBe(200)
+    })
+
+    it('worker tokens cannot outlive the 90-day issuance cap', async () => {
+      const path = worker('authz-a', 'app') + '/api-tokens'
+      const day = 86_400_000
+      for (const expiresAt of [
+        new Date(Date.now() + 91 * day).toISOString(),
+        '2999-01-01T00:00:00Z',
+      ]) {
+        const res = await call('POST', path, admin, {
+          label: 'long',
+          scopes: ['logs:read'],
+          expiresAt,
+        })
+        expect(res.status, expiresAt).toBe(400)
+        expect(res.body.error.code).toBe('OF_WORKER_TOKEN_TTL_EXCEEDED')
+      }
+      const atCap = await call('POST', path, admin, {
+        label: 'max',
+        scopes: ['logs:read'],
+        expiresAt: new Date(Date.now() + 90 * day).toISOString(),
+      })
+      expect(atCap.status).toBe(201)
+    })
+
     it('the audit log is master-only for every non-master principal', async () => {
       const path = '/api/v1/audit-events'
       for (const auth of [await key(['*']), await key(['teams:read']), viewerA, deployerB]) {

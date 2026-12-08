@@ -11570,17 +11570,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "workers:read"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "workers:read"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       },
       "post": {
@@ -11628,17 +11622,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "workers:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "workers:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -11696,17 +11684,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "workers:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "workers:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -17791,17 +17773,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "cells:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "cells:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -18434,17 +18410,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "edge:read"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "edge:read"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       },
       "post": {
@@ -18464,17 +18434,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "edge:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "edge:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -18506,17 +18470,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "edge:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "edge:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },

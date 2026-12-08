@@ -11,8 +11,8 @@ import {
   type Component,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import NewContainerPage from '~/pages/containers/new.vue'
-import SettingsPage from '~/pages/containers/s/[name]/settings.vue'
+import NewContainerPage from '~/pages/apps/new.vue'
+import SettingsPage from '~/pages/apps/[name]/settings.vue'
 import StandalonePublicAccess from '~/components/StandalonePublicAccess.vue'
 import UiSegment from '~/components/ui/Segment.vue'
 import UiSegmented from '~/components/ui/Segmented.vue'
@@ -30,6 +30,8 @@ const copy = vi.fn()
 let hasStandalone = true
 let caps: Record<string, unknown> = {}
 let templateCatalog: unknown = null
+// `/apps/new` opens the image form only once a source is chosen.
+let routeQuery: Record<string, string> = {}
 
 const container = {
   name: 'api',
@@ -50,6 +52,7 @@ beforeEach(() => {
   hasStandalone = true
   caps = {}
   templateCatalog = null
+  routeQuery = { team: 'team-1', source: 'image' }
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -76,7 +79,7 @@ beforeEach(() => {
       error: ref(null),
       refresh: vi.fn(),
     }),
-    useRoute: () => ({ params: { name: 'api' }, query: { team: 'team-1' } }),
+    useRoute: () => ({ params: { name: 'api' }, query: routeQuery }),
     useRouter: () => ({ push }),
     useStandaloneContainer: () => ({
       detail: ref({ container }),
@@ -104,11 +107,52 @@ function mountPage(page: Component) {
           UiSegment,
           UiSegmented,
         },
-        stubs: { teleport: true },
+        stubs: {
+          teleport: true,
+          NuxtLink: defineComponent({
+            props: { to: { type: [String, Object], required: true } },
+            setup:
+              (props, { slots, attrs }) =>
+              () =>
+                h('a', { ...attrs, 'data-to': JSON.stringify(props.to) }, slots.default?.()),
+          }),
+        },
       },
     }
   )
 }
+
+describe('new app source chooser', () => {
+  it('asks for a source first and offers only an image', async () => {
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('form').exists()).toBe(false)
+    const cards = w.findAll('[data-source-chooser] [data-source]')
+    expect(cards.map((c) => c.attributes('data-source'))).toEqual(['image'])
+    expect(cards[0]!.text()).toContain('Deploy an image')
+    expect(JSON.parse(cards[0]!.attributes('data-to')!)).toEqual({
+      path: '/apps/new',
+      query: { team: 'team-1', source: 'image' },
+    })
+  })
+
+  it('opens the image form for ?source=image', async () => {
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    expect(w.find('form').exists()).toBe(true)
+    expect(w.text()).toContain('New app')
+  })
+
+  it('treats an unknown source as not chosen', async () => {
+    routeQuery = { source: 'git' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(true)
+    expect(w.find('form').exists()).toBe(false)
+  })
+})
 
 describe('new standalone container wizard', () => {
   it('lists validation errors instead of submitting an empty form', async () => {
@@ -147,14 +191,28 @@ describe('new standalone container wizard', () => {
       autoDomain: true,
       secrets: [{ name: 'TOKEN', value: 's3cret', asFile: true }],
     })
-    expect(push).toHaveBeenCalledWith('/containers/s/api?team=team-1')
+    expect(push).toHaveBeenCalledWith('/apps/api?team=team-1')
   })
 
-  it('warns when the cell does not support standalone containers', async () => {
+  it('refuses names that collide with console pages under /apps', async () => {
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    await w.get('input[aria-label="Name"]').setValue('new')
+    await w.get('input[aria-label="Image reference"]').setValue('ghcr.io/acme/api:1')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.get('ul[role="alert"]').text()).toContain('"new" is reserved by the console')
+    expect(api).not.toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ method: 'POST' })
+    )
+  })
+
+  it('warns when the cell does not support apps', async () => {
     hasStandalone = false
     const w = mountPage(NewContainerPage)
     await flushPromises()
-    expect(w.text()).toContain('does not report support for standalone containers')
+    expect(w.text()).toContain('does not report support for apps')
   })
 })
 
@@ -207,7 +265,7 @@ describe('new container from a template', () => {
     await flushPromises()
     expect(w.find('input[aria-label="Image reference"]').exists()).toBe(false)
     expect(w.get('[data-template="postgres"]').attributes('aria-pressed')).toBe('true')
-    await w.get('input[aria-label="Template container name"]').setValue('db')
+    await w.get('input[aria-label="Template app name"]').setValue('db')
     await w.get('select[aria-label="Version"]').setValue('19')
     expect(w.get('[data-version-note]').text()).toBe('New major.')
     await w.get('input[aria-label="Database"]').setValue('shop')
@@ -231,7 +289,7 @@ describe('new container from a template', () => {
       .findAll('button')
       .find((b) => b.text().includes("I've saved it"))!
       .trigger('click')
-    expect(push).toHaveBeenCalledWith('/containers/s/db?team=team-1')
+    expect(push).toHaveBeenCalledWith('/apps/db?team=team-1')
   })
 
   it('sends redis persistence and drops the volume when off', async () => {
@@ -244,7 +302,7 @@ describe('new container from a template', () => {
     const w = mountPage(NewContainerPage)
     await flushPromises()
     await w.get('[data-template="redis"]').trigger('click')
-    await w.get('input[aria-label="Template container name"]').setValue('cache')
+    await w.get('input[aria-label="Template app name"]').setValue('cache')
     await w.get('input[aria-label="Persistence"]').setValue(false)
     expect(w.find('input[aria-label="Volume size"]').exists()).toBe(false)
     await w.get('form').trigger('submit')
@@ -386,13 +444,13 @@ describe('standalone container settings', () => {
     api.mockResolvedValue({})
     await w
       .findAll('button')
-      .find((b) => b.text() === 'Delete container')!
+      .find((b) => b.text() === 'Delete app')!
       .trigger('click')
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/api/v1/cells/cell-1/teams/team-1/containers/api', {
       method: 'DELETE',
     })
-    expect(push).toHaveBeenCalledWith('/containers')
+    expect(push).toHaveBeenCalledWith('/apps')
   })
 
   it('requires the container name before purging volumes', async () => {
@@ -400,9 +458,9 @@ describe('standalone container settings', () => {
     await w.get('input[aria-label="Also purge volumes"]').setValue(true)
     const confirm = () => w.findAll('button').find((b) => b.text() === 'Delete and purge')!
     expect(confirm().attributes('disabled')).toBeDefined()
-    await w.get('input[aria-label="Confirm container name"]').setValue('ap')
+    await w.get('input[aria-label="Confirm app name"]').setValue('ap')
     expect(confirm().attributes('disabled')).toBeDefined()
-    await w.get('input[aria-label="Confirm container name"]').setValue('api')
+    await w.get('input[aria-label="Confirm app name"]').setValue('api')
     expect(confirm().attributes('disabled')).toBeUndefined()
     api.mockResolvedValue({})
     await confirm().trigger('click')

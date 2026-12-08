@@ -235,7 +235,7 @@ function goFirst() {
   outline: none;
 }
 .pal-item .kind {
-  color: var(--dim, inherit);
+  color: var(--t3);
   opacity: 0.7;
 }
 </style>

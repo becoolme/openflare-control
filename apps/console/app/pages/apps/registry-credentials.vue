@@ -6,8 +6,8 @@ import { registryCredentialsPath, type RegistryCredential } from '~/utils/regist
  * rotating it bumps the revision and re-renders every cell that uses it.
  */
 definePageMeta({
-  nav: 'Containers',
-  crumbs: () => [{ label: 'containers', to: '/containers' }, { label: 'registry credentials' }],
+  nav: 'Apps',
+  crumbs: () => [{ label: 'apps', to: '/apps' }, { label: 'registry credentials' }],
 })
 
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
@@ -123,7 +123,7 @@ function usedLabels(c: RegistryCredential): string[] {
   <div class="wrap" style="display: flex; flex-direction: column; gap: 18px; max-width: 1120px">
     <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
       <div>
-        <div class="gl" style="margin-bottom: 6px">Containers</div>
+        <div class="gl" style="margin-bottom: 6px">Apps</div>
         <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em"
           >Registry credentials</h1
         >

@@ -9,7 +9,8 @@ interface ListPage {
   list: string
   file: string
   nav: string
-  parent: { label: string; to: string }
+  /** Section the crumbs lead back to; top-level lists have none. */
+  parent?: { label: string; to: string }
   /** Detail page the selected row opens, when the design has one. */
   detail?: { to: string; file: string; label: string }
 }
@@ -66,10 +67,10 @@ const LIST_PAGES: readonly ListPage[] = [
     detail: { to: '/durable-objects/RoomDO', file: 'durable-objects/[class].vue', label: 'RoomDO' },
   },
   {
-    list: '/containers',
-    file: 'containers/index.vue',
-    nav: 'Containers',
-    parent: { label: 'workers', to: '/workers' },
+    list: '/apps',
+    file: 'apps/index.vue',
+    nav: 'Apps',
+    detail: { to: '/apps/api', file: 'apps/[name]/index.vue', label: 'api' },
   },
   {
     list: '/hyperdrive',
@@ -88,9 +89,10 @@ describe('resource list pages', () => {
 
       it('marks its side-nav section and crumbs back to the parent', () => {
         expect(src).toContain(`nav: '${page.nav}'`)
-        expect(src).toContain(
-          `crumbs: () => [{ label: '${page.parent.label}', to: '${page.parent.to}' }, { label: '${label(page.list)}' }]`
-        )
+        const crumbs = page.parent
+          ? `[{ label: '${page.parent.label}', to: '${page.parent.to}' }, { label: '${label(page.list)}' }]`
+          : `[{ label: '${label(page.list)}' }]`
+        expect(src).toContain(`crumbs: () => ${crumbs}`)
       })
 
       it('scopes its styles to its own page class', () => {
