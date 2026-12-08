@@ -850,7 +850,7 @@ previous-release suite proves the stack an operator actually runs survives a
 real release-to-release upgrade:
 
 ```sh
-node scripts/e2e-upgrade.mjs --baseline v0.11.0 --candidate v0.11.1
+node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
 ```
 
 It installs the baseline release from its published images, seeds data only
@@ -878,7 +878,10 @@ the tagged checkout plus `image-digests.txt`; see
 
 `.github/workflows/upgrade-e2e.yml` runs on successful release publication and
 nightly on `main`, upgrading the two previous stable releases to the newest
-stable release. It never publishes. The survival comparator has a known-bad
+stable release. Releases are read from the GitHub releases API: only published,
+non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
+or baselines, so an unpublished tag never becomes a test leg. Release-image runs
+for rc tags or branch builds are skipped. It never publishes. The survival comparator has a known-bad
 self-check in `scripts/test/upgrade-survival.test.mjs`: a dropped row, changed
 secret, missing object or reset audit log must fail the suite.
 

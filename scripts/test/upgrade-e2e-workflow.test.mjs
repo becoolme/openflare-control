@@ -17,11 +17,39 @@ test('upgrade e2e workflow is scheduled, candidate-aware and non-publishing', ()
   assert.doesNotMatch(commands(workflow.jobs.upgrade), /docker (?:push|build)/)
 
   const resolve = commands(workflow.jobs.resolve)
-  assert.match(resolve, /refs\/tags|git tag|git fetch --tags/)
+  assert.match(
+    resolve,
+    /repos\/\$\{env\.REPOSITORY\}\/releases/,
+    'must resolve from GitHub releases'
+  )
+  assert.doesNotMatch(resolve, /git tag|git fetch --tags/, 'git tags are not published releases')
+  assert.match(resolve, /\.draft == false and \.prerelease == false/)
+  assert.match(resolve, /\.name == "image-digests\.txt"/)
   assert.match(resolve, /slice\(0, 2\)/, 'must default to the two previous releases')
+  assert.ok(
+    (workflow.jobs.resolve.steps ?? []).every((step) => step.with?.['fetch-depth'] === undefined),
+    'release resolution needs no git history'
+  )
   assert.match(commands(workflow.jobs.upgrade), /scripts\/e2e-upgrade\.mjs/)
   assert.match(commands(workflow.jobs.upgrade), /--baseline/)
   assert.match(commands(workflow.jobs.upgrade), /--candidate/)
+})
+
+test('upgrade e2e skips release-image runs that are not a stable tag push', () => {
+  const workflow = load('.github/workflows/upgrade-e2e.yml')
+  const gate = workflow.jobs.resolve.if
+  assert.match(gate, /github\.event\.workflow_run\.conclusion == 'success'/)
+  assert.match(gate, /github\.event\.workflow_run\.event == 'push'/)
+  assert.match(gate, /startsWith\(github\.event\.workflow_run\.head_branch, 'v'\)/)
+  assert.match(gate, /!contains\(github\.event\.workflow_run\.head_branch, '-'\)/, 'rc tags skip')
+  const resolve = commands(workflow.jobs.resolve)
+  assert.match(resolve, /EVENT_NAME === 'workflow_run' && !STABLE\.test\(env\.WORKFLOW_REF/)
+  assert.match(
+    resolve,
+    /process\.exit\(0\)/,
+    'non-stable workflow_run refs skip instead of failing'
+  )
+  assert.equal(workflow.jobs.upgrade.if, "needs.resolve.outputs.matrix != ''")
 })
 
 test('release workflow publishes a frozen upgrade fixture for every digest-bearing tag', () => {

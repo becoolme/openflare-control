@@ -35,18 +35,32 @@ concurrency:
 
 jobs:
   resolve:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # A "Release images" run is also started by rc tags and by
+    # workflow_dispatch builds on a branch; only a successful push of a stable
+    # vX.Y.Z tag has a stable candidate release, so every other run is skipped.
+    # Expressions have no regex, so this is a coarse pre-filter and the resolve
+    # step below applies the strict stable-tag pattern before using the ref.
+    if: >-
+      github.event_name != 'workflow_run' || (
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        startsWith(github.event.workflow_run.head_branch, 'v') &&
+        !contains(github.event.workflow_run.head_branch, '-') &&
+        !contains(github.event.workflow_run.head_branch, '/'))
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.versions.outputs.matrix }}
       candidate: ${{ steps.versions.outputs.candidate }}
     steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
       - name: Resolve candidate and previous releases
         id: versions
+        # Candidates and baselines come only from published (non-draft,
+        # non-prerelease) GitHub releases that carry image-digests.txt. A git
+        # tag alone is not a release: a tag whose release workflow never
+        # published images would otherwise become a permanently failing leg.
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_CANDIDATE: ${{ inputs.candidate }}
           INPUT_BASELINES: ${{ inputs.baselines }}
@@ -54,39 +68,61 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           WORKFLOW_REF: ${{ github.event.workflow_run.head_branch }}
         run: |
-          git fetch --tags --force --quiet
           node --input-type=module <<'JS' >> "$GITHUB_OUTPUT"
           import { execFileSync } from 'node:child_process'
-          import { writeFileSync } from 'node:fs'
-          const stable = execFileSync('git', ['tag', '--list', 'v*'], { encoding: 'utf8' })
+          const STABLE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
+          const env = process.env
+          if (env.EVENT_NAME === 'workflow_run' && !STABLE.test(env.WORKFLOW_REF || '')) {
+            console.error(`::notice::skipping upgrade e2e: ${env.WORKFLOW_REF || '(none)'} is not a stable release tag`)
+            process.exit(0)
+          }
+          const published = execFileSync(
+            'gh',
+            [
+              'api',
+              '--paginate',
+              `repos/${env.REPOSITORY}/releases`,
+              '--jq',
+              '.[] | select(.draft == false and .prerelease == false) | select(any(.assets[]; .name == "image-digests.txt")) | .tag_name',
+            ],
+            { encoding: 'utf8' }
+          )
             .split('\n')
             .map((line) => line.trim())
-            .filter((tag) => /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(tag))
+            .filter((tag) => STABLE.test(tag))
             .sort((left, right) => {
               const [a, b] = [left.slice(1).split('.').map(Number), right.slice(1).split('.').map(Number)]
               return b[0] - a[0] || b[1] - a[1] || b[2] - a[2]
             })
-          const env = process.env
+          const isPublished = (tag) => published.includes(tag)
           let candidate = env.INPUT_CANDIDATE || ''
           if (!candidate && env.EVENT_NAME === 'workflow_run') candidate = env.WORKFLOW_REF || ''
           if (!candidate && env.REF_TYPE === 'tag') candidate = env.REF_NAME
-          if (!candidate) candidate = stable[0] ?? ''
-          if (!/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(candidate)) {
+          if (!candidate) candidate = published[0] ?? ''
+          if (!STABLE.test(candidate)) {
             throw new Error(`upgrade e2e requires a stable candidate tag, got ${candidate || '(none)'}`)
+          }
+          if (!isPublished(candidate)) {
+            throw new Error(`candidate ${candidate} is not a published stable release with image-digests.txt`)
           }
           const requested = env.INPUT_BASELINES
             ? env.INPUT_BASELINES.split(',').map((tag) => tag.trim()).filter(Boolean)
-            : stable.filter((tag) => tag !== candidate).slice(0, 2)
+            : published.slice(published.indexOf(candidate) + 1).slice(0, 2)
+          const unpublished = requested.filter((tag) => !isPublished(tag))
+          if (unpublished.length > 0) {
+            throw new Error(`baselines must be published stable releases with image-digests.txt: ${unpublished.join(', ')}`)
+          }
           const baselines = requested.filter((tag) => tag !== candidate)
           if (baselines.length === 0) throw new Error('upgrade e2e needs at least one previous release')
           const include = baselines.map((baseline) => ({ baseline, candidate }))
-          writeFileSync('/tmp/upgrade-e2e-matrix.json', `${JSON.stringify({ include })}\n`)
           console.log(`candidate=${candidate}`)
           console.log(`matrix=${JSON.stringify({ include })}`)
           JS
 
   upgrade:
     needs: resolve
+    # An empty matrix means the resolve step skipped a non-stable workflow_run.
+    if: needs.resolve.outputs.matrix != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
@@ -94,8 +130,6 @@ jobs:
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: 22

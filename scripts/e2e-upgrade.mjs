@@ -13,8 +13,8 @@
 // audit log fails the suite instead of passing silently.
 //
 // Usage:
-//   node scripts/e2e-upgrade.mjs --baseline v0.11.0 --candidate v0.11.1
-//   node scripts/e2e-upgrade.mjs --baseline v0.10.2 --candidate v0.11.1 --keep
+//   node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+//   node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag> --keep
 //
 // The harness needs Docker (linux/amd64 release images), git, network access
 // to the release repository and ghcr.io, and ~15 minutes.

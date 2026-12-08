@@ -35,9 +35,12 @@ the first release after this feature lands.
 Run the suite locally with real Docker:
 
 ```sh
-node scripts/e2e-upgrade.mjs --baseline v0.11.0 --candidate v0.11.1
+node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
 ```
 
-The weekly/nightly workflow is `.github/workflows/upgrade-e2e.yml`; it picks
-the newest stable release as the candidate and the two previous stable releases
-as baselines.
+The nightly workflow is `.github/workflows/upgrade-e2e.yml`; it picks the
+newest stable release as the candidate and the two previous stable releases as
+baselines. Only published, non-draft, non-prerelease GitHub releases that carry
+`image-digests.txt` count: a git tag whose release was never published is not a
+candidate or a baseline. After a `Release images` run the workflow uses that
+run's tag as the candidate, and skips runs for rc tags or branch builds.
