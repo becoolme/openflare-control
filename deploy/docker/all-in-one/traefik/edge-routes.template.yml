@@ -2,9 +2,9 @@
 #
 # Render this file as edge-routes.yml inside OPENFLARE_TRAEFIK_DYNAMIC_DIR
 # (normally /var/lib/openflare/config/traefik-dynamic). The rendered directory
-# is the only directory Traefik may mount at /dynamic. Do not copy or mount
-# tenant-ingress.yml; that file is a legacy anti-pattern example only. Write
-# the rendered file atomically because Traefik watches this directory live.
+# is the only directory Traefik may mount at /dynamic; mount only rendered
+# files there, never this source directory. Write the rendered file atomically
+# because Traefik watches this directory live.
 # The optional github-webhook.yml route is rendered separately from
 # github-webhook.template.yml and is absent unless gitdeploy is enabled.
 #
