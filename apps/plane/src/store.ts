@@ -13,6 +13,7 @@ import {
   collectCrossWorkerTargets,
   OF_DO_TOMBSTONE_MAX,
   OF_DO_TOMBSTONE_RETENTION_MS,
+  OF_MAX_CONTAINER_DELETIONS,
   OfControlError,
   publicTcpCapabilityOf,
   type OfAckStatus,
@@ -1431,10 +1432,40 @@ class PlaneCellTx {
       'delete from plane_container_deletions where cluster_id=$1 and created_at < $2',
       [this.clusterId, new Date(now.getTime() - CONTAINER_TOMBSTONE_RETENTION_MS)]
     )
-    const tombstones = await this.rows(
-      `select team_id, container_id, volume_id, revision from plane_container_deletions
-        where cluster_id=$1 order by created_at, id limit 1024`,
+    // A tombstone carried by a rejected, expired or superseded publication
+    // must be retried. Rows from a still-PENDING publication are re-emitted
+    // first (every snapshot is a complete replacement and the cell may apply
+    // only the newest revision), with any free slots filled by new tombstones.
+    // Once the delivery is APPLIED/ACKED those rows stay out and the next
+    // publication carries the remainder.
+    await this.client.query(
+      `update plane_container_deletions d set delivered_revision=null
+        where d.cluster_id=$1 and d.delivered_revision is not null
+          and not exists (
+            select 1 from plane_publications p
+             where p.cell_id=d.cluster_id and p.revision=d.delivered_revision
+               and p.ack_status in ('PENDING','ACKED','APPLIED')
+          )`,
       [this.clusterId]
+    )
+    const tombstones = await this.rows(
+      `with inflight as (
+         select d.id
+           from plane_container_deletions d
+           join plane_publications p
+             on p.cell_id=d.cluster_id and p.revision=d.delivered_revision
+          where d.cluster_id=$1 and p.ack_status='PENDING'
+       )
+       select d.id, d.team_id, d.container_id, d.volume_id, d.revision
+         from plane_container_deletions d
+        where d.cluster_id=$1
+          and (d.id in (select id from inflight) or d.delivered_revision is null)
+        order by
+          case when d.id in (select id from inflight) then 0 else 1 end,
+          d.created_at,
+          d.id
+        limit $2`,
+      [this.clusterId, OF_MAX_CONTAINER_DELETIONS]
     )
     const live = await this.rows(
       `select c.container_id, c.team_id, c.environment_id, c.name, c.active_deployment_id,
@@ -1587,7 +1618,28 @@ class PlaneCellTx {
         ...(t.volume_id ? { volumeId: String(t.volume_id) } : {}),
         revision: Number(t.revision),
       })),
+      containerDeletionIds: tombstones.map((t) => Number(t.id)),
     }
+  }
+
+  async recordContainerDeletionDelivery(
+    revision: number,
+    deletionIds: readonly number[]
+  ): Promise<void> {
+    if (deletionIds.length === 0) return
+    await this.client.query(
+      `update plane_container_deletions d set delivered_revision=$2
+        where d.cluster_id=$1 and d.id = any($3::bigint[])
+          and (
+            d.delivered_revision is null
+            or exists (
+              select 1 from plane_publications p
+               where p.cell_id=d.cluster_id and p.revision=d.delivered_revision
+                 and p.ack_status='PENDING'
+            )
+          )`,
+      [this.clusterId, revision, deletionIds]
+    )
   }
 
   async hasStandaloneCapability(): Promise<boolean> {

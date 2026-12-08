@@ -323,6 +323,14 @@ export interface OfCellTx {
    * cell has not ACKed the `standaloneContainers` capability (never a silent
    * drop). */
   standaloneState?(now: Date): Promise<OfStandaloneState>
+  /** Mark the container-deletion rows carried by `revision` as delivered.
+   * The store emits at most `OF_MAX_CONTAINER_DELETIONS` rows per snapshot
+   * (`standaloneState`) and re-emits the same batch while that publication is
+   * PENDING. Once it is APPLIED/ACKED the next publication carries the
+   * remainder; a rejected/expired/superseded publication releases the rows
+   * for retry. Optional: a store that does not batch container tombstones
+   * omits it. */
+  recordContainerDeletionDelivery?(revision: number, deletionIds: readonly number[]): Promise<void>
   /** Activate `versionId` for `workerId`: supersede the worker's other ACTIVE
    * versions and point `workers.activeOfVersionId` at it. */
   activateVersion(workerId: string, versionId: string): Promise<void>
