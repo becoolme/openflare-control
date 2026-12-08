@@ -51,6 +51,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/e2e.mfa.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/console/test/e2e.r2-queues.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
@@ -472,6 +478,12 @@
     },
     {
       "file": "apps/plane/src/versionFields.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/mfa.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"

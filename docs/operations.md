@@ -67,6 +67,15 @@ creates records or changes Cloudflare proxy/SSL settings.
 
 ## Transport security (TLS)
 
+> **Trusted proxies and client addresses.** Sign-in throttling and the
+> per-address second-factor attempt limits key on the client address. The
+> console takes it from the last `X-Forwarded-For` hop when
+> `CONSOLE_TRUST_PROXY=true`; the plane takes the first hop when
+> `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`. Enable these only behind
+> a proxy that overwrites `X-Forwarded-For` and cannot be bypassed;
+> otherwise a client picks its own address for every attempt and only the
+> per-login and account-wide ceilings still hold.
+
 The plane and console speak plain HTTP. Everything on the wire is sensitive:
 bearer tokens authenticate the plane's cell and management APIs, the console's
 sign-in password and session cookie gate its proxied management surface, and the cell
@@ -171,6 +180,29 @@ Rotation (no downtime):
 
 Never remove a key that signed a snapshot a cell may still hold: a cell only
 accepts the keys in its config, and an unknown key fails closed.
+
+## Admin second-factor break-glass
+
+If the administrator loses the authenticator app and every recovery code,
+nobody can finish a console sign-in as `admin`. There is no API for this
+case on purpose: clear the factor from a shell inside the plane container,
+which only someone holding the database credential can reach.
+
+```sh
+docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml \
+  exec plane sh -c 'DATABASE_URL=$(cat /run/secrets/database_url) node dist/mfaBreakGlass.js --reset-admin'
+```
+
+From a source checkout, `DATABASE_URL=... pnpm --filter openflare-plane
+mfa:break-glass --reset-admin` runs the same code.
+
+The command deletes the admin's TOTP secret and recovery codes, ends every
+admin console session, records a `auth.mfa.reset` audit event
+(`actor_kind=system`, `actor_id=break-glass`, `details.severity=high`) and
+queues the `auth.mfa.break_glass` notification. The admin then signs in with
+the password alone and should enroll a new authenticator app right away
+(Settings → Two-factor authentication). Members who lose their factor are
+reset by the admin with `DELETE /api/v1/members/:login/mfa` instead.
 
 ## Retention
 

@@ -327,7 +327,12 @@ API (`/api/v1`) is never exposed publicly: use the loopback `PLANE_BIND`
   profile's Traefik edge the cookie is `__Host-of_session` and `Secure`
   (`CONSOLE_TRUST_PROXY` defaults to `true` here; set it to `false` if you
   publish the console port another way). On the loopback dev port it is a
-  plain `of_session` cookie. `CONSOLE_LEGACY_BASIC_AUTH=true` restores the
+  plain `of_session` cookie. Sign-in throttling and the per-address
+  second-factor attempt limits key on the client address taken from
+  `X-Forwarded-For` when `CONSOLE_TRUST_PROXY` (or, on the plane,
+  `PLANE_TRUST_PROXY` / `PLANE_MCP_TRUST_PROXY`) is on; enable them only
+  behind a proxy that overwrites that header, as Traefik does here.
+  `CONSOLE_LEGACY_BASIC_AUTH=true` restores the
   deprecated HTTP Basic gate for one transition period. See
   [docs/console.md](../../../docs/console.md#sign-in-and-sessions).
 

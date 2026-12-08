@@ -28,6 +28,8 @@ import { resolvePlaneSigningKey } from '../../plane/src/signing.js'
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 // @ts-expect-error -- same
 import { testMetricsStore } from '../../plane/src/metrics/testing.js'
+// @ts-expect-error -- same
+import { base32Decode, hotp, totpStep } from '../../plane/src/mfa/totp.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -539,6 +541,135 @@ maybe('console backend e2e (real plane + real console server)', () => {
     expect(
       (await fetch(`${base}/api/v1/cells`, { headers: { authorization: BASIC } })).status
     ).toBe(200)
+  })
+
+  it('finishes a second-factor sign-in through the console without exposing either token', async () => {
+    const base = `http://127.0.0.1:${consolePort}`
+    const nav = (path: string, headers: Record<string, string> = {}) =>
+      fetch(base + path, { headers, redirect: 'manual' })
+    const post = (path: string, cookie: string, body: unknown, headers = csrf) =>
+      fetch(base + path, {
+        method: 'POST',
+        headers: { ...json, ...headers, cookie },
+        body: JSON.stringify(body),
+      })
+    // Each code is accepted once per 30 s step; forget the last one used.
+    const code = async (secret: string) => {
+      await pool.query("update plane_mfa_totp set last_step=null where principal_kind='admin'")
+      return hotp(base32Decode(secret), totpStep(Date.now())) as string
+    }
+    try {
+      const owner = await signIn(consolePort)
+      // Enrolling asks for the password again.
+      const noPassword = await post('/api/v1/auth/mfa/totp', owner, {})
+      expect(noPassword.status).toBe(400)
+      const started = await post('/api/v1/auth/mfa/totp', owner, { password: PASSWORD })
+      expect(started.status).toBe(201)
+      const { secret, otpauthUri } = (await started.json()).data
+      expect(otpauthUri).toMatch(/^otpauth:\/\/totp\//)
+      const confirmed = await post('/api/v1/auth/mfa/totp/confirm', owner, {
+        code: await code(secret),
+      })
+      expect(confirmed.status).toBe(200)
+      // Confirming rotates the session: a new cookie, the token never in the body.
+      const [enrolledCookie] = confirmed.headers.getSetCookie()
+      expect(enrolledCookie).toMatch(
+        /^of_session=ofs_[0-9a-f]{64}; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict$/
+      )
+      const enrolledSession = enrolledCookie!.split(';')[0]!
+      expect(enrolledSession).not.toBe(owner)
+      const confirmedText = await confirmed.text()
+      expect(confirmedText).not.toMatch(/ofs_[0-9a-f]{64}/)
+      const confirmedBody = JSON.parse(confirmedText).data
+      expect(confirmedBody.recoveryCodes).toHaveLength(10)
+      expect(confirmedBody).toMatchObject({ enrolled: true, aal: 2, session: { aal: 2 } })
+      expect((await nav('/api/v1/cells', { cookie: owner })).status).toBe(401)
+      expect((await nav('/api/v1/cells', { cookie: enrolledSession })).status).toBe(200)
+      // A token-bearing confirm answer never reaches a page through the proxy.
+      for (const spelling of [
+        '/api/v1/auth/mfa/totp/confirm/',
+        '/api/v1//auth/mfa/totp/confir%6D',
+      ]) {
+        const res = await post(spelling, enrolledSession, { code: '000000' })
+        expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+      }
+
+      // The password alone now opens a pending session.
+      const signedIn = await post('/api/v1/auth/sign-in', '', {
+        login: 'admin',
+        password: PASSWORD,
+      })
+      expect(signedIn.status).toBe(201)
+      expect((await signedIn.json()).data.secondFactorRequired).toBe(true)
+      const pending = signedIn.headers.getSetCookie()[0]!.split(';')[0]!
+      // Pages send it back to the sign-in page; APIs and the updater refuse it.
+      const page = await nav('/workers', { cookie: pending })
+      expect(page.status).toBe(302)
+      expect(page.headers.get('location')).toBe('/sign-in?next=%2Fworkers')
+      expect(page.headers.getSetCookie()).toEqual([])
+      const cells = await nav('/api/v1/cells', { cookie: pending })
+      expect(cells.status).toBe(403)
+      expect((await cells.json()).error.code).toBe('OF_SECOND_FACTOR_REQUIRED')
+      const update = await nav('/api/update/status', { cookie: pending })
+      expect(update.status).toBe(403)
+      expect((await update.json()).error.code).toBe('OF_SECOND_FACTOR_REQUIRED')
+      const state = await nav('/api/v1/auth/session', { cookie: pending })
+      expect((await state.json()).data.secondFactorRequired).toBe(true)
+
+      // Verification needs the CSRF proof and the right code.
+      expect(
+        (await post('/api/v1/auth/verify', pending, { method: 'totp', code: '000000' }, {})).status
+      ).toBe(403)
+      const wrong = await post('/api/v1/auth/verify', pending, {
+        method: 'totp',
+        code: String((Number(await code(secret)) + 1) % 1_000_000).padStart(6, '0'),
+      })
+      expect(wrong.status).toBe(401)
+      expect(wrong.headers.getSetCookie()).toEqual([])
+
+      const ok = await post('/api/v1/auth/verify', pending, {
+        method: 'totp',
+        code: await code(secret),
+      })
+      expect(ok.status).toBe(200)
+      const [cookie] = ok.headers.getSetCookie()
+      expect(cookie).toMatch(
+        /^of_session=ofs_[0-9a-f]{64}; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict$/
+      )
+      const rotated = cookie!.split(';')[0]!
+      expect(rotated).not.toBe(pending)
+      const text = await ok.text()
+      expect(text).not.toContain(rotated.slice('of_session='.length))
+      expect(text).not.toContain(pending.slice('of_session='.length))
+      expect(JSON.parse(text).data).toMatchObject({ aal: 2, principal: { kind: 'admin' } })
+      // The password-only session is gone; the verified one works everywhere.
+      expect((await nav('/api/v1/cells', { cookie: pending })).status).toBe(401)
+      expect((await nav('/api/v1/cells', { cookie: rotated })).status).toBe(200)
+      expect((await nav('/workers', { cookie: rotated })).status).not.toBe(302)
+
+      // A token-bearing verify answer never reaches a page through the proxy.
+      for (const spelling of ['/api/v1/auth/verify/', '/api/v1//auth/verif%79']) {
+        const res = await post(spelling, rotated, { method: 'totp', code: '000000' })
+        expect(res.status).not.toBe(200)
+        expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+      }
+
+      // Legacy Basic cannot carry the second factor: refused for pages,
+      // the updater and the proxied API alike.
+      const legacy = await startConsole({ CONSOLE_LEGACY_BASIC_AUTH: 'true' })
+      extraConsoles.push(legacy.proc)
+      const lbase = `http://127.0.0.1:${legacy.port}`
+      const viaBasic = (path: string) =>
+        fetch(lbase + path, { headers: { authorization: BASIC }, redirect: 'manual' })
+      const api401 = await viaBasic('/api/v1/cells')
+      expect(api401.status).toBe(401)
+      expect((await api401.json()).error.code).toBe('OF_BASIC_AUTH_DISABLED')
+      expect((await viaBasic('/workers')).status).toBe(401)
+      expect((await viaBasic('/api/update/status')).status).toBe(401)
+    } finally {
+      await pool.query("delete from plane_mfa_recovery_codes where principal_kind='admin'")
+      await pool.query("delete from plane_mfa_totp where principal_kind='admin'")
+    }
   })
 
   it('serves `of login --browser --url <console>`: healthz, PKCE exchange, ofk_ bearer', async () => {

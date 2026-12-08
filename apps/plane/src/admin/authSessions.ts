@@ -6,6 +6,7 @@ import { OfControlError } from 'openflare-control'
 import { type AdminDeps, isAdminToken, isMaster, parse, readJson, rows, sha256 } from './context.js'
 import { authorizeMemberRoute } from './members.js'
 import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
+import { hasSecondFactor } from '../mfa/store.js'
 
 /**
  * Console sign-in sessions (docs/security/authorization-inventory.md).
@@ -28,6 +29,12 @@ import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.
  * fingerprint still matches, so rotating a member credential or changing
  * CONSOLE_AUTH_PASSWORD (or PLANE_ADMIN_TOKEN) ends the affected sessions,
  * including one minted while the rotation raced the sign-in.
+ *
+ * Second factor (admin/mfa.ts): sign-in always opens an aal=1 session. When
+ * the principal holds a confirmed factor, that session is *pending*: it
+ * reaches only {@link PENDING_SESSION_ROUTES} until `POST /api/v1/auth/verify`
+ * replaces it with a new aal=2 session (new token, the old one revoked).
+ * Every other route answers 403 `OF_SECOND_FACTOR_REQUIRED`.
  */
 
 export const SESSION_TOKEN = /^ofs_[0-9a-f]{64}$/
@@ -39,6 +46,18 @@ const MAX_SESSIONS_LISTED = 100
  * browser's address. Honored only next to the master admin token. */
 export const CONSOLE_CLIENT_IP_HEADER = 'x-openflare-client-ip'
 export const CONSOLE_REQUEST_HEADER = 'x-openflare-console-request'
+/** Set by the console on requests it forwards with the admin token for a
+ * browser that authenticated with legacy HTTP Basic. The plane refuses them
+ * once the admin holds a second factor. It can only tighten access, so a
+ * client-supplied value needs no trust. */
+export const LEGACY_BASIC_HEADER = 'x-openflare-legacy-basic'
+
+/** Routes a pending (password-only, factor held) session may call. */
+export const PENDING_SESSION_ROUTES: ReadonlyArray<readonly [method: string, path: string]> = [
+  ['GET', '/api/v1/auth/session'],
+  ['POST', '/api/v1/auth/verify'],
+  ['POST', '/api/v1/auth/sign-out'],
+]
 
 export type SessionPrincipalKind = 'admin' | 'member'
 export interface SessionPrincipal {
@@ -46,9 +65,13 @@ export interface SessionPrincipal {
   login: string
 }
 
-interface ConsoleSession extends SessionPrincipal {
+export interface ConsoleSession extends SessionPrincipal {
   idHash: string
   aal: number
+  /** aal=1 while the principal holds a second factor: verify first. */
+  pending: boolean
+  /** Client address recorded when the session was opened (sign-in). */
+  ip: string | null
 }
 
 declare module 'hono' {
@@ -76,12 +99,12 @@ export function sessionTtls(deps: AdminDeps): { idleMs: number; absoluteMs: numb
 }
 
 /** Public, non-secret session id: a prefix of the stored hash. */
-const publicId = (idHash: string) => idHash.slice(0, 16)
+export const publicId = (idHash: string) => idHash.slice(0, 16)
 
 const iso = (value: unknown): string | null =>
   value == null ? null : new Date(value as string | Date).toISOString()
 
-function mapSession(row: Record<string, unknown>, currentHash?: string) {
+export function mapSession(row: Record<string, unknown>, currentHash?: string) {
   const idHash = String(row.id_hash)
   return {
     id: publicId(idHash),
@@ -97,16 +120,17 @@ function mapSession(row: Record<string, unknown>, currentHash?: string) {
 }
 
 /**
- * Phase-2 hook. Once a principal can enroll a second factor (TOTP, passkey),
- * legacy HTTP Basic must stop working for it: a browser credential prompt
- * cannot carry the factor. Nobody can enroll one yet, so Basic stays allowed
- * wherever the operator still permits it.
+ * Legacy HTTP Basic stops working for a principal that holds a second
+ * factor: a browser credential prompt cannot carry the factor, so Basic
+ * would bypass it. Members are checked in `authorizeMember`; the admin's
+ * Basic login is checked on requests the console marks with
+ * {@link LEGACY_BASIC_HEADER}.
  */
 export async function legacyBasicPermitted(
-  _deps: AdminDeps,
-  _principal: SessionPrincipal
+  deps: AdminDeps,
+  principal: SessionPrincipal
 ): Promise<boolean> {
-  return true
+  return !(await hasSecondFactor(deps.pool, principal.kind, principal.login))
 }
 
 /** The admin sessions' credential fingerprint: an HMAC of the console
@@ -157,8 +181,11 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   const idHash = sha256(token)
   const [session] = await rows(
     deps,
-    `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at,
-            s.credential_fingerprint, m.credential_hash
+    `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at, s.ip,
+            s.credential_fingerprint, m.credential_hash,
+            exists(select 1 from plane_mfa_totp t
+                    where t.principal_kind = s.principal_kind and t.login = s.login
+                      and t.confirmed_at is not null) as has_factor
        from plane_console_sessions s
        left join plane_members m
          on s.principal_kind = 'member' and m.login = s.login and m.revoked_at is null
@@ -192,7 +219,23 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   }
   const kind = session.principal_kind as SessionPrincipalKind
   const login = String(session.login)
-  c.set('consoleSession', { idHash, kind, login, aal: Number(session.aal) })
+  const aal = Number(session.aal)
+  // Password-only session of a principal that holds a second factor: only
+  // the verify step (and sign-out / session introspection) until it is
+  // raised. Checked before any principal permissions are attached.
+  const pending = aal < 2 && session.has_factor === true
+  const ip = session.ip == null ? null : String(session.ip)
+  c.set('consoleSession', { idHash, kind, login, aal, pending, ip })
+  if (pending) {
+    c.set('auditActor', kind === 'admin' ? { kind: 'admin', id: 'master' } : { kind, id: login })
+    const path = new URL(c.req.url).pathname
+    if (PENDING_SESSION_ROUTES.some(([m, p]) => m === c.req.method && p === path)) return
+    throw new OfControlError(
+      403,
+      'Verify the second factor to continue',
+      'OF_SECOND_FACTOR_REQUIRED'
+    )
+  }
   if (kind === 'admin') {
     c.set('masterPrincipal', true)
     c.set('auditActor', { kind: 'admin', id: 'master' })
@@ -203,7 +246,7 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
 
 /** The principal a `/api/v1/auth/*` request acts for. API keys and worker
  * tokens hold no console session and are refused. */
-function callerPrincipal(c: Context): SessionPrincipal {
+export function callerPrincipal(c: Context): SessionPrincipal {
   const session = c.get('consoleSession')
   if (session) return { kind: session.kind, login: session.login }
   if (isMaster(c)) return { kind: 'admin', login: 'admin' }
@@ -421,7 +464,7 @@ function passwordMatches(given: string, expected: string): boolean {
 
 /** The principal a login + password names, with the fingerprint of the
  * credential that proved it (stored on the session row). */
-async function verifyCredentials(
+export async function verifyCredentials(
   deps: AdminDeps,
   login: string,
   password: string
@@ -590,13 +633,17 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
         verified.fingerprint,
       ]
     )
+    const secondFactorRequired = await hasSecondFactor(deps.pool, principal.kind, principal.login)
     await audit({
       action: 'auth.sign_in',
       outcome: 'success',
       actor: principal,
-      details: { session: publicId(idHash), aal: 1 },
+      details: { session: publicId(idHash), aal: 1, secondFactorRequired },
     })
-    return c.json({ data: { token, principal, session: mapSession(row!, idHash) } }, 201)
+    return c.json(
+      { data: { token, principal, session: mapSession(row!, idHash), secondFactorRequired } },
+      201
+    )
   })
 
   app.post('/api/v1/auth/sign-out', async (c) => {
@@ -626,7 +673,14 @@ export function registerAuthSessions(app: Hono, deps: AdminDeps): void {
       ])
       if (row) session = mapSession(row, current.idHash)
     }
-    return c.json({ data: { principal, aal: current?.aal ?? 1, session } })
+    return c.json({
+      data: {
+        principal,
+        aal: current?.aal ?? 1,
+        secondFactorRequired: current?.pending ?? false,
+        session,
+      },
+    })
   })
 
   app.get('/api/v1/auth/sessions', async (c) => {

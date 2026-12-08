@@ -8,6 +8,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/auth/sessions/{id}"
     },
     {
@@ -140,6 +144,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/members/{login}/mfa"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/notifications/channels/{channelId}"
     },
     {
@@ -173,6 +181,10 @@
     {
       "method": "GET",
       "path": "/api/v1/audit-events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/mfa"
     },
     {
       "method": "GET",
@@ -816,6 +828,18 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/auth/sessions/revoke-others"
     },
     {
@@ -825,6 +849,10 @@
     {
       "method": "POST",
       "path": "/api/v1/auth/sign-out"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/verify"
     },
     {
       "method": "POST",
@@ -2610,6 +2638,70 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/auth/mfa/totp",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "method",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["totp", "recovery"]
+          },
+          "values": ["totp", "recovery"]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "recoveryCodesDeleted",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "removed",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "sessionsRevoked",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/auth/sessions/{id}",
       "typed": true,
       "bodyFields": [],
@@ -3067,6 +3159,50 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/members/{login}/mfa",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "recoveryCodesDeleted",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "sessionsRevoked",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "totpRemoved",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/notifications/channels/{channelId}",
       "typed": true,
       "bodyFields": [],
@@ -3470,6 +3606,46 @@
       ]
     },
     {
+      "key": "GET /api/v1/auth/mfa",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "recoveryCodes.remaining",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "totp.confirmedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "totp.enrolled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "totp.pendingExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/auth/session",
       "typed": true,
       "bodyFields": [],
@@ -3500,6 +3676,13 @@
         {
           "path": "principal.login",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "secondFactorRequired",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -10643,6 +10826,208 @@
       ]
     },
     {
+      "key": "POST /api/v1/auth/mfa/recovery-codes",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "method",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["totp", "recovery"]
+          },
+          "values": ["totp", "recovery"]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "recoveryCodes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/mfa/totp",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "password",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "otpauthUri",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "secret",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/mfa/totp/confirm",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "aal",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [2]
+          },
+          "values": [2]
+        },
+        {
+          "path": "enrolled",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [true]
+          },
+          "values": [true]
+        },
+        {
+          "path": "recoveryCodes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.aal",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "session.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.current",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.idleExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.ip",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.lastSeenAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.userAgent",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/auth/sessions/revoke-others",
       "typed": true,
       "bodyFields": [],
@@ -10704,6 +11089,13 @@
         {
           "path": "principal.login",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "secondFactorRequired",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false
@@ -10800,6 +11192,151 @@
             "literalValues": [true]
           },
           "values": [true]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/verify",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "code",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        {
+          "path": "method",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["totp", "recovery"]
+          },
+          "values": ["totp", "recovery"]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "aal",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [2]
+          },
+          "values": [2]
+        },
+        {
+          "path": "principal.kind",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["admin", "member"]
+          },
+          "values": ["admin", "member"]
+        },
+        {
+          "path": "principal.login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "recoveryCodesRemaining",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "session.aal",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "session.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.current",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "session.idleExpiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.ip",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.lastSeenAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "session.userAgent",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },

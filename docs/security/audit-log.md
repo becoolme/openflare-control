@@ -52,7 +52,23 @@ console (**Audit log** in the side navigation) or through
   the rate limit; the actor is named only when the login exists),
   `auth.sign_out` and `auth.session.revoked` (one session, or
   `revoke-others` with the count). The recorded address is the browser's, as
-  relayed by the console.
+  relayed by the console. `auth.sign_in` carries `secondFactorRequired`.
+- **Second factor**: `auth.mfa.enrollment_started`, `auth.reauth.failed`
+  (a wrong current password when starting enrollment; `details.purpose`
+  `enroll`), `auth.mfa.enrolled` (with the number of recovery codes issued,
+  the new session's public id and the one it `replaced`), `auth.mfa.removed`
+  (`details.verifiedWith` and `sessionsRevoked`, the other sessions ended), `auth.recovery_codes.regenerated`,
+  `auth.recovery_code.used`, `auth.second_factor.succeeded` (method, the new
+  session's public id and the one it `replaced`) and
+  `auth.second_factor.failed` (`details.method`, `details.purpose`:
+  `sign_in`, `enroll`, `remove` or `regenerate`, plus `lockedForSeconds` when
+  the attempt tripped the limit), `auth.second_factor.locked` (the
+  account-wide attempt ceiling locked every address: `details.purpose`,
+  `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
+  the admin (with the sessions revoked) and the break-glass reset of the
+  admin (`actor_kind=system`, `actor_id=break-glass`,
+  `details.severity=high`). Codes, secrets and `otpauth://` URIs are never
+  recorded.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
   `git_runner`.
 - **Audit exports** as `audit.export`, with the filters used.

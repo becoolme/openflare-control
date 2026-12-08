@@ -21,6 +21,12 @@ export const LOCAL_COOKIE = 'of_session'
 export const SIGN_IN_PATH = '/api/v1/auth/sign-in'
 export const SIGN_OUT_PATH = '/api/v1/auth/sign-out'
 export const SESSION_PATH = '/api/v1/auth/session'
+/** Second sign-in step: answers with a rotated session token. */
+export const VERIFY_PATH = '/api/v1/auth/verify'
+/** Confirming an authenticator app also answers with a rotated token. */
+export const CONFIRM_PATH = '/api/v1/auth/mfa/totp/confirm'
+/** Mirrors the plane's LEGACY_BASIC_HEADER (apps/plane/src/admin/authSessions.ts). */
+export const LEGACY_BASIC_HEADER = 'x-openflare-legacy-basic'
 export const AUTH_STATE_PATH = '/console-auth/state'
 export const CLIENT_IP_HEADER = 'x-openflare-client-ip'
 export const CONSOLE_REQUEST_HEADER = 'x-openflare-console-request'

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
+import { secondFactorCodeInput, totpConfirmInput, totpEnrollInput } from '../admin/mfa.js'
 import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
 import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
@@ -1116,6 +1117,13 @@ export const contracts: Record<string, OperationContract> = {
       token: z.string(),
       principal: SessionPrincipal,
       session: ConsoleSession,
+      secondFactorRequired: z
+        .boolean()
+        .describe(
+          'True when the principal holds a second factor: the session is restricted to ' +
+            '`GET /api/v1/auth/session`, `POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out` ' +
+            'until verified.'
+        ),
     }),
   },
   'POST /api/v1/auth/sign-out': {
@@ -1131,6 +1139,9 @@ export const contracts: Record<string, OperationContract> = {
       principal: SessionPrincipal,
       aal: z.number().int(),
       session: ConsoleSession.nullable(),
+      secondFactorRequired: z
+        .boolean()
+        .describe('True while this session still needs `POST /api/v1/auth/verify`.'),
     }),
   },
   'GET /api/v1/auth/sessions': {
@@ -1144,6 +1155,111 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/auth/sessions/revoke-others': {
     summary: 'Revoke every other console session of the caller',
     response: z.looseObject({ revoked: z.number().int() }),
+  },
+  // ------------------------------------------------------- second factor
+  'POST /api/v1/auth/verify': {
+    summary: 'Verify the second factor of a pending session',
+    description:
+      'Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. ' +
+      'Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once) ' +
+      'or an unused recovery code. On success the pending session is revoked and a new aal 2 ' +
+      'session with the same absolute expiry is returned with a new token, once. Every attempt is ' +
+      'counted before it is checked, per principal and client address (five in five minutes) and ' +
+      'per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a ' +
+      'day, audited as `auth.second_factor.locked` and notified); past either, 429 ' +
+      'OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as ' +
+      '`auth.second_factor.succeeded` / `.failed`; codes are never recorded.',
+    body: secondFactorCodeInput,
+    response: z.looseObject({
+      token: z.string(),
+      principal: SessionPrincipal,
+      aal: z.literal(2),
+      session: ConsoleSession,
+      recoveryCodesRemaining: z
+        .number()
+        .int()
+        .optional()
+        .describe('Present when a recovery code was used.'),
+    }),
+  },
+  'GET /api/v1/auth/mfa': {
+    summary: "Describe the caller's second factors",
+    description:
+      'Console sessions, member credentials and the master token (which describes the admin).',
+    response: z.looseObject({
+      totp: z.looseObject({
+        enrolled: z.boolean(),
+        confirmedAt: timestamp,
+        pendingExpiresAt: timestamp.describe('Set while an unconfirmed enrollment is still valid.'),
+      }),
+      recoveryCodes: z.looseObject({ remaining: z.number().int() }),
+    }),
+  },
+  'POST /api/v1/auth/mfa/totp': {
+    summary: 'Start enrolling an authenticator app',
+    description:
+      'Console session only. Needs the current sign-in password (the console password for the ' +
+      'admin, the member credential for a member): 401 OF_REAUTH_FAILED otherwise, counted like a ' +
+      'second-factor attempt and audited as `auth.reauth.failed`. Issues a new secret, valid for ' +
+      '10 minutes until confirmed; calling again replaces a pending secret. One factor per ' +
+      'principal: 409 OF_MFA_ALREADY_ENROLLED once one is confirmed. The secret is returned here ' +
+      'only and stored sealed.',
+    body: totpEnrollInput,
+    status: 201,
+    response: z.looseObject({
+      secret: z.string().describe('Base32 secret, for manual entry.'),
+      otpauthUri: z.string().describe('`otpauth://totp/...` URI, for a QR code.'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/mfa/totp/confirm': {
+    summary: 'Confirm an authenticator app enrollment',
+    description:
+      'Console session only. Checks a code against the pending secret, then enables the factor, ' +
+      'replaces the calling session with a new aal 2 session (new token, same absolute expiry; ' +
+      'the old token stops working) and returns ten recovery codes, once. Audited as ' +
+      '`auth.mfa.enrolled` and notified.',
+    body: totpConfirmInput,
+    response: z.looseObject({
+      enrolled: z.literal(true),
+      aal: z.literal(2),
+      recoveryCodes: z.array(z.string()),
+      token: z.string().describe('The new session token. The console keeps it in its cookie.'),
+      session: ConsoleSession,
+    }),
+  },
+  'DELETE /api/v1/auth/mfa/totp': {
+    summary: 'Remove the authenticator app',
+    description:
+      'Console session only; needs a current TOTP or recovery code in the body. Deletes the ' +
+      'factor and every recovery code and ends every other console session of the caller. ' +
+      'Audited as `auth.mfa.removed` and notified.',
+    body: secondFactorCodeInput,
+    response: z.looseObject({
+      removed: z.literal(true),
+      recoveryCodesDeleted: z.number().int(),
+      sessionsRevoked: z.number().int(),
+    }),
+  },
+  'POST /api/v1/auth/mfa/recovery-codes': {
+    summary: 'Regenerate recovery codes',
+    description:
+      'Console session only; needs a current TOTP or recovery code in the body. Replaces every ' +
+      'recovery code with ten new ones, returned once. Audited as `auth.recovery_codes.regenerated`.',
+    body: secondFactorCodeInput,
+    response: z.looseObject({ recoveryCodes: z.array(z.string()) }),
+  },
+  'DELETE /api/v1/members/:login/mfa': {
+    summary: "Reset a member's second factor",
+    description:
+      "Master token only. Deletes the member's authenticator app and recovery codes and ends " +
+      'every console session of that member. Audited as `auth.mfa.reset`.',
+    response: z.looseObject({
+      login: z.string(),
+      totpRemoved: z.boolean(),
+      recoveryCodesDeleted: z.number().int(),
+      sessionsRevoked: z.number().int(),
+    }),
   },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {

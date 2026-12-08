@@ -311,6 +311,114 @@ export class PlaneOpenApiClient {
     }>('POST', `/api/v1/audit-events`, {}, args.body)
   }
 
+  async getAuthMfa(_args: Record<string, never>): Promise<{
+    data: {
+      totp: {
+        enrolled: boolean
+        confirmedAt: string | null
+        pendingExpiresAt: string | null
+      }
+      recoveryCodes: {
+        remaining: number
+      }
+    }
+  }> {
+    return this.request<{
+      data: {
+        totp: {
+          enrolled: boolean
+          confirmedAt: string | null
+          pendingExpiresAt: string | null
+        }
+        recoveryCodes: {
+          remaining: number
+        }
+      }
+    }>('GET', `/api/v1/auth/mfa`, {}, undefined)
+  }
+
+  async postAuthMfaRecoveryCodes(args: {
+    body: {
+      method: 'totp' | 'recovery'
+      code: string
+    }
+  }): Promise<{
+    data: {
+      recoveryCodes: Array<string>
+    }
+  }> {
+    return this.request<{
+      data: {
+        recoveryCodes: Array<string>
+      }
+    }>('POST', `/api/v1/auth/mfa/recovery-codes`, {}, args.body)
+  }
+
+  async postAuthMfaTotp(args: {
+    body: {
+      password: string
+    }
+  }): Promise<{
+    data: {
+      secret: string
+      otpauthUri: string
+      expiresAt: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        secret: string
+        otpauthUri: string
+        expiresAt: string | null
+      }
+    }>('POST', `/api/v1/auth/mfa/totp`, {}, args.body)
+  }
+
+  async deleteAuthMfaTotp(args: {
+    body: {
+      method: 'totp' | 'recovery'
+      code: string
+    }
+  }): Promise<{
+    data: {
+      removed: true
+      recoveryCodesDeleted: number
+      sessionsRevoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        removed: true
+        recoveryCodesDeleted: number
+        sessionsRevoked: number
+      }
+    }>('DELETE', `/api/v1/auth/mfa/totp`, {}, args.body)
+  }
+
+  async postAuthMfaTotpConfirm(args: {
+    body: {
+      code: string
+    }
+  }): Promise<{
+    data: {
+      enrolled: true
+      aal: 2
+      recoveryCodes: Array<string>
+      token: string
+      session: ConsoleSession
+    }
+  }> {
+    return this.request<{
+      data: {
+        enrolled: true
+        aal: 2
+        recoveryCodes: Array<string>
+        token: string
+        session: ConsoleSession
+      }
+    }>('POST', `/api/v1/auth/mfa/totp/confirm`, {}, args.body)
+  }
+
   async getAuthSession(_args: Record<string, never>): Promise<{
     data: {
       principal: {
@@ -319,6 +427,7 @@ export class PlaneOpenApiClient {
       }
       aal: number
       session: ConsoleSession | null
+      secondFactorRequired: boolean
     }
   }> {
     return this.request<{
@@ -329,6 +438,7 @@ export class PlaneOpenApiClient {
         }
         aal: number
         session: ConsoleSession | null
+        secondFactorRequired: boolean
       }
     }>('GET', `/api/v1/auth/session`, {}, undefined)
   }
@@ -384,6 +494,7 @@ export class PlaneOpenApiClient {
         login: string
       }
       session: ConsoleSession
+      secondFactorRequired: boolean
     }
   }> {
     return this.request<{
@@ -394,6 +505,7 @@ export class PlaneOpenApiClient {
           login: string
         }
         session: ConsoleSession
+        secondFactorRequired: boolean
       }
     }>('POST', `/api/v1/auth/sign-in`, {}, args.body)
   }
@@ -479,6 +591,37 @@ export class PlaneOpenApiClient {
     return this.request<{
       data: StepUpPolicy
     }>('PUT', `/api/v1/auth/step-up/policy`, {}, args.body)
+  }
+
+  async postAuthVerify(args: {
+    body: {
+      method: 'totp' | 'recovery'
+      code: string
+    }
+  }): Promise<{
+    data: {
+      token: string
+      principal: {
+        kind: 'admin' | 'member'
+        login: string
+      }
+      aal: 2
+      session: ConsoleSession
+      recoveryCodesRemaining?: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        token: string
+        principal: {
+          kind: 'admin' | 'member'
+          login: string
+        }
+        aal: 2
+        session: ConsoleSession
+        recoveryCodesRemaining?: number
+      }
+    }>('POST', `/api/v1/auth/verify`, {}, args.body)
   }
 
   async getBackupDestinations(_args: Record<string, never>): Promise<unknown> {
@@ -5058,6 +5201,28 @@ export class PlaneOpenApiClient {
     )
   }
 
+  async deleteMembersByLoginMfa(args: {
+    path: {
+      login: string
+    }
+  }): Promise<{
+    data: {
+      login: string
+      totpRemoved: boolean
+      recoveryCodesDeleted: number
+      sessionsRevoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        login: string
+        totpRemoved: boolean
+        recoveryCodesDeleted: number
+        sessionsRevoked: number
+      }
+    }>('DELETE', `/api/v1/members/${encodeURIComponent(args.path['login'])}/mfa`, {}, undefined)
+  }
+
   async postMembersByLoginRotate(args: {
     path: {
       login: string
@@ -6125,4 +6290,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 315 as const
+export const generatedOpenApiOperationCount = 322 as const

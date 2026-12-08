@@ -129,6 +129,7 @@
           "fields": [
             "principal.kind",
             "principal.login",
+            "secondFactorRequired",
             "session.aal",
             "session.createdAt",
             "session.current",
@@ -167,6 +168,7 @@
             "aal",
             "principal.kind",
             "principal.login",
+            "secondFactorRequired",
             "session.aal",
             "session.createdAt",
             "session.current",
@@ -2236,6 +2238,330 @@
     },
     {
       "schemaVersion": 1,
+      "id": "mfa",
+      "version": 1,
+      "owner": "mfa",
+      "operations": [
+        {
+          "id": "auth.verify",
+          "method": "POST",
+          "path": "/api/v1/auth/verify",
+          "source": "admin/mfa.ts#registerMfa",
+          "input": [],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/mfa.e2e.test.ts",
+            "apps/plane/src/mfa.unit.test.ts"
+          ],
+          "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+        },
+        {
+          "id": "auth.mfa.get",
+          "method": "GET",
+          "path": "/api/v1/auth/mfa",
+          "source": "admin/mfa.ts#registerMfa",
+          "input": [],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/mfa.e2e.test.ts",
+            "apps/plane/src/mfa.unit.test.ts"
+          ],
+          "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+        },
+        {
+          "id": "auth.mfa.totp.start",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/totp",
+          "source": "admin/mfa.ts#registerMfa",
+          "input": [],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/mfa.e2e.test.ts",
+            "apps/plane/src/mfa.unit.test.ts"
+          ],
+          "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+        },
+        {
+          "id": "auth.mfa.totp.confirm",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/totp/confirm",
+          "source": "admin/mfa.ts#registerMfa",
+          "input": [],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/mfa.e2e.test.ts",
+            "apps/plane/src/mfa.unit.test.ts"
+          ],
+          "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+        },
+        {
+          "id": "auth.mfa.totp.remove",
+          "method": "DELETE",
+          "path": "/api/v1/auth/mfa/totp",
+          "source": "admin/mfa.ts#registerMfa",
+          "input": [],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/mfa.e2e.test.ts",
+            "apps/plane/src/mfa.unit.test.ts"
+          ],
+          "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+        },
+        {
+          "id": "auth.mfa.recovery-codes.regenerate",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/recovery-codes",
+          "source": "admin/mfa.ts#registerMfa",
+          "input": [],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/mfa.e2e.test.ts",
+            "apps/plane/src/mfa.unit.test.ts"
+          ],
+          "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+        },
+        {
+          "id": "members.mfa.reset",
+          "method": "DELETE",
+          "path": "/api/v1/members/{login}/mfa",
+          "source": "admin/mfa.ts#registerMfa",
+          "input": [],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/mfa.e2e.test.ts",
+            "apps/plane/src/mfa.unit.test.ts"
+          ],
+          "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "auth.verify",
+          "method": "POST",
+          "path": "/api/v1/auth/verify",
+          "io": "body",
+          "fields": [
+            "code",
+            "method"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+        },
+        {
+          "operation": "auth.mfa.totp.start",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/totp",
+          "io": "body",
+          "fields": [
+            "password"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers the missing, wrong and foreign-credential password cases and the reauth audit rows."
+        },
+        {
+          "operation": "auth.mfa.totp.confirm",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/totp/confirm",
+          "io": "body",
+          "fields": [
+            "code"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+        },
+        {
+          "operation": "auth.mfa.totp.remove",
+          "method": "DELETE",
+          "path": "/api/v1/auth/mfa/totp",
+          "io": "body",
+          "fields": [
+            "code",
+            "method"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+        },
+        {
+          "operation": "auth.mfa.recovery-codes.regenerate",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/recovery-codes",
+          "io": "body",
+          "fields": [
+            "code",
+            "method"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "auth.verify",
+          "method": "POST",
+          "path": "/api/v1/auth/verify",
+          "fields": [
+            "aal",
+            "principal.kind",
+            "principal.login",
+            "recoveryCodesRemaining",
+            "session.aal",
+            "session.createdAt",
+            "session.current",
+            "session.expiresAt",
+            "session.id",
+            "session.idleExpiresAt",
+            "session.ip",
+            "session.lastSeenAt",
+            "session.userAgent",
+            "token"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+        },
+        {
+          "operation": "auth.mfa.get",
+          "method": "GET",
+          "path": "/api/v1/auth/mfa",
+          "fields": [
+            "recoveryCodes.remaining",
+            "totp.confirmedAt",
+            "totp.enrolled",
+            "totp.pendingExpiresAt"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+        },
+        {
+          "operation": "auth.mfa.totp.start",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/totp",
+          "fields": [
+            "expiresAt",
+            "otpauthUri",
+            "secret"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+        },
+        {
+          "operation": "auth.mfa.totp.confirm",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/totp/confirm",
+          "fields": [
+            "aal",
+            "enrolled",
+            "recoveryCodes[]",
+            "session.aal",
+            "session.createdAt",
+            "session.current",
+            "session.expiresAt",
+            "session.id",
+            "session.idleExpiresAt",
+            "session.ip",
+            "session.lastSeenAt",
+            "session.userAgent",
+            "token"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+        },
+        {
+          "operation": "auth.mfa.totp.remove",
+          "method": "DELETE",
+          "path": "/api/v1/auth/mfa/totp",
+          "fields": [
+            "recoveryCodesDeleted",
+            "removed",
+            "sessionsRevoked"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+        },
+        {
+          "operation": "auth.mfa.recovery-codes.regenerate",
+          "method": "POST",
+          "path": "/api/v1/auth/mfa/recovery-codes",
+          "fields": [
+            "recoveryCodes[]"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+        },
+        {
+          "operation": "members.mfa.reset",
+          "method": "DELETE",
+          "path": "/api/v1/members/{login}/mfa",
+          "fields": [
+            "login",
+            "recoveryCodesDeleted",
+            "sessionsRevoked",
+            "totpRemoved"
+          ],
+          "owner": "mfa",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+        }
+      ],
+      "file": "mfa.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "queue-delay",
       "version": 1,
       "owner": "queues",
@@ -3223,6 +3549,118 @@
       "description": "Streaming raw CSV is validated by createD1CsvSqlStream and the existing handler query validator, not a JSON body. Existing parser and real HTTP tests cover chunking, quoting/UTF-8, input/output size limits, artifact attestations, capability rejection and failed conversion cleanup. No CSV field constraints are duplicated here."
     },
     {
+      "id": "auth.verify",
+      "method": "POST",
+      "path": "/api/v1/auth/verify",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts"
+      ],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.get",
+      "method": "GET",
+      "path": "/api/v1/auth/mfa",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts"
+      ],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.start",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts"
+      ],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts"
+      ],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts"
+      ],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.recovery-codes.regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts"
+      ],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "members.mfa.reset",
+      "method": "DELETE",
+      "path": "/api/v1/members/{login}/mfa",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts"
+      ],
+      "description": "TOTP second factor and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
       "id": "queue.create",
       "method": "POST",
       "path": "/api/v1/cells/{cellId}/queues",
@@ -3476,7 +3914,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2175,
+    "generatedCases": 2222,
     "deferred": []
   },
   "cases": [
@@ -24784,6 +25222,478 @@
         "name": "valid",
         "resourceId": "loader",
         "type": "WORKER_LOADER"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.code.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.DELETE_api_v1_auth_mfa_totp.body.method.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
       },
       "input": {
         "kind": "invalid",
@@ -47880,6 +48790,1036 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.code.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_recovery_codes.body.method.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp/confirm",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp/confirm",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp/confirm",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp/confirm",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp/confirm",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp/confirm",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp_confirm.body.code.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp/confirm",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp.body.password.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp.body.password.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp.body.password.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "password": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp.body.password.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "password": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp.body.password.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "password": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp.body.password.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "password": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_mfa_totp.body.password.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/mfa/totp",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.POST_api_v1_auth_sign_in.body.login.above-max-length",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -48432,6 +50372,478 @@
       "base": {
         "login": "valid",
         "password": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.code.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.code.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.code.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.code.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.code.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.code.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.code.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "code",
+      "derivedField": {
+        "path": "code",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.method.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.method.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.method.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_verify.body.method.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/verify",
+      "operationPart": "body",
+      "path": "method",
+      "derivedField": {
+        "path": "method",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "totp",
+            "recovery"
+          ]
+        },
+        "values": [
+          "totp",
+          "recovery"
+        ]
+      },
+      "base": {
+        "code": "valid",
+        "method": "totp"
       },
       "input": {
         "kind": "invalid",
@@ -185605,6 +188017,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "1687437ce10a601efa89bf6d90987d2e01a436a9a9eebe9e19bfefb693276365",
-  "planDigest": "d3af1b1dd521f3d1f1ceb4ffcbae9ee880f7dabc6f3443302b58489589235e9d"
+  "definitionsDigest": "6e47c081ecda7f2f348e4637d53de5ed30fa223d9fe150b6e2a014392327fb65",
+  "planDigest": "09b1c746ff56f8d1aca549a4c4186b658650ea51f1e8f55ee8be2033ca2cac3b"
 }

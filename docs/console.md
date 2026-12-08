@@ -82,10 +82,49 @@ Origin. An HTTPS console only ever reads `__Host-of_session`; a plain
 
 Behind a TLS reverse proxy, set `CONSOLE_TRUST_PROXY=true` so the console
 reads `X-Forwarded-Proto` (to issue the Secure cookie) and the last
-`X-Forwarded-For` hop (for the session's address and the rate limit). Only
-set it when the proxy overwrites those headers and the console port is not
-reachable around it. The all-in-one compose file sets it for its Traefik
+`X-Forwarded-For` hop (for the session's address, the sign-in rate limit and
+the per-address second-factor limit). Only set it when the proxy overwrites
+those headers and the console port is not reachable around it; otherwise a
+client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
 edge.
+
+### Two-factor authentication
+
+Settings → Two-factor authentication (Workspace for members) adds an
+authenticator app:
+
+1. **Set up authenticator app** asks for your current password (members:
+   your member credential), then shows a QR code and the key as text. The
+   setup expires after 10 minutes.
+2. Enter the 6-digit code from the app and select **Turn on**. The console
+   shows 10 recovery codes once, with **Copy** and **Download**, and replaces
+   the session cookie with a new one. The plane keeps only their hashes;
+   Settings shows how many are left.
+3. **Regenerate recovery codes** and **Remove** each ask for a current code
+   from the app or a recovery code. **Remove** also signs out your other
+   sessions.
+
+With a factor enrolled, sign-in has a second step: after the password, enter
+the code from the app, or select **Use a recovery code**. Each recovery code
+works once. Until that step succeeds the session can only finish or cancel
+the sign-in: pages redirect back to `/sign-in` and API calls get
+`403 OF_SECOND_FACTOR_REQUIRED`. A successful verification replaces the
+session cookie with a new one. Failed codes are limited per client address
+(`429` with `Retry-After`): failures at another address do not lock yours.
+There is also an account-wide ceiling (50 failures an hour across all
+addresses, then a lock from 15 minutes up to a day) that does lock every
+address, yours included. When it trips, the plane sends the
+`auth.second_factor.locked` notification: someone has the password, so
+change it (for a member, rotate the member credential).
+
+The second factor protects console sign-in only. Member credentials used as
+API Bearer tokens, API keys and the MCP OAuth authorize page are not asked for
+a code.
+
+The administrator can reset a member who lost the app
+(`DELETE /api/v1/members/{login}/mfa`), which also ends that member's
+sessions. An administrator who lost the app and every recovery code uses the
+break-glass command in [operations.md](operations.md#admin-second-factor-break-glass).
 
 ### Legacy Basic auth (deprecated)
 
@@ -94,7 +133,9 @@ edge.
 for one transition period. The console then injects the admin token for the
 administrator as before, shows a deprecation banner, and has no sign-out or
 session revocation. Unset it to switch to sign-in sessions. The mode will be
-removed in a later release.
+removed in a later release. Basic auth stops working for any login with a second factor, since a
+browser prompt cannot carry the code: the console answers `401` until the
+factor is removed or `CONSOLE_LEGACY_BASIC_AUTH` is unset.
 
 ## Worker API tokens
 
