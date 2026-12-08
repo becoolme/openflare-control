@@ -3,7 +3,16 @@ import { isIP } from 'node:net'
 import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, isAdminToken, isMaster, parse, readJson, rows, sha256 } from './context.js'
+import {
+  type AdminDeps,
+  adminTokenValue,
+  isAdminToken,
+  isMaster,
+  parse,
+  readJson,
+  rows,
+  sha256,
+} from './context.js'
 import { authorizeMemberRoute } from './members.js'
 import { insertAuditEvent, recordAudit, requestIdOf, requestIp } from '../audit.js'
 import { hasSecondFactor, secondFactorExistsSql, secondFactorMethods } from '../mfa/store.js'
@@ -139,7 +148,7 @@ export async function legacyBasicPermitted(
  * password guesses against it). Null when admin sign-in is disabled. */
 export function adminCredentialFingerprint(deps: AdminDeps): string | null {
   if (!deps.consolePassword) return null
-  return createHmac('sha256', deps.adminToken ?? '')
+  return createHmac('sha256', adminTokenValue(deps))
     .update('openflare-console-admin-password-v1\0')
     .update(deps.consolePassword)
     .digest('hex')
@@ -508,8 +517,7 @@ function signInClientIp(c: Context, deps: AdminDeps): string | null {
   const header = c.req.header('authorization') ?? ''
   const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   const relayed = c.req.header(CONSOLE_CLIENT_IP_HEADER)?.trim()
-  if (relayed && isIP(relayed) && bearer && isAdminToken(bearer, deps.adminToken ?? ''))
-    return relayed
+  if (relayed && isIP(relayed) && bearer && isAdminToken(bearer, deps.adminToken)) return relayed
   return requestIp(c, deps.trustProxy === true)
 }
 

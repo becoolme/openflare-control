@@ -141,31 +141,41 @@ export function isMaster(c: Context): boolean {
   return c.get('masterPrincipal') === true
 }
 
-export function isAdminToken(got: string, expected: string): boolean {
+export function isAdminToken(got: string, expected: string | undefined): boolean {
+  if (!got || !expected) return false
   const a = createHash('sha256').update(got).digest()
   const b = createHash('sha256').update(expected).digest()
-  return !!expected && !!got && timingSafeEqual(a, b)
+  return timingSafeEqual(a, b)
+}
+
+/** The configured master token as a string. Comparisons still go through
+ * {@link isAdminToken}; this is only for derivations such as the console
+ * credential fingerprint key. */
+export function adminTokenValue(deps: Pick<AdminDeps, 'adminToken'>): string {
+  return deps.adminToken ?? ''
 }
 
 /**
  * Hard master-token gate for routes that issue, list or revoke credentials
- * (cell pull tokens, edge tokens, worker `ofw_` tokens). It runs inside the
+ * (cell pull tokens, edge tokens, worker `ofw_` tokens), the audit log,
+ * key management, CLI approval and the step-up policy. It runs inside the
  * handler, independent of the API-key scope matrix, so no API key (even
- * `*`), member or worker token can mint a credential if that matrix changes.
- * The master token and an admin console session both qualify.
+ * `*`), member or worker token can pass if that matrix changes. The master
+ * token and an admin console session both qualify.
  */
-export function requireMasterToken(c: Context, deps: Pick<AdminDeps, 'adminToken'>): void {
+export function requireMasterToken(
+  c: Context,
+  deps: Pick<AdminDeps, 'adminToken'>,
+  code = 'OF_CREDENTIAL_MASTER_ONLY',
+  message = 'Issuing or managing credentials requires the master admin token'
+): void {
   // An admin console session resolves to the master principal; it carries no
   // Bearer header, so honour the resolved principal before the header check.
   if (isMaster(c)) return
   const header = c.req.header('authorization') ?? ''
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-  if (!isAdminToken(token, deps.adminToken ?? '')) {
-    throw new OfControlError(
-      403,
-      'Issuing or managing credentials requires the master admin token',
-      'OF_CREDENTIAL_MASTER_ONLY'
-    )
+  if (!isAdminToken(token, deps.adminToken)) {
+    throw new OfControlError(403, message, code)
   }
 }
 
