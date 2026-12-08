@@ -246,6 +246,12 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
           ><UiButton type="button" :disabled="busy" @click="cancelEnrollment">Cancel</UiButton>
         </form>
         <p class="pnl-note">This setup expires at {{ since(enrollment.expiresAt) }}.</p>
+        <p v-if="principal?.kind === 'member'" class="pnl-note" data-test="mfa-member-credential"
+          >Once this is on, your member credential only signs you in here. API calls and MCP clients
+          that use it stop working; for automation, ask an administrator for the narrowest
+          credential: a worker token for one worker, or an API key limited to the scopes you
+          need.</p
+        >
       </div>
     </div>
 
