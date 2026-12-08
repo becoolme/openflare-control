@@ -104,6 +104,16 @@ export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: strin
     reason:
       "Revokes the caller's other sessions. Like a single revocation it only removes access and must work without a second factor.",
   },
+  {
+    route: 'POST /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Hides a release advisory notice for the calling principal only. Dismissal is per actor, changes no shared state and never hides the advisory from anyone else.',
+  },
+  {
+    route: 'DELETE /api/v1/system/advisories/:id/dismiss',
+    reason:
+      'Restores a release advisory notice the calling principal dismissed. Like dismissal it is scoped to the caller and only makes a notice visible again.',
+  },
 ]
 
 /** Reads that are themselves sensitive and must carry an action id. */
@@ -111,6 +121,7 @@ export const STEP_UP_SENSITIVE_READS: readonly string[] = [
   'GET /api/v1/backups/:id/download',
   'GET /api/v1/backups/volumes/:volumeId/history',
   'GET /api/v1/audit-events',
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
 ]
 
 const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
@@ -434,6 +445,15 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['GET /api/v1/backups/volumes/:volumeId/history'],
     ],
     ['audit.read', 'high', 'Read or export the audit log', ['GET /api/v1/audit-events']],
+    [
+      // The POST only reads (fixed read-only templates, no shell), but its
+      // output can be a whole database dump, so starting an operation and
+      // reading its output are one sensitive read, like a backup download.
+      'containers.exec',
+      'critical',
+      'Read container files or dump its database (mediated exec) and read the output',
+      [`POST ${CONTAINER}/exec`, `GET ${CONTAINER}/exec/:execId`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
@@ -892,6 +912,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['POST /api/v1/notifications/channels/:channelId/test'],
     ],
     ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
+    [
+      'metrics.alert_rule.create',
+      'low',
+      'Create a metric alert rule',
+      ['POST /api/v1/metrics/alert-rules'],
+    ],
+    [
+      'metrics.alert_rule.update',
+      'low',
+      'Change or disable a metric alert rule',
+      ['PATCH /api/v1/metrics/alert-rules/:ruleId'],
+    ],
+    [
+      'metrics.alert_rule.delete',
+      'low',
+      'Delete a metric alert rule',
+      ['DELETE /api/v1/metrics/alert-rules/:ruleId'],
+    ],
   ],
 }
 

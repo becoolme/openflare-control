@@ -143,6 +143,7 @@ function recordingCloner(config = '[core]\n') {
   const cloner = new GitCloner({
     redactor,
     readFileImpl: async () => config,
+    dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
     processRunner: {
       /** @param {string} _command @param {readonly string[]} args @param {{ env?: Record<string, string> }} [options] */
       async run(_command, args, options = {}) {
@@ -195,8 +196,15 @@ test('cloner uses a provider source remote with auth only in the fetch environme
   for (const call of calls) {
     assert.equal(call.env.GIT_ALLOW_PROTOCOL, 'https')
     assert.equal(call.args.join(' ').includes(forgeToken), false)
-    const authed = call.args.includes('fetch')
-    assert.equal(call.env.GIT_CONFIG_KEY_0 !== undefined, authed)
+    if (call.args.includes('fetch')) {
+      assert.equal(call.env.GIT_CONFIG_KEY_0, 'http.https://git.example.test/.extraheader')
+      assert.equal(call.env.GIT_CONFIG_KEY_1, 'http.followRedirects')
+      assert.equal(call.env.GIT_CONFIG_VALUE_1, 'false')
+    } else {
+      assert.equal(call.env.GIT_CONFIG_KEY_0, 'http.followRedirects')
+      assert.equal(call.env.GIT_CONFIG_VALUE_0, 'false')
+      assert.equal(call.env.GIT_CONFIG_KEY_1, undefined)
+    }
   }
   assert.equal(redactor.redact(forgeToken).includes(forgeToken), false)
 })
