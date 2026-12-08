@@ -264,6 +264,7 @@ export PLANE_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export PLANE_SIGNING_SECRET="$(openssl rand -hex 32)"
 export PLANE_SECRETS_KEY="$(openssl rand -hex 32)"
 export CONSOLE_AUTH_PASSWORD="$(openssl rand -hex 16)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 docker compose up -d --build
 # UI:    http://127.0.0.1:8788  (sign in as admin with $CONSOLE_AUTH_PASSWORD)
 # Plane: http://127.0.0.1:8787

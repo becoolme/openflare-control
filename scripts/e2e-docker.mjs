@@ -3,7 +3,7 @@
  * Real deployment e2e: talks to the built `openflare-plane` container over
  * HTTP (not `app.request`) with a real Postgres behind it.
  *
- *   PLANE_ADMIN_TOKEN=... CONSOLE_AUTH_PASSWORD=... docker compose up -d --build
+ *   PLANE_ADMIN_TOKEN=... CONSOLE_AUTH_PASSWORD=... POSTGRES_PASSWORD=... docker compose up -d --build
  *   PLANE_ADMIN_TOKEN=... CONSOLE_AUTH_PASSWORD=... node scripts/e2e-docker.mjs
  *
  * CI runs the same sequence; the script is also the local smoke command.

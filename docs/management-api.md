@@ -1298,7 +1298,7 @@ HTTP** with a real Postgres behind it:
 
 ```sh
 PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
-  CONSOLE_AUTH_PASSWORD=... docker compose up -d --build
+  CONSOLE_AUTH_PASSWORD=... POSTGRES_PASSWORD=... docker compose up -d --build
 PLANE_ADMIN_TOKEN=... PLANE_SECRETS_KEY=... CONSOLE_AUTH_PASSWORD=... \
   pnpm test:e2e:docker
 ```
