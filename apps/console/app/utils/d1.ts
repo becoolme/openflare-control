@@ -93,19 +93,25 @@ export function downloadText(filename: string, text: string, type: string) {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
+export interface D1QueryOptions {
+  /** Bound parameters, in statement order. Values are never interpolated. */
+  params?: unknown[]
+  timeoutMs?: number
+}
+
 /** Submit one query op and wait for it; transport errors surface as a FAILED result. */
 export async function runD1Query(
   cell: string,
   databaseId: string,
   sql: string,
-  timeoutMs = 15_000
+  options: D1QueryOptions = {}
 ): Promise<D1OpResult> {
   try {
     const submitted = await consoleApi<{ opId: string }>(
       `/api/v1/cells/${encodeURIComponent(cell)}/d1/databases/${encodeURIComponent(databaseId)}/query`,
-      { method: 'POST', body: { sql, params: [] } }
+      { method: 'POST', body: { sql, params: options.params ?? [] } }
     )
-    return await waitForOp(cell, submitted.opId, timeoutMs)
+    return await waitForOp(cell, submitted.opId, options.timeoutMs ?? 15_000)
   } catch (e) {
     return { status: 'FAILED', error: e instanceof Error ? e.message : String(e) }
   }

@@ -27,6 +27,7 @@ import {
   logNotify,
   pgAlertStateStore,
 } from './metrics/alerts.js'
+import { evaluateUserRules } from './metrics/userRules.js'
 import {
   DEFAULT_TLS_PROBE_INTERVAL_MS,
   DEFAULT_TLS_PROBE_PENDING_MS,
@@ -466,7 +467,8 @@ const metricsRunner = startMetricsRunner({
         logNotify(event)
         await notifyAlert(event)
       },
-      alertConfigFromEnv(process.env)
+      alertConfigFromEnv(process.env),
+      () => evaluateUserRules(metrics, pool, Date.now())
     )
   },
   log: (msg, extra) => console.log(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
