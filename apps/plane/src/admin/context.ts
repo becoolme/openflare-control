@@ -72,12 +72,12 @@ export interface AdminDeps {
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest
-  /** TLS verification lifecycle for custom hostnames. Absent in tests that
-      do not exercise it: the on-demand endpoint then fails closed with 503
-      and hostnames simply expose no TLS state. */
   /** Notification transports (SMTP, webhook egress policy). Absent: email
       channels are rejected and webhooks use the production policy. */
   notifications?: import('../notifications/outbox.js').NotificationsConfig
+  /** TLS verification lifecycle for custom hostnames. Absent in tests that
+      do not exercise it: the on-demand endpoint then fails closed with 503
+      and hostnames simply expose no TLS state. */
   tlsVerification?: {
     probe: import('../tlsProbe.js').TlsProbeFn
     probeConfig: import('../tlsProbe.js').TlsProbeConfig
@@ -85,6 +85,8 @@ export interface AdminDeps {
     /** Sweep cadence — read paths derive verdict staleness from it. */
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
 }
 
 export {

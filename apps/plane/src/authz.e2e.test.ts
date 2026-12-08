@@ -202,6 +202,23 @@ maybe('authorization negative matrix e2e', () => {
       expect((await call('GET', path, admin)).status).toBe(200)
     })
 
+    it('imported certificates (decrypted private keys) are master-only', async () => {
+      for (const path of [`/api/v1/cells/${CELL}/certificates`, '/api/v1/certificates']) {
+        for (const scopes of [['cells:read'], ['domains:read'], ['*']]) {
+          const res = await call('GET', path, await key(scopes))
+          expect(res.status, `${path} ${scopes.join(',')}`).toBe(403)
+        }
+        expect((await call('GET', path, admin)).status).toBe(200)
+      }
+      const imported = await call(
+        'POST',
+        '/api/v1/certificates/import?dryRun=1',
+        await key(['*']),
+        {}
+      )
+      expect(imported.status).toBe(403)
+    })
+
     it('credential-issuing routes (cell, edge and worker tokens) are master-only', async () => {
       const own = worker('authz-a', 'app')
       const expiresAt = new Date(Date.now() + 3_600_000).toISOString()
@@ -370,6 +387,7 @@ maybe('authorization negative matrix e2e', () => {
         ['GET', '/api/v1/members'],
         ['PUT', '/api/v1/teams/authz-a/members/kv', { role: 'deployer' }],
         ['GET', `/api/v1/cells/${CELL}/render-inputs`],
+        ['GET', `/api/v1/cells/${CELL}/certificates`],
         ['GET', '/api/v1/api-keys'],
       ] as [string, string, unknown?][]) {
         const res = await call(method, path, viewerA, body)

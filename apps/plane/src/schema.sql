@@ -483,6 +483,31 @@ alter table plane_hostnames add column if not exists tls_error_kind text;
 alter table plane_hostnames add column if not exists tls_checked_at timestamptz;
 alter table plane_hostnames add column if not exists cert_expires_at timestamptz;
 
+-- Certificates imported from an operator's existing Traefik acme.json store.
+-- The private key is sealed with PLANE_SECRETS_KEY exactly like worker
+-- secrets. A row is an accelerator while the normal ACME resolvers renew in
+-- the background: the tls-materializer stops loading it once it enters the
+-- takeover window, so the resolver issues a fresh certificate before expiry.
+create table if not exists plane_certificates (
+  fingerprint text primary key check (fingerprint ~ '^[0-9a-f]{64}$'),
+  hostnames text[] not null check (cardinality(hostnames) > 0),
+  -- Configured hostnames this certificate was imported for. `hostnames` keeps
+  -- every SAN so a wildcard certificate remains usable for new names; this
+  -- column is what the operator asked the import to cover.
+  matched_hostnames text[] not null default '{}',
+  certificate_pem text not null,
+  private_key_enc text not null,
+  source text not null default 'ACME_JSON',
+  source_resolver text,
+  not_before timestamptz not null,
+  not_after timestamptz not null,
+  imported_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table plane_certificates
+  add column if not exists matched_hostnames text[] not null default '{}';
+create index if not exists plane_certificates_not_after on plane_certificates (not_after);
+
 -- GitHub App installation metadata for managed push deploys. Secret material
 -- is never stored in the plane database: the *_secret_ref columns are pointers
 -- to externally mounted files (`file:/run/secrets/...`) or to an environment
