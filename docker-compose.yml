@@ -1,9 +1,14 @@
+# Plane-only smoke test: no cell executes snapshots. This stack is for
+# development and smoke testing; prefer docker-compose.all-in-one.yml for
+# evaluation.
 services:
   postgres:
     image: postgres:16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
     environment:
       POSTGRES_USER: of
-      POSTGRES_PASSWORD: of
+      # No committed default: derive it from the operator's environment so a
+      # dev/smoke stack never ships a known database password.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: of_plane
     # Loopback-only by default: the DB holds every worker secret in
     # `plane_secrets`, so it must never be reachable off-host. Services reach
@@ -26,7 +31,10 @@ services:
     # Cells in this compose stack use the internal network; expose off-host
     # (PLANE_BIND=0.0.0.0) only behind TLS on a trusted network.
     environment:
-      DATABASE_URL: postgresql://of:of@postgres:5432/of_plane
+      # Derived from the same required POSTGRES_PASSWORD the postgres service
+      # consumes; this compose has no file-secret wiring, so the URL stays an
+      # env value for the smoke-test shape only.
+      DATABASE_URL: 'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane'
       PLANE_ADMIN_TOKEN: ${PLANE_ADMIN_TOKEN:?set PLANE_ADMIN_TOKEN}
       PLANE_SIGNING_SECRET: ${PLANE_SIGNING_SECRET:?set PLANE_SIGNING_SECRET}
       PLANE_SECRETS_KEY: ${PLANE_SECRETS_KEY:?set PLANE_SECRETS_KEY}

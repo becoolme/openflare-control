@@ -1,7 +1,7 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { auditHint } from '../audit.js'
+import { auditHint, recordAudit } from '../audit.js'
 import { presignGetObject } from '../s3Client.js'
 import {
   VOLUME_BACKUP_CAPABILITY,
@@ -13,11 +13,13 @@ import {
   mapVolumeBackup,
   mintVolumeBackup,
   nextRunAt,
+  setVolumeBackupProtected,
   type LoadedDestination,
 } from '../volumeBackups.js'
 import { type AdminDeps, parse, readJson, readJsonOrEmpty, rows, type Row } from './context.js'
 
 export const volumeIdShape = z.string().regex(/^vol_[0-9a-z]{1,64}$/)
+export const backupIdShape = z.string().regex(/^vbk_[0-9a-z]{1,64}$/)
 const volumeIds = z.array(volumeIdShape).min(1).max(200)
 
 export const backupSettingsInput = z
@@ -35,6 +37,8 @@ export const volumeBackupPolicyInput = z
     intervalHours: z.number().int().min(1).max(720).nullable().optional(),
     dailyAtUtc: z.number().int().min(0).max(23).nullable().optional(),
     stopContainer: z.boolean().optional(),
+    beforeDeploy: z.boolean().optional(),
+    beforeDeployMode: z.enum(['always', 'image-major']).optional(),
     retentionCount: z.number().int().min(1).max(1000),
     retentionDays: z.number().int().min(0).max(3650),
     destinationId: z.string().min(1).max(64).nullable().optional(),
@@ -46,6 +50,7 @@ export const volumeBackupPolicyInput = z
 
 export const volumeBackupRunInput = z.object({ stopContainer: z.boolean().optional() }).strict()
 export const volumeBackupPolicyDeleteInput = z.object({ volumeIds }).strict()
+export const volumeBackupProtectionInput = z.object({ protected: z.boolean() }).strict()
 
 export function mapBackupSettings(r: Row | undefined) {
   return {
@@ -95,6 +100,7 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
               v.deleted_at, v.purged_at, c.name as container_name, c.template_id,
               d.spec, cl.capabilities,
               p.enabled as p_enabled, p.interval_hours, p.daily_at_utc, p.stop_container,
+              p.before_deploy, p.before_deploy_mode,
               p.retention_count, p.retention_days, p.destination_id, p.next_run_at,
               p.updated_at, p.updated_by
          from plane_container_volumes v
@@ -240,11 +246,14 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
         const { rows: saved } = await client.query(
           `insert into plane_volume_backup_policies
              (volume_id, enabled, interval_hours, daily_at_utc, stop_container,
+              before_deploy, before_deploy_mode,
               retention_count, retention_days, destination_id, next_run_at, updated_at, updated_by)
-           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,now(),$10)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now(),$12)
            on conflict (volume_id) do update set
              enabled=excluded.enabled, interval_hours=excluded.interval_hours,
              daily_at_utc=excluded.daily_at_utc, stop_container=excluded.stop_container,
+             before_deploy=excluded.before_deploy,
+             before_deploy_mode=excluded.before_deploy_mode,
              retention_count=excluded.retention_count, retention_days=excluded.retention_days,
              destination_id=excluded.destination_id, next_run_at=excluded.next_run_at,
              updated_at=now(), updated_by=excluded.updated_by
@@ -255,6 +264,8 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
             cadence.interval_hours,
             cadence.daily_at_utc,
             stop,
+            body.beforeDeploy ?? false,
+            body.beforeDeployMode ?? 'always',
             body.retentionCount,
             body.retentionDays,
             body.destinationId ?? null,
@@ -371,5 +382,57 @@ export function registerVolumeBackups(app: Hono, deps: AdminDeps): void {
       backups.push({ ...mapVolumeBackup(r), downloadUrl })
     }
     return c.json({ data: { backups } })
+  })
+
+  /**
+   * Protect or unprotect one restore point (issue #363). A protected backup
+   * is never selected by retention. Only a successful, not-yet-pruned backup
+   * is a restore point worth protecting; failures cannot be protected.
+   */
+  app.put('/api/v1/backups/volumes/:volumeId/backups/:backupId/protection', async (c) => {
+    const volumeId = parse(volumeIdShape, c.req.param('volumeId'))
+    const backupId = parse(backupIdShape, c.req.param('backupId'))
+    const body = parse(volumeBackupProtectionInput, await readJson(c))
+    const [existing] = await rows(
+      deps,
+      'select * from plane_volume_backups where id=$1 and volume_id=$2',
+      [backupId, volumeId]
+    )
+    if (!existing) {
+      throw new OfControlError(404, 'Backup not found', 'OF_VOLUME_BACKUP_NOT_FOUND')
+    }
+    if (body.protected && (existing.status !== 'DONE' || existing.deleted_at != null)) {
+      throw new OfControlError(
+        409,
+        existing.deleted_at != null
+          ? 'This backup has been pruned and cannot be protected'
+          : `Only a successful backup can be protected (status: ${String(existing.status).toLowerCase()})`,
+        'OF_VOLUME_BACKUP_NOT_PROTECTABLE'
+      )
+    }
+    const actor = c.get('auditActor')
+    const actorId = actor ? `${actor.kind}:${actor.id}` : 'system'
+    const updated = await setVolumeBackupProtected(deps, {
+      backupId,
+      volumeId,
+      teamId: String(existing.team_id),
+      protected: body.protected,
+      actor: actorId,
+    })
+    if (!updated) {
+      throw new OfControlError(
+        409,
+        'The backup changed while protecting it; refresh and try again',
+        'OF_VOLUME_BACKUP_CONFLICT'
+      )
+    }
+    await recordAudit(c, {
+      action: body.protected ? 'backup.volume.protect' : 'backup.volume.unprotect',
+      teamId: String(updated.team_id),
+      resourceKind: 'volume_backup',
+      resourceId: backupId,
+      details: { volumeId, protected: body.protected, previous: existing.protected === true },
+    })
+    return c.json({ data: { backup: mapVolumeBackup(updated) } })
   })
 }

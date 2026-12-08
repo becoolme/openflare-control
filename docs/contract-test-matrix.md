@@ -36,6 +36,16 @@ fine; adding a new baseline item is rejected once the baseline is tracked in git
 surface discovery uses the actual imported Zod objects and route registrations rather than
 only matching source strings.
 
+### Cross-repository limits and capability bits
+
+`pnpm check:openflare-contract` also compares the numeric bounds and ACK capability names
+that both repositories enforce. `packages/control/test/fixtures/limits.json` lists every
+mirrored runtime limit and `capabilities.json` lists every `AckCapabilities` wire name. CI
+derives both from the pinned runtime source, and `runtimeContract.test.ts` maps every
+control-side constant and capability onto them. Changing a limit or adding/removing a bit on
+only one side therefore fails with the concrete name. Pending runtime capabilities are
+listed explicitly with their runtime issue so the gap stays visible until it closes.
+
 ## HTTP/state replay against Postgres
 
 The HTTP cases require a scratch Postgres database and `DATABASE_URL`, for example:
