@@ -8,6 +8,8 @@ import {
   isValidGitHubRepositoryName,
 } from '../gitDeployments.js'
 import {
+  collectPushChangedFiles,
+  isRedeployAllCommit,
   objectOrNull,
   parseJsonObject,
   printableHeader,
@@ -26,11 +28,24 @@ const installationIdValue = z.union([
   z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 ])
 
+const pushCommitSchema = z
+  .object({
+    id: z.string().max(64).optional(),
+    message: z.string().max(100_000).optional(),
+    added: z.array(z.string()).optional(),
+    modified: z.array(z.string()).optional(),
+    removed: z.array(z.string()).optional(),
+  })
+  .passthrough()
+
 const pushPayloadSchema = z
   .object({
     ref: z.string().min(1).max(512),
     before: z.string().regex(shaHex).nullable().optional(),
     after: z.string().regex(shaHex),
+    forced: z.boolean().optional(),
+    size: z.number().int().nonnegative().optional(),
+    commits: z.array(pushCommitSchema).max(2048).optional(),
     repository: z
       .object({
         name: z.string().min(1).max(100),
@@ -51,7 +66,7 @@ const pushPayloadSchema = z
       .nullable()
       .optional(),
     head_commit: z
-      .object({ id: z.string().regex(shaHex) })
+      .object({ id: z.string().regex(shaHex), message: z.string().optional() })
       .passthrough()
       .nullable()
       .optional(),
@@ -169,6 +184,10 @@ function parsePushWebhookEvent(deliveryId: string, payload: unknown): GitWebhook
     throw invalidPushPayload()
   }
   const branch = body.ref.startsWith('refs/heads/') ? body.ref.slice('refs/heads/'.length) : null
+  const changedFiles = collectPushChangedFiles(body.commits, {
+    totalCommits: body.size,
+    forced: body.forced,
+  })
   return {
     provider: 'github',
     deliveryId,
@@ -181,6 +200,8 @@ function parsePushWebhookEvent(deliveryId: string, payload: unknown): GitWebhook
     commitSha: body.after,
     beforeCommitSha: body.before ?? null,
     actorLogin: body.sender?.login ?? null,
+    ...(changedFiles ? { changedFiles } : {}),
+    ...(isRedeployAllCommit(body.head_commit?.message) ? { redeployAll: true } : {}),
     // Webhook-controlled free-form content is deliberately not copied into the
     // job. Audit metadata can be added here later after an explicit allowlist.
     metadata: {},

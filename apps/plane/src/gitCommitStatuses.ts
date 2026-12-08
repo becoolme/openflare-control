@@ -61,6 +61,8 @@ export const GIT_DEPLOYMENT_COMMIT_STATUS: Readonly<
   FAILED: { state: 'failure', description: 'deployment failed' },
   SUPERSEDED: { state: 'failure', description: 'deployment superseded by a newer commit' },
   CANCELED: { state: 'failure', description: 'deployment canceled' },
+  // Changed-file routing found nothing for this worker; the commit is fine.
+  SKIPPED: { state: 'success', description: 'deployment skipped: no relevant changes' },
 }
 
 /** Preview states that never create a deployment row still report a status. */
