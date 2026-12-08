@@ -62,7 +62,7 @@ jobs:
       - run: pnpm check:config-inventory
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
-      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q
+      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
 
   static-invariants:
     runs-on: ubuntu-24.04
