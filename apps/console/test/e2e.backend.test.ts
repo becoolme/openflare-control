@@ -593,6 +593,16 @@ maybe('console backend e2e (real plane + real console server)', () => {
         const res = await post(spelling, enrolledSession, { code: '000000' })
         expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
       }
+      // Enrolling proves the new factor, not a step-up: adding another factor
+      // (always protected) asks first. A step-up keeps the session token.
+      const proof = await post('/api/v1/auth/verify', enrolledSession, {
+        purpose: 'step_up',
+        method: 'totp',
+        code: await code(secret),
+      })
+      expect(proof.status).toBe(200)
+      expect(await proof.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+      expect(proof.headers.getSetCookie()).toEqual([])
       // Registering a passkey also rotates the session: the console answers it
       // itself (no passkey relying party here, so the plane refuses it) and
       // only POST is allowed.
@@ -666,6 +676,43 @@ maybe('console backend e2e (real plane + real console server)', () => {
         expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
       }
 
+      // Step-up through the console: the confirmation keeps the session
+      // cookie as it is and hands back the single-use token for an
+      // `always` action, which the proxy forwards with the retried request.
+      await pool.query(
+        `insert into plane_step_up_policy (id, actions) values (1, '{"audit.read":"always"}')
+         on conflict (id) do update set actions = excluded.actions`
+      )
+      const refused = await nav('/api/v1/audit-events', { cookie: rotated })
+      expect(refused.status).toBe(403)
+      expect((await refused.json()).error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'audit.read',
+        mode: 'always',
+        resource: '/api/v1/audit-events',
+        methods: ['totp', 'recovery'],
+      })
+      const stepUp = await post('/api/v1/auth/verify', rotated, {
+        method: 'recovery',
+        code: confirmedBody.recoveryCodes[0],
+        purpose: 'step_up',
+        action: 'audit.read',
+        resource: '/api/v1/audit-events',
+      })
+      expect(stepUp.status).toBe(200)
+      expect(stepUp.headers.getSetCookie()).toEqual([])
+      const stepUpText = await stepUp.text()
+      expect(stepUpText).not.toMatch(/ofs_[0-9a-f]{64}/)
+      const confirmation = JSON.parse(stepUpText).data
+      expect(confirmation).toMatchObject({ purpose: 'step_up', action: 'audit.read' })
+      expect(confirmation.stepUpToken).toMatch(/^ofsu_[0-9a-f]{64}$/)
+      const withToken = { cookie: rotated, 'x-openflare-step-up': confirmation.stepUpToken }
+      expect((await nav('/api/v1/audit-events', withToken)).status).toBe(200)
+      // Single use.
+      expect((await nav('/api/v1/audit-events', withToken)).status).toBe(403)
+      // The session itself is unchanged.
+      expect((await nav('/api/v1/cells', { cookie: rotated })).status).toBe(200)
+
       // Legacy Basic cannot carry the second factor: refused for pages,
       // the updater and the proxied API alike.
       const legacy = await startConsole({ CONSOLE_LEGACY_BASIC_AUTH: 'true' })
@@ -679,6 +726,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       expect((await viaBasic('/workers')).status).toBe(401)
       expect((await viaBasic('/api/update/status')).status).toBe(401)
     } finally {
+      await pool.query('delete from plane_step_up_policy')
       await pool.query("delete from plane_mfa_recovery_codes where principal_kind='admin'")
       await pool.query("delete from plane_mfa_totp where principal_kind='admin'")
     }

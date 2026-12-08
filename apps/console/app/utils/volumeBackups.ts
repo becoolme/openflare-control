@@ -6,12 +6,26 @@ export interface VolumeBackupPolicy {
   intervalHours: number | null
   dailyAtUtc: number | null
   stopContainer: boolean
+  beforeDeploy: boolean
+  beforeDeployMode: 'always' | 'image-major'
   retentionCount: number
   retentionDays: number
   destinationId: string | null
   nextRunAt: string | null
   updatedAt: string
   updatedBy: string | null
+}
+
+export interface PayloadFacts {
+  description: string
+  needsLiveContainer: boolean
+  restartAfterWrite: boolean
+  consistencyMode: string
+  restore: {
+    strategy: 'volume-swap' | 'logical-import'
+    validation: string
+    stage: 'docker-volume' | 'database'
+  }
 }
 
 export interface VolumeBackup {
@@ -35,6 +49,11 @@ export interface VolumeBackup {
   startedAt: string | null
   finishedAt: string | null
   deletedAt: string | null
+  protected: boolean
+  protectedAt: string | null
+  protectedBy: string | null
+  payloadKind: string
+  payloadFacts: PayloadFacts
   downloadUrl?: string | null
 }
 
@@ -84,7 +103,10 @@ export function policySummary(policy: VolumeBackupPolicy | null): string {
     policy.retentionDays > 0
       ? `keep ${policy.retentionCount} / ${policy.retentionDays}d`
       : `keep ${policy.retentionCount}`
-  return `${cadence} · ${keep}${policy.stopContainer ? ' · stops container' : ''}`
+  const gate = policy.beforeDeploy
+    ? ` · backup before ${policy.beforeDeployMode === 'image-major' ? 'major upgrades' : 'deploys'}`
+    : ''
+  return `${cadence} · ${keep}${policy.stopContainer ? ' · stops container' : ''}${gate}`
 }
 
 /** Why a volume cannot be backed up right now, or null when it can. */
@@ -105,6 +127,8 @@ export interface PolicyForm {
   intervalHours: number
   dailyAtUtc: number
   stopContainer: boolean
+  beforeDeploy: boolean
+  beforeDeployMode: 'always' | 'image-major'
   retentionCount: number
   retentionDays: number
   destinationId: string
@@ -121,6 +145,8 @@ export function policyFormFrom(volumes: BackupableVolume[]): PolicyForm {
     // Stop-container defaults per template (on for postgres/redis); a mixed
     // selection follows "any database in it", the safe side.
     stopContainer: p ? p.stopContainer : volumes.some((v) => v.defaultStopContainer),
+    beforeDeploy: p?.beforeDeploy ?? false,
+    beforeDeployMode: p?.beforeDeployMode ?? 'always',
     retentionCount: p?.retentionCount ?? 7,
     retentionDays: p?.retentionDays ?? 0,
     destinationId: p?.destinationId ?? '',
@@ -154,6 +180,9 @@ export function policyPayload(
   if (!(int(form.retentionDays) && form.retentionDays >= 0 && form.retentionDays <= 3650)) {
     errors.push('Keep days must be 0–3650 (0 = no age limit).')
   }
+  if (form.beforeDeployMode !== 'always' && form.beforeDeployMode !== 'image-major') {
+    errors.push('Choose when a backup runs before a deploy.')
+  }
   if (errors.length) return { body: null, errors }
   return {
     body: {
@@ -163,6 +192,8 @@ export function policyPayload(
         ? { intervalHours: form.intervalHours }
         : { dailyAtUtc: form.dailyAtUtc }),
       stopContainer: form.stopContainer,
+      beforeDeploy: form.beforeDeploy,
+      beforeDeployMode: form.beforeDeployMode,
       retentionCount: form.retentionCount,
       retentionDays: form.retentionDays,
       destinationId: form.destinationId || null,
@@ -173,10 +204,14 @@ export function policyPayload(
 
 const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
 
+/** File name of the staged-restore plan, deterministic per backup so the
+ * apply command from the console matches what prepare wrote. */
+export const restorePlanName = (b: Pick<VolumeBackup, 'id'>) => `restore-plan-${b.id}.json`
+
 /**
- * The copyable restore command for one finished backup. Uses the
- * short-lived download URL when the plane presigned one, else the object
- * key as a local file name the operator downloads themselves.
+ * Phase one of a staged restore: download, verify, decrypt and extract into
+ * a temporary volume, validating the result. Nothing the running workload
+ * sees is touched. The apply command is handed out separately.
  */
 export function restoreCommand(b: VolumeBackup): string | null {
   if (b.status !== 'DONE' || !b.sha256 || b.deletedAt) return null
@@ -188,6 +223,22 @@ export function restoreCommand(b: VolumeBackup): string | null {
     `--sha256 ${b.sha256}`,
     '--identity /path/to/age-key.txt',
     `--volume-id ${b.volumeId}`,
+    '--prepare',
+    `--plan-out ${shellQuote(restorePlanName(b))}`,
+  ].join(' \\\n  ')
+}
+
+/**
+ * Phase two: the explicit confirmation step. The workload must already be
+ * stopped; apply snapshots the current volume to an automatic pre-restore
+ * backup, swaps the staged copy in, and rolls back on failure.
+ */
+export function restoreApplyCommand(b: Pick<VolumeBackup, 'id'>): string {
+  return [
+    'sudo ./scripts/restore-volume.sh',
+    '--apply',
+    `--plan ${shellQuote(restorePlanName(b))}`,
+    '--confirm',
   ].join(' \\\n  ')
 }
 

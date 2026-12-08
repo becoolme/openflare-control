@@ -66,6 +66,7 @@ maybe('container volume backups e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
   let bare: ReturnType<typeof createApp>
+  let slow: ReturnType<typeof createApp>
   let s3: Server
   let s3Url: string
   const s3Calls: S3Call[] = []
@@ -101,16 +102,32 @@ maybe('container volume backups e2e', () => {
   }) {
     const cell = opts.cell ?? CELL
     const name = opts.name ?? 'data'
+    // Container names are the publication identifier and follow the stricter
+    // OF identifier rules; test ids use underscores and are not valid names.
+    const containerName = opts.containerId.replaceAll('_', '-')
     const dep = 'dep_' + opts.containerId
     await pool.query(
       `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, active_deployment_id, template_id)
-       values ($1,'vbteam',$2,'vb-env',$1,$3,$4)`,
-      [opts.containerId, cell, dep, opts.template ?? null]
+       values ($1,'vbteam',$2,'vb-env',$3,$4,$5)`,
+      [opts.containerId, cell, containerName, dep, opts.template ?? null]
     )
     await pool.query(
       `insert into plane_container_deployments (deployment_id, container_id, spec, cause)
        values ($1,$2,$3,'create')`,
-      [dep, opts.containerId, { volumes: [{ name, mountPath: '/var/lib/data', readOnly: false }] }]
+      [
+        dep,
+        opts.containerId,
+        {
+          image: 'postgres:16@sha256:' + 'd'.repeat(64),
+          imageRef: 'postgres:16',
+          env: [],
+          ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+          instance: { vcpuMicros: 250_000, memoryMib: 1_024, diskMb: 4_000 },
+          replicas: 1,
+          restartPolicy: 'always',
+          volumes: [{ name, mountPath: '/var/lib/data', readOnly: false }],
+        },
+      ]
     )
     await pool.query(
       `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
@@ -136,6 +153,43 @@ maybe('container volume backups e2e', () => {
       { acks: [{ seq: Number(seq), status, result, error }] },
       cellHeaders
     )
+
+  async function waitFor<T>(fn: () => Promise<T | null | undefined>, timeoutMs = 5000): Promise<T> {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      const value = await fn()
+      if (value) return value
+      if (Date.now() > deadline) throw new Error('timed out waiting for condition')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+
+  const containerPath = (name = 'ctr-pg') => `/api/v1/cells/${CELL}/teams/vbteam/containers/${name}`
+
+  /** The cell side of a volume backup: start, complete one part, ack DONE. */
+  async function finishBackup(op: { id: string; seq: string }, bytes = 10, sha = SHA) {
+    expect(
+      (await call('POST', cellPath(op.id, 'start'), { bytes, sha256: sha, parts: 1 }, cellHeaders))
+        .status
+    ).toBe(200)
+    expect(
+      (
+        await call(
+          'POST',
+          cellPath(op.id, 'complete'),
+          { parts: [{ n: 1, etag: '"a"' }], bytes, sha256: sha },
+          cellHeaders
+        )
+      ).status
+    ).toBe(200)
+    const done = await ack(op.seq, 'DONE', {
+      bytes,
+      sha256: sha,
+      stoppedContainer: true,
+      durationMs: 5,
+    })
+    expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
+  }
 
   beforeAll(async () => {
     s3 = createServer((req, res) => {
@@ -178,6 +232,13 @@ maybe('container volume backups e2e', () => {
     }
     app = createApp({ ...base, backupAgeRecipients: [RECIPIENT] })
     bare = createApp(base)
+    // Same plane with a short deploy gate so the timeout path finishes in
+    // about a second instead of waiting for the production default.
+    slow = createApp({
+      ...base,
+      backupAgeRecipients: [RECIPIENT],
+      preDeployBackupTimeoutMs: 1000,
+    })
   })
 
   beforeEach(async () => {
@@ -186,7 +247,7 @@ maybe('container volume backups e2e', () => {
     await pool.query(
       `truncate plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
                 plane_container_volumes, plane_container_deployments, plane_containers,
-                plane_backup_destinations, plane_cell_tokens, plane_cells cascade`
+                plane_backup_destinations, plane_cell_tokens, plane_cells, plane_publications cascade`
     )
     await pool.query(`delete from plane_cell_ops where kind='CONTAINER_VOLUME_BACKUP'`)
     await pool.query(
@@ -205,7 +266,7 @@ maybe('container volume backups e2e', () => {
     ] as const) {
       await pool.query(
         `insert into plane_cells (cell_id, cluster_id, capabilities) values ($1,$1,$2)`,
-        [cell, { containerVolumeBackup: capable }]
+        [cell, { containerVolumeBackup: capable, standaloneContainers: capable }]
       )
       await pool.query(`insert into plane_cell_tokens (cell_id, token_hash) values ($1,$2)`, [
         cell,
@@ -226,7 +287,7 @@ maybe('container volume backups e2e', () => {
     // suites (backup.e2e) that assume an empty destination list.
     await pool?.query(
       `truncate plane_volume_backups, plane_volume_backup_policies, plane_backup_settings,
-                plane_backup_destinations cascade`
+                plane_backup_destinations, plane_publications cascade`
     )
     await pool?.query(`delete from plane_cell_ops where kind='CONTAINER_VOLUME_BACKUP'`)
     await pool?.end()
@@ -283,7 +344,7 @@ maybe('container volume backups e2e', () => {
     })
     const pg = res.body.data.volumes.find((v: any) => v.volumeId === 'vol_pg')
     expect(pg).toMatchObject({
-      containerName: 'ctr_pg',
+      containerName: 'ctr-pg',
       mountPath: '/var/lib/data',
       capability: true,
       defaultStopContainer: true,
@@ -787,6 +848,22 @@ maybe('container volume backups e2e', () => {
     await insert('vbk_2', 2)
     await insert('vbk_3', 3) // beyond count 2
     await insert('vbk_f', 0, 'FAILED') // not a successful backup: ignored
+    // A protected restore point is never pruned, even when count/age says it
+    // is beyond the window. It still occupies a retention slot.
+    const protect = await call('PUT', '/api/v1/backups/volumes/vol_pg/backups/vbk_3/protection', {
+      protected: true,
+    })
+    expect(protect.status).toBe(200)
+    expect(protect.body.data.backup).toMatchObject({
+      id: 'vbk_3',
+      protected: true,
+      protectedBy: 'admin:master',
+    })
+    expect(await pruneVolumeBackups(deps())).toBe(0)
+    expect(s3Calls.filter((c) => c.method === 'DELETE')).toHaveLength(0)
+    await call('PUT', '/api/v1/backups/volumes/vol_pg/backups/vbk_3/protection', {
+      protected: false,
+    })
     const pruned = await pruneVolumeBackups(deps())
     expect(pruned).toBe(1)
     expect(s3Calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual([
@@ -807,6 +884,207 @@ maybe('container volume backups e2e', () => {
     expect(await pruneVolumeBackups(deps())).toBe(0)
     s3Fail = false
     expect(await pruneVolumeBackups(deps())).toBe(1)
+  })
+
+  it('protects only successful backups and audits both directions', async () => {
+    await pool.query(
+      `insert into plane_volume_backups (id, volume_id, team_id, cluster_id, container_id, kind, status,
+         destination_id, object_key, sha256, bytes, finished_at)
+       values ('vbk_done','vol_pg','vbteam',$1,'ctr_pg','manual','DONE','dest1','ofb/x',$2,1,now()),
+              ('vbk_failed','vol_pg','vbteam',$1,'ctr_pg','manual','FAILED',null,null,null,null,now())`,
+      [CELL, SHA]
+    )
+    const list = await call('GET', '/api/v1/backups/volumes/vol_pg/history')
+    const done = list.body.data.backups.find((b: any) => b.id === 'vbk_done')
+    expect(done).toMatchObject({
+      protected: false,
+      payloadKind: 'volume-tar',
+      payloadFacts: {
+        needsLiveContainer: false,
+        restartAfterWrite: true,
+        consistencyMode: 'crash-consistent',
+      },
+    })
+
+    const failed = await call(
+      'PUT',
+      '/api/v1/backups/volumes/vol_pg/backups/vbk_failed/protection',
+      { protected: true }
+    )
+    expect(failed.status).toBe(409)
+    expect(failed.body.error.code).toBe('OF_VOLUME_BACKUP_NOT_PROTECTABLE')
+    expect(
+      (
+        await call('PUT', '/api/v1/backups/volumes/vol_app/backups/vbk_done/protection', {
+          protected: true,
+        })
+      ).status
+    ).toBe(404)
+
+    const on = await call('PUT', '/api/v1/backups/volumes/vol_pg/backups/vbk_done/protection', {
+      protected: true,
+    })
+    expect(on.status).toBe(200)
+    expect(on.body.data.backup).toMatchObject({ protected: true })
+    expect(on.body.data.backup.protectedAt).toBeTruthy()
+    const off = await call('PUT', '/api/v1/backups/volumes/vol_pg/backups/vbk_done/protection', {
+      protected: false,
+    })
+    expect(off.body.data.backup).toMatchObject({
+      protected: false,
+      protectedAt: null,
+      protectedBy: null,
+    })
+    const { rows } = await pool.query(
+      `select action, details from (
+         select action, details, id from plane_audit_events
+          where resource_id='vbk_done' and action like 'backup.volume.%'
+          order by id desc limit 2
+       ) recent order by id`
+    )
+    expect(rows.map((r) => r.action)).toEqual(['backup.volume.protect', 'backup.volume.unprotect'])
+    expect(rows[0].details).toMatchObject({ volumeId: 'vol_pg', protected: true })
+  })
+
+  it('waits for a pre-deploy backup and records it on the deployment', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 3,
+      beforeDeploy: true,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    const { rows: before } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    const pending = call('PATCH', containerPath(), { restartPolicy: 'onFailure' })
+    const backup = await waitFor(async () => {
+      const { rows } = await pool.query(
+        `select id, op_id, kind, status from plane_volume_backups
+          where volume_id='vol_pg' and kind='pre-deploy'`
+      )
+      return rows[0]
+        ? (rows[0] as { id: string; op_id: string; kind: string; status: string })
+        : null
+    })
+    expect(backup.kind).toBe('pre-deploy')
+    const op = await pendingOp('vol_pg')
+    await finishBackup(op)
+    const deployed = await pending
+    expect(deployed.status, JSON.stringify(deployed.body)).toBe(200)
+    expect(deployed.body.data.deployment.preDeployBackups).toEqual([
+      expect.objectContaining({
+        backupId: backup.id,
+        volumeId: 'vol_pg',
+        status: 'DONE',
+        bytes: 10,
+        sha256: SHA,
+      }),
+    ])
+    const { rows: after } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    expect(after[0].n).toBe(before[0].n + 1)
+
+    const list = await call('GET', `${containerPath()}/deployments`)
+    expect(list.body.data.deployments[0].preDeployBackups[0].backupId).toBe(backup.id)
+    const { rows: audit } = await pool.query(
+      `select action from (
+         select action, id from plane_audit_events
+          where action in ('backup.volume.pre_deploy','container.update')
+          order by id desc limit 2
+       ) recent order by id`
+    )
+    expect(audit.map((r) => r.action)).toEqual(['backup.volume.pre_deploy', 'container.update'])
+  })
+
+  it('fails the deploy when a pre-deploy backup fails', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 3,
+      beforeDeploy: true,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    const { rows: before } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    const pending = call('PATCH', containerPath(), { restartPolicy: 'onFailure' })
+    await waitFor(async () => {
+      const { rows } = await pool.query(
+        `select 1 from plane_volume_backups where volume_id='vol_pg' and kind='pre-deploy'`
+      )
+      return rows[0]
+    })
+    const op = await pendingOp('vol_pg')
+    await ack(
+      op.seq,
+      'FAILED',
+      { code: 'E_VOLUME_BACKUP_NO_SPACE', message: 'disk full' },
+      'E_VOLUME_BACKUP_NO_SPACE: disk full'
+    )
+    const deployed = await pending
+    expect(deployed.status).toBe(409)
+    expect(deployed.body.error.code).toBe('OF_PRE_DEPLOY_BACKUP_FAILED')
+    expect(deployed.body.error.message).toContain('E_VOLUME_BACKUP_NO_SPACE')
+    const { rows: after } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    expect(after[0].n).toBe(before[0].n)
+  })
+
+  it('does not gate an image-major policy when the major did not change', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 3,
+      beforeDeploy: true,
+      beforeDeployMode: 'image-major',
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    const deployed = await call('PATCH', containerPath(), { restartPolicy: 'onFailure' })
+    expect(deployed.status).toBe(200)
+    expect(deployed.body.data.deployment.preDeployBackups).toEqual([])
+    const { rows } = await pool.query(
+      `select 1 from plane_volume_backups where kind='pre-deploy' and volume_id='vol_pg'`
+    )
+    expect(rows).toHaveLength(0)
+  })
+
+  it('fails the deploy when the pre-deploy backup misses the timeout', async () => {
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      dailyAtUtc: 3,
+      beforeDeploy: true,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    const { rows: before } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    const started = Date.now()
+    const deployed = await call(
+      'PATCH',
+      containerPath(),
+      { restartPolicy: 'onFailure' },
+      json,
+      slow
+    )
+    expect(deployed.status).toBe(504)
+    expect(deployed.body.error.code).toBe('OF_PRE_DEPLOY_BACKUP_TIMEOUT')
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900)
+    const { rows: after } = await pool.query(
+      `select count(*)::int as n from plane_container_deployments where container_id='ctr_pg'`
+    )
+    expect(after[0].n).toBe(before[0].n)
+    const { rows: backups } = await pool.query(
+      `select status from plane_volume_backups where kind='pre-deploy' and volume_id='vol_pg'`
+    )
+    expect(backups).toEqual([{ status: 'PENDING' }])
   })
 
   it('expires stuck backups and aborts their uploads', async () => {
@@ -840,6 +1118,16 @@ maybe('container volume backups e2e', () => {
     expect((await call('GET', '/api/v1/backups/settings', undefined, keyHeaders)).status).toBe(200)
     expect(
       (await call('POST', '/api/v1/backups/volumes/vol_pg/run', undefined, keyHeaders)).status
+    ).toBe(403)
+    expect(
+      (
+        await call(
+          'PUT',
+          '/api/v1/backups/volumes/vol_pg/backups/vbk_x/protection',
+          { protected: false },
+          keyHeaders
+        )
+      ).status
     ).toBe(403)
     expect(
       (await call('PUT', '/api/v1/backups/settings', { retentionCount: 3 }, keyHeaders)).status

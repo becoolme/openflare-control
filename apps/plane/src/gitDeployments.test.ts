@@ -31,6 +31,7 @@ describe('git deployment model validation', () => {
       'FAILED',
       'SUPERSEDED',
       'CANCELED',
+      'SKIPPED',
     ])
   })
 
@@ -57,6 +58,8 @@ describe('git deployment model validation', () => {
     expect(canTransitionGitDeployment('FAILED', 'QUEUED')).toBe(false)
     expect(canTransitionGitDeployment('SUPERSEDED', 'QUEUED')).toBe(false)
     expect(canTransitionGitDeployment('CANCELED', 'FAILED')).toBe(false)
+    expect(canTransitionGitDeployment('SKIPPED', 'QUEUED')).toBe(false)
+    expect(canTransitionGitDeployment('SKIPPED', 'FAILED')).toBe(false)
   })
 
   it('accepts secret references but rejects plaintext-shaped values', () => {

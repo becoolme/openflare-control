@@ -222,6 +222,7 @@ maybe('git push to deployment: real runner against real plane', () => {
   })
 
   beforeEach(async () => {
+    await pool.query('delete from plane_git_commit_statuses')
     await pool.query('delete from plane_git_deployment_events')
     await pool.query('delete from plane_git_deployments')
     await pool.query('delete from plane_git_repositories')
@@ -801,8 +802,21 @@ maybe('git push to deployment: real runner against real plane', () => {
     ).rows
     expect(Number(publication.revision)).toBe(Number(row.plane_revision))
 
-    // Commit statuses flowed to GitHub: pending then success.
-    expect(harness.statusReports.map((s: any) => s.state)).toEqual(['pending', 'success'])
+    // Commit statuses now travel through the plane outbox. With no delivery
+    // worker running during the job, intermediate states coalesce onto the
+    // latest payload; one successful delivery is enough.
+    for (let index = 0; index < 5; index += 1) {
+      const delivered = await harness.service.runCommitStatusOnce()
+      if (!delivered.claimed) break
+    }
+    expect(harness.statusReports.map((s: any) => s.state)).toEqual(['success'])
+    const statusRows = (
+      await pool.query(
+        'select state, status from plane_git_commit_statuses where deployment_id=$1',
+        [deploymentId]
+      )
+    ).rows
+    expect(statusRows).toEqual([{ state: 'success', status: 'delivered' }])
 
     // The probe hit the worker hostname derived from the real coordinates.
     expect(harness.probeCalls.some((u) => u.includes(fixture.worker))).toBe(true)

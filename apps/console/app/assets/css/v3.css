@@ -262,6 +262,10 @@
   background: var(--scrim);
   backdrop-filter: blur(2px);
 }
+/* Above the page's own dialogs, below the toasts. */
+.dlg-backdrop--top {
+  z-index: 250;
+}
 /* Inside the fixed backdrop the dialog re-centers with auto margins, which
    also keeps tall dialogs scrollable instead of clipped at the top. */
 .dlg-backdrop > .dlg {

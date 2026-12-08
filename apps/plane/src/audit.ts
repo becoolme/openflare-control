@@ -191,6 +191,12 @@ function auditViaOf(c: Context): AuditVia | undefined {
   return via && via.kind === 'mcp' ? via : undefined
 }
 
+/** Whether this is an MCP `execute` call into the management app. The marker
+ * travels in the in-process env argument, which no HTTP client can set. */
+export function viaMcp(c: Context): boolean {
+  return auditViaOf(c) !== undefined
+}
+
 /** Who is acting: the authorizer's verdict, then the authenticated context
  * variables, then (for rejected credentials) the credential's shape. Never
  * the credential itself. */

@@ -19,11 +19,10 @@
         "run",
         "test/action.test.ts",
         "test/no-refresh-flicker.test.ts",
-        "test/openapi-generated-client.test.ts",
         "test/openapi-generated-contract.test.ts"
       ],
       "passPattern": "Tests\\s+(\\d+) passed",
-      "minimumPassed": 10
+      "minimumPassed": 14
     },
     {
       "id": "contract-matrix-sensitivity",
