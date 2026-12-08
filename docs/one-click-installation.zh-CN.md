@@ -877,15 +877,21 @@ preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime�
 
 ### 11.1 发布方式
 
-`install.sh` 必须按 release versioning，不能只依赖 `main` 分支脚本。
+`ofctl` 必须按 release versioning，不能只依赖 `main` 分支脚本。
 
 推荐方式：
 
-1. release workflow 上传 `install.sh`；
-2. 同时上传 `install.sh.sha256`；
-3. 固定入口是一个很小的 bootstrap：解析版本、下载对应 asset、校验 sha256、执行。
+1. release workflow 上传自包含的 `ofctl` 和兼容 shim `install.sh`；
+2. 同时上传两者的 `.sha256` 与 `.sigstore.json`；
+3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
 
-支持：
+推荐的一行安装：
+
+```sh
+curl -fsSL <stable-url>/install | sh
+```
+
+兼容入口仍然可用：
 
 ```sh
 OPENFLARE_VERSION=vX.Y.Z bash install.sh
@@ -894,9 +900,9 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 供应链边界必须写清：
 
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
-- installer 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
+- installer/updater 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
@@ -942,7 +948,7 @@ flags 优先于环境变量；非交互模式缺必填项时 fail fast。
 受支持的重复执行方式只有一种：
 
 ```sh
-bash install.sh --reconfigure [需要变更的 flags]
+sudo ofctl install --reconfigure [需要变更的 flags]
 ```
 
 语义必须准确理解：
@@ -1085,15 +1091,15 @@ Worker base: *.example.com
 
 如果 DNS 或证书还未就绪，明确输出状态和下一步，不得打印“安装成功”。
 
-### 11.8 安装后自检：`install.sh doctor`
+### 11.8 安装后自检：`ofctl doctor`
 
 安装完成后，可随时运行只读自检（`--doctor` 为等价写法）：
 
 ```sh
-sudo bash install.sh doctor
+sudo ofctl doctor
 ```
 
-它读取权威 env 文件，逐项输出 `PASS` / `WARN` / `FAIL`，每个 `WARN` / `FAIL` 后附一行 `->` 修复提示。检查项：
+历史入口 `install.sh doctor` 通过兼容 shim 转发。它读取权威 env 文件，逐项输出 `PASS` / `WARN` / `FAIL`，每个 `WARN` / `FAIL` 后附一行 `->` 修复提示。检查项：
 
 - DNS：console / api / webhook 主机名和 worker 泛域名探测名解析到本机。
 - TLS：证书有效，且距到期不少于 14 天。
@@ -1553,11 +1559,18 @@ GitHub 自动部署不改变 worker hostname 模型：
 release workflow 需要额外上传：
 
 ```text
+ofctl
+ofctl.sha256
+ofctl.sigstore.json
+install
+install.sha256
+install.sigstore.json
 install.sh
 install.sh.sha256
+install.sh.sigstore.json
 ```
 
-必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
+`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 
@@ -1567,13 +1580,15 @@ install.sh.sha256
 
 ### 17.3 版本一致性
 
-`install.sh`、compose file、image tag、updater 预期必须来自同一个 release tag。不能让 latest installer 安装一个和它不兼容的旧 compose 结构。
+`ofctl`、`install.sh`、compose file、image tag、updater 预期必须来自同一个 release tag。不能让 latest installer 安装一个和它不兼容的旧 compose 结构。
 
 ## 18. 文件级实施清单
 
 | 文件/目录                                                   | 改动                                                                                                                                         |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/install.sh`                                        | 新增 release-aware 一键安装器                                                                                                                |
+| `scripts/ofctl`                                             | 新增 release-aware operator CLI 入口                                                                                                         |
+| `scripts/install-bootstrap.sh`                              | 新增加密传输、sha256 校验与安装后执行 `ofctl install` 的一行 bootstrap                                                                       |
+| `scripts/install.sh`                                        | 保留为兼容 shim，转发 operator 子命令                                                                                                        |
 | `scripts/all-in-one-setup.mjs`                              | 支持域名/ACME/config root 参数，保留 secrets                                                                                                 |
 | `scripts/all-in-one-reconcile.mjs`                          | 新增 updater/升级后的受控配置 reconcile                                                                                                      |
 | `deploy/docker/all-in-one/traefik/traefik.template.yml`     | 新增静态配置模板                                                                                                                             |

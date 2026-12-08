@@ -77,6 +77,31 @@ The env file must be exposed through a **directory** bind mount. Bind-mounting
 the file itself is incorrect: atomic rename creates a new inode and a file
 bind mount would continue to show the old inode.
 
+## Terminal upgrades with ofctl
+
+`ofctl upgrade` is the terminal path to the same updater job the console uses.
+It does not implement a second upgrade: it starts a job through the updater's
+narrow API inside the updater container and streams the job log.
+
+```sh
+sudo ofctl upgrade                      # newest eligible release
+sudo ofctl upgrade --to vX.Y.Z          # explicit target
+sudo ofctl upgrade --channel rc         # switch channel, then upgrade
+sudo ofctl upgrade --enable-updater     # enable the update profile first
+```
+
+The updater's own admission, backup, required-config reconcile, digest
+verification and rollback semantics apply unchanged. If a console-triggered
+job is already active, the terminal request is refused with a clear message;
+if both start at once, the updater's start mutex leaves exactly one running.
+The command exits non-zero when the job ends `FAILED` or `INTERRUPTED`.
+
+The updater remains opt-in behind the `update` profile. Without it, `ofctl
+upgrade` explains how to enable it rather than inventing a direct-compose
+upgrade. After a successful upgrade, the installation is pinned to the target
+tag; `ofctl --version` reports the CLI's own embedded tag, and a mismatched
+installed CLI is called out with the replacement command.
+
 ## Required-config manifest and reconcile gate
 
 Each release declares its configuration contract in:

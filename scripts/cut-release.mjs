@@ -280,6 +280,8 @@ const releaseWorkflow = readFileSync('.github/workflows/release-images.yml', 'ut
 const missingWiring = [
   'scripts/release/package-installer.mjs',
   'install.sh.sha256',
+  'ofctl.sha256',
+  'install.sha256',
   'gh release upload',
   'release-assets:',
 ].filter((marker) => !releaseWorkflow.includes(marker))
@@ -314,7 +316,7 @@ ok(`${tag} pushed — the Release images workflow is now building the train`)
 console.log(`
 next:
   1. watch the publish:  gh run list --workflow release-images.yml --limit 1
-     (the release-assets job then publishes install.sh, install.sh.sha256
-     and image-digests.txt onto the ${tag} release)
+     (the release-assets job then publishes ofctl, install.sh, the install
+     bootstrap, their checksums and image-digests.txt onto the ${tag} release)
   2. when it completes:  node scripts/cut-release.mjs ${tag} --verify
 `)

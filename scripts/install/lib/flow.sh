@@ -456,29 +456,21 @@ repair_profile_present() {
 repair_compose_command() {
   local target=$1
   shift
-  local compose_file="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
-  local -a cmd=(compose --project-directory "$OPENFLARE_INSTALL_DIR" --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file")
 
-  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
-    local overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
-    [[ -f $overlay ]] || \
-      die_input 'E_REPAIR_UPDATER_COMPOSE' "Containers is enabled but the checkout has no containers overlay: $overlay"
-    cmd+=(-f "$overlay")
-    if [[ $REPAIR_STANDALONE_CONTAINERS_ENABLED == 1 ]]; then
-      local standalone_overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
-      [[ -f $standalone_overlay ]] || \
-        die_input 'E_REPAIR_UPDATER_COMPOSE' "Standalone containers is enabled but the checkout has no standalone overlay: $standalone_overlay"
-      cmd+=(-f "$standalone_overlay")
-    fi
-  fi
-  cmd+=(--profile update)
-  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
-    cmd+=(--profile containers)
-  fi
+  # Reuse the exact installation resolver the operator CLI and the updater
+  # use: base compose file, Containers/Standalone overlays in that order, and
+  # the update profile plus the Containers profile when the overlay is on.
+  INSTALLATION_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
+  INSTALLATION_ENV_FILE=$OPENFLARE_ENV_FILE
+  INSTALLATION_ENABLE_CONTAINERS=$REPAIR_CONTAINERS_ENABLED
+  INSTALLATION_ENABLE_STANDALONE_CONTAINERS=$REPAIR_STANDALONE_CONTAINERS_ENABLED
+  INSTALLATION_PROFILES=update
+  installation_resolve_overlays_or_die
+  installation_compose_argv
 
   (
     export OPENFLARE_IMAGE_TAG=$target
-    installer_controlled_environment_exec 'OPENFLARE_IMAGE_TAG' docker "${cmd[@]}" "$@"
+    installation_compose_exec 'OPENFLARE_IMAGE_TAG' "$@"
   )
 }
 
@@ -604,15 +596,24 @@ installer_repair_updater_or_die() {
   log_info "updater repaired as $image in container $container; use the normal updater release train for the rest of the upgrade"
 }
 
-installer_main() {
+installer_run_install() {
   installer_init_core
   installer_init_defaults
   installer_parse_args "$@"
+  # A release-packaged build knows the exact release it belongs to. Use it
+  # when the operator did not pin one, so `ofctl install` from the one-line
+  # bootstrap needs no duplicated tag.
+  if [[ -z ${OPENFLARE_VERSION:-} && ${OPENFLARE_INSTALLER_RELEASE_TAG:-dev} != dev ]]; then
+    OPENFLARE_VERSION=$OPENFLARE_INSTALLER_RELEASE_TAG
+  fi
   installer_resolve_derived_paths
   # Doctor is read-only, so it runs before (and without) the install lock.
   if [[ ${INSTALLER_DOCTOR:-0} == 1 ]]; then
     installer_doctor_or_exit
   fi
+  # A Compose project with this fixed name but no installation env file is
+  # not ours. Refuse before taking the lock or touching the host.
+  installation_foreign_stack_guard_or_die
   installer_acquire_install_lock
   if [[ ${INSTALLER_REPAIR_UPDATER:-0} == 1 ]]; then
     installer_repair_updater_or_die
@@ -683,4 +684,15 @@ installer_main() {
   dns_validation_hook
   compose_start_install_or_die
   print_install_summary
+}
+
+# Compatibility entrypoint for install.sh: a recognised operator subcommand
+# forwards to ofctl; the historical flag-only invocation stays the install
+# flow, so existing docs and automation keep working unchanged.
+installer_main() {
+  if installer_ofctl_subcommand "${1:-}"; then
+    ofctl_main "$@"
+    return
+  fi
+  installer_run_install "$@"
 }

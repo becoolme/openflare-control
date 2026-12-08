@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor flow; do
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
@@ -5105,10 +5105,12 @@ EOF_REPAIR
   local log="$TEST_TMP/repair-compose.log"
   : >"$log"
   if ! (
+    INSTALLER_DRY_RUN=0
     REPAIR_CONTAINERS_ENABLED=1
     REPAIR_STANDALONE_CONTAINERS_ENABLED=1
     installer_controlled_environment_exec() {
       printf 'keys=%s\n' "$1" >>"$log"
+      printf 'profiles=%s\n' "${COMPOSE_PROFILES:-}" >>"$log"
       printf '%s\n' "$@" >>"$log"
       printf 'OPENFLARE_IMAGE_TAG=%s\n' "${OPENFLARE_IMAGE_TAG:-missing}" >>"$log"
     }
@@ -5125,11 +5127,11 @@ EOF_REPAIR
     test_fail "repair compose omitted the standalone overlay: $(cat "$log")"
     return 1
   }
-  grep -Fqx -- 'update' "$log" && grep -Fqx -- 'containers' "$log" || {
+  grep -Fqx -- 'profiles=update,containers' "$log" || {
     test_fail "repair compose did not enable exactly the updater and containers profiles: $(cat "$log")"
     return 1
   }
-  grep -Fq 'keys=OPENFLARE_IMAGE_TAG' "$log" || {
+  grep -Fq 'keys=COMPOSE_PROFILES:OPENFLARE_IMAGE_TAG' "$log" || {
     test_fail "repair compose did not deliberately pass the target tag override: $(cat "$log")"
     return 1
   }
@@ -5655,6 +5657,339 @@ EOF_FAKE_COSIGN
   return 0
 }
 
+test_ofctl_fixture_installation() {
+  local name=$1
+  local root="$TEST_TMP/$name"
+  mkdir -p "$root/install" "$root/config"
+  chmod 700 "$root/config"
+  : >"$root/install/docker-compose.all-in-one.yml"
+  : >"$root/install/docker-compose.all-in-one.containers.yml"
+  : >"$root/install/docker-compose.all-in-one.standalone-containers.yml"
+  cat >"$root/config/.env" <<EOF
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_INSTALL_DIR=$root/install
+OPENFLARE_CONFIG_ROOT=$root/config
+OPENFLARE_ENV_FILE=$root/config/.env
+OPENFLARE_CONSOLE_HOST=console.example.com
+OPENFLARE_ENABLE_UPDATER=1
+OPENFLARE_ENABLE_GIT_DEPLOY=0
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+COMPOSE_PROFILES=tls,update
+EOF
+  chmod 600 "$root/config/.env"
+  printf '%s' "$root"
+}
+
+test_ofctl_version_and_shim_dispatch() {
+  test_begin 'ofctl version and install.sh subcommand shim'
+  local out
+  out=$(OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.3 ofctl_print_version)
+  assert_eq 'v1.2.3' "$out" 'ofctl --version prints the embedded release tag'
+  if ! installer_ofctl_subcommand install; then
+    test_fail 'install is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand status; then
+    test_fail 'status is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if installer_ofctl_subcommand '--release-tag'; then
+    test_fail 'a historical installer flag was misread as a subcommand'
+    return 1
+  fi
+}
+
+test_ofctl_config_file_replay() {
+  test_begin 'ofctl install --config replays non-secret answers and refuses secrets'
+  local answer="$TEST_TMP/ofctl-answer.env"
+  cat >"$answer" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_BASE_DOMAIN=example.com
+OPENFLARE_CONSOLE_HOST=console.example.com
+OPENFLARE_ACME_EMAIL=admin@example.com
+OPENFLARE_ENABLE_UPDATER=1
+OPENFLARE_ENABLE_CONTAINERS=0
+OPENFLARE_CONFIG_ROOT=/srv/openflare
+EOF
+  local out
+  out=$(
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR
+    installer_init_defaults
+    installer_parse_args --config "$answer" --non-interactive
+    installer_resolve_derived_paths
+    printf '%s|%s|%s|%s|%s|%s' \
+      "$OPENFLARE_VERSION" "$OPENFLARE_BASE_DOMAIN" "$OPENFLARE_CONSOLE_HOST" \
+      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE"
+  )
+  assert_eq 'v1.2.3|example.com|console.example.com|1|/srv/openflare|/srv/openflare/.env' "$out" \
+    'answer file values were not applied'
+
+  printf 'OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=fixture-token\n' >"$answer"
+  expect_failure_with 'must not contain secret key' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_init_core
+      installer_init_defaults
+      installer_parse_args --config "$2"
+    ' _ "$INSTALLER_ROOT" "$answer"
+
+  printf 'OPENFLARE_UNKNOWN_INPUT=1\n' >"$answer"
+  expect_failure_with 'unknown answer-file key' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_init_core
+      installer_init_defaults
+      installer_parse_args --config "$2"
+    ' _ "$INSTALLER_ROOT" "$answer"
+}
+
+test_ofctl_compose_resolution() {
+  test_begin 'ofctl resolves the same compose root, env file, overlays and profiles'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-compose)
+  local out
+  out=$(
+    OPENFLARE_CONFIG_ROOT="$root/config"
+    OPENFLARE_ENV_FILE="$root/config/.env"
+    installation_load_or_die
+    installation_resolve_overlays_or_die
+    installation_compose_argv
+    printf '%s\n' "${INSTALLATION_COMPOSE_ARGS[@]}"
+    printf 'profiles=%s\n' "$(installation_effective_profiles)"
+  )
+  local expected
+  expected=$(cat <<EOF
+--project-directory
+$root/install
+--env-file
+$root/config/.env
+-f
+$root/install/docker-compose.all-in-one.yml
+-f
+$root/install/docker-compose.all-in-one.containers.yml
+-f
+$root/install/docker-compose.all-in-one.standalone-containers.yml
+profiles=tls,update,containers
+EOF
+)
+  assert_eq "$expected" "$out" 'compose resolution drifted from the env-file contract'
+}
+
+test_ofctl_status_json_and_shim() {
+  test_begin 'ofctl status is read-only and install.sh forwards to it'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-status)
+  local out
+  local ofctl_test_root=$root
+  out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'"releaseTag":"v1.2.3"'* || $out != *'"service":"plane"'* || $out != *'"health":"healthy"'* ]]; then
+    test_fail "status JSON is incomplete: $out"
+    return 1
+  fi
+  if [[ $out == *fixture-secret* ]]; then
+    test_fail 'status leaked a secret value'
+    return 1
+  fi
+}
+
+test_ofctl_release_alignment_guard() {
+  test_begin 'ofctl refuses day-2 actions across releases'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-alignment)
+  expect_failure_with 'installation is pinned to v1.2.3' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.4
+      OPENFLARE_CONFIG_ROOT=$2/config
+      OPENFLARE_ENV_FILE=$2/config/.env
+      installation_load_or_die
+      installation_require_alignment_or_die
+    ' _ "$INSTALLER_ROOT" "$root"
+  (
+    INSTALLATION_STORED_VERSION=v1.2.3
+    OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.3
+    installation_require_alignment_or_die
+  )
+  # upgrade is the deliberate cross-release path
+  (
+    installation_require_alignment_or_die() { die_input 'E_RELEASE_MISMATCH' 'alignment must not run for upgrade'; }
+    installer_acquire_install_lock() { return 0; }
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_begin_cross_release_mutation
+  )
+}
+
+test_ofctl_foreign_stack_guard() {
+  test_begin 'foreign compose project is refused before any mutation'
+  local root="$TEST_TMP/ofctl-foreign"
+  mkdir -p "$root/config"
+  chmod 700 "$root/config"
+  expect_failure_with 'E_FOREIGN_STACK' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_controlled_docker() {
+        if [[ $1 == ps ]]; then printf "deadbeef\n"; return 0; fi
+        return 0
+      }
+      command_exists() { [[ $1 == docker ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+      OPENFLARE_CONFIG_ROOT=$2/config
+      OPENFLARE_ENV_FILE=$2/config/.env
+      installation_foreign_stack_guard_or_die
+    ' _ "$INSTALLER_ROOT" "$root"
+  : >"$root/config/.env"
+  (
+    installer_controlled_docker() {
+      if [[ $1 == ps ]]; then printf 'deadbeef\n'; return 0; fi
+      return 0
+    }
+    command_exists() { [[ $1 == docker ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+    OPENFLARE_CONFIG_ROOT="$root/config"
+    OPENFLARE_ENV_FILE="$root/config/.env"
+    installation_foreign_stack_guard_or_die
+  )
+}
+
+test_ofctl_uninstall_dry_run_keeps_data() {
+  test_begin 'ofctl uninstall --dry-run prints the plan and keeps volumes and config'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-uninstall)
+  local out
+  local ofctl_test_root=$root
+  out=$(
+    exec 2>&1
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_cmd_uninstall --dry-run --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'docker compose'* || $out != *'down --remove-orphans'* ]]; then
+    test_fail "dry-run did not print the compose down plan: $out"
+    return 1
+  fi
+  [[ -f $root/config/.env ]] || {
+    test_fail 'dry-run removed the config root'
+    return 1
+  }
+}
+
+test_ofctl_upgrade_delegates_to_updater() {
+  test_begin 'ofctl upgrade starts and streams the updater job'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade)
+  local counter="$root/status-count"
+  : >"$counter"
+  local out
+  local ofctl_test_root=$root
+  OFCTL_TEST_COUNTER=$counter
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/update')
+          printf '{"data":{"job":{"id":"job1","status":"QUEUED","targetVersion":"v1.2.4"}}}'
+          ;;
+        'GET /v1/jobs/job1')
+          local count
+          count=$(wc -l <"$OFCTL_TEST_COUNTER" 2>/dev/null || printf 0)
+          if [[ $count -eq 0 ]]; then
+            printf '{"data":{"job":{"id":"job1","status":"RUNNING","step":"preflight"}}}'
+          else
+            printf '{"data":{"job":{"id":"job1","status":"SUCCEEDED","step":"done"}}}'
+          fi
+          printf 'x\n' >>"$OFCTL_TEST_COUNTER"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_upgrade --to v1.2.4 --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'upgrade v1.2.4: RUNNING (preflight)'* || $out != *'upgrade v1.2.4 succeeded'* ]]; then
+    test_fail "upgrade did not stream the updater job: $out"
+    return 1
+  fi
+  rm -f -- "$root/config/.install.lock"
+
+  expect_failure_with 'E_UPGRADE_FAILED' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_updater_exclusion_check() { return 0; }
+      ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+      ofctl_updater_request() {
+        case "$1 $2" in
+          "POST /v1/update") printf "{\"data\":{\"job\":{\"id\":\"job2\",\"status\":\"QUEUED\"}}}" ;;
+          "GET /v1/jobs/job2") printf "{\"data\":{\"job\":{\"id\":\"job2\",\"status\":\"FAILED\",\"step\":\"pull\",\"error\":\"fixture pull failed\"}}}" ;;
+          *) return 1 ;;
+        esac
+      }
+      OFCTL_POLL_INTERVAL=0
+      ofctl_cmd_upgrade --to v1.2.4 --config-root "$2/config" --env-file "$2/config/.env"
+    ' _ "$INSTALLER_ROOT" "$root"
+}
+
+test_ofctl_bootstrap_installs_and_execs() {
+  test_begin 'one-line bootstrap verifies sha256, installs ofctl and runs install'
+  local root="$TEST_TMP/ofctl-bootstrap"
+  mkdir -p "$root/releases/v9.9.9" "$root/bin"
+  cat >"$root/releases/v9.9.9/ofctl" <<'EOF'
+#!/bin/sh
+printf 'FAKE_OFCTL:%s:%s\n' "${OPENFLARE_VERSION:-}" "$*"
+EOF
+  chmod 755 "$root/releases/v9.9.9/ofctl"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$root/releases/v9.9.9" && sha256sum ofctl >ofctl.sha256)
+  else
+    (cd "$root/releases/v9.9.9" && shasum -a 256 ofctl >ofctl.sha256)
+  fi
+  local out
+  out=$(
+    OPENFLARE_VERSION=v9.9.9 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" --base-domain example.com
+  )
+  if [[ $out != *'FAKE_OFCTL:v9.9.9:install --base-domain example.com'* ]]; then
+    test_fail "bootstrap did not install and exec ofctl install: $out"
+    return 1
+  fi
+  [[ -x $root/bin/ofctl ]] || {
+    test_fail 'bootstrap did not install an executable ofctl'
+    return 1
+  }
+  expect_failure_with 'refusing an insecure release base URL' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=http://example.com/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh"
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -5735,6 +6070,15 @@ main() {
   test_postgres_volume_recovery_guard
   test_release_image_digest_enforcement
   test_sigstore_verification
+  test_ofctl_version_and_shim_dispatch
+  test_ofctl_config_file_replay
+  test_ofctl_compose_resolution
+  test_ofctl_status_json_and_shim
+  test_ofctl_release_alignment_guard
+  test_ofctl_foreign_stack_guard
+  test_ofctl_uninstall_dry_run_keeps_data
+  test_ofctl_upgrade_delegates_to_updater
+  test_ofctl_bootstrap_installs_and_execs
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
   ((TESTS_FAILED == 0))

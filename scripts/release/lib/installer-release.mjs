@@ -57,6 +57,8 @@ export function assertStableReleaseTag(tag) {
 const DEV_MARKER_LINE = "OPENFLARE_INSTALLER_RELEASE_TAG='dev'"
 const MACHINERY_START_LINE = 'installer_script_dir() {'
 const FINALE_LINE = 'installer_main "$@"'
+const OFCTL_FINALE_LINE = 'ofctl_main "$@"'
+export { FINALE_LINE, OFCTL_FINALE_LINE }
 const MODULE_LOOP_RE = /^for installer_module in ([a-z0-9_ ]+); do$/
 
 // The loader machinery between the prelude and the finale is stripped from
@@ -110,7 +112,7 @@ function isMachineryLine(line) {
 //                 for-loop so packaging follows the entrypoint rather than
 //                 duplicating the order;
 //   finale      — the trailing `installer_main "$@"` invocation.
-export function parseEntrypoint(source) {
+export function parseEntrypoint(source, { finale = FINALE_LINE } = {}) {
   if (typeof source !== 'string' || source.length === 0) {
     fail('E_ENTRYPOINT', 'install.sh entrypoint is empty')
   }
@@ -135,17 +137,14 @@ export function parseEntrypoint(source) {
       break
     }
   }
-  if (finaleIndex === -1 || lines[finaleIndex] !== FINALE_LINE) {
+  if (finaleIndex === -1 || lines[finaleIndex] !== finale) {
     fail(
       'E_ENTRYPOINT_SHAPE',
-      `install.sh must end with exactly ${JSON.stringify(FINALE_LINE)} as its last non-empty line`
+      `install.sh must end with exactly ${JSON.stringify(finale)} as its last non-empty line`
     )
   }
-  if (lines.indexOf(FINALE_LINE) !== finaleIndex) {
-    fail(
-      'E_ENTRYPOINT_SHAPE',
-      `${JSON.stringify(FINALE_LINE)} appears more than once in install.sh`
-    )
+  if (lines.indexOf(finale) !== finaleIndex) {
+    fail('E_ENTRYPOINT_SHAPE', `${JSON.stringify(finale)} appears more than once in install.sh`)
   }
 
   const machineryLines = lines.slice(machineryStart, finaleIndex)
@@ -180,7 +179,7 @@ export function parseEntrypoint(source) {
     )
   }
 
-  return { prelude, moduleNames, finale: FINALE_LINE }
+  return { prelude, moduleNames, finale }
 }
 
 // --------------------------------------------------------------------------
@@ -190,9 +189,14 @@ export function parseEntrypoint(source) {
 // Build the self-contained installer bundle. Pure text assembly — nothing
 // here executes installer code. `moduleSources` maps module name → content
 // for every name in the entrypoint's own sourcing order.
-export function buildInstallerBundle({ entrypointSource, moduleSources, tag }) {
+export function buildInstallerBundle({
+  entrypointSource,
+  moduleSources,
+  tag,
+  finale = FINALE_LINE,
+}) {
   assertStableReleaseTag(tag)
-  const { prelude, moduleNames, finale } = parseEntrypoint(entrypointSource)
+  const { prelude, moduleNames } = parseEntrypoint(entrypointSource, { finale })
 
   for (const name of moduleNames) {
     const content = moduleSources?.[name]
@@ -237,7 +241,7 @@ export function buildInstallerBundle({ entrypointSource, moduleSources, tag }) {
 
 // Static invariants the bundle must satisfy. These complement (never
 // replace) `bash -n` and behavioral smoke tests.
-export function validateBundleStatics(bundle, tag) {
+export function validateBundleStatics(bundle, tag, { finale = FINALE_LINE } = {}) {
   const problems = []
   const tagLine = `OPENFLARE_INSTALLER_RELEASE_TAG='${tag}'`
   const tagCount = bundle.split(tagLine).length - 1
@@ -249,8 +253,7 @@ export function validateBundleStatics(bundle, tag) {
     }
   }
   if (!bundle.startsWith('#!/usr/bin/env bash\n')) problems.push('bundle lost the bash shebang')
-  if (!bundle.endsWith('installer_main "$@"\n'))
-    problems.push('bundle lost the installer_main finale')
+  if (!bundle.endsWith(`${finale}\n`)) problems.push(`bundle lost the ${finale} finale`)
   if (problems.length > 0) {
     fail(
       'E_BUNDLE',

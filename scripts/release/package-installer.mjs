@@ -31,6 +31,8 @@ import {
   formatSha256Asset,
   extractEmbeddedReleaseTag,
   InstallerReleaseError,
+  FINALE_LINE,
+  OFCTL_FINALE_LINE,
 } from './lib/installer-release.mjs'
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
@@ -89,8 +91,14 @@ function parseArgs(argv) {
 
 // Read one installer source file, either from the working tree below
 // installerRoot or from git blobs at gitRef inside repoRoot.
-export function readInstallerSources({ installerRoot, gitRef = null, repoRoot: root = repoRoot }) {
-  const entrypointPath = join(installerRoot, 'install.sh')
+export function readInstallerSources({
+  installerRoot,
+  gitRef = null,
+  repoRoot: root = repoRoot,
+  entrypoint = 'install.sh',
+  finale = FINALE_LINE,
+}) {
+  const entrypointPath = join(installerRoot, entrypoint)
   let entrypointSource
   if (gitRef) {
     const show = (repoPath) =>
@@ -99,15 +107,15 @@ export function readInstallerSources({ installerRoot, gitRef = null, repoRoot: r
         maxBuffer: 16 * 1024 * 1024,
       })
     try {
-      entrypointSource = show('scripts/install.sh')
+      entrypointSource = show(`scripts/${entrypoint}`)
     } catch {
-      fail(`git show ${gitRef}:scripts/install.sh failed — is the ref available locally?`)
+      fail(`git show ${gitRef}:scripts/${entrypoint} failed — is the ref available locally?`)
     }
   } else {
     entrypointSource = readFileSync(entrypointPath, 'utf8')
   }
 
-  const { moduleNames } = parseEntrypoint(entrypointSource)
+  const { moduleNames } = parseEntrypoint(entrypointSource, { finale })
   const moduleSources = {}
   for (const name of moduleNames) {
     if (gitRef) {
@@ -130,8 +138,38 @@ export function readInstallerSources({ installerRoot, gitRef = null, repoRoot: r
   return { entrypointSource, moduleSources, moduleNames }
 }
 
-// Full packaging pipeline. Returns the bundle, its sha256 and the output
-// paths. Writes nothing when outDir is null (validation-only callers).
+function readBootstrapSource({ installerRoot, gitRef, root }) {
+  if (gitRef) {
+    return execFileSync('git', ['-C', root, 'show', `${gitRef}:scripts/install-bootstrap.sh`], {
+      encoding: 'utf8',
+      maxBuffer: 4 * 1024 * 1024,
+    })
+  }
+  return readFileSync(join(installerRoot, 'install-bootstrap.sh'), 'utf8')
+}
+
+function buildAsset({ tag, installerRoot, gitRef, root, entrypoint, finale }) {
+  const { entrypointSource, moduleSources, moduleNames } = readInstallerSources({
+    installerRoot,
+    gitRef,
+    repoRoot: root,
+    entrypoint,
+    finale,
+  })
+  const bundle = buildInstallerBundle({ entrypointSource, moduleSources, tag, finale })
+  validateBundleStatics(bundle, tag, { finale })
+  bashSyntaxCheck(bundle)
+  if (extractEmbeddedReleaseTag(bundle) !== tag) {
+    throw new InstallerReleaseError(
+      'E_BUNDLE',
+      `embedded tag mismatch after packaging ${entrypoint} — this is a bug`
+    )
+  }
+  return { bundle, sha256: sha256Hex(bundle), moduleCount: moduleNames.length }
+}
+
+// Full packaging pipeline. Returns the bundles, their sha256 values and the
+// output paths. Writes nothing when outDir is null (validation-only callers).
 export function packageInstaller({
   tag,
   outDir = null,
@@ -140,38 +178,81 @@ export function packageInstaller({
   repoRoot: root = repoRoot,
 }) {
   assertStableReleaseTag(tag)
-  const { entrypointSource, moduleSources, moduleNames } = readInstallerSources({
-    installerRoot: installerRoot ?? join(root, 'scripts'),
+  const scriptsRoot = installerRoot ?? join(root, 'scripts')
+
+  const installSh = buildAsset({
+    tag,
+    installerRoot: scriptsRoot,
     gitRef,
-    repoRoot: root,
+    root,
+    entrypoint: 'install.sh',
+    finale: FINALE_LINE,
   })
-  const bundle = buildInstallerBundle({ entrypointSource, moduleSources, tag })
-  validateBundleStatics(bundle, tag)
-  bashSyntaxCheck(bundle)
-  if (extractEmbeddedReleaseTag(bundle) !== tag) {
+  const ofctl = buildAsset({
+    tag,
+    installerRoot: scriptsRoot,
+    gitRef,
+    root,
+    entrypoint: 'ofctl',
+    finale: OFCTL_FINALE_LINE,
+  })
+  if (ofctl.moduleCount !== installSh.moduleCount) {
     throw new InstallerReleaseError(
       'E_BUNDLE',
-      'embedded tag mismatch after packaging — this is a bug'
+      'install.sh and ofctl declare different module inventories — they must ship the same installer code'
     )
   }
-  const sha256 = sha256Hex(bundle)
+
+  const bootstrap = readBootstrapSource({ installerRoot: scriptsRoot, gitRef, root })
+  if (typeof bootstrap !== 'string' || bootstrap.length === 0) {
+    throw new InstallerReleaseError('E_BOOTSTRAP', 'install-bootstrap.sh is empty')
+  }
+  if (bootstrap.includes('\r')) {
+    throw new InstallerReleaseError('E_BOOTSTRAP', 'install-bootstrap.sh contains CR characters')
+  }
+  bashSyntaxCheck(bootstrap)
 
   const result = {
-    bundle,
-    sha256,
-    moduleCount: moduleNames.length,
+    bundle: installSh.bundle,
+    sha256: installSh.sha256,
+    moduleCount: installSh.moduleCount,
+    ofctlBundle: ofctl.bundle,
+    ofctlSha256: ofctl.sha256,
+    bootstrap,
+    bootstrapSha256: sha256Hex(bootstrap),
     assetPath: null,
     sha256AssetPath: null,
+    ofctlAssetPath: null,
+    ofctlSha256AssetPath: null,
+    bootstrapAssetPath: null,
+    bootstrapSha256AssetPath: null,
   }
   if (outDir) {
     mkdirSync(outDir, { recursive: true })
-    const assetPath = join(outDir, 'install.sh')
-    const sha256AssetPath = join(outDir, 'install.sh.sha256')
-    writeFileSync(assetPath, bundle)
-    chmodSync(assetPath, 0o755)
-    writeFileSync(sha256AssetPath, formatSha256Asset(sha256))
-    result.assetPath = assetPath
-    result.sha256AssetPath = sha256AssetPath
+    const writeAsset = (name, content, mode = 0o755) => {
+      const path = join(outDir, name)
+      writeFileSync(path, content)
+      chmodSync(path, mode)
+      return path
+    }
+    result.assetPath = writeAsset('install.sh', installSh.bundle)
+    result.sha256AssetPath = writeAsset(
+      'install.sh.sha256',
+      formatSha256Asset(installSh.sha256),
+      0o644
+    )
+    result.ofctlAssetPath = writeAsset('ofctl', ofctl.bundle)
+    result.ofctlSha256AssetPath = writeAsset(
+      'ofctl.sha256',
+      formatSha256Asset(ofctl.sha256, 'ofctl'),
+      0o644
+    )
+    result.bootstrapAssetPath = writeAsset('install', bootstrap)
+    result.bootstrapSha256AssetPath = writeAsset(
+      'install.sha256',
+      formatSha256Asset(result.bootstrapSha256, 'install'),
+      0o644
+    )
   }
   return result
 }
@@ -204,6 +285,11 @@ if (isMain) {
     console.log(`INSTALLER_ASSET=${result.assetPath}`)
     console.log(`INSTALLER_SHA256_ASSET=${result.sha256AssetPath}`)
     console.log(`INSTALLER_SHA256=${result.sha256}`)
+    console.log(`OFCTL_ASSET=${result.ofctlAssetPath}`)
+    console.log(`OFCTL_SHA256_ASSET=${result.ofctlSha256AssetPath}`)
+    console.log(`OFCTL_SHA256=${result.ofctlSha256}`)
+    console.log(`BOOTSTRAP_ASSET=${result.bootstrapAssetPath}`)
+    console.log(`BOOTSTRAP_SHA256=${result.bootstrapSha256}`)
   } catch (error) {
     if (error instanceof InstallerReleaseError) fail(error.message)
     throw error

@@ -393,6 +393,12 @@ jobs:
             /tmp/cosign sign-blob --yes \
               --bundle install.sh.sigstore.json \
               install.sh
+            /tmp/cosign sign-blob --yes \
+              --bundle ofctl.sigstore.json \
+              ofctl
+            /tmp/cosign sign-blob --yes \
+              --bundle install.sigstore.json \
+              install
           fi
           ls -la *.sigstore.json
       - name: Publish the stable installer assets
@@ -406,13 +412,15 @@ jobs:
               echo 'Assets:'
               echo ''
               echo '- `install.sh` / `install.sh.sha256` — self-contained installer bundle for exactly this release tag (`bash install.sh`; verify with `sha256sum -c install.sh.sha256`). The sha256 is a transport/TOFU integrity check — corruption and asset-mismatch detection, not a supply-chain signature.'
-              echo '- `install.sh.sigstore.json` — cosign keyless sigstore bundle over `install.sh`, signed by this release workflow'"'"'s GitHub Actions OIDC identity. Verify before execution (external trust bootstrap):'
+              echo '- `ofctl` / `ofctl.sha256` — self-contained operator CLI for exactly this release tag (`ofctl install`, `status`, `logs`, `upgrade`, ...). Verify with `sha256sum -c ofctl.sha256`.'
+              echo '- `install` / `install.sha256` — the small one-line bootstrap (`curl -fsSL <stable-url>/install | sh`). It resolves the release, verifies `ofctl` sha256 and installs it to `/usr/local/bin/ofctl` before running `ofctl install`.'
+              echo '- `install.sh.sigstore.json`, `ofctl.sigstore.json`, `install.sigstore.json` — cosign keyless sigstore bundles over the corresponding assets, signed by this release workflow'"'"'s GitHub Actions OIDC identity. Verify before execution (external trust bootstrap):'
               echo ''
               echo '  ```sh'
-              echo '  cosign verify-blob --bundle install.sh.sigstore.json \'
+              echo '  cosign verify-blob --bundle ofctl.sigstore.json \'
               echo '    --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/'"$TAG"' \'
               echo '    --certificate-oidc-issuer https://token.actions.githubusercontent.com \'
-              echo '    install.sh'
+              echo '    ofctl'
               echo '  ```'
               echo ''
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the release-train images recorded from this build'"'"'s own metadata, keyless-signed by the same workflow identity. The installer and updater verify the signature, then fail closed if pulled release images do not match this record.'
@@ -421,7 +429,7 @@ jobs:
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md
           fi
           cd dist/release-assets
-          gh release upload "$TAG" install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json --clobber
+          gh release upload "$TAG" install.sh install.sh.sha256 install.sh.sigstore.json ofctl ofctl.sha256 ofctl.sigstore.json install install.sha256 install.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json --clobber
       - name: Publish the rc digest asset
         if: steps.gate.outputs.stable != 'true' && steps.gate.outputs.digests == 'true'
         env:
@@ -452,7 +460,7 @@ jobs:
           assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
           required='image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json'
           if [ "$STABLE" = 'true' ]; then
-            required='install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json'
+            required='install.sh install.sh.sha256 install.sh.sigstore.json ofctl ofctl.sha256 ofctl.sigstore.json install install.sha256 install.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json'
           fi
           for asset in $required; do
             if ! grep -qx "$asset" <<< "$assets"; then

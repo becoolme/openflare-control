@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-08 — unreleased: ofctl operator CLI
+
+- **`ofctl` is the operator CLI for a self-hosted Docker all-in-one installation.** It ships from this repository under the same release tag and signing as the images, and runs as root on the server it manages. `ofctl install` keeps the existing installer flow (including `--non-interactive` and a new `--config FILE` replay of non-secret answers); `status` reports release, service health, updater state and certificate expiry (`--json`); `start`, `stop`, `restart` and `logs` use the installation's exact env file, profile and overlay resolution; `upgrade` delegates to the updater's own job, lock and admission path; `uninstall` keeps volumes and the config root unless `--purge-data` is confirmed.
+- **One-line bootstrap.** Stable releases now publish `ofctl`, `ofctl.sha256` and `ofctl.sigstore.json`, plus a small `install` bootstrap that resolves the tag, verifies the sha256, installs to `/usr/local/bin/ofctl` and runs `ofctl install`. `install.sh` remains as a compatibility shim and release asset.
+- **Fail-closed guards.** A Compose project named `openflare-all-in-one` with containers but no installation env file is refused before any mutation, with the inspection command printed. A release-packaged `ofctl` refuses day-2 actions on an installation pinned to another release, except `upgrade`, `doctor` and `status`.
+
 ## 2026-12-08 — unreleased: passkeys as a second factor and mediated container exec
 
 - **Passkeys (WebAuthn) as a second factor.** Settings → Two-factor authentication registers, names, renames and removes passkeys (several per principal, up to 20), alongside or instead of the authenticator app. Sign-in offers the passkey first, with the app and recovery codes as fallbacks. Registration re-asks the password; user verification is required, attestation is `none`; challenges are kept by the plane, bound to the session and purpose, single-use and valid for 5 minutes; signature-counter regressions are refused unless the authenticator always reports zero. Recovery codes come with the first factor of either kind. Removing the last factor still ends other sessions and the member's MCP grants; removing one of several does not.
