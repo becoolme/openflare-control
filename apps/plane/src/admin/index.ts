@@ -29,6 +29,7 @@ import { registerFlagship } from './flagship.js'
 import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
+import { registerCertificates } from './certificates.js'
 import { registerLogs } from './logs.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
@@ -153,6 +154,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerEnvironments(app, normalizedDeps)
   registerProjects(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
+  registerCertificates(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)
