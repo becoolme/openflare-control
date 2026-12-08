@@ -57,6 +57,18 @@ export type BackupableVolume = {
   active: boolean
 }
 
+export type ConsoleSession = {
+  id: string
+  current: boolean
+  aal: number
+  createdAt: string | null
+  lastSeenAt: string | null
+  expiresAt: string | null
+  idleExpiresAt: string | null
+  ip: string | null
+  userAgent: string | null
+}
+
 export type Container = {
   containerId: string
   name: string
@@ -347,6 +359,16 @@ export type Op = {
   error: string | null
 }
 
+export type Passkey = {
+  id: string
+  nickname: string
+  createdAt: string | null
+  lastUsedAt: string | null
+  transports: Array<string>
+  backupEligible: boolean
+  backedUp: boolean
+}
+
 export type Preview = {
   previewId: string
   bindingId: string | null
@@ -412,6 +434,29 @@ export type R2Bucket = {
   cluster_id: string
   bucket_name: string
   created_at: string
+}
+
+export type StepUpAction = {
+  id: string
+  label: string
+  risk: 'low' | 'medium' | 'high' | 'critical'
+  recommended: 'off' | 'grace' | 'always'
+  alwaysProtected: boolean
+  mutation: boolean
+  reserved: boolean
+}
+
+export type StepUpPolicy = {
+  preset: 'recommended' | 'strict' | 'off' | 'custom'
+  requireEnrollment: 'off' | 'admin' | 'everyone'
+  signInRequired: boolean
+  graceMinutes: number
+  memberBearerAllowed: boolean
+  actions: {
+    [key: string]: 'off' | 'grace' | 'always'
+  }
+  updatedAt: string | null
+  updatedBy: string | null
 }
 
 export type Team = {

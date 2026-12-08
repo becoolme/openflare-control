@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Locator, type Page } from 'playwright'
-import { api, bootHarness, PASSWORD, type Harness } from './harness.js'
+import { api, bootHarness, type Harness, signedInContext } from './harness.js'
 import { formatEnvFile } from '../app/utils/envFile'
 
 const run = !!process.env.DATABASE_URL && existsSync('.output/public/index.html')
@@ -65,8 +65,7 @@ describe.skipIf(!run)('worker sub-pages and settings components (real chromium)'
 
   async function openPage(path: string): Promise<Page> {
     const origin = `http://127.0.0.1:${h.consolePort}`
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
+    const ctx = await signedInContext(browser, h.consolePort, {
       baseURL: origin,
     })
     await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })

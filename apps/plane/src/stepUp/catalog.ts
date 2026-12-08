@@ -1,0 +1,927 @@
+/**
+ * Step-up action catalog (2FA step-up design, #374).
+ *
+ * Every mutating management route, and a few sensitive reads, maps to a
+ * stable action id such as `workers.delete`. The step-up policy assigns each
+ * id a mode (`off` / `grace` / `always`); a later enforcement phase resolves
+ * the id of the request it is about to serve and asks `requiredStepUp`.
+ *
+ * Ids are bound to the matched Hono route TEMPLATE (`METHOD /api/v1/...`
+ * with `:param` positions), the same way API-key scope resolution and audit
+ * action naming work. They are never derived from parameter values: a worker
+ * named `members` or a team named `api-keys` cannot change which action a
+ * request is.
+ *
+ * Coverage is enforced by `stepUpCatalog.unit.test.ts`: a non-GET route (or a
+ * listed sensitive read) registered without an action id, or exemption,
+ * fails the build. Reserved entries (`routes: []`) name actions whose routes
+ * a later phase adds; that phase binds the route here.
+ */
+import type { Context } from 'hono'
+import { matchedRoutes } from 'hono/route'
+
+export const STEP_UP_MODES = ['off', 'grace', 'always'] as const
+export type StepUpMode = (typeof STEP_UP_MODES)[number]
+
+export const STEP_UP_RISKS = ['low', 'medium', 'high', 'critical'] as const
+export type StepUpRisk = (typeof STEP_UP_RISKS)[number]
+
+/** Categories in display order. The first six are the groups of the
+ * Recommended preset; the rest are routine operations, `off` by default. */
+export const STEP_UP_CATEGORIES = {
+  auth: 'Second factor and step-up policy',
+  identity: 'Identity and access',
+  destructive: 'Destructive data',
+  secrets: 'Secrets',
+  installation: 'Installation',
+  sensitive_reads: 'Sensitive reads',
+  workers: 'Workers and deployments',
+  containers: 'Containers',
+  data: 'Data resources',
+  domains: 'Domains and routing',
+  teams: 'Teams and projects',
+  operations: 'Cells and operations',
+} as const
+export type StepUpCategory = keyof typeof STEP_UP_CATEGORIES
+
+export interface StepUpAction {
+  /** Stable id, `<resource>[.<sub>].<verb>`. Never renamed once released:
+   *  stored policies reference it. */
+  id: string
+  category: StepUpCategory
+  label: string
+  risk: StepUpRisk
+  /** Mode under the Recommended preset. */
+  recommended: StepUpMode
+  /** Cannot be set to `off` by any policy or preset. */
+  alwaysProtected: boolean
+  /** `false` only for sensitive reads; Strict raises every mutation. */
+  mutation: boolean
+  /** `METHOD /template` bindings. Empty: reserved for a later phase. */
+  routes: readonly string[]
+}
+
+/** Mutating routes with no interactive principal to step up, or that only
+ * remove the caller's own access. */
+export const STEP_UP_EXEMPT_ROUTES: ReadonlyArray<{ route: string; reason: string }> = [
+  {
+    route: 'POST /api/v1/cli-auth/exchange',
+    reason:
+      'Authenticated by the PKCE verifier of an `of login` run, not by a console principal; the approval that precedes it is `cli_auth.approve`.',
+  },
+  {
+    route: 'POST /api/v1/audit-events',
+    reason:
+      'The console server reports its own audit events (update lifecycle) with the master token; there is no operator action to confirm.',
+  },
+  {
+    route: 'POST /api/v1/auth/sign-in',
+    reason:
+      'Establishes the session that step-up later raises; it runs before any principal exists, and the second factor at sign-in is the `sign_in` policy, not a step-up action.',
+  },
+  {
+    route: 'POST /api/v1/auth/sign-out',
+    reason:
+      "Ends the caller's own session. It only removes access, so confirming it would add friction without protecting anything.",
+  },
+  {
+    route: 'POST /api/v1/auth/verify',
+    reason:
+      'Is itself the second-factor check that raises a password-only session to aal 2; nothing stronger exists yet to step up with.',
+  },
+  {
+    route: 'POST /api/v1/auth/verify/options',
+    reason:
+      'Issues the single-use, five-minute WebAuthn challenge for a passkey check (the sign-in second factor or a factor proof); the check that follows is what counts.',
+  },
+  {
+    route: 'DELETE /api/v1/auth/sessions/:id',
+    reason:
+      "Revokes one of the caller's own sessions. Revoking must stay possible without a second factor so a stolen session can be cut off at once.",
+  },
+  {
+    route: 'POST /api/v1/auth/sessions/revoke-others',
+    reason:
+      "Revokes the caller's other sessions. Like a single revocation it only removes access and must work without a second factor.",
+  },
+]
+
+/** Reads that are themselves sensitive and must carry an action id. */
+export const STEP_UP_SENSITIVE_READS: readonly string[] = [
+  'GET /api/v1/backups/:id/download',
+  'GET /api/v1/backups/volumes/:volumeId/history',
+  'GET /api/v1/audit-events',
+]
+
+const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
+  'auth',
+  'identity',
+  'destructive',
+  'secrets',
+  'installation',
+  'sensitive_reads',
+])
+
+type Entry = [id: string, risk: StepUpRisk, label: string, routes: readonly string[]]
+
+const CELL = '/api/v1/cells/:cellId'
+const TEAM = `${CELL}/teams/:teamId`
+const WORKER = `${TEAM}/workers/:name`
+const CONTAINER = `${TEAM}/containers/:name`
+const D1 = `${CELL}/d1/databases/:databaseId`
+
+/** Entries by category. The category decides the Recommended mode: the six
+ * Recommended groups are `grace`, everything else `off`. */
+const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
+  auth: [
+    [
+      'auth.policy.update',
+      'critical',
+      'Change the step-up policy',
+      ['PUT /api/v1/auth/step-up/policy'],
+    ],
+    [
+      'auth.mfa.enroll',
+      'critical',
+      'Enroll a second factor (authenticator app or passkey)',
+      [
+        'POST /api/v1/auth/mfa/totp',
+        'POST /api/v1/auth/mfa/totp/confirm',
+        'POST /api/v1/auth/mfa/passkeys/options',
+        'POST /api/v1/auth/mfa/passkeys',
+      ],
+    ],
+    [
+      'auth.mfa.remove',
+      'critical',
+      'Remove a second factor',
+      ['DELETE /api/v1/auth/mfa/totp', 'DELETE /api/v1/auth/mfa/passkeys/:id'],
+    ],
+    [
+      'auth.recovery_codes.regenerate',
+      'critical',
+      'Regenerate recovery codes',
+      ['POST /api/v1/auth/mfa/recovery-codes'],
+    ],
+    [
+      'members.mfa.reset',
+      'critical',
+      "Reset a member's second factors",
+      ['DELETE /api/v1/members/:login/mfa'],
+    ],
+  ],
+  identity: [
+    ['members.create', 'high', 'Create a member and its credential', ['POST /api/v1/members']],
+    [
+      'auth.passkey.rename',
+      'medium',
+      'Rename a passkey (its name identifies the operator in the audit trail)',
+      ['PATCH /api/v1/auth/mfa/passkeys/:id'],
+    ],
+    [
+      'members.credential.rotate',
+      'high',
+      "Rotate a member's credential",
+      ['POST /api/v1/members/:login/rotate'],
+    ],
+    ['members.revoke', 'high', 'Revoke a member', ['DELETE /api/v1/members/:login']],
+    [
+      'teams.member.grant',
+      'high',
+      "Grant or change a member's team role",
+      ['PUT /api/v1/teams/:teamId/members/:login'],
+    ],
+    [
+      'teams.member.revoke',
+      'medium',
+      'Remove a member from a team',
+      ['DELETE /api/v1/teams/:teamId/members/:login'],
+    ],
+    ['api_keys.create', 'critical', 'Create an API key', ['POST /api/v1/api-keys']],
+    [
+      'api_keys.update',
+      'high',
+      "Change an API key's scopes, label or expiry",
+      ['PATCH /api/v1/api-keys/:id'],
+    ],
+    ['api_keys.revoke', 'medium', 'Revoke an API key', ['DELETE /api/v1/api-keys/:id']],
+    [
+      'cli_auth.approve',
+      'critical',
+      'Approve a CLI browser login (mints an API key)',
+      ['POST /api/v1/cli-auth/approve'],
+    ],
+    [
+      'mcp.consent.approve',
+      'critical',
+      'Approve an MCP client (OAuth consent)',
+      ['POST /oauth/authorize'],
+    ],
+    ['workers.token.create', 'high', 'Create a worker token', [`POST ${WORKER}/api-tokens`]],
+    [
+      'workers.token.revoke',
+      'medium',
+      'Revoke a worker token',
+      [`DELETE ${WORKER}/api-tokens/:tokenId`],
+    ],
+    ['cells.token.rotate', 'critical', 'Rotate a cell token', [`POST ${CELL}/token`]],
+    ['edge.token.create', 'high', 'Create an edge token', ['POST /api/v1/edge/tokens']],
+    [
+      'edge.token.revoke',
+      'medium',
+      'Revoke an edge token',
+      ['DELETE /api/v1/edge/tokens/:tokenHash'],
+    ],
+  ],
+  destructive: [
+    ['workers.delete', 'critical', 'Delete a worker', [`DELETE ${WORKER}`]],
+    ['d1.database.delete', 'critical', 'Delete a D1 database', [`DELETE ${D1}`]],
+    [
+      'd1.database.time_travel_restore',
+      'critical',
+      'Restore a D1 database to an earlier point in time',
+      [`POST ${D1}/time-travel`],
+    ],
+    [
+      'kv.namespace.delete',
+      'critical',
+      'Delete a KV namespace',
+      [`DELETE ${CELL}/kv/namespaces/:namespaceId`],
+    ],
+    [
+      'r2.bucket.delete',
+      'critical',
+      'Delete an R2 bucket',
+      [`DELETE ${CELL}/r2/buckets/:bucketName`],
+    ],
+    ['queues.delete', 'high', 'Delete a queue', [`DELETE ${CELL}/queues/:queueId`]],
+    [
+      'hyperdrive.delete',
+      'high',
+      'Delete a Hyperdrive configuration',
+      [`DELETE ${CELL}/hyperdrive/:hyperdriveId`],
+    ],
+    ['containers.delete', 'critical', 'Delete a container service', [`DELETE ${CONTAINER}`]],
+    ['pg.database.delete', 'critical', 'Delete a Postgres database', [`DELETE ${CELL}/pg/:pgId`]],
+    [
+      'vectorize.index.delete',
+      'high',
+      'Delete a vector index',
+      [`DELETE ${CELL}/vectorize/indexes/:indexId`],
+    ],
+    ['k2.stream.delete', 'high', 'Delete a stream', [`DELETE ${CELL}/k2/streams/:streamId`]],
+    ['teams.delete', 'critical', 'Delete a team', ['DELETE /api/v1/teams/:teamId']],
+    ['cells.delete', 'critical', 'Delete a cell', [`DELETE ${CELL}`]],
+  ],
+  secrets: [
+    ['workers.secret.set', 'high', 'Set a worker secret', [`PUT ${WORKER}/secrets/:key`]],
+    [
+      'workers.secret.delete',
+      'medium',
+      'Delete a worker secret',
+      [`DELETE ${WORKER}/secrets/:key`],
+    ],
+    ['containers.secret.set', 'high', 'Set a container secret', [`PUT ${CONTAINER}/secrets/:key`]],
+    [
+      'containers.secret.delete',
+      'medium',
+      'Delete a container secret',
+      [`DELETE ${CONTAINER}/secrets/:key`],
+    ],
+    [
+      'secrets_store.secret.set',
+      'high',
+      'Set a secrets-store secret',
+      [`PUT ${TEAM}/secrets-store/:storeId/:secretName`],
+    ],
+    [
+      'secrets_store.secret.delete',
+      'medium',
+      'Delete a secrets-store secret',
+      [`DELETE ${TEAM}/secrets-store/:storeId/:secretName`],
+    ],
+    [
+      'registry_credentials.create',
+      'high',
+      'Add a container registry credential',
+      ['POST /api/v1/teams/:teamId/registry-credentials'],
+    ],
+    [
+      'registry_credentials.update',
+      'high',
+      'Change a container registry credential',
+      ['PATCH /api/v1/teams/:teamId/registry-credentials/:ref'],
+    ],
+    [
+      'registry_credentials.delete',
+      'medium',
+      'Delete a container registry credential',
+      ['DELETE /api/v1/teams/:teamId/registry-credentials/:ref'],
+    ],
+    [
+      'git.connection.create',
+      'high',
+      'Add a git connection credential',
+      ['POST /api/v1/git-deploy/connections'],
+    ],
+    [
+      'git.connection.update',
+      'high',
+      'Change a git connection credential',
+      ['PATCH /api/v1/git-deploy/connections/:connectionId'],
+    ],
+    [
+      'hyperdrive.credential.set',
+      'high',
+      'Set Hyperdrive origin credentials',
+      [`PUT ${CELL}/hyperdrive/:hyperdriveId/credential`],
+    ],
+    [
+      'hyperdrive.connection.set',
+      'high',
+      'Replace a Hyperdrive origin connection and its credentials',
+      [`PUT ${CELL}/hyperdrive/:hyperdriveId/connection`],
+    ],
+    [
+      'pg.credential.set',
+      'high',
+      'Set a Postgres database credential',
+      [`PUT ${CELL}/pg/:pgId/credential`],
+    ],
+  ],
+  installation: [
+    [
+      'installation.update.start',
+      'critical',
+      'Start an installation upgrade or rollback',
+      // Served by the console server's updater proxy, not a plane route.
+      [],
+    ],
+    ['backups.restore', 'critical', 'Restore a backup', []],
+    ['backups.delete', 'high', 'Delete a backup', ['DELETE /api/v1/backups/:id']],
+    [
+      'backups.destination.create',
+      'high',
+      'Add a backup destination',
+      ['POST /api/v1/backup-destinations'],
+    ],
+    [
+      'backups.destination.update',
+      'high',
+      'Change a backup destination',
+      ['PATCH /api/v1/backup-destinations/:id'],
+    ],
+    [
+      'backups.destination.delete',
+      'high',
+      'Delete a backup destination',
+      ['DELETE /api/v1/backup-destinations/:id'],
+    ],
+    [
+      'notifications.channel.create',
+      'medium',
+      'Add an installation notification channel',
+      ['POST /api/v1/notifications/channels'],
+    ],
+    [
+      'notifications.channel.update',
+      'medium',
+      'Change an installation notification channel',
+      ['PATCH /api/v1/notifications/channels/:channelId'],
+    ],
+    [
+      'notifications.channel.delete',
+      'medium',
+      'Delete an installation notification channel',
+      ['DELETE /api/v1/notifications/channels/:channelId'],
+    ],
+    [
+      'notifications.channel.rotate_secret',
+      'medium',
+      "Rotate an installation notification channel's signing secret",
+      ['POST /api/v1/notifications/channels/:channelId/rotate-secret'],
+    ],
+    [
+      'workers.hostname.release',
+      'high',
+      'Remove a custom domain from a worker',
+      [`DELETE ${WORKER}/hostnames/:hostname`],
+    ],
+    [
+      'containers.domain.remove',
+      'high',
+      'Remove a custom domain from a container',
+      [`DELETE ${CONTAINER}/domains/:hostname`],
+    ],
+    [
+      'r2.bucket.domain.remove',
+      'high',
+      'Remove a custom domain from an R2 bucket',
+      [`DELETE ${CELL}/r2/buckets/:bucketName/domains/:hostname`],
+    ],
+  ],
+  sensitive_reads: [
+    [
+      'backups.download',
+      'critical',
+      'Export or download a backup',
+      ['GET /api/v1/backups/:id/download'],
+    ],
+    [
+      'backups.volume.download',
+      'critical',
+      'List volume backups with download links',
+      ['GET /api/v1/backups/volumes/:volumeId/history'],
+    ],
+    ['audit.read', 'high', 'Read or export the audit log', ['GET /api/v1/audit-events']],
+  ],
+  workers: [
+    ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
+    ['workers.update', 'medium', 'Change worker settings', [`PATCH ${WORKER}`]],
+    ['workers.deploy', 'medium', 'Deploy a worker', [`POST ${WORKER}/deploy`]],
+    [
+      'workers.deploy_source',
+      'medium',
+      'Deploy a worker from source',
+      [`POST ${WORKER}/deploy-source`],
+    ],
+    [
+      'workers.template.deploy',
+      'medium',
+      'Deploy a worker from a template',
+      [`POST ${WORKER}/template-deployment`],
+    ],
+    ['workers.version.create', 'low', 'Upload a worker version', [`POST ${WORKER}/versions`]],
+    [
+      'workers.version.activate',
+      'medium',
+      'Activate (or roll back to) a worker version',
+      [`POST ${WORKER}/versions/:versionId/activate`],
+    ],
+    ['bundles.upload', 'low', 'Upload a worker bundle', [`PUT ${CELL}/bundles/:digest`]],
+    [
+      'assets.upload',
+      'low',
+      'Upload static assets',
+      [
+        `PUT ${TEAM}/assets/manifests/:digest`,
+        `PUT ${TEAM}/assets/objects/:digest`,
+        `POST ${WORKER}/assets/manifests`,
+        `POST ${WORKER}/assets/objects`,
+      ],
+    ],
+    ['workers.var.set', 'low', 'Set a worker variable', [`PUT ${WORKER}/vars/:key`]],
+    ['workers.var.delete', 'low', 'Delete a worker variable', [`DELETE ${WORKER}/vars/:key`]],
+    ['workers.json_vars.set', 'low', 'Set worker JSON variables', [`POST ${WORKER}/json-vars`]],
+    [
+      'workers.environment.set',
+      'medium',
+      'Assign a worker to an environment',
+      [`PUT ${WORKER}/environment`],
+    ],
+    [
+      'workers.environment.clear',
+      'medium',
+      'Remove a worker from its environment',
+      [`DELETE ${WORKER}/environment`],
+    ],
+    ['workers.cron.run', 'low', 'Run a cron trigger now', [`POST ${WORKER}/cron/run`]],
+    [
+      'workers.browser_binding.set',
+      'low',
+      'Attach a browser binding',
+      [`POST ${WORKER}/browser-binding`],
+    ],
+    [
+      'workers.do_class.create',
+      'low',
+      'Declare a Durable Object class',
+      [`POST ${WORKER}/durable-object-classes`],
+    ],
+    [
+      'workers.do_class.delete',
+      'high',
+      'Delete a Durable Object class',
+      [`DELETE ${WORKER}/durable-object-classes/:className`],
+    ],
+    [
+      'workers.do_class.migrations.apply',
+      'high',
+      'Apply Durable Object migrations',
+      [`POST ${WORKER}/durable-object-classes/migrations`],
+    ],
+    [
+      'workers.do_class.migrations.preview',
+      'low',
+      'Preview Durable Object migrations',
+      [`POST ${WORKER}/durable-object-classes/migrations/preview`],
+    ],
+    ['workers.workflow.create', 'low', 'Create a workflow', [`POST ${WORKER}/workflows`]],
+    [
+      'workers.workflow.delete',
+      'high',
+      'Delete a workflow',
+      [`DELETE ${WORKER}/workflows/:workflowName`],
+    ],
+    [
+      'workers.workflow.op.submit',
+      'medium',
+      'Run a workflow instance operation',
+      [`POST ${WORKER}/workflows/:workflowName/ops`],
+    ],
+    [
+      'workers.git.binding.set',
+      'medium',
+      'Connect a worker to a git repository',
+      [`PUT ${WORKER}/git-deploy/binding`],
+    ],
+    [
+      'workers.git.build_environment.set',
+      'medium',
+      'Set the git build environment',
+      [`PUT ${WORKER}/git-deploy/build-environment`],
+    ],
+    ['workers.git.redeploy', 'medium', 'Redeploy from git', [`POST ${WORKER}/git-deploy/redeploy`]],
+    [
+      'workers.git.job.cancel',
+      'low',
+      'Cancel a git deployment',
+      [`POST ${WORKER}/git-deploy/jobs/:jobId/cancel`],
+    ],
+    [
+      'workers.git.preview_settings.set',
+      'medium',
+      'Change pull request preview settings',
+      [`PUT ${WORKER}/git-deploy/preview-settings`],
+    ],
+    [
+      'workers.git.preview.approve',
+      'medium',
+      'Approve a pull request preview',
+      [`POST ${WORKER}/git-deploy/previews/:previewId/approve`],
+    ],
+    [
+      'workers.git.preview.link',
+      'low',
+      'Create a pull request preview link',
+      [`POST ${WORKER}/git-deploy/previews/:previewId/link`],
+    ],
+    [
+      'workers.git.preview.delete',
+      'low',
+      'Delete a pull request preview',
+      [`DELETE ${WORKER}/git-deploy/previews/:previewId`],
+    ],
+    [
+      'git.installation.set',
+      'medium',
+      'Register a git provider installation',
+      ['PUT /api/v1/git-deploy/installations/:installationId'],
+    ],
+    [
+      'browser_run.quick_action.run',
+      'low',
+      'Run a browser quick action',
+      [`POST ${TEAM}/browser-run/quick-actions/:action`],
+    ],
+    [
+      'browser_run.runner.create',
+      'medium',
+      'Provision the team browser runner',
+      [`POST ${TEAM}/browser-run/runner`],
+    ],
+    [
+      'flagship.app.set',
+      'low',
+      'Create or change a feature-flag app',
+      [`PUT ${TEAM}/flagship/apps/:appId`],
+    ],
+    [
+      'flagship.app.delete',
+      'medium',
+      'Delete a feature-flag app',
+      [`DELETE ${TEAM}/flagship/apps/:appId`],
+    ],
+  ],
+  containers: [
+    ['containers.create', 'low', 'Create a container service', [`POST ${TEAM}/containers`]],
+    ['containers.update', 'medium', 'Change a container service', [`PATCH ${CONTAINER}`]],
+    [
+      'containers.deploy',
+      'medium',
+      'Deploy a container service',
+      [`POST ${CONTAINER}/deployments`],
+    ],
+    ['containers.restart', 'low', 'Restart a container service', [`POST ${CONTAINER}/restart`]],
+    [
+      'containers.rollback',
+      'medium',
+      'Roll back a container service',
+      [`POST ${CONTAINER}/rollback`],
+    ],
+    ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
+    [
+      'containers.var.delete',
+      'low',
+      'Delete a container variable',
+      [`DELETE ${CONTAINER}/vars/:key`],
+    ],
+    [
+      'containers.public_port.create',
+      'medium',
+      'Expose a container port publicly',
+      [`POST ${CONTAINER}/public-ports`],
+    ],
+    [
+      'containers.public_port.update',
+      'medium',
+      'Change a public container port',
+      [`PATCH ${CONTAINER}/public-ports/:portName`],
+    ],
+    [
+      'containers.public_port.delete',
+      'medium',
+      'Close a public container port',
+      [`DELETE ${CONTAINER}/public-ports/:portName`],
+    ],
+  ],
+  data: [
+    ['d1.database.create', 'low', 'Create a D1 database', [`POST ${CELL}/d1/databases`]],
+    ['d1.database.query', 'high', 'Run SQL against a D1 database', [`POST ${D1}/query`]],
+    ['d1.database.import', 'high', 'Import into a D1 database', [`POST ${D1}/import`]],
+    [
+      'd1.database.import_asset.upload',
+      'low',
+      'Upload a D1 import file',
+      [`POST ${D1}/import-assets`, `POST ${D1}/import-assets/csv`],
+    ],
+    ['d1.database.export', 'high', 'Export a D1 database', [`POST ${D1}/export`]],
+    [
+      'd1.database.export.download',
+      'high',
+      'Create a D1 export download link',
+      [`POST ${D1}/exports/:opId/download-url`],
+    ],
+    ['d1.database.migrations.apply', 'medium', 'Apply D1 migrations', [`POST ${D1}/migrations`]],
+    ['d1.database.promote', 'high', 'Promote a D1 replica', [`POST ${D1}/promote`]],
+    [
+      'd1.database.insights_settings.set',
+      'low',
+      'Change D1 query insights settings',
+      [`PUT ${D1}/insights/settings`],
+    ],
+    ['d1.op.submit', 'high', 'Submit a low-level D1 operation', [`POST ${CELL}/d1-ops`]],
+    ['kv.namespace.create', 'low', 'Create a KV namespace', [`POST ${CELL}/kv/namespaces`]],
+    [
+      'kv.namespace.op.submit',
+      'medium',
+      'Read or write KV entries',
+      [`POST ${CELL}/kv/namespaces/:namespaceId/ops`],
+    ],
+    ['r2.bucket.create', 'low', 'Create an R2 bucket', [`POST ${CELL}/r2/buckets`]],
+    [
+      'r2.bucket.op.submit',
+      'medium',
+      'Read or write R2 objects',
+      [`POST ${CELL}/r2/buckets/:bucketName/ops`],
+    ],
+    [
+      'r2.bucket.public_access.set',
+      'high',
+      'Change R2 bucket public access',
+      [`PUT ${CELL}/r2/buckets/:bucketName/public-access`],
+    ],
+    [
+      'r2.bucket.probe',
+      'low',
+      'Probe an R2 bucket backend',
+      [`POST ${CELL}/r2/buckets/:bucketName/probe`],
+    ],
+    ['r2.backend_test.run', 'low', 'Test an R2 storage backend', [`POST ${CELL}/r2/backend-tests`]],
+    ['queues.create', 'low', 'Create a queue', [`POST ${CELL}/queues`]],
+    ['queues.update', 'low', 'Change a queue', [`PATCH ${CELL}/queues/:queueId`]],
+    [
+      'queues.consumer.http.set',
+      'medium',
+      'Configure a queue HTTP pull consumer',
+      [`POST ${CELL}/queues/:queueId/consumer/http`],
+    ],
+    [
+      'queues.message.send',
+      'low',
+      'Send queue messages',
+      [`POST ${CELL}/queues/:queueId/messages`],
+    ],
+    [
+      'queues.message.pull',
+      'medium',
+      'Pull queue messages',
+      [`POST ${CELL}/queues/:queueId/messages/pull`],
+    ],
+    [
+      'queues.message.ack',
+      'medium',
+      'Acknowledge queue messages',
+      [`POST ${CELL}/queues/:queueId/messages/ack`],
+    ],
+    [
+      'hyperdrive.create',
+      'medium',
+      'Create a Hyperdrive configuration',
+      [`POST ${CELL}/hyperdrive`],
+    ],
+    ['pg.database.create', 'low', 'Create a Postgres database', [`POST ${CELL}/pg`]],
+    ['pg.database.update', 'medium', 'Change a Postgres database', [`PATCH ${CELL}/pg/:pgId`]],
+    ['vectorize.index.create', 'low', 'Create a vector index', [`POST ${CELL}/vectorize/indexes`]],
+    ['k2.stream.create', 'low', 'Create a stream', [`POST ${CELL}/k2/streams`]],
+    ['cache.purge', 'medium', 'Purge the team cache', [`POST ${TEAM}/cache/purge`]],
+    ['analytics.query', 'low', 'Run an analytics query', [`POST ${CELL}/analytics/query`]],
+  ],
+  domains: [
+    [
+      'workers.hostname.claim',
+      'medium',
+      'Add a custom domain to a worker',
+      [`POST ${WORKER}/hostnames`],
+    ],
+    [
+      'workers.hostname.verify',
+      'low',
+      'Verify a worker custom domain',
+      [`POST ${WORKER}/hostnames/:hostname/verify`],
+    ],
+    [
+      'workers.hostname.tls_check',
+      'low',
+      'Check a worker custom domain certificate',
+      [`POST ${WORKER}/hostnames/:hostname/tls-check`],
+    ],
+    [
+      'workers.default_hostname.set',
+      'medium',
+      "Change a worker's default hostname",
+      [`PUT ${WORKER}/default-hostname`],
+    ],
+    [
+      'containers.domain.add',
+      'medium',
+      'Add a custom domain to a container',
+      [`POST ${CONTAINER}/domains`],
+    ],
+    [
+      'containers.domain.verify',
+      'low',
+      'Verify a container custom domain',
+      [`POST ${CONTAINER}/domains/:hostname/verify`],
+    ],
+    [
+      'r2.bucket.domain.add',
+      'medium',
+      'Add a custom domain to an R2 bucket',
+      [`POST ${CELL}/r2/buckets/:bucketName/domains`],
+    ],
+  ],
+  teams: [
+    ['teams.create', 'low', 'Create a team', ['POST /api/v1/teams']],
+    ['teams.update', 'medium', 'Change team settings and quotas', ['PATCH /api/v1/teams/:teamId']],
+    ['projects.create', 'low', 'Create a project', ['POST /api/v1/teams/:teamId/projects']],
+    [
+      'projects.update',
+      'low',
+      'Change a project',
+      ['PATCH /api/v1/teams/:teamId/projects/:project'],
+    ],
+    [
+      'projects.delete',
+      'medium',
+      'Delete a project',
+      ['DELETE /api/v1/teams/:teamId/projects/:project'],
+    ],
+    [
+      'projects.environment.create',
+      'low',
+      'Create a project environment',
+      ['POST /api/v1/teams/:teamId/projects/:project/environments'],
+    ],
+    [
+      'projects.environment.update',
+      'low',
+      'Change a project environment',
+      ['PATCH /api/v1/teams/:teamId/projects/:project/environments/:env'],
+    ],
+    [
+      'projects.environment.delete',
+      'medium',
+      'Delete a project environment',
+      ['DELETE /api/v1/teams/:teamId/projects/:project/environments/:env'],
+    ],
+    [
+      'teams.notification_channel.create',
+      'low',
+      'Add a team notification channel',
+      ['POST /api/v1/teams/:teamId/notifications/channels'],
+    ],
+    [
+      'teams.notification_channel.update',
+      'low',
+      'Change a team notification channel',
+      ['PATCH /api/v1/teams/:teamId/notifications/channels/:channelId'],
+    ],
+    [
+      'teams.notification_channel.delete',
+      'low',
+      'Delete a team notification channel',
+      ['DELETE /api/v1/teams/:teamId/notifications/channels/:channelId'],
+    ],
+    [
+      'teams.notification_channel.rotate_secret',
+      'low',
+      "Rotate a team notification channel's signing secret",
+      ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/rotate-secret'],
+    ],
+    [
+      'teams.notification_channel.test',
+      'low',
+      'Send a test team notification',
+      ['POST /api/v1/teams/:teamId/notifications/channels/:channelId/test'],
+    ],
+  ],
+  operations: [
+    ['cells.create', 'medium', 'Register a cell', ['POST /api/v1/cells']],
+    ['cells.endpoint.set', 'medium', "Set a cell's endpoint", [`PUT ${CELL}/endpoint`]],
+    ['cells.endpoint.delete', 'medium', "Remove a cell's endpoint", [`DELETE ${CELL}/endpoint`]],
+    ['cells.status.set', 'medium', "Change a cell's status", [`PUT ${CELL}/status`]],
+    ['cells.publish', 'medium', 'Publish desired state to a cell', [`POST ${CELL}/publish`]],
+    ['cells.op.submit', 'medium', 'Submit a cell operation', [`POST ${CELL}/cell-ops`]],
+    ['backups.create', 'low', 'Start a backup', ['POST /api/v1/backups']],
+    ['backups.settings.set', 'medium', 'Change backup settings', ['PUT /api/v1/backups/settings']],
+    [
+      'backups.volume.run',
+      'low',
+      'Back up a volume now',
+      ['POST /api/v1/backups/volumes/:volumeId/run'],
+    ],
+    [
+      'backups.volume_policy.set',
+      'medium',
+      'Set a volume backup policy',
+      ['PUT /api/v1/backups/volumes/policies'],
+    ],
+    [
+      'backups.volume_policy.delete',
+      'medium',
+      'Delete a volume backup policy',
+      ['DELETE /api/v1/backups/volumes/policies'],
+    ],
+    [
+      'notifications.channel.test',
+      'low',
+      'Send a test installation notification',
+      ['POST /api/v1/notifications/channels/:channelId/test'],
+    ],
+    ['maintenance.prune', 'medium', 'Prune retained data now', ['POST /api/v1/maintenance/prune']],
+  ],
+}
+
+/** Always protected: policy changes, second-factor changes, recovery codes
+ * and member second-factor reset. */
+const ALWAYS_PROTECTED: ReadonlySet<string> = new Set(ENTRIES.auth.map(([id]) => id))
+
+export const STEP_UP_ACTIONS: readonly StepUpAction[] = (
+  Object.entries(ENTRIES) as [StepUpCategory, readonly Entry[]][]
+).flatMap(([category, entries]) =>
+  entries.map(([id, risk, label, routes]) => ({
+    id,
+    category,
+    label,
+    risk,
+    recommended: RECOMMENDED_CATEGORIES.has(category) ? ('grace' as const) : ('off' as const),
+    alwaysProtected: ALWAYS_PROTECTED.has(id),
+    mutation: category !== 'sensitive_reads',
+    routes,
+  }))
+)
+
+const BY_ID = new Map(STEP_UP_ACTIONS.map((action) => [action.id, action]))
+const BY_ROUTE = new Map(
+  STEP_UP_ACTIONS.flatMap((action) => action.routes.map((route) => [route, action] as const))
+)
+
+export function stepUpAction(id: string): StepUpAction | undefined {
+  return BY_ID.get(id)
+}
+
+/** The action bound to `METHOD /template`, or undefined for unbound reads.
+ * HEAD is served by GET handlers and resolves like GET. */
+export function stepUpActionForRoute(method: string, template: string): StepUpAction | undefined {
+  const verb = method.toUpperCase() === 'HEAD' ? 'GET' : method.toUpperCase()
+  return BY_ROUTE.get(`${verb} ${template}`)
+}
+
+/** The action of the route Hono dispatched this request to: the first
+ * method-specific matched route (middleware registered for ALL methods is
+ * skipped), exactly as `routeShape` in `admin/apiKeys.ts`. */
+export function stepUpActionOf(c: Context): StepUpAction | undefined {
+  const route = matchedRoutes(c).find((r) => r.method !== 'ALL')
+  return route ? stepUpActionForRoute(c.req.method, route.path) : undefined
+}

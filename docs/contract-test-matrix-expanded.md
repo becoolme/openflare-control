@@ -90,8 +90,9 @@ R2/usage 集成 2/2 复验通过，SERVICE 回归的植入负控成功检出。
 ## 执行与 CI
 
 Vectorize 实测需在 all-in-one Compose 文件后追加 `.github/docker-compose.contract-matrix.yml`。
-该显式测试 overlay 通过 `scripts/contract-provider-fixture.sh` 为真实 provider 配置 SQLite-vec 后端，
-索引与临时配置位于专用 64 MiB tmpfs；生产默认配置不变，也不据此声称重启持久性通过。
+该显式测试 overlay 通过 `scripts/contract-provider-fixture.sh` 为真实 provider 追加 SMTP 夹具配置；
+安装配置已含 `[vectorize]`（all-in-one 默认使用 provider 自身卷）时直接复用，否则在专用 64 MiB tmpfs
+中配置 SQLite-vec 后端。临时配置位于该 tmpfs；生产默认配置不变，也不据此声称重启持久性通过。
 夹具报告见 `contract/reports/vectorize-fixture.json`。
 
 ```sh

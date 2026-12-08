@@ -132,12 +132,15 @@ describe('createProxy', () => {
         cookie: 'session=steal-me',
         authorization: 'Bearer attacker-controlled',
         host: 'spoofed.example',
+        'x-openflare-client-ip': '203.0.113.9',
       },
       body: Buffer.from('{}'),
     })
     expect(res.status).toBe(200)
     expect(up.seen.headers.authorization).toBe('Bearer adm')
     expect(up.seen.headers.cookie).toBeUndefined()
+    // Only the console's own sign-in call may relay a browser address.
+    expect(up.seen.headers['x-openflare-client-ip']).toBeUndefined()
     // undici sets its own hop-by-hop headers for the upstream hop; what
     // matters is the client's values never leak through.
     expect(up.seen.headers.connection).not.toBe('client-sentinel')

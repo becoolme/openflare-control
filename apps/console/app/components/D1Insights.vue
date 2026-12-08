@@ -311,7 +311,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
   font-size: 11.5px;
 }
 .ins-empty {
-  border: 1px dashed var(--line);
+  border: 1px dashed var(--b1);
   border-radius: 6px;
   padding: 18px;
   color: var(--t3);
@@ -342,7 +342,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
   cursor: pointer;
   color: var(--t3);
   font-size: 10.5px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--b1);
   border-radius: 999px;
   padding: 0 5px;
   margin-right: 4px;
@@ -353,7 +353,7 @@ watch([() => props.path, window, sort, source], () => void load(), { immediate: 
 }
 .ins-src {
   font-size: 10.5px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--b1);
   border-radius: 999px;
   padding: 1px 6px;
   color: var(--t3);

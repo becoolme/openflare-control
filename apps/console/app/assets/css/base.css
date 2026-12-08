@@ -4,6 +4,9 @@
   gap: 2px;
   border-bottom: 1px solid var(--b1);
   overflow-x: auto;
+  /* The active tab's -1px margin overlaps the border; without this the strip
+     overflows by 1px and shows a vertical scrollbar on non-overlay platforms. */
+  overflow-y: hidden;
 }
 .sub a {
   padding: 10px 12px;

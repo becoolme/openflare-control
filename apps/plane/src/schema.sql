@@ -138,6 +138,116 @@ create table if not exists plane_members (
   credential_hash text unique not null,
   revoked_at timestamptz
 );
+-- Console sign-in sessions (docs/security/authorization-inventory.md). The
+-- browser holds a random 32-byte token in an HttpOnly cookie; only its
+-- SHA-256 is stored, so a database read cannot replay a session. `aal` is
+-- the authenticator assurance level: 1 = password/credential only, 2 = a
+-- second factor (reserved; nothing mints aal 2 yet). `step_up_at` is the
+-- last fresh-authentication time for sensitive actions (reserved).
+create table if not exists plane_console_sessions (
+  id_hash text primary key,
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  aal smallint not null default 1 check (aal in (1,2)),
+  created_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now(),
+  step_up_at timestamptz,
+  expires_at timestamptz not null,
+  idle_expires_at timestamptz not null,
+  ip text,
+  user_agent text,
+  revoked_at timestamptz
+);
+-- The credential the session was opened with: a member's credential hash, or
+-- an HMAC of the console password for the admin. A session whose fingerprint
+-- no longer matches (or is null) is dead.
+alter table plane_console_sessions add column if not exists credential_fingerprint text;
+create index if not exists plane_console_sessions_principal
+  on plane_console_sessions(principal_kind, login, created_at desc);
+create index if not exists plane_console_sessions_expiry
+  on plane_console_sessions(expires_at);
+-- Second factors (one TOTP factor per principal; the operator is
+-- ('admin','admin')). The secret is sealed with the plane secrets cipher.
+-- A row with confirmed_at null is a pending enrollment (expires after 10
+-- minutes). last_step is the last accepted time step: codes at or before it
+-- are refused, so a code cannot be replayed.
+create table if not exists plane_mfa_totp (
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  secret_sealed text not null,
+  confirmed_at timestamptz,
+  last_step bigint,
+  created_at timestamptz not null default now(),
+  primary key (principal_kind, login)
+);
+-- Single-use recovery codes; only a keyed hash of each code is stored.
+create table if not exists plane_mfa_recovery_codes (
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  code_hash text not null,
+  used_at timestamptz,
+  created_at timestamptz not null default now(),
+  primary key (principal_kind, login, code_hash)
+);
+-- Passkeys (WebAuthn credentials) registered as a second factor; a
+-- principal may hold several. `id` is the public handle used by the API;
+-- `credential_id` (base64url) and `public_key` (COSE) come from the
+-- authenticator. `sign_count` is the last accepted signature counter: an
+-- assertion must raise it, unless the authenticator always reports zero.
+create table if not exists plane_mfa_passkeys (
+  id text primary key,
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  credential_id text not null unique,
+  public_key bytea not null,
+  sign_count bigint not null default 0,
+  transports text[] not null default '{}',
+  aaguid text,
+  backup_eligible boolean not null default false,
+  backed_up boolean not null default false,
+  nickname text not null,
+  created_at timestamptz not null default now(),
+  last_used_at timestamptz
+);
+create index if not exists plane_mfa_passkeys_principal
+  on plane_mfa_passkeys(principal_kind, login, created_at);
+-- Names identify who holds a passkey (the admin identity is shared), so
+-- they are unique per principal.
+create unique index if not exists plane_mfa_passkeys_nickname
+  on plane_mfa_passkeys(principal_kind, login, lower(nickname));
+-- Outstanding WebAuthn challenges. Each is bound to the console session
+-- (hash) and purpose that asked for it, expires after five minutes and is
+-- deleted when a response presents it, so it can be used once. Asking again
+-- for the same session and purpose replaces the earlier one.
+create table if not exists plane_mfa_challenges (
+  challenge text primary key,
+  session_id_hash text not null,
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  purpose text not null check (purpose in ('register','sign_in','step_up')),
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null
+);
+create index if not exists plane_mfa_challenges_session
+  on plane_mfa_challenges(session_id_hash, purpose);
+create index if not exists plane_mfa_challenges_principal
+  on plane_mfa_challenges(principal_kind, login);
+-- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
+-- code check is counted here before it is evaluated, so concurrent requests
+-- and other plane instances share one budget. `bucket` is 'addr:<client
+-- address>' (the fast lock, per principal and address) or '*' (a higher
+-- ceiling per principal). A success clears the address bucket.
+create table if not exists plane_mfa_attempts (
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  bucket text not null,
+  failures integer not null default 0,
+  window_started_at timestamptz not null default now(),
+  strikes integer not null default 0,
+  locked_until timestamptz,
+  last_failure_at timestamptz not null default now(),
+  primary key (principal_kind, login, bucket)
+);
 create table if not exists plane_team_members (
   team_id text not null references plane_teams(team_id) on delete cascade,
   login text not null references plane_members(login),
@@ -1485,6 +1595,21 @@ create unique index if not exists plane_containers_environment_name
 create unique index if not exists plane_containers_team_cell_name
   on plane_containers(team_id, cluster_id, name) where deleted_at is null;
 create index if not exists plane_containers_cell on plane_containers(cluster_id) where deleted_at is null;
+-- A soft-deleted container is retention/backup state and can outlive the
+-- project environment it belonged to (notably the volume-backup policy that
+-- must keep pruning archives after the volume itself is purged). Environment
+-- deletion detaches only those tombstoned rows; live containers still require
+-- an environment, enforced by this partial-shape check because PostgreSQL has
+-- no conditional NOT NULL.
+alter table plane_containers alter column environment_id drop not null;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'plane_containers_live_environment' and connamespace = current_schema()::regnamespace) then
+    alter table plane_containers add constraint plane_containers_live_environment
+      check (deleted_at is not null or environment_id is not null);
+  end if;
+end
+$$;
 create table if not exists plane_container_deployments (
   deployment_id text primary key,
   container_id text not null references plane_containers(container_id) on delete cascade,
@@ -2036,3 +2161,18 @@ create unique index if not exists plane_volume_backups_op
 create unique index if not exists plane_volume_backups_one_active
   on plane_volume_backups (volume_id)
   where status in ('PENDING','RUNNING','UPLOADING');
+
+-- Step-up policy (2FA step-up design, #374). One row; absent means the
+-- Recommended preset. `actions` maps catalog action ids to modes; ids missing
+-- from it take their Recommended mode, unknown ids are ignored.
+create table if not exists plane_step_up_policy (
+  id smallint primary key default 1 check (id = 1),
+  require_enrollment text not null default 'off'
+    check (require_enrollment in ('off','admin','everyone')),
+  sign_in_required boolean not null default true,
+  grace_minutes integer not null default 5 check (grace_minutes between 1 and 60),
+  member_bearer_allowed boolean not null default false,
+  actions jsonb not null default '{}'::jsonb check (jsonb_typeof(actions) = 'object'),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);

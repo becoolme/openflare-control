@@ -6,6 +6,8 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import { readBody, readJson, sha256 } from '../admin/context.js'
+import { FailureBudget, insertAuditEvent } from '../audit.js'
+import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
 import {
   createPinnedLookup,
   resolvesGloballyRoutable,
@@ -547,7 +549,7 @@ ${hidden}
 <input id="credential" name="credential" type="password" autocomplete="off" required>
 <button type="submit">Authorize</button>
 </form>
-<p class="muted">Accepted credentials: a master admin token, operator API key (<code>ofk_…</code>), member credential (<code>ofm_…</code>), or worker token (<code>ofw_…</code>).</p>
+<p class="muted">Accepted credentials: a master admin token, operator API key (<code>ofk_…</code>), member credential (<code>ofm_…</code>, only for members without two-factor authentication), or worker token (<code>ofw_…</code>).</p>
 </main></body></html>`
 }
 
@@ -846,6 +848,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
   const app = new Hono()
   const rateLimits = { ...DEFAULT_RATE_LIMIT, ...config.rateLimit }
   const rateLimiter = new FixedWindowRateLimiter()
+  /** Caps refusal events like the management API's credential failures. */
+  const refusalBudget = new FailureBudget(300, 60_000)
   const rateLimitExceeded = (c: Context, bucket: string, limit: number): Response | null => {
     if (rateLimiter.hit(`${bucket}:${clientIp(c, config)}`, limit, rateLimits.windowMs)) {
       return null
@@ -1084,6 +1088,36 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
           'Credential was not recognized or is no longer active.'
         ),
         401
+      )
+    }
+    // A member with a second factor cannot delegate its bare credential.
+    if (principal.type === 'member' && !(await memberCredentialUsable(deps.pool, principal.id))) {
+      if (refusalBudget.take())
+        await insertAuditEvent(deps.pool, {
+          actorKind: 'member',
+          actorId: principal.id,
+          action: 'auth.member_credential.refused',
+          resourceKind: 'auth',
+          resourceId: principal.id,
+          outcome: 'denied',
+          sourceIp: clientIp(c, config),
+          details: { reason: 'second_factor_enrolled', route: '/oauth/authorize', clientId },
+        }).catch((error: unknown) =>
+          console.error(
+            '[openflare-plane] audit write failed:',
+            error instanceof Error ? error.message : error
+          )
+        )
+      c.header('cache-control', 'no-store')
+      return c.html(
+        authorizationPage(
+          authParams,
+          client.clientName,
+          urls.resource,
+          redirectUri,
+          MEMBER_CREDENTIAL_REQUIRES_SESSION.message
+        ),
+        403
       )
     }
 

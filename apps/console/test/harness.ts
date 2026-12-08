@@ -7,6 +7,7 @@ import { readFile } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { join } from 'node:path'
 import { Pool } from 'pg'
+import type { Browser, BrowserContext, BrowserContextOptions } from 'playwright'
 // @ts-expect-error -- plane has no exported types entrypoint for its src
 import { createApp } from '../../plane/src/routes.js'
 // @ts-expect-error -- same workspace source import as the plane factory
@@ -23,7 +24,10 @@ import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
+/** The console admin password (`CONSOLE_AUTH_PASSWORD`). The plane checks it
+ *  on sign-in as login `admin`. */
 export const PASSWORD = 'console-e2e-password'
+/** Only for a console booted with `legacyBasicAuth`. */
 export const AUTH = 'Basic ' + Buffer.from(`admin:${PASSWORD}`).toString('base64')
 
 class MemoryBundles {
@@ -52,13 +56,32 @@ export interface Harness {
   planeServer: Server
   consoleProc: ChildProcess
   consolePort: number
+  /** Set with `consolePublicOrigin`: `http://localhost:<consolePort>`, the
+   *  passkey relying party the plane was configured with. */
+  consoleOrigin?: string
   close: () => Promise<void>
 }
 
-export async function bootHarness(git?: {
-  gitCatalogUrl: string
-  gitRunnerToken: string
-}): Promise<Harness> {
+/** A port nothing listens on right now (the console binds it next). */
+async function freePort(): Promise<number> {
+  const probe = createServer()
+  await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r))
+  const port = (probe.address() as { port: number }).port
+  await new Promise<void>((r) => probe.close(() => r()))
+  return port
+}
+
+export async function bootHarness(
+  git?: {
+    gitCatalogUrl: string
+    gitRunnerToken: string
+  },
+  options: { legacyBasicAuth?: boolean; consolePublicOrigin?: boolean } = {}
+): Promise<Harness> {
+  // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be
+  // known before the plane is configured.
+  const fixedPort = options.consolePublicOrigin ? await freePort() : 0
+  const consoleOrigin = fixedPort ? `http://localhost:${fixedPort}` : undefined
   const url = process.env.DATABASE_URL
   if (!url) throw new Error('DATABASE_URL required')
   // hermetic database per harness: vitest runs test files in parallel, and
@@ -79,12 +102,14 @@ export async function bootHarness(git?: {
     bundleStore: new MemoryBundles() as never,
     assetStore: new MemoryAssetStore(),
     adminToken: TOKEN,
+    consolePassword: PASSWORD,
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
     metrics: testMetricsStore(),
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
+    ...(consoleOrigin ? { consolePublicOrigin: consoleOrigin } : {}),
   })
   // PLANE_WRITE_DELAY_MS (tests only, unset in CI): inject latency into the
   // plane's write path only, emulating a plane whose writes lose races
@@ -144,10 +169,11 @@ export async function bootHarness(git?: {
   const consoleProc = spawn(process.execPath, [join(process.cwd(), 'server/main.mjs')], {
     env: {
       ...process.env,
-      PORT: '0',
+      PORT: String(fixedPort),
       PLANE_URL: `http://127.0.0.1:${planePort}`,
       PLANE_ADMIN_TOKEN: TOKEN,
       CONSOLE_AUTH_PASSWORD: PASSWORD,
+      CONSOLE_LEGACY_BASIC_AUTH: options.legacyBasicAuth ? 'true' : '',
     },
     stdio: 'pipe',
   })
@@ -182,10 +208,71 @@ export async function bootHarness(git?: {
       await maint.end()
     }
   }
-  return { pool, planeServer, consoleProc, consolePort, close }
+  return { pool, planeServer, consoleProc, consolePort, consoleOrigin, close }
 }
 
-/** Minimal api helper through the console proxy (basic auth). */
+/** Sign in through the console's sign-in endpoint and return the session
+ *  cookie (`of_session=…`: the plain-HTTP loopback fallback). */
+export async function signIn(
+  consolePort: number,
+  login = 'admin',
+  password = PASSWORD
+): Promise<string> {
+  const res = await fetch(`http://127.0.0.1:${consolePort}/api/v1/auth/sign-in`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
+    body: JSON.stringify({ login, password }),
+  })
+  if (res.status !== 201) throw new Error(`sign-in failed: ${res.status} ${await res.text()}`)
+  const cookie = res.headers.getSetCookie().find((c) => c.startsWith('of_session='))
+  if (!cookie) throw new Error('sign-in set no session cookie')
+  return cookie.split(';')[0]!
+}
+
+const adminCookies = new Map<number, Promise<string>>()
+/** One cached admin session per console, for API calls made by tests. */
+export function adminCookie(consolePort: number): Promise<string> {
+  let cookie = adminCookies.get(consolePort)
+  if (!cookie) {
+    cookie = signIn(consolePort)
+    cookie.catch(() => adminCookies.delete(consolePort))
+    adminCookies.set(consolePort, cookie)
+  }
+  return cookie
+}
+
+/**
+ * A browser context signed in to the console. `viaPage` fills in the real
+ * sign-in form; otherwise the context's own request client posts to the same
+ * endpoint (the cookie lands in the context's jar either way).
+ */
+export async function signedInContext(
+  browser: Browser,
+  consolePort: number,
+  options: BrowserContextOptions & { login?: string; password?: string; viaPage?: boolean } = {}
+): Promise<BrowserContext> {
+  const { login = 'admin', password = PASSWORD, viaPage = false, ...contextOptions } = options
+  const origin = `http://127.0.0.1:${consolePort}`
+  const ctx = await browser.newContext(contextOptions)
+  if (viaPage) {
+    const page = await ctx.newPage()
+    await page.goto(origin + '/sign-in', { waitUntil: 'domcontentloaded' })
+    await page.getByLabel('Login').fill(login)
+    await page.getByLabel('Password').fill(password)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.waitForURL((url) => url.pathname !== '/sign-in')
+    await page.close()
+  } else {
+    const res = await ctx.request.post(origin + '/api/v1/auth/sign-in', {
+      headers: { 'x-openflare-console-request': '1' },
+      data: { login, password },
+    })
+    if (res.status() !== 201) throw new Error(`sign-in failed: ${res.status()} ${await res.text()}`)
+  }
+  return ctx
+}
+
+/** Minimal api helper through the console proxy, as the signed-in admin. */
 export async function api(
   consolePort: number,
   method: string,
@@ -196,7 +283,7 @@ export async function api(
   const res = await fetch(`http://127.0.0.1:${consolePort}${path}`, {
     method,
     headers: {
-      authorization: AUTH,
+      cookie: await adminCookie(consolePort),
       ...(mutation ? { 'x-openflare-console-request': '1' } : {}),
       ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
     },

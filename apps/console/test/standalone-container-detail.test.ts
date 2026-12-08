@@ -12,9 +12,9 @@ import {
   type Component,
 } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import OverviewPage from '~/pages/containers/s/[name]/index.vue'
-import DeploymentsPage from '~/pages/containers/s/[name]/deployments.vue'
-import DomainsPage from '~/pages/containers/s/[name]/domains.vue'
+import OverviewPage from '~/pages/apps/[name]/index.vue'
+import DeploymentsPage from '~/pages/apps/[name]/deployments.vue'
+import DomainsPage from '~/pages/apps/[name]/domains.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'

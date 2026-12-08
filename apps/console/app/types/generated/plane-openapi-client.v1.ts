@@ -5,6 +5,7 @@ import type {
   AuditEvent,
   BackupSettings,
   BackupableVolume,
+  ConsoleSession,
   Container,
   ContainerDeployment,
   ContainerInput,
@@ -21,11 +22,14 @@ import type {
   NotificationChannel,
   NotificationDelivery,
   Op,
+  Passkey,
   Preview,
   PreviewSettings,
   Project,
   Queue,
   R2Bucket,
+  StepUpAction,
+  StepUpPolicy,
   Team,
   VolumeBackup,
   VolumeBackupPolicy,
@@ -306,6 +310,529 @@ export class PlaneOpenApiClient {
         recorded: true
       }
     }>('POST', `/api/v1/audit-events`, {}, args.body)
+  }
+
+  async getAuthMfa(_args: Record<string, never>): Promise<{
+    data: {
+      totp: {
+        enrolled: boolean
+        confirmedAt: string | null
+        pendingExpiresAt: string | null
+      }
+      passkeys: {
+        available: boolean
+        rpId?: string
+        origin?: string
+        unavailableReason?: 'not_configured' | 'invalid_origin'
+        unavailableMessage?: string
+        max: number
+        items: Array<Passkey>
+      }
+      recoveryCodes: {
+        remaining: number
+      }
+    }
+  }> {
+    return this.request<{
+      data: {
+        totp: {
+          enrolled: boolean
+          confirmedAt: string | null
+          pendingExpiresAt: string | null
+        }
+        passkeys: {
+          available: boolean
+          rpId?: string
+          origin?: string
+          unavailableReason?: 'not_configured' | 'invalid_origin'
+          unavailableMessage?: string
+          max: number
+          items: Array<Passkey>
+        }
+        recoveryCodes: {
+          remaining: number
+        }
+      }
+    }>('GET', `/api/v1/auth/mfa`, {}, undefined)
+  }
+
+  async postAuthMfaPasskeys(args: {
+    body: {
+      response: {
+        id: string
+        rawId: string
+        type: 'public-key'
+        response: {
+          clientDataJSON: string
+          attestationObject: string
+          authenticatorData?: string
+          transports?: Array<string>
+          publicKeyAlgorithm?: number
+          publicKey?: string
+        }
+        authenticatorAttachment?: 'platform' | 'cross-platform'
+        clientExtensionResults?: Record<string, unknown>
+      }
+      nickname: string
+    }
+  }): Promise<{
+    data: {
+      enrolled: true
+      passkey: Passkey
+      aal: 2
+      recoveryCodes: Array<string>
+      token: string
+      session: ConsoleSession
+    }
+  }> {
+    return this.request<{
+      data: {
+        enrolled: true
+        passkey: Passkey
+        aal: 2
+        recoveryCodes: Array<string>
+        token: string
+        session: ConsoleSession
+      }
+    }>('POST', `/api/v1/auth/mfa/passkeys`, {}, args.body)
+  }
+
+  async postAuthMfaPasskeysOptions(args: {
+    body: {
+      password: string
+    }
+  }): Promise<{
+    data: {
+      options: Record<string, unknown>
+      expiresAt: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        options: Record<string, unknown>
+        expiresAt: string | null
+      }
+    }>('POST', `/api/v1/auth/mfa/passkeys/options`, {}, args.body)
+  }
+
+  async patchAuthMfaPasskeysById(args: {
+    path: {
+      id: string
+    }
+    body: {
+      nickname: string
+    }
+  }): Promise<{
+    data: Passkey
+  }> {
+    return this.request<{
+      data: Passkey
+    }>('PATCH', `/api/v1/auth/mfa/passkeys/${encodeURIComponent(args.path['id'])}`, {}, args.body)
+  }
+
+  async deleteAuthMfaPasskeysById(args: {
+    path: {
+      id: string
+    }
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
+  }): Promise<{
+    data: {
+      removed: true
+      lastFactor: boolean
+      recoveryCodesDeleted: number
+      sessionsRevoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        removed: true
+        lastFactor: boolean
+        recoveryCodesDeleted: number
+        sessionsRevoked: number
+      }
+    }>('DELETE', `/api/v1/auth/mfa/passkeys/${encodeURIComponent(args.path['id'])}`, {}, args.body)
+  }
+
+  async postAuthMfaRecoveryCodes(args: {
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
+  }): Promise<{
+    data: {
+      recoveryCodes: Array<string>
+    }
+  }> {
+    return this.request<{
+      data: {
+        recoveryCodes: Array<string>
+      }
+    }>('POST', `/api/v1/auth/mfa/recovery-codes`, {}, args.body)
+  }
+
+  async postAuthMfaTotp(args: {
+    body: {
+      password: string
+    }
+  }): Promise<{
+    data: {
+      secret: string
+      otpauthUri: string
+      expiresAt: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        secret: string
+        otpauthUri: string
+        expiresAt: string | null
+      }
+    }>('POST', `/api/v1/auth/mfa/totp`, {}, args.body)
+  }
+
+  async deleteAuthMfaTotp(args: {
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
+  }): Promise<{
+    data: {
+      removed: true
+      lastFactor: boolean
+      recoveryCodesDeleted: number
+      sessionsRevoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        removed: true
+        lastFactor: boolean
+        recoveryCodesDeleted: number
+        sessionsRevoked: number
+      }
+    }>('DELETE', `/api/v1/auth/mfa/totp`, {}, args.body)
+  }
+
+  async postAuthMfaTotpConfirm(args: {
+    body: {
+      code: string
+    }
+  }): Promise<{
+    data: {
+      enrolled: true
+      aal: 2
+      recoveryCodes: Array<string>
+      token: string
+      session: ConsoleSession
+    }
+  }> {
+    return this.request<{
+      data: {
+        enrolled: true
+        aal: 2
+        recoveryCodes: Array<string>
+        token: string
+        session: ConsoleSession
+      }
+    }>('POST', `/api/v1/auth/mfa/totp/confirm`, {}, args.body)
+  }
+
+  async getAuthSession(_args: Record<string, never>): Promise<{
+    data: {
+      principal: {
+        kind: 'admin' | 'member'
+        login: string
+      }
+      aal: number
+      session: ConsoleSession | null
+      secondFactorRequired: boolean
+      secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+    }
+  }> {
+    return this.request<{
+      data: {
+        principal: {
+          kind: 'admin' | 'member'
+          login: string
+        }
+        aal: number
+        session: ConsoleSession | null
+        secondFactorRequired: boolean
+        secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+      }
+    }>('GET', `/api/v1/auth/session`, {}, undefined)
+  }
+
+  async getAuthSessions(_args: Record<string, never>): Promise<{
+    data: Array<ConsoleSession>
+  }> {
+    return this.request<{
+      data: Array<ConsoleSession>
+    }>('GET', `/api/v1/auth/sessions`, {}, undefined)
+  }
+
+  async postAuthSessionsRevokeOthers(_args: Record<string, never>): Promise<{
+    data: {
+      revoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        revoked: number
+      }
+    }>('POST', `/api/v1/auth/sessions/revoke-others`, {}, undefined)
+  }
+
+  async deleteAuthSessionsById(args: {
+    path: {
+      id: string
+    }
+  }): Promise<{
+    data: {
+      id: string
+      revoked: true
+    }
+  }> {
+    return this.request<{
+      data: {
+        id: string
+        revoked: true
+      }
+    }>('DELETE', `/api/v1/auth/sessions/${encodeURIComponent(args.path['id'])}`, {}, undefined)
+  }
+
+  async postAuthSignIn(args: {
+    body: {
+      login: string
+      password: string
+    }
+  }): Promise<{
+    data: {
+      token: string
+      principal: {
+        kind: 'admin' | 'member'
+        login: string
+      }
+      session: ConsoleSession
+      secondFactorRequired: boolean
+      secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+    }
+  }> {
+    return this.request<{
+      data: {
+        token: string
+        principal: {
+          kind: 'admin' | 'member'
+          login: string
+        }
+        session: ConsoleSession
+        secondFactorRequired: boolean
+        secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+      }
+    }>('POST', `/api/v1/auth/sign-in`, {}, args.body)
+  }
+
+  async postAuthSignOut(_args: Record<string, never>): Promise<{
+    data: {
+      signedOut: true
+    }
+  }> {
+    return this.request<{
+      data: {
+        signedOut: true
+      }
+    }>('POST', `/api/v1/auth/sign-out`, {}, undefined)
+  }
+
+  async getAuthStepUpActions(_args: Record<string, never>): Promise<{
+    data: {
+      categories: Array<{
+        id:
+          | 'auth'
+          | 'identity'
+          | 'destructive'
+          | 'secrets'
+          | 'installation'
+          | 'sensitive_reads'
+          | 'workers'
+          | 'containers'
+          | 'data'
+          | 'domains'
+          | 'teams'
+          | 'operations'
+        label: string
+        actions: Array<StepUpAction>
+      }>
+    }
+  }> {
+    return this.request<{
+      data: {
+        categories: Array<{
+          id:
+            | 'auth'
+            | 'identity'
+            | 'destructive'
+            | 'secrets'
+            | 'installation'
+            | 'sensitive_reads'
+            | 'workers'
+            | 'containers'
+            | 'data'
+            | 'domains'
+            | 'teams'
+            | 'operations'
+          label: string
+          actions: Array<StepUpAction>
+        }>
+      }
+    }>('GET', `/api/v1/auth/step-up/actions`, {}, undefined)
+  }
+
+  async getAuthStepUpPolicy(_args: Record<string, never>): Promise<{
+    data: StepUpPolicy
+  }> {
+    return this.request<{
+      data: StepUpPolicy
+    }>('GET', `/api/v1/auth/step-up/policy`, {}, undefined)
+  }
+
+  async putAuthStepUpPolicy(args: {
+    body: {
+      preset?: 'recommended' | 'strict' | 'off'
+      requireEnrollment?: 'off' | 'admin' | 'everyone'
+      signInRequired?: boolean
+      graceMinutes?: number
+      memberBearerAllowed?: boolean
+      actions?: {
+        [key: string]: 'off' | 'grace' | 'always' | null
+      }
+    }
+  }): Promise<{
+    data: StepUpPolicy
+  }> {
+    return this.request<{
+      data: StepUpPolicy
+    }>('PUT', `/api/v1/auth/step-up/policy`, {}, args.body)
+  }
+
+  async postAuthVerify(args: {
+    body:
+      | {
+          method: 'totp' | 'recovery'
+          code: string
+        }
+      | {
+          method: 'passkey'
+          response: {
+            id: string
+            rawId: string
+            type: 'public-key'
+            response: {
+              clientDataJSON: string
+              authenticatorData: string
+              signature: string
+              userHandle?: string
+            }
+            authenticatorAttachment?: 'platform' | 'cross-platform'
+            clientExtensionResults?: Record<string, unknown>
+          }
+        }
+  }): Promise<{
+    data: {
+      token: string
+      principal: {
+        kind: 'admin' | 'member'
+        login: string
+      }
+      aal: 2
+      session: ConsoleSession
+      recoveryCodesRemaining?: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        token: string
+        principal: {
+          kind: 'admin' | 'member'
+          login: string
+        }
+        aal: 2
+        session: ConsoleSession
+        recoveryCodesRemaining?: number
+      }
+    }>('POST', `/api/v1/auth/verify`, {}, args.body)
+  }
+
+  async postAuthVerifyOptions(args: {
+    body: {
+      purpose: 'sign_in' | 'step_up'
+    }
+  }): Promise<{
+    data: {
+      options: Record<string, unknown>
+      expiresAt: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        options: Record<string, unknown>
+        expiresAt: string | null
+      }
+    }>('POST', `/api/v1/auth/verify/options`, {}, args.body)
   }
 
   async getBackupDestinations(_args: Record<string, never>): Promise<unknown> {
@@ -4885,6 +5412,30 @@ export class PlaneOpenApiClient {
     )
   }
 
+  async deleteMembersByLoginMfa(args: {
+    path: {
+      login: string
+    }
+  }): Promise<{
+    data: {
+      login: string
+      totpRemoved: boolean
+      passkeysRemoved: number
+      recoveryCodesDeleted: number
+      sessionsRevoked: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        login: string
+        totpRemoved: boolean
+        passkeysRemoved: number
+        recoveryCodesDeleted: number
+        sessionsRevoked: number
+      }
+    }>('DELETE', `/api/v1/members/${encodeURIComponent(args.path['login'])}/mfa`, {}, undefined)
+  }
+
   async postMembersByLoginRotate(args: {
     path: {
       login: string
@@ -5952,4 +6503,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 306 as const
+export const generatedOpenApiOperationCount = 327 as const
