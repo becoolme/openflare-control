@@ -453,6 +453,59 @@ maybe('backup module e2e', () => {
     }
   })
 
+  it('applies the private-network egress policy to backup endpoints', async () => {
+    const base = {
+      endpoint: 'https://minio.example.com',
+      bucket: 'b',
+      accessKey: 'AKIDEXAMPLE',
+      secretKey: 'endpoint-egress-test-secret',
+    }
+    try {
+      for (const endpoint of [
+        'http://127.0.0.1:9000',
+        'http://[::1]:9000',
+        'http://localhost:9000',
+        'http://169.254.10.20',
+        'http://169.254.169.254',
+        'http://100.100.100.200',
+        'http://[fd00:ec2::254]',
+        'http://metadata.google.internal',
+      ]) {
+        const rejected = await call('POST', '/api/v1/backup-destinations', {
+          ...base,
+          name: 'egress-rejected',
+          endpoint,
+        })
+        expect(rejected.status, endpoint).toBe(400)
+        expect(rejected.body.error.message).toMatch(/endpoint host is not allowed/)
+      }
+
+      let index = 0
+      for (const endpoint of [
+        'http://10.0.0.20:9000',
+        'http://172.16.0.10',
+        'http://192.168.1.20',
+        'http://[fd12::5]:9000',
+        'https://minio.example.com',
+        'http://minio:9000/backups',
+      ]) {
+        index += 1
+        const created = await call('POST', '/api/v1/backup-destinations', {
+          ...base,
+          name: `egress-accepted-${index}`,
+          endpoint,
+        })
+        expect(created.status, endpoint).toBe(201)
+        const id = created.body.data.destination.id
+        expect((await call('DELETE', `/api/v1/backup-destinations/${id}`)).status).toBe(200)
+      }
+    } finally {
+      await pool.query(
+        "delete from plane_backup_destinations where name='egress-rejected' or name like 'egress-accepted-%'"
+      )
+    }
+  })
+
   async function completeWithLeakyErrors(secretKey: string, accessKey: string) {
     const created = await call('POST', '/api/v1/backup-destinations', {
       name: 'leaky',
