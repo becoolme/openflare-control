@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { type AdminDeps, iso, parse, readJson, rows, s } from './context.js'
 import { Readable } from 'node:stream'
-import { expireStaleBackupJobs } from '../backupLeases.js'
+import { enqueueBackupJob } from '../backupEnqueue.js'
 import { blockedEgressHost } from '../outboundUrl.js'
 
 const backupKind = z.enum(['manual', 'scheduled', 'pre-upgrade'])
@@ -86,28 +86,14 @@ export function registerBackups(app: Hono, deps: AdminDeps): void {
       z.object({ kind: backupKind.optional() }).strict(),
       await readJson(c).catch(() => ({}))
     )
-    // A dead runner's job must not hold the serialization slot forever.
-    await expireStaleBackupJobs(deps.pool)
-    const [busy] = await rows(
-      deps,
-      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
-    )
-    if (busy) {
-      throw new OfControlError(
-        409,
-        'A backup job is already pending or running — backups are serialized',
-        'OF_BACKUP_BUSY'
-      )
-    }
-    const id = randomBytes(13).toString('hex')
-    const kind = body.kind ?? 'manual'
-    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
-      id,
-      kind,
-      'pending',
-    ])
-    auditHint(c, { resourceId: id, details: { kind } })
-    return c.json({ data: { id, kind, status: 'pending' } }, 201)
+    // The insert is the single-flight check: concurrent triggers are decided
+    // by the one-active unique index, not by a separate read.
+    const job = await enqueueBackupJob(deps.pool, {
+      kind: body.kind ?? 'manual',
+      busyMessage: 'A backup job is already pending or running — backups are serialized',
+    })
+    auditHint(c, { resourceId: job.id, details: { kind: job.kind } })
+    return c.json({ data: job }, 201)
   })
 
   app.get('/api/v1/backups', async (c) => {

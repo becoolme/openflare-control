@@ -260,6 +260,79 @@ maybe('backup module e2e', () => {
     await call('DELETE', `/api/internal/backup/jobs/${created.body.data.id}`, undefined, runner)
   })
 
+  async function activeJobIds(): Promise<string[]> {
+    const res = await pool.query(
+      "select id from plane_backup_jobs where status in ('pending','running') order by id"
+    )
+    return res.rows.map((r) => String(r.id))
+  }
+
+  async function expectSingleFlight(results: Array<{ status: number; body: any }>) {
+    const created = results.filter((r) => r.status === 201)
+    const refused = results.filter((r) => r.status === 409)
+    expect(created).toHaveLength(1)
+    expect(refused).toHaveLength(results.length - 1)
+    for (const r of refused) expect(r.body.error.code).toBe('OF_BACKUP_BUSY')
+    const active = await activeJobIds()
+    expect(active).toEqual([created[0]!.body.data.id])
+  }
+
+  it('rejects a second active job at the database level', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    await pool.query(
+      "insert into plane_backup_jobs (id, kind, status) values ('active-one', 'manual', 'pending')"
+    )
+    await expect(
+      pool.query(
+        "insert into plane_backup_jobs (id, kind, status) values ('active-two', 'manual', 'running')"
+      )
+    ).rejects.toMatchObject({
+      code: '23505',
+      constraint: 'plane_backup_jobs_one_active',
+    })
+    await pool.query('delete from plane_backup_jobs')
+  })
+
+  it('admits exactly one of many parallel operator triggers', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () => call('POST', '/api/v1/backups', { kind: 'manual' }))
+    )
+    await expectSingleFlight(results)
+    await pool.query('delete from plane_backup_jobs')
+  })
+
+  it('admits exactly one job when operator and runner triggers race', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    const results = await Promise.all([
+      ...Array.from({ length: 4 }, () => call('POST', '/api/v1/backups', { kind: 'manual' })),
+      ...Array.from({ length: 4 }, () =>
+        call('POST', '/api/internal/backup/jobs', { kind: 'scheduled' }, runner)
+      ),
+    ])
+    await expectSingleFlight(results)
+    await pool.query('delete from plane_backup_jobs')
+  })
+
+  it('reaps a stale job before deciding the enqueue is busy', async () => {
+    await pool.query('delete from plane_backup_jobs')
+    const staleId = `stale${randomBytes(6).toString('hex')}`
+    await pool.query(
+      `insert into plane_backup_jobs (id, kind, status, requested_at)
+       values ($1, 'scheduled', 'pending', now() - interval '25 hours')`,
+      [staleId]
+    )
+    const created = await call('POST', '/api/v1/backups', { kind: 'manual' })
+    expect(created.status).toBe(201)
+    const stale = await pool.query('select status, error from plane_backup_jobs where id=$1', [
+      staleId,
+    ])
+    expect(stale.rows[0].status).toBe('failed')
+    expect(stale.rows[0].error).toMatch(/no backup runner claimed/i)
+    expect(await activeJobIds()).toEqual([created.body.data.id])
+    await pool.query('delete from plane_backup_jobs')
+  })
+
   it('manages destinations dynamically: encrypted at rest, write-only, plural', async () => {
     const dest = {
       name: 'offsite-r2',
