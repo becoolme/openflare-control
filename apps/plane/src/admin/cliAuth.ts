@@ -63,10 +63,12 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     )
     // Each `of login` run has a fresh PKCE challenge, so one challenge is
     // approved at most once: reopening the link after approving is refused.
+    // The unique index on `challenge` makes this safe under concurrency: a
+    // second approval waits for the first insert and then inserts nothing.
     const { rowCount } = await deps.pool.query(
       `insert into plane_cli_auth_codes (code_hash,challenge,label,expires_at)
-       select $1,$2,$3, now() + make_interval(secs => $4)
-        where not exists (select 1 from plane_cli_auth_codes where challenge=$2)`,
+       values ($1,$2,$3, now() + make_interval(secs => $4))
+       on conflict (challenge) do nothing`,
       [sha256hex(code), body.challenge, body.label, CODE_TTL_SECONDS]
     )
     auditHint(c, { resourceKind: 'cli_auth', details: { label: body.label } })

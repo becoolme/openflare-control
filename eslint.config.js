@@ -38,6 +38,8 @@ export default [
       // Deliberately minimal app sources for the Docker template e2e; some use
       // JSX and are not part of the repository's TypeScript build.
       'packages/app-build/test/fixtures/apps/**',
+      // Generated from templates/*/template.yaml by scripts/templates/generate.mjs.
+      'apps/plane/src/containerTemplates.generated.ts',
     ],
   },
   {
