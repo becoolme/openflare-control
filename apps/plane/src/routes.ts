@@ -36,6 +36,7 @@ import {
   browserRunArtifactRef,
   contentTypeMatchesAction,
 } from './browserRunArtifacts.js'
+import { browserRunPayloadForCell } from './browserRunPayload.js'
 import {
   D1_TRANSFER_ARTIFACT_ID_SHAPE,
   D1_TRANSFER_BYTES_HEADER,
@@ -1234,7 +1235,7 @@ export function createApp(deps: AppDeps): Hono {
             kind: r.kind,
             workerId: r.worker_id ?? '',
             resourceKey: r.resource_key ?? '',
-            payload: r.payload,
+            payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload),
             expiresAt: r.expires_at ? Math.floor(new Date(r.expires_at).getTime() / 1000) : null,
           })),
         },
