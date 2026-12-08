@@ -42,6 +42,8 @@ import {
   workerId,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { mapTlsWireFields, runManualTlsCheck } from '../tlsVerification.js'
+import { scheduleContainerTlsAudit } from '../containerTlsAudit.js'
 import { takePreDeployBackups, type PreDeployBackupResult } from '../preDeployBackups.js'
 import type { Series } from '../metrics/types.js'
 import {
@@ -93,6 +95,27 @@ import {
 import { loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
+  DEFAULT_ROLLBACK_RETENTION,
+  MAX_ROLLBACK_RETENTION,
+  MIN_ROLLBACK_RETENTION,
+  planContainerRollback,
+  rollbackContainerInput,
+  rollbackRetentionInput,
+  sameEnvDiff,
+  type ContainerRollbackEnvDiff,
+} from '../containerRollbackPlanner.js'
+import {
+  buildEnvSnapshot,
+  currentEnvSnapshot,
+  decryptEnvSnapshot,
+  diffEnvironment,
+  encryptEnvSnapshot,
+  envSnapshotKeys,
+  specWithFrozenEnv,
+  type ContainerSecretValue,
+  type FrozenContainerEnvSnapshot,
+} from '../containerRollbackState.js'
+import {
   DEFAULT_ENVIRONMENT,
   assertEnvironmentNameFree,
   ensureEnvironment,
@@ -126,6 +149,7 @@ const CONTAINER_METRICS = [
 const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
 const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
 const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
+const newEnvSnapshotId = () => 'env_' + randomBytes(10).toString('hex')
 
 const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
 
@@ -303,7 +327,9 @@ async function hostnamesOf(db: Db, containerIds: string[]): Promise<Map<string, 
   const list = await rows(
     db,
     `select container_id, hostname, container_port, status, kind,
-            verification_token, verification_expires_at
+            verification_token, verification_expires_at,
+            tls_status, tls_error, tls_error_kind, tls_checked_at, cert_expires_at,
+            tls_action_required, tls_next_retry_at
        from plane_hostnames where container_id = any($1::text[]) order by hostname`,
     [containerIds]
   )
@@ -361,7 +387,7 @@ function mapPublicPort(
   }
 }
 
-const mapHostname = (r: Row) => ({
+const mapHostname = (r: Row, tlsIntervalMs?: number) => ({
   hostname: s(r.hostname),
   portName: s(r.container_port),
   status: s(r.status),
@@ -375,6 +401,18 @@ const mapHostname = (r: Row) => ({
         },
       }
     : {}),
+  ...mapTlsWireFields(
+    {
+      tls_status: r.tls_status,
+      tls_error: r.tls_error,
+      tls_error_kind: r.tls_error_kind,
+      tls_checked_at: r.tls_checked_at,
+      cert_expires_at: r.cert_expires_at,
+      tls_action_required: r.tls_action_required,
+      tls_next_retry_at: r.tls_next_retry_at,
+    },
+    tlsIntervalMs
+  ),
 })
 
 function mapContainer(
@@ -383,7 +421,8 @@ function mapContainer(
   secrets: Row[],
   runtime: ContainerRuntimeView | null,
   publicPorts: Row[] = [],
-  pool: OfPublicTcpCapability | null = null
+  pool: OfPublicTcpCapability | null = null,
+  tlsIntervalMs?: number
 ) {
   const mappedPorts = publicPorts.map((p) => mapPublicPort(p, pool, runtime))
   const spec = r.spec ? (r.spec as ContainerSpec) : null
@@ -399,6 +438,8 @@ function mapContainer(
     environmentId: s(r.environment_id),
     status: s(r.status),
     activeDeploymentId: r.active_deployment_id == null ? null : s(r.active_deployment_id),
+    rollbackRetention:
+      r.rollback_retention == null ? DEFAULT_ROLLBACK_RETENTION : Number(r.rollback_retention),
     spec: spec ? publicSpec(spec) : null,
     /** Set when created from a template; `connection` masks the password. */
     template:
@@ -412,7 +453,7 @@ function mapContainer(
               ? templateConnectionOf(s(r.template_id), s(r.name), spec, mappedPorts)
               : null,
           },
-    hostnames: hostnames.map(mapHostname),
+    hostnames: hostnames.map((host) => mapHostname(host, tlsIntervalMs)),
     publicPorts: mappedPorts,
     secrets: secrets.map((x) => s(x.key)),
     /** Runner-reported state; null until the cell first reports it. */
@@ -445,7 +486,12 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
   createdBy: r.created_by == null ? null : s(r.created_by),
   createdAt: iso(r.created_at),
   active: s(r.deployment_id) === activeId,
+  freezeState: s(r.freeze_state) === 'frozen' ? 'frozen' : 'legacy',
+  imageDigest: r.image_digest == null ? null : s(r.image_digest),
+  envKeys: Array.isArray(r.env_keys) ? r.env_keys.map((key) => s(key)) : [],
+  sourceCommit: r.source_commit == null ? null : s(r.source_commit),
   spec: publicSpec(r.spec as ContainerSpec),
+  tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
   preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
 })
 
@@ -485,7 +531,7 @@ async function loadContainerExec(db: Db, containerId: string, execId: string): P
   return row
 }
 
-async function viewOf(db: Db, team: string, cell: string, name: string) {
+async function viewOf(db: Db, team: string, cell: string, name: string, tlsIntervalMs?: number) {
   const row = await loadContainer(db, team, cell, name)
   const id = s(row.container_id)
   // Sequential: `db` may be a single PoolClient.
@@ -500,29 +546,106 @@ async function viewOf(db: Db, team: string, cell: string, name: string) {
     secrets,
     runtime.get(id) ?? null,
     ports.get(id) ?? [],
-    pool
+    pool,
+    tlsIntervalMs
   )
+}
+
+async function secretValues(
+  client: Db,
+  cipher: AdminDeps['secrets'],
+  containerId: string
+): Promise<ContainerSecretValue[]> {
+  const list = await rows(
+    client,
+    'select key, value, as_file from plane_container_secrets where container_id=$1 order by key',
+    [containerId]
+  )
+  return list.map((row) => ({
+    name: s(row.key),
+    value: cipher.decrypt(s(row.value)),
+    asFile: row.as_file === true,
+  }))
+}
+
+/** Keep the active deployment plus the newest N other deployments (the
+ * rollback window) and remove snapshots orphaned by that bounded history.
+ * The active row is excluded explicitly instead of relying on it being the
+ * newest: `created_at` is the transaction start time, so a deployment that
+ * waited on the container lock can carry an older timestamp than a row it
+ * superseded, and rows written by other paths may be newer than the active one. */
+async function pruneDeploymentHistory(client: PoolClient, containerId: string): Promise<number> {
+  const [container] = await rows(
+    client,
+    'select rollback_retention, active_deployment_id from plane_containers where container_id=$1',
+    [containerId]
+  )
+  const retention = Number(container?.rollback_retention ?? DEFAULT_ROLLBACK_RETENTION)
+  const keep = Number.isInteger(retention)
+    ? Math.max(MIN_ROLLBACK_RETENTION, Math.min(MAX_ROLLBACK_RETENTION, retention))
+    : DEFAULT_ROLLBACK_RETENTION
+  const active = container?.active_deployment_id == null ? null : s(container.active_deployment_id)
+  const deleted = await client.query(
+    `delete from plane_container_deployments
+      where container_id=$1 and deployment_id in (
+        select deployment_id from (
+          select deployment_id,
+                 row_number() over (order by created_at desc, deployment_id desc) as rn
+            from plane_container_deployments
+           where container_id=$1 and deployment_id is distinct from $3
+        ) ranked
+        where rn > $2
+      )`,
+    [containerId, keep, active]
+  )
+  await client.query(
+    `delete from plane_container_env_snapshots snap
+      where snap.container_id=$1
+        and not exists (select 1 from plane_container_deployments dep
+                         where dep.env_snapshot_id=snap.snapshot_id)`,
+    [containerId]
+  )
+  return deleted.rowCount ?? 0
+}
+
+const bareImageDigest = (image: string): string | null => {
+  const match = image.match(/@(sha256:[0-9a-f]{64})$/)
+  return match?.[1] ?? null
 }
 
 async function insertDeployment(
   client: PoolClient,
+  cipher: AdminDeps['secrets'],
   containerId: string,
   spec: ContainerSpec,
   cause: string,
   actor: string,
   preDeployBackups: PreDeployBackupResult['backups'] = []
 ): Promise<Row> {
+  const deploymentId = newDeploymentId()
+  const snapshotId = newEnvSnapshotId()
+  const snapshot = buildEnvSnapshot(spec, await secretValues(client, cipher, containerId))
+  await client.query(
+    `insert into plane_container_env_snapshots (snapshot_id, container_id, ciphertext)
+     values ($1,$2,$3)`,
+    [snapshotId, containerId, encryptEnvSnapshot(cipher, snapshot)]
+  )
   const [dep] = await rows(
     client,
     `insert into plane_container_deployments
-       (deployment_id, container_id, spec, cause, created_by, pre_deploy_backups)
-     values ($1,$2,$3,$4,$5,$6) returning *`,
+       (deployment_id, container_id, spec, cause, created_by, image_digest, freeze_state,
+        env_snapshot_id, env_keys, source_commit, pre_deploy_backups)
+     values ($1,$2,$3,$4,$5,$6,'frozen',$7,$8,$9,$10) returning *`,
     [
-      newDeploymentId(),
+      deploymentId,
       containerId,
       JSON.stringify(spec),
       cause,
       actor,
+      bareImageDigest(spec.image),
+      snapshotId,
+      JSON.stringify(envSnapshotKeys(snapshot)),
+      null,
       JSON.stringify(preDeployBackups.map((backup) => ({ ...backup }))),
     ]
   )
@@ -530,7 +653,122 @@ async function insertDeployment(
     'update plane_containers set active_deployment_id=$2, updated_at=now() where container_id=$1',
     [containerId, dep!.deployment_id]
   )
+  await pruneDeploymentHistory(client, containerId)
   return dep!
+}
+
+async function loadRollbackTarget(
+  db: Db,
+  containerId: string,
+  deploymentId: string
+): Promise<Row | undefined> {
+  const [target] = await rows(
+    db,
+    `select dep.*, snap.ciphertext as env_snapshot_ciphertext
+       from plane_container_deployments dep
+       left join plane_container_env_snapshots snap on snap.snapshot_id=dep.env_snapshot_id
+      where dep.deployment_id=$1 and dep.container_id=$2`,
+    [deploymentId, containerId]
+  )
+  return target
+}
+
+function frozenSnapshotOf(
+  cipher: AdminDeps['secrets'],
+  target: Row
+): FrozenContainerEnvSnapshot | null {
+  if (typeof target.env_snapshot_ciphertext !== 'string' || !target.env_snapshot_ciphertext)
+    return null
+  try {
+    return decryptEnvSnapshot(cipher, target.env_snapshot_ciphertext)
+  } catch {
+    return null
+  }
+}
+
+async function rollbackPreviewOf(
+  db: Db,
+  cipher: AdminDeps['secrets'],
+  container: Row,
+  target: Row
+): Promise<{
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: string | null
+  reason: string | null
+  explanation: string
+  envDiff: ContainerRollbackEnvDiff
+  frozen: FrozenContainerEnvSnapshot | null
+}> {
+  const frozen = frozenSnapshotOf(cipher, target)
+  const current = currentEnvSnapshot(
+    container.spec as ContainerSpec,
+    await secretValues(db, cipher, s(container.container_id))
+  )
+  const envDiff = frozen
+    ? diffEnvironment(frozen, current)
+    : { frozenWins: [], removedSince: [], addedSince: [] }
+  const deploymentId = s(target.deployment_id)
+  const present = await rows(
+    db,
+    `select 1 from plane_container_runtime
+      where container_id=$1 and deployment_id=$2
+     union
+     select 1 from plane_container_instances
+      where container_id=$1 and deployment_id=$2
+     limit 1`,
+    [container.container_id, deploymentId]
+  )
+  const imageDigest = target.image_digest == null ? null : s(target.image_digest)
+  const plan = planContainerRollback(
+    {
+      frozen: s(target.freeze_state) === 'frozen' && frozen !== null,
+      imageDigest,
+      sourceCommit: target.source_commit == null ? null : s(target.source_commit),
+    },
+    {
+      containerPresent: present.length > 0,
+      // Runtime cache/registry evidence is not reported to the plane yet. A
+      // frozen registry image is therefore planned as a digest re-pull; the
+      // runner still uses its local cache when the digest happens to be there.
+      imageCached: false,
+      registryDigestAvailable: imageDigest !== null,
+    }
+  )
+  return {
+    activeDeploymentId:
+      container.active_deployment_id == null ? null : s(container.active_deployment_id),
+    targetDeploymentId: deploymentId,
+    rollbackable: plan.rollbackable,
+    mode: plan.mode,
+    reason: plan.reason,
+    explanation: plan.explanation,
+    envDiff,
+    frozen,
+  }
+}
+
+async function restoreFrozenSecrets(
+  client: PoolClient,
+  cipher: AdminDeps['secrets'],
+  containerId: string,
+  frozen: FrozenContainerEnvSnapshot
+): Promise<void> {
+  const keys = frozen.secrets.map((entry) => entry.name)
+  await client.query(
+    'delete from plane_container_secrets where container_id=$1 and not (key = any($2::text[]))',
+    [containerId, keys]
+  )
+  for (const entry of frozen.secrets) {
+    await client.query(
+      `insert into plane_container_secrets (container_id, key, value, as_file)
+       values ($1,$2,$3,$4)
+       on conflict (container_id, key) do update
+         set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
+      [containerId, entry.name, cipher.encrypt(entry.value), entry.asFile]
+    )
+  }
 }
 
 /** Ports a routed hostname points at may not disappear from the spec. */
@@ -640,6 +878,22 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       previewDomain: deps.previewDomain,
     })
 
+  const scheduleTlsAudit = (containerId: string, deploymentId: string) => {
+    const tls = deps.tlsVerification
+    if (!tls) return
+    scheduleContainerTlsAudit(
+      {
+        pool: deps.pool,
+        probe: tls.probe,
+        probeConfig: tls.probeConfig,
+        pendingWindowMs: tls.pendingWindowMs,
+        intervalMs: tls.intervalMs,
+      },
+      containerId,
+      deploymentId
+    )
+  }
+
   /**
    * Run a mutation of one existing container: per-container xact lock, row
    * lock, capability check, publication targeted at the container.
@@ -712,6 +966,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       await assertPublicPortsKept(client, id, spec)
       const dep = await insertDeployment(
         client,
+        deps.secrets,
         id,
         spec,
         cause,
@@ -889,7 +1144,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                values ($1,$2,$3,$4)`,
               [containerId, sec.name, deps.secrets.encrypt(sec.value), sec.asFile === true]
             )
-          const deployment = await insertDeployment(client, containerId, spec, 'CREATE', actorOf(c))
+          const deployment = await insertDeployment(
+            client,
+            deps.secrets,
+            containerId,
+            spec,
+            'CREATE',
+            actorOf(c)
+          )
           if (managed)
             await claimHostname(client, {
               containerId,
@@ -928,7 +1190,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         }
       )
     )
-    const container = await viewOf(deps, team, cell, body.name)
+    scheduleTlsAudit(containerId, s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
     return {
       container,
       deployment: mapDeployment(mutation.result, container.activeDeploymentId),
@@ -1196,7 +1459,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             secrets.filter((x) => x.container_id === r.container_id),
             runtime.get(s(r.container_id)) ?? null,
             publicPorts.get(s(r.container_id)) ?? [],
-            pool
+            pool,
+            deps.tlsVerification?.intervalMs
           )
         ),
       },
@@ -1205,7 +1469,9 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.get(`${base}/:name`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    return c.json({ data: { container: await viewOf(deps, team, cell, name) } })
+    return c.json({
+      data: { container: await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs) },
+    })
   })
 
   // ---------------------------------------------------------------- update
@@ -1251,7 +1517,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       },
       { preDeploy }
     )
-    const container = await viewOf(deps, team, cell, name)
+    scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return {
       container,
       deployment: mapDeployment(mutation.result, container.activeDeploymentId),
@@ -1281,12 +1548,30 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { deployments: list.map((d) => mapDeployment(d, active)) } })
   })
 
+  app.get(`${base}/:name/rollback/:deploymentId/plan`, async (c) => {
+    const { cellId: cell, teamId: team, name, deploymentId } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const target = await loadRollbackTarget(deps, s(row.container_id), deploymentId)
+    if (!target) throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+    const preview = await rollbackPreviewOf(deps, deps.secrets, row, target)
+    return c.json({
+      data: {
+        plan: {
+          activeDeploymentId: preview.activeDeploymentId,
+          targetDeploymentId: preview.targetDeploymentId,
+          rollbackable: preview.rollbackable,
+          mode: preview.mode,
+          reason: preview.reason,
+          explanation: preview.explanation,
+        },
+        envDiff: preview.envDiff,
+      },
+    })
+  })
+
   app.post(`${base}/:name/rollback`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    const body = parse(
-      z.object({ deploymentId: z.string().min(1).max(64) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(rollbackContainerInput, await readJson(c))
     // Resolve the target first so the pre-deploy backup decision can compare
     // the image majors before entering the mutation transaction.
     const pending = await loadContainer(deps, team, cell, name)
@@ -1309,19 +1594,42 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       c,
       'ROLLBACK',
       async (_spec, client, row) => {
-        const [target] = await rows(
-          client,
-          'select spec from plane_container_deployments where deployment_id=$1 and container_id=$2',
-          [body.deploymentId, row.container_id]
-        )
+        const target = await loadRollbackTarget(client, s(row.container_id), body.deploymentId)
         if (!target)
           throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
-        return target.spec as ContainerSpec
+        const preview = await rollbackPreviewOf(client, deps.secrets, row, target)
+        if (!preview.rollbackable || !preview.mode || !preview.frozen)
+          throw new OfControlError(
+            409,
+            `Deployment is not rollback-able: ${preview.explanation}`,
+            'OF_ROLLBACK_UNAVAILABLE'
+          )
+        const confirmation = body.confirmation
+        if (
+          confirmation.activeDeploymentId !== preview.activeDeploymentId ||
+          confirmation.mode !== preview.mode ||
+          !sameEnvDiff(confirmation.envDiff, preview.envDiff)
+        )
+          throw new OfControlError(
+            409,
+            'Rollback confirmation does not match the current plan; fetch the rollback plan again',
+            'OF_ROLLBACK_CONFIRMATION_REQUIRED'
+          )
+        await restoreFrozenSecrets(client, deps.secrets, s(row.container_id), preview.frozen)
+        return specWithFrozenEnv(target.spec as ContainerSpec, preview.frozen)
       },
-      { action: 'container.rollback', detail: () => ({ from: body.deploymentId }) },
+      {
+        action: 'container.rollback',
+        detail: () => ({
+          from: body.deploymentId,
+          mode: body.confirmation.mode,
+          envDiff: body.confirmation.envDiff,
+        }),
+      },
       { preDeploy }
     )
-    const container = await viewOf(deps, team, cell, name)
+    scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return c.json({
       data: {
         container,
@@ -1331,10 +1639,45 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
+  app.put(`${base}/:name/rollback-settings`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parse(rollbackRetentionInput, await readJson(c))
+    const client = await deps.pool.connect()
+    let inTransaction = false
+    try {
+      await client.query('begin')
+      inTransaction = true
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-container:${team}:${cell}:${name}`,
+      ])
+      const row = await loadContainer(client, team, cell, name, true)
+      await client.query(
+        'update plane_containers set rollback_retention=$2, updated_at=now() where container_id=$1',
+        [row.container_id, body.retention]
+      )
+      const pruned = await pruneDeploymentHistory(client, s(row.container_id))
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.rollbackSettings.set',
+        targetKind: 'container',
+        targetId: s(row.container_id),
+        detail: { retention: body.retention, prunedDeployments: pruned },
+      })
+      await client.query('commit')
+      inTransaction = false
+      return c.json({ data: { rollbackRetention: body.retention, prunedDeployments: pruned } })
+    } catch (error) {
+      if (inTransaction) await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+  })
+
   app.post(`${base}/:name/restart`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const mutation = await redeploy(c, 'RESTART', (spec) => spec, { action: 'container.restart' })
-    const container = await viewOf(deps, team, cell, name)
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return c.json({
       data: {
         container,
@@ -1583,7 +1926,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const { cellId: cell, teamId: team, name } = c.req.param()
     const row = await loadContainer(deps, team, cell, name)
     const hosts = await hostnamesOf(deps, [s(row.container_id)])
-    return c.json({ data: { domains: (hosts.get(s(row.container_id)) ?? []).map(mapHostname) } })
+    return c.json({
+      data: {
+        domains: (hosts.get(s(row.container_id)) ?? []).map((host) =>
+          mapHostname(host, deps.tlsVerification?.intervalMs)
+        ),
+      },
+    })
   })
 
   app.post(`${base}/:name/domains`, async (c) => {
@@ -1658,7 +2007,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       const updated = await client.query(
         `update plane_hostnames set status='VERIFIED', verified_at=now(), last_checked_at=now(),
                 verification_error=null, verification_token=null, verification_expires_at=null,
-                tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null
+                tls_status=null, tls_error=null, tls_error_kind=null, tls_checked_at=null, cert_expires_at=null,
+        tls_action_required=false, tls_next_retry_at=null
           where id=$1 and container_id=$2 and verification_token=$3 and verification_expires_at > now()`,
         [challenge.id, locked.container_id, challenge.verification_token]
       )
@@ -1666,6 +2016,61 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         throw new OfControlError(409, 'Verification changed. Refresh the hostname.')
     })
     return c.json({ data: { hostname: host, status: 'VERIFIED', revision: mutation.revision } })
+  })
+
+  /** Manual retry for a container custom hostname. This is the same
+   * probe+persist pipeline as the worker endpoint and the sweep, including the
+   * per-host issuance lock. */
+  app.post(`${base}/:name/domains/:hostname/tls-check`, async (c) => {
+    const tls = deps.tlsVerification
+    if (!tls) {
+      throw new OfControlError(
+        503,
+        'TLS verification is not configured on this plane',
+        'OF_TLS_PROBE_NOT_CONFIGURED'
+      )
+    }
+    const host = normalizeHostname(c.req.param('hostname'))
+    const container = await loadContainer(
+      deps,
+      c.req.param('teamId'),
+      c.req.param('cellId'),
+      c.req.param('name')
+    )
+    const [row] = await rows(
+      deps,
+      `select id, hostname, kind, status, verified_at, tls_status, tls_error, tls_error_kind,
+         tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at, route_enabled
+         from plane_hostnames where container_id=$1 and hostname=$2`,
+      [container.container_id, host]
+    )
+    if (!row) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
+    if (row.kind !== 'CUSTOM')
+      throw new OfControlError(
+        409,
+        'Managed hostnames use the platform wildcard certificate — there is no per-hostname TLS lifecycle to check'
+      )
+    if (row.status !== 'VERIFIED')
+      throw new OfControlError(
+        409,
+        'Verify DNS ownership first — the edge never routes unverified hostnames, so there is nothing to probe'
+      )
+    if (row.route_enabled === false)
+      throw new OfControlError(
+        409,
+        'Enable the hostname route first — the edge does not serve disabled routes, so there is nothing to probe'
+      )
+    const data = await runManualTlsCheck(
+      {
+        pool: deps.pool,
+        probe: tls.probe,
+        probeConfig: tls.probeConfig,
+        pendingWindowMs: tls.pendingWindowMs,
+        intervalMs: tls.intervalMs,
+      },
+      row
+    )
+    return c.json({ data })
   })
 
   app.delete(`${base}/:name/domains/:hostname`, async (c) => {
@@ -1804,7 +2209,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.get(`${base}/:name/public-ports`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    const container = await viewOf(deps, team, cell, name)
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     return c.json({ data: { publicPorts: container.publicPorts } })
   })
 

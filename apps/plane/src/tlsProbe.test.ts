@@ -14,8 +14,12 @@ import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   classifyPeerCert,
+  classifyResolutionFailure,
+  classifyTransportError,
   parseCertTime,
   probeHostnameTls,
+  summarizeAttemptFailures,
+  type AttemptOutcome,
   type TlsProbeConfig,
 } from './tlsProbe.js'
 
@@ -163,6 +167,108 @@ describe('classifyPeerCert', () => {
     )
     expect(outcome.kind).toBe('other')
     expect(outcome.ok).toBe(false)
+  })
+})
+
+const coded = (code: string) => Object.assign(new Error(code), { code })
+
+describe('classifyResolutionFailure', () => {
+  it('treats NXDOMAIN and empty record sets as definitive verdicts', () => {
+    expect(classifyResolutionFailure([coded('ENOTFOUND')])).toEqual({
+      code: 'ENOTFOUND',
+      inconclusive: false,
+    })
+    expect(classifyResolutionFailure([coded('ENODATA'), coded('ENODATA')])).toEqual({
+      code: 'ENODATA',
+      inconclusive: false,
+    })
+    expect(classifyResolutionFailure([coded('ENODATA'), coded('ENOTFOUND')])).toEqual({
+      code: 'ENOTFOUND',
+      inconclusive: false,
+    })
+  })
+
+  it('treats resolver timeouts, SERVFAIL and refusals as inconclusive', () => {
+    for (const code of ['EAI_AGAIN', 'ETIMEOUT', 'ESERVFAIL', 'EREFUSED', 'ECONNREFUSED']) {
+      expect(classifyResolutionFailure([coded(code)])).toEqual({ code, inconclusive: true })
+    }
+  })
+
+  it('is inconclusive when any lookup failed transiently, even beside an empty answer', () => {
+    expect(classifyResolutionFailure([coded('ENODATA'), coded('ETIMEOUT')])).toEqual({
+      code: 'ETIMEOUT',
+      inconclusive: true,
+    })
+  })
+
+  it('is inconclusive for errors it cannot classify', () => {
+    expect(classifyResolutionFailure([new Error('boom')])).toEqual({
+      code: null,
+      inconclusive: true,
+    })
+    expect(classifyResolutionFailure([])).toMatchObject({ inconclusive: true })
+  })
+})
+
+describe('classifyTransportError', () => {
+  it('keeps answers from the remote address as verdicts', () => {
+    for (const code of ['ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH']) {
+      expect(classifyTransportError(coded(code))).toEqual({ kind: 'connect', inconclusive: false })
+    }
+    expect(classifyTransportError(coded('EPROTO'))).toEqual({ kind: 'tls', inconclusive: false })
+    expect(classifyTransportError(coded('ERR_SSL_WRONG_VERSION_NUMBER'))).toEqual({
+      kind: 'tls',
+      inconclusive: false,
+    })
+  })
+
+  it('treats local network faults as inconclusive', () => {
+    for (const code of ['ENETUNREACH', 'EADDRNOTAVAIL', 'ENETDOWN', 'EMFILE']) {
+      expect(classifyTransportError(coded(code))).toEqual({ kind: 'connect', inconclusive: true })
+    }
+  })
+
+  it('treats resolver codes by their meaning and walks nested causes', () => {
+    expect(classifyTransportError(coded('ENOTFOUND'))).toEqual({ kind: 'dns', inconclusive: false })
+    expect(classifyTransportError(coded('EAI_AGAIN'))).toEqual({ kind: 'dns', inconclusive: true })
+    expect(
+      classifyTransportError(Object.assign(new Error('wrapped'), { cause: coded('ENETUNREACH') }))
+    ).toEqual({ kind: 'connect', inconclusive: true })
+    expect(classifyTransportError(new Error('mystery'))).toEqual({
+      kind: 'other',
+      inconclusive: false,
+    })
+  })
+})
+
+describe('summarizeAttemptFailures', () => {
+  const attempt = (kind: AttemptOutcome['kind'], inconclusive = false): AttemptOutcome => ({
+    ok: false,
+    kind,
+    error: `${kind} failure`,
+    certExpiresAt: null,
+    inconclusive,
+  })
+
+  it('is inconclusive only when every address failed locally', () => {
+    const result = summarizeAttemptFailures([attempt('connect', true), attempt('connect', true)])
+    expect(result).toMatchObject({ ok: false, kind: 'connect', inconclusive: true })
+  })
+
+  it('lets any conclusive failure decide over local faults on other addresses', () => {
+    const result = summarizeAttemptFailures([attempt('connect', true), attempt('timeout')])
+    expect(result).toEqual({
+      ok: false,
+      kind: 'timeout',
+      error: 'timeout failure',
+      certExpiresAt: null,
+    })
+  })
+
+  it('reports the most diagnostic conclusive failure', () => {
+    expect(summarizeAttemptFailures([attempt('connect'), attempt('cert-mismatch')]).kind).toBe(
+      'cert-mismatch'
+    )
   })
 })
 

@@ -29,6 +29,9 @@ describe('audit utils', () => {
     expect(auditQuery({ team: ' acme ', action: 'api_key.', actor: '', outcome: 'denied' })).toBe(
       '?team=acme&action=api_key.*&outcome=denied'
     )
+    expect(auditQuery({ resource: 'mcp_access_request:abc' })).toBe(
+      '?resource=mcp_access_request%3Aabc'
+    )
     expect(auditQuery({ outcome: 'bogus' })).toBe('')
     const q = new URLSearchParams(
       auditQuery(
@@ -73,6 +76,7 @@ describe('audit page', () => {
       onMounted,
       definePageMeta: () => undefined,
       consoleApi: api,
+      useRoute: () => ({ query: {} }),
       stepUpDownload: download,
     }))
       vi.stubGlobal(name, value)
@@ -147,6 +151,22 @@ describe('audit page', () => {
     await page.find('[data-export="csv"]').trigger('click')
     await flushPromises()
     expect(page.find('[role="alert"]').text()).toContain('was cancelled')
+  })
+
+  it('starts from review-link query parameters', async () => {
+    vi.stubGlobal('useRoute', () => ({
+      query: { action: 'mcp.access_request', resource: 'mcp_access_request:0123456789abcdef' },
+    }))
+    api.mockResolvedValue({ events: [], nextCursor: null })
+    const page = mountPage()
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/audit-events?action=mcp.access_request&resource=mcp_access_request%3A0123456789abcdef&limit=100'
+    )
+    expect(page.find('input[name="action"]').element.value).toBe('mcp.access_request')
+    expect(page.find('input[name="resource"]').element.value).toBe(
+      'mcp_access_request:0123456789abcdef'
+    )
   })
 
   it('shows the plane error (non-master access is refused)', async () => {

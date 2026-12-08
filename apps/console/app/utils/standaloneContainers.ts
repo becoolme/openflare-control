@@ -111,6 +111,7 @@ export interface StandaloneContainer {
   runtime?: StandaloneRuntime | null
   secrets?: string[]
   activeDeploymentId?: string | null
+  rollbackRetention?: number
   /** True when the image's configured user is root (uid 0); null = unknown. */
   runsAsRoot?: boolean | null
   /** False when the cell cannot enforce disk quotas for this container. */
@@ -143,6 +144,21 @@ export interface TemplateConnection {
   cli: string
 }
 
+export interface StandaloneTlsAudit {
+  version?: number
+  status?: 'ok' | 'failed' | 'unknown'
+  error?: string | null
+  checkedAt?: string
+  hostnames?: {
+    hostname: string
+    status: string
+    error: string | null
+    errorKind: string | null
+    certExpiresAt: string | null
+    actionRequired: boolean
+  }[]
+}
+
 export interface PreDeployBackup {
   backupId: string
   volumeId: string
@@ -158,13 +174,33 @@ export interface StandaloneDeployment {
   createdBy?: string | null
   active?: boolean
   createdAt: string
+  freezeState?: 'frozen' | 'legacy'
+  imageDigest?: string | null
+  envKeys?: string[]
   spec?: { image?: string; imageDigest?: string | null } | null
+  /** Post-deploy TLS evidence; null when no verified custom domain existed. */
+  tlsAudit?: StandaloneTlsAudit | null
   /** Volume backups a deploy waited for before it started. */
   preDeployBackups?: PreDeployBackup[]
   /** Older mocked shape. */
   status?: string
   image?: string
   reason?: string | null
+}
+
+export interface ContainerRollbackEnvDiff {
+  frozenWins: string[]
+  removedSince: string[]
+  addedSince: string[]
+}
+
+export interface ContainerRollbackPlan {
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: 'in-place' | 'redeploy-pinned' | 're-pull-digest' | 'rebuild-from-commit' | null
+  reason: string | null
+  explanation: string
 }
 
 export interface StandaloneDomain {
@@ -174,6 +210,15 @@ export interface StandaloneDomain {
   status?: string
   kind?: string
   verification?: { name: string; value: string; expiresAt?: string | null } | null
+  /** TLS verification lifecycle, absent while the plane has never probed. */
+  tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+  tlsError?: string | null
+  tlsErrorKind?: string | null
+  tlsCheckedAt?: string | null
+  certExpiresAt?: string | null
+  tlsActionRequired?: boolean
+  tlsNextRetryAt?: string | null
+  tlsStale?: boolean
 }
 
 export interface StandaloneInstance {

@@ -1010,6 +1010,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback/{deploymentId}/plan",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
           "schema": null,
           "typed": false
@@ -1060,6 +1065,11 @@
           "typed": false
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
           "schema": null,
           "typed": false
@@ -1081,8 +1091,13 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
@@ -1184,6 +1199,16 @@
           "repo": "control",
           "id": "container-public-tcp-typed",
           "source": "contract/definitions/container-public-tcp-typed.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-rollback",
+          "source": "contract/definitions/container-rollback.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "tls-verification",
+          "source": "contract/definitions/tls-verification.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -1659,7 +1684,44 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.min-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.omit",
-        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.wrong-type"
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.above-max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.below-min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.wrong-type"
       ]
     },
     {
@@ -6449,8 +6511,8 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
@@ -6676,6 +6738,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "tls-verification",
+          "source": "contract/definitions/tls-verification.v1.json"
+        },
         {
           "repo": "runtime",
           "id": "runtime.ack.tailConsumers",
