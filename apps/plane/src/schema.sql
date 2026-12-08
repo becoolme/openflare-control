@@ -86,6 +86,17 @@ create table if not exists plane_cli_auth_codes (
   expires_at timestamptz not null,
   used_at timestamptz
 );
+-- Concurrency-safe single approval: two requests for the same PKCE challenge
+-- must not both insert a code under READ COMMITTED. Older deployments relied
+-- on a `where not exists` guard, which a concurrent uncommitted row defeats,
+-- so deduplicate any rows it already produced before enforcing the constraint.
+-- Keep the newest-expiring row per challenge, breaking ties by code hash so
+-- repeated boots pick the same survivor.
+delete from plane_cli_auth_codes older
+  using plane_cli_auth_codes newer
+ where older.challenge = newer.challenge
+   and (older.expires_at, older.code_hash) < (newer.expires_at, newer.code_hash);
+create unique index if not exists plane_cli_auth_codes_challenge on plane_cli_auth_codes(challenge);
 
 create table if not exists plane_backup_destinations (
   id text primary key,
@@ -2176,3 +2187,35 @@ create table if not exists plane_step_up_policy (
   updated_at timestamptz not null default now(),
   updated_by text
 );
+
+-- Mediated read-only container exec operations. The command is fixed-template
+-- metadata for audit/history; `result` is copied from the verified terminal
+-- cell op so team readback does not depend on the op payload. Rows share the
+-- op's lifetime: op_id cascades, so op retention deletes the exec row and its
+-- result together with the op. Output may contain sensitive application data,
+-- just like container logs.
+create table if not exists plane_container_execs (
+  id text primary key,
+  op_id text not null references plane_cell_ops(id) on delete cascade,
+  team_id text not null,
+  cluster_id text not null,
+  container_id text not null,
+  container_name text not null default '',
+  command jsonb not null,
+  replica smallint check (replica between 0 and 7),
+  timeout_ms integer not null check (timeout_ms between 1000 and 120000),
+  status text not null default 'PENDING'
+    check (status in ('PENDING','RUNNING','DONE','FAILED','EXPIRED')),
+  result jsonb,
+  error text,
+  created_by text,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz
+);
+create unique index if not exists plane_container_execs_op
+  on plane_container_execs (op_id);
+create index if not exists plane_container_execs_container
+  on plane_container_execs (container_id, created_at desc);
+create index if not exists plane_container_execs_active_cell
+  on plane_container_execs (cluster_id) where status in ('PENDING','RUNNING');
