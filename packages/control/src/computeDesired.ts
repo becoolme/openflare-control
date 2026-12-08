@@ -68,9 +68,11 @@ export const COMPUTE_DESIRED_SCHEMA_VERSION = 1
 export const computeDesiredKind = 'compute.desired' as const
 export const computeDesiredScope = (cellId: string) => `cell:${cellId}`
 
-/** Cloudflare `services[].props` bound (Rust `MAX_SERVICE_PROPS_BYTES`) —
- * same 16 KiB cap as a `{"type":"json"}` literal binding. */
-export const OF_MAX_SERVICE_PROPS_BYTES = 16 * 1024
+/** Cloudflare `services[].props` bound (Rust `MAX_SERVICE_PROPS_BYTES`).
+ * The runtime validates the WHOLE cell snapshot, so a larger value here
+ * would let one worker reject every tenant on the cell. Keep it equal to the
+ * runtime constant; `runtimeContract.test.ts` checks the vendored limit. */
+export const OF_MAX_SERVICE_PROPS_BYTES = 8 * 1024
 /** Cloudflare queue-level `delivery_delay` bound (Rust
  * `MAX_QUEUE_DELIVERY_DELAY_SECS`). */
 export const OF_MAX_QUEUE_DELIVERY_DELAY_SECONDS = 86_400

@@ -14,7 +14,11 @@ import type { OfStandaloneContainerView, OfStandaloneState } from './domainTypes
 import { validOfHostname, validOfIdentifier } from './ofValidation.js'
 
 export const OF_MAX_STANDALONE_CONTAINERS_PER_TENANT = 128
-export const OF_MAX_CONTAINER_DELETIONS = 1024
+/** Runtime `MAX_CONTAINER_DELETIONS`: the cell rejects a snapshot carrying
+ * more, so the plane emits at most this many and carries the rest into a
+ * later publication. Keep it equal to the runtime constant;
+ * `runtimeContract.test.ts` checks the vendored limit. */
+export const OF_MAX_CONTAINER_DELETIONS = 256
 export const OF_MAX_CONTAINER_PORTS = 16
 export const OF_MAX_CONTAINER_REPLICAS = 8
 export const OF_MAX_CONTAINER_ENV = 128

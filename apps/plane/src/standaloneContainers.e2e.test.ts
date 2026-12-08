@@ -9,7 +9,12 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import type { BundleStore } from 'openflare-control'
+import {
+  signAndRecordCellPublication,
+  OF_MAX_CONTAINER_DELETIONS,
+  type BundleStore,
+  type SnapshotSigningContext,
+} from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -35,6 +40,8 @@ class NoBundles implements BundleStore {
 maybe('standalone containers e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let store: ReturnType<typeof createPlaneStore>
+  let signing: SnapshotSigningContext
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `ctr-${suffix}`
   const bareCell = `ctr-bare-${suffix}`
@@ -73,14 +80,16 @@ maybe('standalone containers e2e', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    store = createPlaneStore(pool)
+    signing = resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef')
     app = createApp({
       metrics: testMetricsStore(),
-      store: createPlaneStore(pool),
+      store,
       pool,
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
       secrets: cipher,
-      signing: resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef'),
+      signing,
       defaultWorkerDomain: 'apps.example.test',
       resolveHostnameTxt: async () => [['txt-ok']],
       resolveImageDigest: async (image, opts) => {
@@ -1108,5 +1117,61 @@ maybe('standalone containers e2e', () => {
       [team]
     )
     expect(projectEnvLeft.rowCount).toBe(0)
+  })
+
+  it('batches container deletions at the runtime bound and carries the remainder after the ACK', async () => {
+    await pool.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+    const total = OF_MAX_CONTAINER_DELETIONS + 3
+    try {
+      await pool.query(
+        `insert into plane_container_deletions (team_id, cluster_id, container_id, revision)
+         select $1,$2,'batch_'||g,g from generate_series(1,$3) g`,
+        [team, cell, total]
+      )
+      const publish = async () => {
+        await store.runCellTransaction(cell, async (tx) => {
+          await tx.lockCell()
+          const revision = await tx.allocateRevision()
+          await signAndRecordCellPublication(tx, {
+            revision,
+            cause: 'TEST_CONTAINER_DELETION_BATCH',
+            publishedById: null,
+            publishedBySource: 'SYSTEM_RENEWAL',
+            now: new Date(),
+            signing,
+          })
+        })
+        const publication = await store.latestPublication(cell)
+        if (!publication) throw new Error('no publication')
+        return publication
+      }
+      const first = await publish()
+      const firstDeletions = (first.envelope as any).payload.containerDeletions as {
+        containerId: string
+      }[]
+      expect(firstDeletions).toHaveLength(OF_MAX_CONTAINER_DELETIONS)
+
+      // A complete snapshot replaces the previous one, so a publication made
+      // before the ACK must re-carry the SAME batch instead of starting the
+      // next slice (the cell may apply only the newest revision).
+      const retry = await publish()
+      expect((retry.envelope as any).payload.containerDeletions).toEqual(firstDeletions)
+      await store.recordPublicationAck(cell, retry.revision, {
+        status: 'APPLIED',
+        ackedAt: new Date(),
+        envelopeDigest: retry.envelopeDigest,
+      })
+
+      const second = await publish()
+      const secondDeletions = (second.envelope as any).payload.containerDeletions as {
+        containerId: string
+      }[]
+      expect(secondDeletions).toHaveLength(3)
+      expect(secondDeletions.map((d) => d.containerId)).not.toContain(
+        firstDeletions[0]!.containerId
+      )
+    } finally {
+      await pool.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+    }
   })
 })

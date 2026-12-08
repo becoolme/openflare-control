@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { serializeBinding, type OfBindingRecord } from '../src/index.js'
+import { OF_MAX_SERVICE_PROPS_BYTES, serializeBinding, type OfBindingRecord } from '../src/index.js'
 
 const binding = (over: Partial<OfBindingRecord> & { type: OfBindingRecord['type'] }) =>
   serializeBinding(
@@ -14,6 +14,9 @@ const binding = (over: Partial<OfBindingRecord> & { type: OfBindingRecord['type'
     null,
     []
   )
+
+/** Object JSON text of exactly `bytes` UTF-8 bytes (ASCII payload). */
+const servicePropsAt = (bytes: number): string => `{"pad":"${'x'.repeat(bytes - 10)}"}`
 
 describe('serializeBinding', () => {
   it('VAR / SECRET emit refs and reject invalid identifiers', () => {
@@ -153,11 +156,20 @@ describe('serializeBinding', () => {
         })
       ).toThrow(/props/)
     }
+    // The runtime rejects the WHOLE snapshot above its bound, so the control
+    // plane must accept exactly the limit and reject one byte more.
+    expect(
+      binding({
+        type: 'SERVICE',
+        resourceId: 'w2',
+        props: servicePropsAt(OF_MAX_SERVICE_PROPS_BYTES),
+      })
+    ).toMatchObject({ props: { pad: expect.any(String) } })
     expect(() =>
       binding({
         type: 'SERVICE',
         resourceId: 'w2',
-        props: JSON.stringify({ big: 'x'.repeat(17 * 1024) }),
+        props: servicePropsAt(OF_MAX_SERVICE_PROPS_BYTES + 1),
       })
     ).toThrow(/props/)
   })

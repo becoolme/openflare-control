@@ -1648,7 +1648,13 @@ create table if not exists plane_container_volumes (
   unique (container_id, name)
 );
 -- Container tombstones (CONTRACT CHANGE 1): emitted as top-level
--- `containerDeletions` for 7 days after they are recorded.
+-- `containerDeletions` for 7 days after they are recorded. `delivered_revision`
+-- is the publication that most recently carried the row. Rows from a PENDING
+-- publication are re-emitted first (a complete snapshot replaces the previous
+-- one, so the cell may apply only the newest revision); free slots are filled
+-- with new rows. Once the delivery is APPLIED/ACKED the rows stay out of later
+-- snapshots and the publication carries the remainder. Rejected, expired and
+-- superseded publications release their rows for retry.
 create table if not exists plane_container_deletions (
   id bigserial primary key,
   team_id text not null,
@@ -1658,7 +1664,11 @@ create table if not exists plane_container_deletions (
   revision bigint not null,
   created_at timestamptz not null default now()
 );
+alter table plane_container_deletions add column if not exists delivered_revision bigint;
 create index if not exists plane_container_deletions_cell on plane_container_deletions(cluster_id, created_at);
+create index if not exists plane_container_deletions_undelivered
+  on plane_container_deletions(cluster_id, created_at, id)
+  where delivered_revision is null;
 -- Platform-wide, append-only audit log (docs/security/audit-log.md). The
 -- actor is a principal kind plus a non-secret id; `details` never carries
 -- secret values (sanitized in src/audit.ts).
