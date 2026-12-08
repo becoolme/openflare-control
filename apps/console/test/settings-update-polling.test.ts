@@ -85,6 +85,12 @@ beforeEach(() => {
     useState: <T>(_key: string, init: () => T) => ref(init()),
     useAction,
     useUpdateAvailable: () => ({ latest: ref<string | null>(null) }),
+    useAdvisories: () => ({
+      data: ref(null),
+      active: computed(() => []),
+      refresh: vi.fn(async () => undefined),
+      dismiss: vi.fn(async () => undefined),
+    }),
   }))
     vi.stubGlobal(name, value)
 })
