@@ -126,6 +126,7 @@ export type Container = {
   environmentId: string
   status: string
   activeDeploymentId: string | null
+  rollbackRetention: number
   spec: Record<string, unknown> | null
   hostnames: Array<{
     hostname: string
@@ -160,6 +161,10 @@ export type ContainerDeployment = {
   createdBy: string | null
   createdAt: string | null
   active: boolean
+  freezeState: 'legacy' | 'frozen'
+  imageDigest: string | null
+  envKeys: Array<string>
+  sourceCommit: string | null
   spec: Record<string, unknown>
   preDeployBackups: Array<{
     backupId: string
@@ -335,6 +340,21 @@ export type ContainerPublicPort = {
   createdBy: string | null
   createdAt: string | null
   updatedAt: string | null
+}
+
+export type ContainerRollbackEnvDiff = {
+  frozenWins: Array<string>
+  removedSince: Array<string>
+  addedSince: Array<string>
+}
+
+export type ContainerRollbackPlan = {
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: 'in-place' | 'redeploy-pinned' | 're-pull-digest' | 'rebuild-from-commit' | null
+  reason: string | null
+  explanation: string
 }
 
 export type D1Database = {

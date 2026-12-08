@@ -229,7 +229,6 @@
     "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
     "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
     "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
-    "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
     "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens",
     "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests",
     "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/objects",

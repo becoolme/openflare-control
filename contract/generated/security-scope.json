@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 146,
+  "scopedTeamRouteCount": 148,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -297,6 +297,15 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback/{deploymentId}/plan",
       "scopes": [
         "cellId",
         "teamId",
@@ -1135,6 +1144,15 @@
       "scopes": [
         "cellId",
         "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
       ]
     },
     {
