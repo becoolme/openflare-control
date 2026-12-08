@@ -17,13 +17,18 @@ definePageMeta({
 
 const PAGE_SIZE = 100
 
+const route = useRoute()
+const queryValue = (key: string) =>
+  typeof route.query[key] === 'string' ? (route.query[key] as string) : ''
+
 const filters = reactive<AuditFilters>({
-  since: '',
-  until: '',
-  team: '',
-  action: '',
-  actor: '',
-  outcome: '',
+  since: queryValue('since'),
+  until: queryValue('until'),
+  team: queryValue('team'),
+  action: queryValue('action'),
+  actor: queryValue('actor'),
+  resource: queryValue('resource'),
+  outcome: queryValue('outcome'),
 })
 const events = ref<AuditEvent[]>([])
 const nextCursor = ref<string | null>(null)
@@ -98,6 +103,7 @@ onMounted(() => load())
         <label class="control-field">Team<input v-model="filters.team" class="inp" name="team" placeholder="team id"></label>
         <label class="control-field">Action<input v-model="filters.action" class="inp" name="action" placeholder="api_key.* or worker.deploy"></label>
         <label class="control-field">Actor<input v-model="filters.actor" class="inp" name="actor" placeholder="member:alice, api_key, admin"></label>
+        <label class="control-field">Resource<input v-model="filters.resource" class="inp" name="resource" placeholder="mcp_access_request:…, worker:team:name"></label>
         <label class="control-field">Outcome
           <UiSelect v-model="filters.outcome" aria-label="Outcome">
             <option value="">any</option>
