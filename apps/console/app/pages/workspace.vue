@@ -1,5 +1,12 @@
 <script setup lang="ts">
 definePageMeta({ layout: false })
+const auth = useConsoleAuth()
+const signingOut = ref(false)
+onMounted(() => void auth.refresh())
+async function signOut() {
+  signingOut.value = true
+  await auth.signOut()
+}
 interface Worker {
   cellId: string
   teamId: string
@@ -46,6 +53,14 @@ watch(data, (value)=>{
         <UiButton :disabled="pending" @click="refresh()"
           ><UiIcon name="redo" :size="13" /> Refresh workers</UiButton
         >
+        <UiButton
+          v-if="auth.principal.value"
+          data-test="sign-out"
+          :disabled="signingOut"
+          :title="`Signed in as ${auth.principal.value.login}`"
+          @click="signOut"
+          >Sign out</UiButton
+        >
       </div>
     </div>
     <UiBanner v-if="error" tone="err" icon="warn">{{ error.message }}</UiBanner>
@@ -72,6 +87,8 @@ watch(data, (value)=>{
       >
     </div>
     <TeamMonthlyUsage v-if="selectedTeam" :key="selectedTeam" :team="selectedTeam" />
+    <SecurityTwoFactor />
+    <SecuritySessions />
   </main>
 </template>
 <style scoped>

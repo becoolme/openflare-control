@@ -160,13 +160,19 @@ const init = states.find((s) => s.Service === 'cell-init')
 assert.ok(init, 'cell-init container missing')
 assert.equal(init.State + '|' + init.ExitCode, 'exited|0', `cell-init: ${init.Status}`)
 
-// Console gate: anonymous → 401, Basic admin:pw → proxy through.
+// Console gate: anonymous → 401; the admin signs in (the plane verifies the
+// console password) and the session cookie proxies through.
 let r = await fetch(`${CONSOLE}/api/v1/cells`)
 assert.equal(r.status, 401, 'console must require auth')
-r = await fetch(`${CONSOLE}/api/v1/cells`, {
-  headers: { authorization: `Basic ${Buffer.from(`admin:${CONSOLE_PW}`).toString('base64')}` },
+r = await fetch(`${CONSOLE}/api/v1/auth/sign-in`, {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-openflare-console-request': '1' },
+  body: JSON.stringify({ login: 'admin', password: CONSOLE_PW }),
 })
-assert.equal(r.status, 200, 'console Basic auth must proxy to the admin API')
+assert.equal(r.status, 201, 'console admin sign-in must succeed')
+const consoleSession = r.headers.getSetCookie()[0].split(';')[0]
+r = await fetch(`${CONSOLE}/api/v1/cells`, { headers: { cookie: consoleSession } })
+assert.equal(r.status, 200, 'console session must proxy to the admin API')
 
 // The bootstrapped cell is registered.
 r = await api('GET', `/api/v1/cells/${CELL}`)

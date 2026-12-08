@@ -355,7 +355,7 @@ const fmtBytes = (n: number) => {
 
 <template>
   <div class="transfer">
-    <section class="panel">
+    <section class="card panel">
       <h3>Export</h3>
       <p class="hint">
         Stream a consistent snapshot of the database as a standard SQLite SQL script — writers keep
@@ -380,7 +380,7 @@ const fmtBytes = (n: number) => {
             :disabled="exportBusy"
           />
         </label>
-        <button class="primary" :disabled="exportBusy" @click="runExport">
+        <button class="btn btn-p" :disabled="exportBusy" @click="runExport">
           {{ exportPending ? 'exporting…' : exportBusy ? 'working…' : 'Run export' }}
         </button>
       </div>
@@ -393,13 +393,13 @@ const fmtBytes = (n: number) => {
           Export finished: {{ fmtBytes(exportDone.bytes) }}, {{ exportDone.tables }} table(s),
           sha256 <code>{{ exportDone.sha256.slice(0, 16) }}…</code>
         </p>
-        <button class="primary" @click="downloadExport">Download .sql</button>
+        <button class="btn btn-p" @click="downloadExport">Download .sql</button>
         <p v-if="downloadNote" class="pending">{{ downloadNote }}</p>
       </div>
       <p v-if="exportError" class="error">{{ exportError }}</p>
     </section>
 
-    <section class="panel">
+    <section class="card panel">
       <h3>Import CSV</h3>
       <p class="hint">
         Import rows into an <strong>existing</strong> table in ONE transaction. The first CSV record
@@ -448,7 +448,7 @@ const fmtBytes = (n: number) => {
           {{ fmtBytes(csvFile.size) }} into <strong>{{ csvTable || '…' }}</strong>
           <input v-model="csvConfirm" type="text" :disabled="csvBusy" />
         </label>
-        <button class="danger" :disabled="!csvReady" @click="runCsvImport">
+        <button class="btn btn-s danger" :disabled="!csvReady" @click="runCsvImport">
           {{ csvPending ? 'importing…' : csvBusy ? 'converting…' : 'Import CSV' }}
         </button>
       </div>
@@ -470,7 +470,7 @@ const fmtBytes = (n: number) => {
       <p v-if="csvError" class="error">{{ csvError }}</p>
     </section>
 
-    <section class="panel">
+    <section class="card panel">
       <h3>Import SQL</h3>
       <p class="hint">
         Apply a SQL script in ONE transaction — either every statement lands or the database is
@@ -491,7 +491,7 @@ const fmtBytes = (n: number) => {
           {{ fmtBytes(importFile.size) }} into this database
           <input v-model="importConfirm" type="text" :disabled="importBusy" />
         </label>
-        <button class="danger" :disabled="!importReady" @click="runImport">
+        <button class="btn btn-s danger" :disabled="!importReady" @click="runImport">
           {{ importPending ? 'importing…' : importBusy ? 'working…' : 'Run import' }}
         </button>
       </div>
@@ -515,12 +515,10 @@ const fmtBytes = (n: number) => {
   gap: 1rem;
 }
 .panel {
-  border: 1px solid var(--of-border, #2a2f3a);
-  border-radius: 8px;
   padding: 1rem;
 }
 .hint {
-  color: var(--of-muted, #93a0b4);
+  color: var(--t3);
   font-size: 0.85rem;
   margin-top: 0;
 }
@@ -541,42 +539,12 @@ label {
   gap: 0.25rem;
   font-size: 0.85rem;
 }
-input[type='text'],
-select {
-  background: var(--of-bg, #12151c);
-  color: inherit;
-  border: 1px solid var(--of-border, #2a2f3a);
-  border-radius: 6px;
-  padding: 0.4rem 0.6rem;
-}
-button {
-  border-radius: 6px;
-  padding: 0.45rem 0.9rem;
-  border: 1px solid var(--of-border, #2a2f3a);
-  background: var(--of-bg, #12151c);
-  color: inherit;
-  cursor: pointer;
-}
-button.primary {
-  background: var(--of-accent, #3b82f6);
-  border-color: transparent;
-  color: #fff;
-}
-button.danger {
-  background: var(--of-danger, #dc2626);
-  border-color: transparent;
-  color: #fff;
-}
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
 .error {
-  color: var(--of-danger, #f87171);
+  color: var(--err);
   font-size: 0.85rem;
 }
 .pending {
-  color: var(--of-warn, #fbbf24);
+  color: var(--warn);
   font-size: 0.85rem;
 }
 .done {

@@ -16,12 +16,14 @@
     "start": "node server/main.mjs"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.10.1",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/language": "^6.13.1",
     "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",
     "@codemirror/view": "^6.44.2",
+    "@simplewebauthn/browser": "14.0.0",
     "@types/pg": "^8.11.10",
     "@vitejs/plugin-vue": "^6.0.1",
     "@vue/test-utils": "^2.4.6",
@@ -31,6 +33,7 @@
     "pg": "^8.13.0",
     "playwright": "1.49.1",
     "typescript": "^5.7.2",
+    "uqr": "0.1.3",
     "vitest": "^3.0.0",
     "vue": "^3.5.44",
     "vue-router": "^5.4.0",

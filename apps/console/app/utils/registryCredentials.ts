@@ -16,4 +16,4 @@ export function registryCredentialsPath(teamId: string): string {
   return `/api/v1/teams/${encodeURIComponent(teamId)}/registry-credentials`
 }
 
-export const REGISTRY_CREDENTIALS_PAGE = '/containers/registry-credentials'
+export const REGISTRY_CREDENTIALS_PAGE = '/apps/registry-credentials'

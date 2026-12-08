@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { Pool } from 'pg'
 import { isAdminToken } from '../admin/context.js'
+import { memberCredentialUsable } from '../mfa/store.js'
 import type { SecretsCipher } from '../secretsCipher.js'
 
 export type McpPrincipalType = 'admin' | 'api-key' | 'member' | 'worker-token'
@@ -111,11 +112,15 @@ export async function principalIsLive(
     return result.rows.length > 0
   }
   if (principal.type === 'member') {
-    const result = await deps.pool.query(
-      'select 1 from plane_members where credential_hash=$1 and revoked_at is null',
+    const {
+      rows: [row],
+    } = await deps.pool.query(
+      'select login from plane_members where credential_hash=$1 and revoked_at is null',
       [fingerprint]
     )
-    return result.rows.length > 0
+    // A grant made from the bare credential ends once the member enrolls a
+    // second factor (enrollment also revokes it; this covers a race).
+    return !!row && (await memberCredentialUsable(deps.pool, String(row.login)))
   }
   const result = await deps.pool.query(
     `select 1 from plane_worker_tokens
@@ -123,6 +128,29 @@ export async function principalIsLive(
     [fingerprint]
   )
   return result.rows.length > 0
+}
+
+/**
+ * Revoke the MCP grants a member authorized with its bare `ofm_` credential,
+ * and drop unredeemed authorization codes. Run when the member enrolls a
+ * second factor. Returns how many tokens were revoked.
+ */
+export async function revokeMemberCredentialGrants(
+  db: Pick<Pool, 'query'>,
+  login: string
+): Promise<number> {
+  await db.query(
+    `update plane_oauth_authorization_codes
+        set used_at=now(), principal_credential=null
+      where principal_type='member' and principal_id=$1 and used_at is null`,
+    [login]
+  )
+  const result = await db.query(
+    `update plane_oauth_tokens set revoked_at=now(), principal_credential=null
+      where principal_type='member' and principal_id=$1 and revoked_at is null`,
+    [login]
+  )
+  return result.rowCount ?? 0
 }
 
 /** Recover the delegated management bearer for an in-process API call. */

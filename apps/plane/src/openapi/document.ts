@@ -161,7 +161,8 @@ function scopeExtensions(method: string, path: string): Json {
 function operation(method: string, path: string, defs: Record<string, Json>): Json {
   const contract = contracts[`${method} ${path}`]
   const scope = scopeExtensions(method, path) as { check: string; scopes: string[] }
-  const masterOnly = scope.check === 'master-only'
+  const isPublic = contract?.public === true
+  const masterOnly = !isPublic && scope.check === 'master-only'
   const parameters = [...pathParameters(path), ...(contract ? queryParameters(contract, defs) : [])]
   const status = String(contract?.status ?? 200)
   const success = !contract
@@ -195,7 +196,11 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
         }
       : {}),
     responses,
-    security: masterOnly ? [{ adminToken: [] }] : [{ adminToken: [] }, { apiKey: scope.scopes }],
+    security: isPublic
+      ? []
+      : masterOnly
+        ? [{ adminToken: [] }]
+        : [{ adminToken: [] }, { apiKey: scope.scopes }],
     'x-openflare-scope': scope.scopes,
     'x-openflare-scope-check': scope.check,
     ...(masterOnly ? { 'x-openflare-master-only': true } : {}),
@@ -249,7 +254,9 @@ export function buildOpenApiDocument(app: Hono): OpenApiDocument {
         'implied by the stored operation kind), `any-key` (any valid API key) and',
         '`master-only` (API keys are refused; also flagged `x-openflare-master-only`).',
         'Console member credentials (`ofm_`) and per-worker tokens (`ofw_`) reach',
-        'narrower, separately documented subsets.',
+        'narrower, separately documented subsets. A member credential is refused',
+        '(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second',
+        'factor; it then only signs in to the console.',
       ].join('\n'),
     },
     tags: [...tags].sort().map((name) => ({ name })),

@@ -107,7 +107,7 @@ curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
 ```
 
 The console is on [http://127.0.0.1:8788](http://127.0.0.1:8788)
-(`admin:` + the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
+(sign in as `admin` with the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
 `127.0.0.1:8787`. `docker compose -f docker-compose.all-in-one.yml down -v`
 removes everything including the volumes.
 
@@ -225,12 +225,16 @@ cell API is in [docs/api.md](docs/api.md).
 - The management API requires a separate, at-least-32-character
   `PLANE_ADMIN_TOKEN`; it never falls back to a cell token, so a leaked cell
   credential cannot become a management credential.
-- The console accepts the installation administrator over HTTP Basic
-  (`admin:<CONSOLE_AUTH_PASSWORD>`, at least 16 characters). Administrators
-  can issue personal credentials in Settings → Team members. Members sign
-  in with their own login and see Workers in their assigned teams. The
-  console forwards scoped credentials to the plane, which applies the role
-  on each request. The health check is public.
+- Browsers sign in to the console on `/sign-in`: the installation
+  administrator as `admin` with `CONSOLE_AUTH_PASSWORD` (at least 16
+  characters), members with their own login and personal credential (issued
+  in Settings → Team members). The plane verifies the credentials and issues
+  a revocable session; the console keeps it in an HttpOnly, `SameSite=Strict`
+  cookie (`__Host-of_session` over HTTPS) and forwards it to the plane, which
+  applies the principal's permissions on each request. Failed sign-ins are
+  rate limited, sessions expire after 12 hours idle or 7 days, and sign-out
+  or revocation takes effect immediately. The health check is public. See
+  [docs/console.md](docs/console.md#sign-in-and-sessions).
 - Desired snapshots are Ed25519-signed over canonical JSON v2; the key is
   derived from `PLANE_SIGNING_SECRET` and its public key must be listed in each
   component's `trustedKeys`. Cells reject replayed, tampered, mis-scoped or

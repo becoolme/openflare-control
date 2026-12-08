@@ -14,6 +14,7 @@ import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
+import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
@@ -284,6 +285,35 @@ if (backupAgeRecipients.length === 0) {
     '[plane] container volume backups disabled: OPENFLARE_BACKUP_AGE_RECIPIENTS has no age1… recipient'
   )
 }
+// Console sign-in (POST /api/v1/auth/sign-in). The admin signs in as `admin`
+// with the console password; without one, only members can sign in.
+const consolePassword = envSecret('CONSOLE_AUTH_PASSWORD') || undefined
+if (consolePassword && consolePassword.length < 16) {
+  throw new Error('CONSOLE_AUTH_PASSWORD must be at least 16 characters')
+}
+if (consolePassword && consolePassword === adminToken) {
+  throw new Error('CONSOLE_AUTH_PASSWORD must be distinct from PLANE_ADMIN_TOKEN')
+}
+// Passkeys (WebAuthn) are bound to the console's public origin; its host is
+// the RP ID. Unset: passkeys are unavailable. Set but unusable: refuse to
+// start rather than run with a silently disabled factor.
+const consolePublicOrigin = process.env.CONSOLE_PUBLIC_ORIGIN?.trim() || undefined
+if (consolePublicOrigin) {
+  const rp = relyingParty(consolePublicOrigin)
+  if (!rp.available) throw new Error(rp.message)
+}
+function sessionTtlSeconds(name: string, fallback: number, min: number, max: number): number {
+  const value = Number(process.env[name] ?? fallback)
+  if (!Number.isSafeInteger(value) || value < min || value > max)
+    throw new Error(`${name} must be an integer between ${min} and ${max}`)
+  return value
+}
+const consoleSessions = {
+  idleTtlMs:
+    sessionTtlSeconds('PLANE_CONSOLE_SESSION_IDLE_TTL_S', 12 * 3600, 300, 30 * 24 * 3600) * 1000,
+  absoluteTtlMs:
+    sessionTtlSeconds('PLANE_CONSOLE_SESSION_TTL_S', 7 * 24 * 3600, 300, 90 * 24 * 3600) * 1000,
+}
 const gitRunnerLeaseMs = Number(process.env.PLANE_GIT_RUNNER_LEASE_MS ?? 15 * 60_000)
 if (
   !Number.isSafeInteger(gitRunnerLeaseMs) ||
@@ -366,6 +396,9 @@ const app = createApp({
   pool,
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
   adminToken,
+  consolePassword,
+  consoleSessions,
+  consolePublicOrigin,
   gitRunnerToken,
   gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
   gitRunnerLeaseMs,

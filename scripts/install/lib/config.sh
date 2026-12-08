@@ -50,7 +50,7 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS OPENFLARE_SIGSTORE_TRUSTED_ROOT
   OPENFLARE_COSIGN_BIN OPENFLARE_COSIGN_URL OPENFLARE_COSIGN_SHA256
-  OF_PORT WORKERS_DNS_PORT OPENFLARE_BACKUP_AGE_RECIPIENTS
+  OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_BACKUP_AGE_RECIPIENTS
 )
 
 # Keys the installer can translate into the external one-click env without
@@ -309,6 +309,7 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_SCALE_TO_ZERO_IDLE_MS OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   reconfigure_load_env_key OF_PORT OF_PORT
   reconfigure_load_env_key WORKERS_DNS_PORT WORKERS_DNS_PORT
+  reconfigure_load_env_key OF_TLS_BIND OF_TLS_BIND
 }
 
 installer_legacy_env_key_is_supported() {
@@ -910,6 +911,13 @@ render_env_content() {
   content+="OF_TLS_EMAIL=$OPENFLARE_ACME_EMAIL"$'\n'
   content+="OF_PORT=$OF_PORT"$'\n'
   content+="WORKERS_DNS_PORT=$WORKERS_DNS_PORT"$'\n'
+  # Optional edge bind override. It is deliberately absent from the default
+  # env (compose then uses its historical wildcard), but Standalone containers
+  # resolve a specific local IPv4 before rendering because their host-netns
+  # gateway must be able to bind per-environment bridge gateways on :80.
+  if [[ -n ${OF_TLS_BIND:-} ]]; then
+    content+="OF_TLS_BIND=$OF_TLS_BIND"$'\n'
+  fi
   content+="PLANE_RESERVED_WORKER_LABELS=$PLANE_RESERVED_WORKER_LABELS"$'\n'
   # Public age recipients only; empty means backups are written unencrypted
   # (the runner and console both warn). The identity never lives on this host.

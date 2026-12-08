@@ -1,6 +1,18 @@
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
+import { signInInput } from '../admin/authSessions.js'
+import {
+  passkeyRegisterInput,
+  passkeyRegistrationOptionsInput,
+  passkeyRenameInput,
+  secondFactorInput,
+  totpConfirmInput,
+  totpEnrollInput,
+  verifyOptionsInput,
+} from '../admin/mfa.js'
+import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
+import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
@@ -89,6 +101,88 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const ConsoleSession = named(
+  'ConsoleSession',
+  z.looseObject({
+    id: z.string(),
+    current: z.boolean(),
+    aal: z.number().int(),
+    createdAt: timestamp,
+    lastSeenAt: timestamp,
+    expiresAt: timestamp,
+    idleExpiresAt: timestamp,
+    ip: z.string().nullable(),
+    userAgent: z.string().nullable(),
+  }),
+  'Console sign-in session metadata. The session token is never returned after sign-in.'
+)
+
+const SessionPrincipal = z.looseObject({
+  kind: z.enum(['admin', 'member']),
+  login: z.string(),
+})
+
+const SecondFactorMethods = z
+  .array(z.enum(['passkey', 'totp', 'recovery']))
+  .describe(
+    'Second-factor methods the principal can use, in the order the console offers them ' +
+      '(passkey first). Empty when no factor is enrolled.'
+  )
+
+export const Passkey = named(
+  'Passkey',
+  z.looseObject({
+    id: z.string(),
+    nickname: z.string().describe('Required; identifies the operator in the audit trail.'),
+    createdAt: timestamp,
+    lastUsedAt: timestamp.nullable(),
+    transports: z.array(z.string()),
+    backupEligible: z.boolean(),
+    backedUp: z.boolean(),
+  }),
+  'A registered passkey. Key material and the credential id are never returned.'
+)
+
+const FactorRemoved = z.looseObject({
+  removed: z.literal(true),
+  lastFactor: z.boolean().describe('True when no second factor is left.'),
+  recoveryCodesDeleted: z.number().int(),
+  sessionsRevoked: z.number().int(),
+})
+
+const stepUpMode = z.enum(STEP_UP_MODES)
+
+export const StepUpAction = named(
+  'StepUpAction',
+  z.looseObject({
+    id: z.string(),
+    label: z.string(),
+    risk: z.enum(STEP_UP_RISKS),
+    recommended: stepUpMode,
+    alwaysProtected: z.boolean(),
+    mutation: z.boolean(),
+    reserved: z.boolean(),
+  }),
+  'A cataloged step-up action. `reserved` actions have no route yet; `alwaysProtected` ' +
+    'actions cannot be set to `off`.'
+)
+
+export const StepUpPolicy = named(
+  'StepUpPolicy',
+  z.looseObject({
+    preset: z.enum([...STEP_UP_PRESETS, 'custom']),
+    requireEnrollment: z.enum(REQUIRE_ENROLLMENT),
+    signInRequired: z.boolean(),
+    graceMinutes: z.number().int(),
+    memberBearerAllowed: z.boolean(),
+    actions: z.record(z.string(), stepUpMode),
+    updatedAt: timestamp,
+    updatedBy: z.string().nullable(),
+  }),
+  'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
+    'whose modes match exactly, otherwise `custom`.'
 )
 
 export const BackupSettings = named(
@@ -607,6 +701,8 @@ export interface OperationContract {
   status?: number
   /** Further success statuses that return the same envelope. */
   alsoStatus?: number[]
+  /** Unauthenticated: the request body itself is the credential. */
+  public?: boolean
 }
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
@@ -1045,6 +1141,254 @@ export const contracts: Record<string, OperationContract> = {
     }),
     response: Op,
   },
+  // ------------------------------------------------------- console sessions
+  'POST /api/v1/auth/sign-in': {
+    summary: 'Sign in to the console',
+    description:
+      'Unauthenticated. The admin signs in as `admin` with the console password (CONSOLE_AUTH_PASSWORD); a member signs in with their login and `ofm_` credential. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Any Authorization header other than the master bearer is refused (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Failures are limited per login at one client address, per client address (IPv6 per /64) and per login across all addresses (429 with Retry-After). The session ends when the credential that opened it changes.',
+    body: signInInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({
+      token: z.string(),
+      principal: SessionPrincipal,
+      session: ConsoleSession,
+      secondFactorRequired: z
+        .boolean()
+        .describe(
+          'True when the principal holds a second factor: the session is restricted to ' +
+            '`GET /api/v1/auth/session`, `POST /api/v1/auth/verify/options`, ' +
+            '`POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out` until verified.'
+        ),
+      secondFactorMethods: SecondFactorMethods,
+    }),
+  },
+  'POST /api/v1/auth/sign-out': {
+    summary: 'Sign out of the current console session',
+    description: 'Session credential only; the session stops working on the next request.',
+    response: z.looseObject({ signedOut: z.literal(true) }),
+  },
+  'GET /api/v1/auth/session': {
+    summary: 'Describe the current principal and session',
+    description:
+      'Also answers for the master token and member credentials (`session` is then null). API keys and worker tokens are refused.',
+    response: z.looseObject({
+      principal: SessionPrincipal,
+      aal: z.number().int(),
+      session: ConsoleSession.nullable(),
+      secondFactorRequired: z
+        .boolean()
+        .describe('True while this session still needs `POST /api/v1/auth/verify`.'),
+      secondFactorMethods: SecondFactorMethods,
+    }),
+  },
+  'GET /api/v1/auth/sessions': {
+    summary: "List the caller's active console sessions",
+    response: z.array(ConsoleSession),
+  },
+  'DELETE /api/v1/auth/sessions/:id': {
+    summary: "Revoke one of the caller's console sessions",
+    response: z.looseObject({ id: z.string(), revoked: z.literal(true) }),
+  },
+  'POST /api/v1/auth/sessions/revoke-others': {
+    summary: 'Revoke every other console session of the caller',
+    response: z.looseObject({ revoked: z.number().int() }),
+  },
+  // ------------------------------------------------------- second factor
+  'POST /api/v1/auth/verify/options': {
+    summary: 'Get a passkey challenge',
+    description:
+      'Console session only. `purpose: "sign_in"` is for a pending session (409 ' +
+      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session, ' +
+      'to prove a passkey for removing a factor or regenerating recovery codes. Returns WebAuthn ' +
+      "request options (user verification required) for the caller's passkeys and stores the " +
+      'challenge server-side, bound to this session and purpose, for 5 minutes; asking again ' +
+      'replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
+      '404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.',
+    body: verifyOptionsInput,
+    response: z.looseObject({
+      options: z.looseObject({}).describe('PublicKeyCredentialRequestOptionsJSON'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/verify': {
+    summary: 'Verify the second factor of a pending session',
+    description:
+      'Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. ' +
+      'Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), ' +
+      'an unused recovery code, or a passkey assertion (`{method: "passkey", response}`) answering ' +
+      'the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed ' +
+      'whatever the outcome, user verification is required, the origin and RP ID must match ' +
+      'CONSOLE_PUBLIC_ORIGIN, and a signature counter that does not rise (unless it stays zero) ' +
+      'is refused. On success the pending session is revoked and a new aal 2 ' +
+      'session with the same absolute expiry is returned with a new token, once. Every attempt is ' +
+      'counted before it is checked, per principal and client address (five in five minutes) and ' +
+      'per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a ' +
+      'day, audited as `auth.second_factor.locked` and notified); past either, 429 ' +
+      'OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as ' +
+      '`auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key ' +
+      'material); codes are never recorded.',
+    body: secondFactorInput,
+    response: z.looseObject({
+      token: z.string(),
+      principal: SessionPrincipal,
+      aal: z.literal(2),
+      session: ConsoleSession,
+      recoveryCodesRemaining: z
+        .number()
+        .int()
+        .optional()
+        .describe('Present when a recovery code was used.'),
+    }),
+  },
+  'GET /api/v1/auth/mfa': {
+    summary: "Describe the caller's second factors",
+    description:
+      'Console sessions, member credentials and the master token (which describes the admin).',
+    response: z.looseObject({
+      totp: z.looseObject({
+        enrolled: z.boolean(),
+        confirmedAt: timestamp,
+        pendingExpiresAt: timestamp.describe('Set while an unconfirmed enrollment is still valid.'),
+      }),
+      passkeys: z.looseObject({
+        available: z
+          .boolean()
+          .describe('False when CONSOLE_PUBLIC_ORIGIN is unset or unusable; see the message.'),
+        rpId: z.string().optional(),
+        origin: z.string().optional(),
+        unavailableReason: z.enum(['not_configured', 'invalid_origin']).optional(),
+        unavailableMessage: z.string().optional(),
+        max: z.number().int(),
+        items: z.array(Passkey),
+      }),
+      recoveryCodes: z.looseObject({ remaining: z.number().int() }),
+    }),
+  },
+  'POST /api/v1/auth/mfa/totp': {
+    summary: 'Start enrolling an authenticator app',
+    description:
+      'Console session only. Needs the current sign-in password (the console password for the ' +
+      'admin, the member credential for a member): 401 OF_REAUTH_FAILED otherwise, counted like a ' +
+      'second-factor attempt and audited as `auth.reauth.failed`. Issues a new secret, valid for ' +
+      '10 minutes until confirmed; calling again replaces a pending secret. One factor per ' +
+      'principal: 409 OF_MFA_ALREADY_ENROLLED once one is confirmed. The secret is returned here ' +
+      'only and stored sealed.',
+    body: totpEnrollInput,
+    status: 201,
+    response: z.looseObject({
+      secret: z.string().describe('Base32 secret, for manual entry.'),
+      otpauthUri: z.string().describe('`otpauth://totp/...` URI, for a QR code.'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/mfa/totp/confirm': {
+    summary: 'Confirm an authenticator app enrollment',
+    description:
+      'Console session only. Checks a code against the pending secret, then enables the factor, ' +
+      'replaces the calling session with a new aal 2 session (new token, same absolute expiry; ' +
+      'the old token stops working) and returns ten recovery codes, once, unless unused codes ' +
+      'already exist (issued with a passkey): then `recoveryCodes` is empty. Audited as ' +
+      '`auth.mfa.enrolled` and notified.',
+    body: totpConfirmInput,
+    response: z.looseObject({
+      enrolled: z.literal(true),
+      aal: z.literal(2),
+      recoveryCodes: z.array(z.string()),
+      token: z.string().describe('The new session token. The console keeps it in its cookie.'),
+      session: ConsoleSession,
+    }),
+  },
+  'DELETE /api/v1/auth/mfa/totp': {
+    summary: 'Remove the authenticator app',
+    description:
+      'Console session only; needs a current second-factor proof in the body (TOTP code, ' +
+      'recovery code, or a passkey assertion for a `step_up` challenge). When it was the last ' +
+      'factor, also deletes every recovery code, ends every other console session of the caller ' +
+      "and revokes MCP grants made from a member's bare credential; with a passkey left, nothing " +
+      'else changes. Audited as `auth.mfa.removed` and notified.',
+    body: secondFactorInput,
+    response: FactorRemoved,
+  },
+  'POST /api/v1/auth/mfa/recovery-codes': {
+    summary: 'Regenerate recovery codes',
+    description:
+      'Console session only; needs a current second-factor proof in the body (as for removal). ' +
+      'Replaces every recovery code with ten new ones, returned once. 404 when no factor is ' +
+      'enrolled. Audited as `auth.recovery_codes.regenerated`.',
+    body: secondFactorInput,
+    response: z.looseObject({ recoveryCodes: z.array(z.string()) }),
+  },
+  'POST /api/v1/auth/mfa/passkeys/options': {
+    summary: 'Start registering a passkey',
+    description:
+      'Console session only. Needs the current sign-in password, as for an authenticator app ' +
+      '(401 OF_REAUTH_FAILED, counted and audited). Returns WebAuthn creation options (user ' +
+      'verification required, resident key preferred, attestation `none`, EdDSA/ES256/RS256) for ' +
+      'the RP ID derived from CONSOLE_PUBLIC_ORIGIN; the challenge is stored server-side, bound to ' +
+      'this session, for 5 minutes. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not ' +
+      'configured; 409 OF_PASSKEY_LIMIT at 20 passkeys.',
+    body: passkeyRegistrationOptionsInput,
+    status: 201,
+    response: z.looseObject({
+      options: z.looseObject({}).describe('PublicKeyCredentialCreationOptionsJSON'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/mfa/passkeys': {
+    summary: 'Register a passkey',
+    description:
+      'Console session only. Verifies the authenticator response against the stored challenge ' +
+      '(consumed whatever the outcome; 409 OF_PASSKEY_CHALLENGE_INVALID when missing, expired or ' +
+      'used) and CONSOLE_PUBLIC_ORIGIN (400 OF_PASSKEY_REGISTRATION_FAILED). The name is ' +
+      'required and unique per principal, ignoring case (409 OF_PASSKEY_NICKNAME_TAKEN). On ' +
+      'success the calling session is replaced by a new aal 2 session (new token returned once), ' +
+      'ten recovery codes are issued when none are left unused (otherwise `recoveryCodes` is ' +
+      "empty), and MCP grants made from a member's bare credential are revoked. Audited as " +
+      '`auth.mfa.enrolled` (passkey id and name only) and notified.',
+    body: passkeyRegisterInput,
+    response: z.looseObject({
+      enrolled: z.literal(true),
+      passkey: Passkey,
+      aal: z.literal(2),
+      recoveryCodes: z.array(z.string()),
+      token: z.string().describe('The new session token. The console keeps it in its cookie.'),
+      session: ConsoleSession,
+    }),
+  },
+  'PATCH /api/v1/auth/mfa/passkeys/:id': {
+    summary: 'Rename a passkey',
+    description:
+      "Console session only; the caller's own passkeys. Audited as `auth.mfa.renamed` with the " +
+      'old and new names. 409 OF_PASSKEY_NICKNAME_TAKEN when another passkey has the name.',
+    body: passkeyRenameInput,
+    response: Passkey,
+  },
+  'DELETE /api/v1/auth/mfa/passkeys/:id': {
+    summary: 'Remove a passkey',
+    description:
+      'Console session only; needs a current second-factor proof in the body (any passkey of ' +
+      'the caller for a `step_up` challenge, a TOTP code or a recovery code). As for removing ' +
+      'the authenticator app, the last factor also takes the recovery codes, the other sessions ' +
+      "and a member's credential-derived MCP grants with it; removing one of several does not. " +
+      'Audited as `auth.mfa.removed` and notified.',
+    body: secondFactorInput,
+    response: FactorRemoved,
+  },
+  'DELETE /api/v1/members/:login/mfa': {
+    summary: "Reset a member's second factor",
+    description:
+      "Master token only. Deletes the member's authenticator app, passkeys and recovery codes, " +
+      'revokes MCP grants made from the bare credential and ends every console session of that ' +
+      'member. Audited as `auth.mfa.reset`.',
+    response: z.looseObject({
+      login: z.string(),
+      totpRemoved: z.boolean(),
+      passkeysRemoved: z.number().int(),
+      recoveryCodesDeleted: z.number().int(),
+      sessionsRevoked: z.number().int(),
+    }),
+  },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {
     summary: 'List audit events',
@@ -1059,6 +1403,34 @@ export const contracts: Record<string, OperationContract> = {
     body: reportAuditEventInput,
     status: 201,
     response: z.looseObject({ recorded: z.literal(true) }),
+  },
+  // ------------------------------------------------------------- step-up
+  'GET /api/v1/auth/step-up/actions': {
+    summary: 'List step-up actions',
+    description: 'Master token only. The action catalog grouped by category.',
+    response: z.looseObject({
+      categories: z.array(
+        z.looseObject({
+          id: z.enum(Object.keys(STEP_UP_CATEGORIES) as [string, ...string[]]),
+          label: z.string(),
+          actions: z.array(StepUpAction),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/auth/step-up/policy': {
+    summary: 'Get the step-up policy',
+    description: 'Master token only. Without a stored policy the Recommended preset applies.',
+    response: StepUpPolicy,
+  },
+  'PUT /api/v1/auth/step-up/policy': {
+    summary: 'Update the step-up policy',
+    description:
+      'Master token only. Omitted fields keep their value; `preset` resets every action mode ' +
+      'before `actions` applies. Unknown action ids, and `off` for an always-protected action, ' +
+      'are rejected with 400. Audited as `auth.policy.updated` with a before/after diff.',
+    body: stepUpPolicyUpdateInput,
+    response: StepUpPolicy,
   },
   // ------------------------------------------------------ forge connections
   'GET /api/v1/git-deploy/connections': {

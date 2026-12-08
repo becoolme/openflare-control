@@ -1,0 +1,423 @@
+import { Hono } from 'hono'
+import { describe, expect, it } from 'vitest'
+import { createAdminApp } from './admin/index.js'
+import { stepUpCatalogBody } from './admin/stepUp.js'
+import { createOAuthApp } from './mcp/oauth.js'
+import { managementRoutes } from './openapi/document.js'
+import {
+  STEP_UP_ACTIONS,
+  STEP_UP_CATEGORIES,
+  STEP_UP_EXEMPT_ROUTES,
+  STEP_UP_SENSITIVE_READS,
+  stepUpAction,
+  stepUpActionForRoute,
+  stepUpActionOf,
+  type StepUpMode,
+} from './stepUp/catalog.js'
+import {
+  AUDIT_ACTION_CHANGES_MAX,
+  applyPolicyUpdate,
+  effectivePolicy,
+  policyDiff,
+  presetModes,
+  presetOf,
+  recommendedPolicy,
+  requiredStepUp,
+  stepUpPolicyUpdateInput,
+} from './stepUp/policy.js'
+
+const app = createAdminApp({
+  pool: {} as never,
+  adminToken: 'x'.repeat(40),
+  secrets: { encrypt: (v: string) => v, decrypt: (v: string) => v },
+} as never)
+const oauth = createOAuthApp(
+  { pool: {} as never, adminToken: 'x'.repeat(40), secrets: {} as never },
+  { enabled: true, allowedOrigins: [], accessTokenTtlS: 60, refreshTokenTtlS: 60 }
+)
+const key = (method: string, path: string) => `${method} ${path}`
+const registered = new Set([
+  ...managementRoutes(app).map((r) => key(r.method, r.path)),
+  ...oauth.routes.filter((r) => r.method !== 'ALL').map((r) => key(r.method, r.path)),
+])
+const exempt = new Set(STEP_UP_EXEMPT_ROUTES.map((e) => e.route))
+
+const ALWAYS_PROTECTED = [
+  'auth.policy.update',
+  'auth.mfa.enroll',
+  'auth.mfa.remove',
+  'auth.recovery_codes.regenerate',
+  'members.mfa.reset',
+]
+
+/** The Recommended table of the 2FA design (#374), by action id. */
+const RECOMMENDED_GRACE = [
+  // identity and access
+  'members.create',
+  'members.credential.rotate',
+  'members.revoke',
+  'teams.member.grant',
+  'teams.member.revoke',
+  'api_keys.create',
+  'api_keys.update',
+  'api_keys.revoke',
+  'cli_auth.approve',
+  'mcp.consent.approve',
+  'workers.token.create',
+  'workers.token.revoke',
+  // destructive
+  'workers.delete',
+  'd1.database.delete',
+  'd1.database.time_travel_restore',
+  'kv.namespace.delete',
+  'r2.bucket.delete',
+  'queues.delete',
+  'hyperdrive.delete',
+  'containers.delete',
+  // secrets
+  'workers.secret.set',
+  'workers.secret.delete',
+  'containers.secret.set',
+  'containers.secret.delete',
+  'secrets_store.secret.set',
+  'secrets_store.secret.delete',
+  'registry_credentials.create',
+  'registry_credentials.update',
+  'registry_credentials.delete',
+  'git.connection.create',
+  'git.connection.update',
+  // installation
+  'backups.delete',
+  'backups.restore',
+  'installation.update.start',
+  'notifications.channel.create',
+  'notifications.channel.update',
+  'notifications.channel.delete',
+  'workers.hostname.release',
+  'containers.domain.remove',
+  // sensitive reads
+  'backups.download',
+  'audit.read',
+]
+
+describe('step-up action catalog', () => {
+  it('maps every mutating /api/v1 route to an action id or a documented exemption', () => {
+    const mutations = managementRoutes(app).filter((r) => r.method !== 'GET')
+    expect(mutations.length).toBeGreaterThan(150)
+    const missing = mutations
+      .map((r) => key(r.method, r.path))
+      .filter((route) => !exempt.has(route) && !stepUpActionForRoute(...split(route)))
+    expect(missing).toEqual([])
+  })
+
+  it('maps the listed sensitive reads (backup download, audit log) to action ids', () => {
+    for (const route of STEP_UP_SENSITIVE_READS) {
+      expect(registered.has(route), route).toBe(true)
+      const action = stepUpActionForRoute(...split(route))
+      expect(action, route).toBeDefined()
+      expect(action?.mutation).toBe(false)
+      expect(action?.category).toBe('sensitive_reads')
+    }
+  })
+
+  it('binds only registered routes, each to exactly one action', () => {
+    const seen = new Map<string, string>()
+    for (const action of STEP_UP_ACTIONS) {
+      for (const route of action.routes) {
+        expect(registered.has(route), `${action.id}: ${route}`).toBe(true)
+        expect(seen.get(route), route).toBeUndefined()
+        seen.set(route, action.id)
+      }
+    }
+    // Exemptions must keep matching a registered mutation and say why.
+    for (const { route, reason } of STEP_UP_EXEMPT_ROUTES) {
+      expect(registered.has(route), route).toBe(true)
+      expect(seen.has(route), route).toBe(false)
+      expect(reason.length).toBeGreaterThan(20)
+    }
+  })
+
+  it('uses unique, well-formed ids and known categories', () => {
+    const ids = STEP_UP_ACTIONS.map((a) => a.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    for (const action of STEP_UP_ACTIONS) {
+      expect(action.id).toMatch(/^[a-z0-9_]+(\.[a-z0-9_]+)+$/)
+      expect(Object.keys(STEP_UP_CATEGORIES)).toContain(action.category)
+      expect(action.label.length).toBeGreaterThan(5)
+      expect(stepUpAction(action.id)).toBe(action)
+    }
+  })
+
+  it('registers the always-protected and auth action ids, reserving those without routes', () => {
+    for (const id of ALWAYS_PROTECTED) {
+      const action = stepUpAction(id)
+      expect(action?.alwaysProtected, id).toBe(true)
+      expect(action?.recommended, id).toBe('grace')
+    }
+    expect(STEP_UP_ACTIONS.filter((a) => a.alwaysProtected).map((a) => a.id)).toEqual(
+      ALWAYS_PROTECTED
+    )
+    for (const id of ['cli_auth.approve', 'api_keys.create', 'mcp.consent.approve'])
+      expect(stepUpAction(id)?.routes.length, id).toBeGreaterThan(0)
+    expect(stepUpAction('auth.policy.update')?.routes).toEqual(['PUT /api/v1/auth/step-up/policy'])
+    const reserved = STEP_UP_ACTIONS.filter((a) => a.routes.length === 0).map((a) => a.id)
+    expect(reserved.sort()).toEqual(['backups.restore', 'installation.update.start'].sort())
+  })
+
+  it('resolves ids from the matched route template, never from parameter values', async () => {
+    const probe = new Hono()
+    const seen: (string | undefined)[] = []
+    const template = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
+    probe.use('/api/v1/*', async (c, next) => {
+      seen.push(stepUpActionOf(c)?.id)
+      await next()
+    })
+    probe.delete(template, (c) => c.body(null, 204))
+    probe.delete(`${template}/secrets/:key`, (c) => c.body(null, 204))
+    probe.patch(template, (c) => c.body(null, 204))
+    probe.post('/api/v1/members/:login/rotate', (c) => c.body(null, 204))
+    // Values that spell other resources or action-looking segments.
+    await probe.request('/api/v1/cells/members/teams/api-keys/workers/secrets', {
+      method: 'DELETE',
+    })
+    await probe.request('/api/v1/cells/c/teams/t/workers/delete/secrets/rotate', {
+      method: 'DELETE',
+    })
+    await probe.request('/api/v1/cells/backups/teams/auth/workers/api-keys', { method: 'PATCH' })
+    await probe.request('/api/v1/members/delete/rotate', { method: 'POST' })
+    expect(seen).toEqual([
+      'workers.delete',
+      'workers.secret.delete',
+      'workers.update',
+      'members.credential.rotate',
+    ])
+    expect(stepUpActionForRoute('HEAD', '/api/v1/audit-events')?.id).toBe('audit.read')
+    expect(stepUpActionForRoute('GET', '/api/v1/teams')).toBeUndefined()
+  })
+
+  it('serves the catalog grouped by category', () => {
+    const body = stepUpCatalogBody()
+    expect(body.categories.map((c) => c.id)).toEqual(Object.keys(STEP_UP_CATEGORIES))
+    expect(body.categories.flatMap((c) => c.actions).length).toBe(STEP_UP_ACTIONS.length)
+    const actions = body.categories.flatMap((c) => c.actions)
+    expect(actions.find((a) => a.id === 'auth.mfa.enroll')).toMatchObject({
+      reserved: false,
+      alwaysProtected: true,
+      risk: 'critical',
+    })
+    expect(actions.find((a) => a.id === 'backups.restore')).toMatchObject({
+      reserved: true,
+      alwaysProtected: false,
+      risk: 'critical',
+    })
+  })
+})
+
+describe('step-up presets', () => {
+  it('Recommended matches the design table: listed actions grace, everything else off', () => {
+    const modes = presetModes('recommended')
+    const grace = new Set([...ALWAYS_PROTECTED, ...RECOMMENDED_GRACE])
+    for (const id of grace) expect(modes[id], id).toBe('grace')
+    // Additions beyond the table are deliberate: they are equally sensitive
+    // (tokens, credentials, irreversible deletes, installation-wide config).
+    const additions = STEP_UP_ACTIONS.filter((a) => modes[a.id] === 'grace' && !grace.has(a.id))
+    for (const action of additions)
+      expect(['identity', 'destructive', 'secrets', 'installation', 'sensitive_reads']).toContain(
+        action.category
+      )
+    for (const action of STEP_UP_ACTIONS)
+      if (modes[action.id] !== 'grace') expect(modes[action.id], action.id).toBe('off')
+    expect(modes['workers.deploy']).toBe('off')
+    expect(modes['teams.create']).toBe('off')
+  })
+
+  it('Strict puts every mutation in grace; Off keeps only always-protected actions', () => {
+    const strict = presetModes('strict')
+    const off = presetModes('off')
+    for (const action of STEP_UP_ACTIONS) {
+      if (action.mutation) expect(strict[action.id], action.id).toBe('grace')
+      else expect(strict[action.id], action.id).toBe(action.recommended)
+      expect(off[action.id], action.id).toBe(action.alwaysProtected ? 'grace' : 'off')
+    }
+  })
+
+  it('names the preset an action map matches, or custom', () => {
+    expect(presetOf(presetModes('recommended'))).toBe('recommended')
+    expect(presetOf(presetModes('strict'))).toBe('strict')
+    expect(presetOf(presetModes('off'))).toBe('off')
+    expect(presetOf({ ...presetModes('recommended'), 'workers.deploy': 'always' })).toBe('custom')
+  })
+})
+
+describe('step-up policy', () => {
+  it('defaults to Recommended with a 5 minute grace window', () => {
+    const policy = effectivePolicy()
+    expect(policy).toEqual(recommendedPolicy())
+    expect(policy).toMatchObject({
+      requireEnrollment: 'off',
+      signInRequired: true,
+      graceMinutes: 5,
+      memberBearerAllowed: false,
+    })
+    expect(Object.keys(policy.actions).length).toBe(STEP_UP_ACTIONS.length)
+  })
+
+  it('merges a stored row: missing ids recommended, unknown ids dropped, protected clamped', () => {
+    const policy = effectivePolicy({
+      require_enrollment: 'admin',
+      sign_in_required: false,
+      grace_minutes: 15,
+      member_bearer_allowed: true,
+      actions: {
+        'workers.deploy': 'always',
+        'workers.delete': 'off',
+        'auth.mfa.remove': 'off',
+        'no.such.action': 'always',
+        'members.create': 'bogus',
+      },
+    })
+    expect(policy).toMatchObject({
+      requireEnrollment: 'admin',
+      signInRequired: false,
+      graceMinutes: 15,
+      memberBearerAllowed: true,
+    })
+    expect(policy.actions['workers.deploy']).toBe('always')
+    expect(policy.actions['workers.delete']).toBe('off')
+    expect(policy.actions['auth.mfa.remove']).toBe('grace')
+    expect(policy.actions['members.create']).toBe('grace')
+    expect(policy.actions['no.such.action']).toBeUndefined()
+    // Out-of-range stored values fall back to defaults.
+    expect(effectivePolicy({ grace_minutes: 0, require_enrollment: 'x' })).toMatchObject({
+      graceMinutes: 5,
+      requireEnrollment: 'off',
+    })
+  })
+
+  it('validates the update body', () => {
+    const ok = (v: unknown) => stepUpPolicyUpdateInput.safeParse(v).success
+    expect(ok({})).toBe(true)
+    expect(
+      ok({ preset: 'strict', graceMinutes: 60, actions: { 'workers.deploy': 'always' } })
+    ).toBe(true)
+    expect(ok({ graceMinutes: 0 })).toBe(false)
+    expect(ok({ graceMinutes: 61 })).toBe(false)
+    expect(ok({ graceMinutes: 2.5 })).toBe(false)
+    expect(ok({ preset: 'custom' })).toBe(false)
+    expect(ok({ requireEnrollment: 'members' })).toBe(false)
+    expect(ok({ actions: { 'workers.deploy': 'sometimes' } })).toBe(false)
+    expect(ok({ extra: true })).toBe(false)
+  })
+
+  it('applies updates: omitted fields kept, preset resets before overrides', () => {
+    const current = applyPolicyUpdate(recommendedPolicy(), {
+      graceMinutes: 10,
+      actions: { 'workers.deploy': 'always' },
+    })
+    if (!('policy' in current)) throw new Error('expected a policy')
+    expect(current.policy.graceMinutes).toBe(10)
+    expect(current.policy.actions['workers.deploy']).toBe('always')
+    expect(current.policy.actions['workers.delete']).toBe('grace')
+
+    const strict = applyPolicyUpdate(current.policy, {
+      preset: 'strict',
+      actions: { 'teams.create': 'off' },
+    })
+    if (!('policy' in strict)) throw new Error('expected a policy')
+    expect(strict.policy.graceMinutes).toBe(10)
+    expect(strict.policy.actions['workers.deploy']).toBe('grace')
+    expect(strict.policy.actions['teams.create']).toBe('off')
+    expect(presetOf(strict.policy.actions)).toBe('custom')
+
+    // null resets one action to its Recommended mode.
+    const reset = applyPolicyUpdate(strict.policy, { actions: { 'teams.create': null } })
+    if (!('policy' in reset)) throw new Error('expected a policy')
+    expect(reset.policy.actions['teams.create']).toBe(stepUpAction('teams.create')!.recommended)
+  })
+
+  it('rejects unknown ids and turning an always-protected action off', () => {
+    const base = recommendedPolicy()
+    expect(applyPolicyUpdate(base, { actions: { 'workers.nuke': 'grace' } })).toEqual({
+      error: { code: 'OF_STEP_UP_UNKNOWN_ACTION', action: 'workers.nuke' },
+    })
+    for (const id of ALWAYS_PROTECTED) {
+      expect(applyPolicyUpdate(base, { actions: { [id]: 'off' } })).toEqual({
+        error: { code: 'OF_STEP_UP_ALWAYS_PROTECTED', action: id },
+      })
+      const always = applyPolicyUpdate(base, { actions: { [id]: 'always' } })
+      expect('policy' in always && always.policy.actions[id]).toBe('always')
+    }
+    // The Off preset itself is allowed and keeps protected actions on.
+    const off = applyPolicyUpdate(base, { preset: 'off' })
+    expect('policy' in off && off.policy.actions['auth.policy.update']).toBe('grace')
+  })
+
+  it('builds an audit diff with action ids as values, capped with a total', () => {
+    const before = recommendedPolicy()
+    const after = {
+      ...before,
+      graceMinutes: 30,
+      actions: presetModes('strict'),
+    }
+    const diff = policyDiff(before, after)
+    expect(diff.settings).toEqual([{ field: 'graceMinutes', before: 5, after: 30 }])
+    const changed = STEP_UP_ACTIONS.filter(
+      (a) => before.actions[a.id] !== after.actions[a.id]
+    ).length
+    expect(diff.actionChangesTotal).toBe(changed)
+    expect(diff.actionChanges.length).toBe(Math.min(changed, AUDIT_ACTION_CHANGES_MAX))
+    expect(diff.actionChanges[0]).toEqual({
+      action: expect.any(String),
+      before: 'off',
+      after: 'grace',
+    })
+    expect(policyDiff(before, before)).toEqual({
+      settings: [],
+      actionChanges: [],
+      actionChangesTotal: 0,
+    })
+  })
+})
+
+describe('requiredStepUp', () => {
+  const withModes = (actions: Record<string, StepUpMode>) => ({
+    ...recommendedPolicy(),
+    graceMinutes: 7,
+    actions: { ...recommendedPolicy().actions, ...actions },
+  })
+
+  it('returns the mode and grace window, or null when nothing is required', () => {
+    const policy = withModes({ 'workers.deploy': 'always', 'workers.delete': 'off' })
+    expect(requiredStepUp('workers.deploy', policy)).toEqual({
+      action: 'workers.deploy',
+      mode: 'always',
+      graceMinutes: 7,
+    })
+    expect(requiredStepUp('members.create', policy)).toEqual({
+      action: 'members.create',
+      mode: 'grace',
+      graceMinutes: 7,
+    })
+    expect(requiredStepUp('workers.delete', policy)).toBeNull()
+    expect(requiredStepUp('teams.create', policy)).toBeNull()
+    expect(requiredStepUp('no.such.action', policy)).toBeNull()
+  })
+
+  it('never lets an always-protected action resolve to nothing', () => {
+    const policy = withModes(Object.fromEntries(ALWAYS_PROTECTED.map((id) => [id, 'off'])))
+    for (const id of ALWAYS_PROTECTED) expect(requiredStepUp(id, policy)?.mode, id).toBe('grace')
+    const { actions: _drop, ...settings } = recommendedPolicy()
+    expect(requiredStepUp('auth.mfa.enroll', { ...settings, actions: {} })?.mode).toBe('grace')
+  })
+
+  it('falls back to the Recommended mode for an id missing from the map', () => {
+    const { actions: _drop, ...settings } = recommendedPolicy()
+    expect(requiredStepUp('workers.delete', { ...settings, actions: {} })?.mode).toBe('grace')
+    expect(requiredStepUp('workers.deploy', { ...settings, actions: {} })).toBeNull()
+  })
+})
+
+function split(route: string): [string, string] {
+  const space = route.indexOf(' ')
+  return [route.slice(0, space), route.slice(space + 1)]
+}

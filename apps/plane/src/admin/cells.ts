@@ -4,7 +4,15 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
-import { type AdminDeps, cellId, mapCell, parse, readJson, rows } from './context.js'
+import {
+  type AdminDeps,
+  cellId,
+  mapCell,
+  parse,
+  readJson,
+  requireMasterToken,
+  rows,
+} from './context.js'
 
 export function registerCells(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells', async (c) => {
@@ -34,7 +42,11 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   // Issue (or rotate) the cell's pull credential. The plaintext is returned
   // exactly once and only the sha256 is stored — there is no GET for it, and
   // a rotation invalidates the previous token on the next cell poll.
+  // Master-only (also a master-only segment in the API-key matrix): the cell
+  // token is the sole credential for the internal render-inputs and r2-mounts
+  // pulls, which carry decrypted tenant secrets.
   app.post('/api/v1/cells/:cellId/token', async (c) => {
+    requireMasterToken(c, deps)
     const cell = c.req.param('cellId')
     parse(cellId, cell)
     const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
