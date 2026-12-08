@@ -7,7 +7,7 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
@@ -96,6 +96,10 @@ function collectComposeFiles(directory) {
     if (['.git', 'node_modules', 'coverage', 'dist'].includes(entry.name)) continue
     const path = join(directory, entry.name)
     if (entry.isDirectory()) {
+      // A nested repository checkout (CI materializes the Runtime at
+      // ./openflare for the contract matrix) ships its own compose files and
+      // pins them in its own tests; they are not part of this repository.
+      if (existsSync(join(path, '.git'))) continue
       files.push(...collectComposeFiles(path))
     } else if (entry.isFile() && isComposeFile(entry.name)) {
       files.push(path)
