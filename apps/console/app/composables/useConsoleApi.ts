@@ -578,6 +578,43 @@ export async function stepUpFetch(input: string, init: RequestInit = {}): Promis
   return fetch(input, { ...init, headers })
 }
 
+/** File name from a `content-disposition: attachment; filename="…"` header. */
+export function attachmentFileName(header: string | null): string | null {
+  const name = header?.match(/filename="([^"]+)"/)?.[1] ?? header?.match(/filename=([^;\s]+)/)?.[1]
+  return name && !/[\\/]/.test(name) ? name : null
+}
+
+/** Save a protected GET (audit export, backup archive) as a file. A plain
+ *  `<a href download>` cannot carry the step-up token, so once the grace
+ *  window lapses (or under `always`) the browser would save the 403 envelope
+ *  instead of asking. This goes through `stepUpFetch`, so the "Confirm it's
+ *  you" dialog opens, and saves the body under the plane's file name. A
+ *  non-2xx answer rejects with the plane's error message. */
+export async function stepUpDownload(path: string, fallbackName: string): Promise<void> {
+  const res = await stepUpFetch(path)
+  if (!res.ok) {
+    let message = `download failed: HTTP ${res.status}`
+    let code: string | undefined
+    try {
+      const body = (await res.json()) as { error?: { message?: string; code?: string } }
+      if (body?.error?.message) message = body.error.message
+      code = body?.error?.code
+    } catch {
+      /* not a JSON envelope */
+    }
+    throw new ConsoleApiError(res.status, message, code)
+  }
+  const blob = await res.blob()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = attachmentFileName(res.headers.get('content-disposition')) ?? fallbackName
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
 /** A 403 `OF_STEP_UP_REQUIRED` with its challenge. */
 export class StepUpChallengeError extends ConsoleApiError {
   constructor(

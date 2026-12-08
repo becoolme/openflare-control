@@ -9,7 +9,8 @@ import {
 const fetchMock = vi.fn()
 vi.stubGlobal('$fetch', fetchMock)
 
-const { consoleApi, stepUpFetch } = await import('~/composables/useConsoleApi')
+const { attachmentFileName, consoleApi, stepUpDownload, stepUpFetch } =
+  await import('~/composables/useConsoleApi')
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
@@ -236,5 +237,70 @@ describe('stepUpFetch (raw upload bodies)', () => {
     rawFetch.mockResolvedValueOnce(new Response('denied', { status: 403 }))
     expect((await stepUpFetch('/api/v1/up', { method: 'POST' })).status).toBe(403)
     expect(rawFetch).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('stepUpDownload (protected file reads)', () => {
+  const rawFetch = vi.fn()
+  const challengeResponse = () =>
+    new Response(JSON.stringify(stepUpError({ mode: 'always' }).data), {
+      status: 403,
+      headers: { 'content-type': 'application/json' },
+    })
+  const saved: { name: string; href: string }[] = []
+  beforeEach(() => {
+    rawFetch.mockReset()
+    saved.length = 0
+    vi.stubGlobal('fetch', rawFetch)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      saved.push({ name: this.download, href: this.href })
+    })
+  })
+
+  it('confirms, sends the token and saves under the plane file name', async () => {
+    rawFetch.mockResolvedValueOnce(challengeResponse()).mockResolvedValueOnce(
+      new Response('id,action\n', {
+        headers: { 'content-disposition': 'attachment; filename="audit-events-1.csv"' },
+      })
+    )
+    const { confirm } = useStepUp()
+    const pending = stepUpDownload('/api/v1/audit-events?format=csv', 'audit-events.csv')
+    await tick()
+    confirm({ stepUpToken: 'ofsu_' + 'c'.repeat(64) })
+    await pending
+    const retried = rawFetch.mock.calls[1]![1] as RequestInit & { headers: Headers }
+    expect(retried.headers.get('x-openflare-step-up')).toBe('ofsu_' + 'c'.repeat(64))
+    expect(saved).toEqual([{ name: 'audit-events-1.csv', href: 'blob:test' }])
+  })
+
+  it('never saves an error body as the file', async () => {
+    rawFetch.mockResolvedValueOnce(challengeResponse())
+    const { cancel } = useStepUp()
+    const pending = stepUpDownload('/api/v1/backups/b1/download', 'b1.tar.gz')
+    await tick()
+    cancel()
+    await expect(pending).rejects.toMatchObject({ code: 'OF_STEP_UP_CANCELLED' })
+    rawFetch.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: { code: 'OF_BACKUP_FILE_MISSING', message: 'gone' } }), {
+        status: 409,
+      })
+    )
+    await expect(stepUpDownload('/api/v1/backups/b1/download', 'b1.tar.gz')).rejects.toMatchObject({
+      status: 409,
+      code: 'OF_BACKUP_FILE_MISSING',
+      message: 'gone',
+    })
+    expect(saved).toEqual([])
+  })
+
+  it('reads attachment names and falls back on unsafe ones', () => {
+    expect(attachmentFileName('attachment; filename="a.csv"')).toBe('a.csv')
+    expect(attachmentFileName('attachment; filename=b.json')).toBe('b.json')
+    expect(attachmentFileName('attachment; filename="../x"')).toBeNull()
+    expect(attachmentFileName(null)).toBeNull()
   })
 })
