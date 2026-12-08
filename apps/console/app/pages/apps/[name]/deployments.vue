@@ -120,7 +120,7 @@ const digest = (d: StandaloneDeployment) => {
         <tr v-else-if="!deployments.length && !loadError"><td colspan="5" class="muted" style="padding: 14px 16px">No deployments yet.</td></tr>
         <tr v-for="d in deployments" :key="d.deploymentId" :data-deployment="d.deploymentId">
           <td class="mono sm">{{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">active</UiBadge></td>
-          <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div></td>
+          <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">backed up before deploy: {{ d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }}</div></td>
           <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
           <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>
           <td style="text-align: right"><UiButton v-if="d.deploymentId !== activeId" variant="secondary" size="sm" @click="openRollback(d)">Roll back</UiButton></td>

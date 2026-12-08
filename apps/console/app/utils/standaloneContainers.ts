@@ -144,6 +144,14 @@ export interface TemplateConnection {
   cli: string
 }
 
+export interface PreDeployBackup {
+  backupId: string
+  volumeId: string
+  status: string
+  bytes: number | null
+  sha256: string | null
+}
+
 export interface StandaloneDeployment {
   deploymentId: string
   /** CREATE, CONFIG, RESTART, ROLLBACK, … */
@@ -155,6 +163,8 @@ export interface StandaloneDeployment {
   imageDigest?: string | null
   envKeys?: string[]
   spec?: { image?: string; imageDigest?: string | null } | null
+  /** Volume backups a deploy waited for before it started. */
+  preDeployBackups?: PreDeployBackup[]
   /** Older mocked shape. */
   status?: string
   image?: string

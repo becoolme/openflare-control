@@ -180,7 +180,23 @@ maybe('container exec e2e', () => {
     expect((await call('POST', `${base}/db/exec`, execBody(), viewer)).status).toBe(403)
     expect((await call('POST', `${base}/db/exec`, execBody(), deployer)).status).toBe(403)
     await call('PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: true })
-    expect((await call('POST', `${base}/db/exec`, execBody(), deployer)).status).toBe(202)
+    // Exec is a step-up action: a member credential cannot confirm a second
+    // factor, so it is refused unless the policy lets member credentials skip it.
+    const refused = await call('POST', `${base}/db/exec`, execBody(), deployer)
+    expect(refused.status).toBe(403)
+    expect(refused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'containers.exec',
+    })
+    try {
+      const policy = await call('PUT', '/api/v1/auth/step-up/policy', {
+        memberBearerAllowed: true,
+      })
+      expect(policy.status).toBe(200)
+      expect((await call('POST', `${base}/db/exec`, execBody(), deployer)).status).toBe(202)
+    } finally {
+      await pool.query('delete from plane_step_up_policy where id = 1')
+    }
   })
 
   it('marks pulled ops running, rejects malformed DONE output and accepts truthful truncated output', async () => {

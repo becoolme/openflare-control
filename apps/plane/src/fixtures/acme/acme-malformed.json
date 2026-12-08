@@ -1,0 +1,14 @@
+{
+  "le": {
+    "Certificates": "not-an-array"
+  },
+  "le-http": {
+    "Certificates": [
+      {
+        "domain": {
+          "main": "x.example"
+        }
+      }
+    ]
+  }
+}

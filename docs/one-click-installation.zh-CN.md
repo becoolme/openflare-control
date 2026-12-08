@@ -543,6 +543,20 @@ Traefik 证书库确实可能通过 wildcard SNI 匹配复用证书，但这个�
 - 备份方案需要包含 ACME account key 和证书材料；
 - ACME storage 丢失后可以重新签发，但会消耗 CA rate limit，不应作为正常路径。
 
+### 8.5 从现有 Traefik `acme.json` 导入证书
+
+搬迁既有 Traefik 部署时，可以避免在迁移当天重新签发全部域名：
+
+```sh
+sudo ./install.sh ... --import-acme-json /srv/traefik/acme.json
+```
+
+- installer 在安装完成后把文件通过 stdin 流式传给 plane 容器内的一次性导入器；源文件只读，不会进入 release checkout 或镜像，也不会写日志。
+- 只导入覆盖当前安装已配置（或通过 `hostname` 显式声明为“正在配置”）域名的证书；其余条目在 `skipped`/`invalid` 报告中列出，私钥不会出现在响应或日志里。
+- 私钥与 worker secret 一样使用 `PLANE_SECRETS_KEY` 加密存储；`tls-materializer` 将证书写入 Traefik file provider，并由现有 router 按 SNI 直接使用。
+- 导入证书进入续期接管窗口（`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`，默认 7 天）后会被移出 Traefik 配置，由正常 ACME 流程在过期前完成续期。
+- `--import-acme-json-dry-run` 只报告将导入的内容；管理 API 的 `POST /api/v1/certificates/import?dryRun=1` 提供同样的能力。完整规则见 [acme-json-import.md](acme-json-import.md)。
+
 ## 9. Traefik 配置设计
 
 ### 9.1 file provider only，移除 Docker socket 依赖

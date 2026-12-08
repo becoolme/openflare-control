@@ -123,6 +123,12 @@ export function mapStoredPasskey(row: Record<string, unknown>): StoredPasskey {
 
 /** Record a fresh challenge for `(session, purpose)`, replacing any earlier
  * one, so a session holds at most one live challenge per purpose. */
+/** The catalog action and resource path a step-up proof is for. */
+export interface ChallengeBinding {
+  action: string
+  resource: string
+}
+
 export async function storeChallenge(
   db: Db,
   input: {
@@ -131,6 +137,8 @@ export async function storeChallenge(
     kind: MfaPrincipalKind
     login: string
     purpose: ChallengePurpose
+    /** A step-up challenge for one catalog action and resource path. */
+    binding?: ChallengeBinding | null
   }
 ): Promise<Date> {
   await db.query('delete from plane_mfa_challenges where session_id_hash=$1 and purpose=$2', [
@@ -139,8 +147,8 @@ export async function storeChallenge(
   ])
   const { rows } = await db.query(
     `insert into plane_mfa_challenges
-       (challenge, session_id_hash, principal_kind, login, purpose, expires_at)
-     values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::double precision))
+       (challenge, session_id_hash, principal_kind, login, purpose, expires_at, action, resource)
+     values ($1, $2, $3, $4, $5, now() + make_interval(secs => $6::double precision), $7, $8)
      returning expires_at`,
     [
       input.challenge,
@@ -149,6 +157,8 @@ export async function storeChallenge(
       input.login,
       input.purpose,
       CHALLENGE_TTL_SECONDS,
+      input.binding?.action ?? null,
+      input.binding?.resource ?? null,
     ]
   )
   return rows[0]!.expires_at as Date
@@ -173,20 +183,24 @@ export function claimedChallenge(response: {
 }
 
 /** Delete and return the challenge if it was issued to this session for this
- * purpose and has not expired. Whatever the response then proves, the
+ * purpose (and, for a step-up, this action and resource; null for an
+ * unbound one) and has not expired. Whatever the response then proves, the
  * challenge is gone: it is never accepted twice. */
 export async function consumeChallenge(
   db: Db,
   challenge: string | null,
   sessionIdHash: string,
-  purpose: ChallengePurpose
+  purpose: ChallengePurpose,
+  binding: ChallengeBinding | null = null
 ): Promise<boolean> {
   if (!challenge) return false
   const { rows } = await db.query(
     `delete from plane_mfa_challenges
       where challenge=$1 and session_id_hash=$2 and purpose=$3
-      returning expires_at > now() as live`,
-    [challenge, sessionIdHash, purpose]
+      returning expires_at > now()
+                and action is not distinct from $4
+                and resource is not distinct from $5 as live`,
+    [challenge, sessionIdHash, purpose, binding?.action ?? null, binding?.resource ?? null]
   )
   return rows[0]?.live === true
 }

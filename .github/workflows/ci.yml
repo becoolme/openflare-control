@@ -76,6 +76,7 @@ jobs:
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test
       - run: pnpm --filter openflare-backup-runner test
+      - run: pnpm --filter openflare-app-build test
       # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
       # harness must run explicitly because node --test does not discover it.
       - run: bash scripts/install/test/run-tests.sh
@@ -84,7 +85,7 @@ jobs:
       - run: pnpm test:scripts
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
-      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q
+      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
 
   control:
     needs: quality
@@ -221,6 +222,7 @@ jobs:
       PLANE_SIGNING_SECRET: docker-e2e-signing-secret-0123456789
       PLANE_SECRETS_KEY: docker-e2e-secrets-key-0123456789
       CONSOLE_AUTH_PASSWORD: docker-e2e-console-password
+      POSTGRES_PASSWORD: docker-e2e-postgres-password
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6

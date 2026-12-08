@@ -806,6 +806,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Add a custom domain to an R2 bucket',
       [`POST ${CELL}/r2/buckets/:bucketName/domains`],
     ],
+    [
+      'certificates.import',
+      'high',
+      'Import certificates from an existing Traefik acme.json',
+      ['POST /api/v1/certificates/import'],
+    ],
   ],
   teams: [
     ['teams.create', 'low', 'Create a team', ['POST /api/v1/teams']],
@@ -886,6 +892,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Back up a volume now',
       ['POST /api/v1/backups/volumes/:volumeId/run'],
+    ],
+    [
+      'backups.volume.protect',
+      'medium',
+      'Protect or unprotect a volume backup from retention',
+      ['PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection'],
     ],
     [
       'backups.volume_policy.set',

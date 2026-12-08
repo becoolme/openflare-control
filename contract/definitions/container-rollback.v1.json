@@ -107,6 +107,11 @@
         "deployment.envKeys[]",
         "deployment.freezeState",
         "deployment.imageDigest",
+        "deployment.preDeployBackups[].backupId",
+        "deployment.preDeployBackups[].bytes",
+        "deployment.preDeployBackups[].sha256",
+        "deployment.preDeployBackups[].status",
+        "deployment.preDeployBackups[].volumeId",
         "deployment.sourceCommit",
         "revision"
       ],

@@ -4,6 +4,7 @@ import {
   cidrIsAnyAddress,
   normalizeOfCellCapabilities,
   ofCellCapabilitiesSchema,
+  OF_MAX_CONTAINER_DELETIONS,
   parseCidr,
   publicTcpCapabilityOf,
   standaloneStateNeedsTcpPorts,
@@ -171,6 +172,36 @@ describe('standalone containers in compute.desired', () => {
       { tenantId: 't1', containerId: 'ctr_old', volumeId: 'vol_9', revision: 6 },
     ])
     expect(built.payload.deletions).toBeUndefined()
+  })
+
+  it('accepts exactly the runtime container-deletion bound and rejects one more', () => {
+    const deletions = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        tenantId: 't1',
+        containerId: `ctr_${i}`,
+        revision: i,
+      }))
+    const atLimit = build(
+      [],
+      state({
+        containers: [],
+        workerNetworks: {},
+        networks: [],
+        containerDeletions: deletions(OF_MAX_CONTAINER_DELETIONS),
+      })
+    )
+    expect(atLimit.payload.containerDeletions).toHaveLength(OF_MAX_CONTAINER_DELETIONS)
+    expect(() =>
+      build(
+        [],
+        state({
+          containers: [],
+          workerNetworks: {},
+          networks: [],
+          containerDeletions: deletions(OF_MAX_CONTAINER_DELETIONS + 1),
+        })
+      )
+    ).toThrow(/containerDeletions/)
   })
 })
 

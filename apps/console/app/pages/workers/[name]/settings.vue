@@ -35,6 +35,7 @@ const gitForm = reactive({
   repository: '',
   branch: 'main',
   rootDirectory: '.',
+  watchPaths: '',
   installCommand: '',
   buildCommand: '',
 })
@@ -57,6 +58,7 @@ function fillGitForm(binding: GitRepositoryBindingInfo | null = git.binding.valu
   gitForm.repository = binding?.repository ?? ''
   gitForm.branch = binding?.branch ?? 'main'
   gitForm.rootDirectory = binding?.rootDirectory ?? '.'
+  gitForm.watchPaths = (binding?.watchPaths ?? []).join(' ')
   gitForm.installCommand = binding?.installCommand ?? ''
   gitForm.buildCommand = binding?.buildCommand ?? ''
 }
@@ -106,6 +108,7 @@ function bindingInputFrom(
     repository: binding.repository,
     branch: binding.branch,
     rootDirectory: binding.rootDirectory,
+    watchPaths: binding.watchPaths ?? [],
     installCommand: binding.installCommand,
     buildCommand: binding.buildCommand,
     status,
@@ -215,6 +218,7 @@ const gitInlineError = computed(
       v-model:repository="gitForm.repository"
       v-model:branch="gitForm.branch"
       v-model:root-directory="gitForm.rootDirectory"
+      v-model:watch-paths="gitForm.watchPaths"
       v-model:install-command="gitForm.installCommand"
       v-model:build-command="gitForm.buildCommand"
       :installations="git.installations.value"
