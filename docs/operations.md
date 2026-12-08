@@ -86,16 +86,16 @@ sudo ofctl install --non-interactive \
 sudo ofctl install --non-interactive --config answers.env
 ```
 
-| Command                            | Behaviour                                                                                                                                                                                                      |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ofctl install`                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                    |
-| `ofctl status [--json]`            | Read-only release tag, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                              |
-| `ofctl doctor`                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                      |
-| `ofctl start / stop / restart [s]` | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                   |
-| `ofctl logs [s] [-f] [--since T]`  | The same resolution, read-only.                                                                                                                                                                                |
-| `ofctl upgrade`                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`. |
-| `ofctl repair-updater`             | The installer's `--repair-updater` path.                                                                                                                                                                       |
-| `ofctl uninstall [--purge-data]`   | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is given with a typed confirmation.                                                                                       |
+| Command                                            | Behaviour                                                                                                                                                                                                                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                            |
+| `ofctl status [--json]`                            | Read-only release tag, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                                                                                      |
+| `ofctl doctor`                                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                                                                              |
+| `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                           |
+| `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                        |
+| `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                         |
+| `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                               |
+| `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused. |
 
 Every mutating command takes the installer lock and honours the updater
 exclusion check. `--dry-run` prints the same refusals and the planned Compose
@@ -355,9 +355,10 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    [upgrades.md](upgrades.md#previous-release-upgrade-e2e).
 
 3. `--verify` anonymously checks that every image carries the tag, then checks
-   the installer asset contract on the release: all installer assets present, published
-   sha256 matching the asset, embedded tag equal to the release tag, and —
-   when the tag's git objects are available locally — byte-identical
+   the installer asset contract on the release: `install.sh`, `ofctl` and
+   `install` are all present, each published sha256 matches its asset and names
+   exactly that asset, the installer's embedded tag equals the release tag, and
+   — when the tag's git objects are available locally — byte-identical
    reproduction of the deterministic bundle. Missing or misaligned installer
    assets fail the verification. Finally it prints
    exactly what in-panel update checks will resolve to. This matters most

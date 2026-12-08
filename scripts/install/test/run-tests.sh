@@ -88,6 +88,24 @@ file_mode() {
   fi
 }
 
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+write_fake_ofctl_asset() {
+  local dir=$1
+  mkdir -p "$dir"
+  cat >"$dir/ofctl" <<'EOF'
+#!/bin/sh
+printf 'FAKE_OFCTL:%s:%s\n' "${OPENFLARE_VERSION:-}" "$*"
+EOF
+  chmod 755 "$dir/ofctl"
+}
+
 reset_tracked_input_marks() {
   local var
   for var in \
@@ -5659,17 +5677,18 @@ EOF_FAKE_COSIGN
 
 test_ofctl_fixture_installation() {
   local name=$1
+  local config_name=${2:-config}
   local root="$TEST_TMP/$name"
-  mkdir -p "$root/install" "$root/config"
-  chmod 700 "$root/config"
+  mkdir -p "$root/install" "$root/$config_name"
+  chmod 700 "$root/$config_name"
   : >"$root/install/docker-compose.all-in-one.yml"
   : >"$root/install/docker-compose.all-in-one.containers.yml"
   : >"$root/install/docker-compose.all-in-one.standalone-containers.yml"
-  cat >"$root/config/.env" <<EOF
+  cat >"$root/$config_name/.env" <<EOF
 OPENFLARE_IMAGE_TAG=v1.2.3
 OPENFLARE_INSTALL_DIR=$root/install
-OPENFLARE_CONFIG_ROOT=$root/config
-OPENFLARE_ENV_FILE=$root/config/.env
+OPENFLARE_CONFIG_ROOT=$root/$config_name
+OPENFLARE_ENV_FILE=$root/$config_name/.env
 OPENFLARE_CONSOLE_HOST=console.example.com
 OPENFLARE_ENABLE_UPDATER=1
 OPENFLARE_ENABLE_GIT_DEPLOY=0
@@ -5677,7 +5696,7 @@ OPENFLARE_ENABLE_CONTAINERS=1
 OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
 COMPOSE_PROFILES=tls,update
 EOF
-  chmod 600 "$root/config/.env"
+  chmod 600 "$root/$config_name/.env"
   printf '%s' "$root"
 }
 
@@ -5956,37 +5975,236 @@ test_ofctl_upgrade_delegates_to_updater() {
     ' _ "$INSTALLER_ROOT" "$root"
 }
 
+test_ofctl_json_field_parsing() {
+  test_begin 'ofctl reads updater JSON without greedy nested-key matches'
+  local out
+  out=$(
+    body='{"data":{"job":{"status":"RUNNING","step":"preflight"}},"decoy":{"status":"FAILED"},"id":"abc"}'
+    ofctl_json_string_field "$body" status || printf '<absent>'
+    printf '|'
+    ofctl_json_string_field "$body" step || printf '<absent>'
+    printf '|'
+    ofctl_json_string_field "$body" id || printf '<absent>'
+  )
+  assert_eq 'RUNNING|preflight|abc' "$out" 'a decoy nested key won over the response envelope'
+
+  if ofctl_json_string_field 'this is not json' status; then
+    test_fail 'unparseable JSON was treated as a readable field'
+    return 1
+  fi
+  if ofctl_json_string_field '{"data":{"job":{"status":"RUNNING"}}}' missing; then
+    test_fail 'an absent field was reported as success'
+    return 1
+  fi
+}
+
+test_ofctl_purge_guard_and_confirmation() {
+  test_begin 'ofctl purge requires an explicit confirmation and refuses unsafe roots'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-purge openflare)
+
+  local dangerous
+  for dangerous in '' '/' '/etc' '/var' '/var/lib' '/srv/data' '/var/lib/openflare/../openflare'; do
+    expect_failure_with 'E_CONFIG_PATH' bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      ofctl_assert_purge_root_safe_or_die "$2"
+    ' _ "$INSTALLER_ROOT" "$dangerous" || return 1
+  done
+
+  bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_assert_purge_root_safe_or_die "$2"
+  ' _ "$INSTALLER_ROOT" "$root/openflare" || {
+    test_fail 'a dedicated OpenFlare config root was refused'
+    return 1
+  }
+
+  # --yes answers ordinary prompts, never a purge, and a non-TTY run has no
+  # typed confirmation either.
+  expect_failure_with 'E_CONFIRMATION_REQUIRED' bash -c '
+    exec </dev/null
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    installer_updater_exclusion_check() { return 0; }
+    installation_compose_run() { printf "COMPOSE_RAN\n"; }
+    ofctl_cmd_uninstall --purge-data --yes --config-root "$2/openflare" --env-file "$2/openflare/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  [[ -d $root/openflare ]] || {
+    test_fail 'a refused purge removed the config root'
+    return 1
+  }
+
+  # The explicit separate flag is the scripted path.
+  local out
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    installation_compose_run() { printf 'COMPOSE_RAN\n'; }
+    ofctl_cmd_uninstall --purge-data --confirm-purge \
+      --config-root "$root/openflare" --env-file "$root/openflare/.env"
+  ) || {
+    test_fail '--purge-data --confirm-purge failed'
+    return 1
+  }
+  if [[ $out != *'COMPOSE_RAN'* ]]; then
+    test_fail "purge did not run compose down: $out"
+    return 1
+  fi
+  [[ ! -e $root/openflare ]] || {
+    test_fail 'confirmed purge left the config root in place'
+    return 1
+  }
+}
+
+test_ofctl_upgrade_enable_updater_holds_lock() {
+  test_begin 'ofctl upgrade --enable-updater holds one lock across reconfigure and job'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade-enable)
+  sed -e 's/^OPENFLARE_ENABLE_UPDATER=.*/OPENFLARE_ENABLE_UPDATER=0/' \
+    -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls/' \
+    "$root/config/.env" >"$root/config/.env.next"
+  mv -f "$root/config/.env.next" "$root/config/.env"
+  chmod 600 "$root/config/.env"
+
+  local probe="$root/lock-probe" reconfigured="$root/reconfigure-probe"
+  (
+    installer_run_install() {
+      installer_acquire_install_lock
+      printf 'reconfigured\n' >"$reconfigured"
+    }
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_start_job_or_die() {
+      if [[ -n ${INSTALLER_LOCK_DIR:-} && -f $INSTALLER_LOCK_DIR ]]; then
+        printf 'locked\n' >"$probe"
+      else
+        printf 'unlocked\n' >"$probe"
+      fi
+      printf 'job1'
+    }
+    ofctl_updater_stream_job_or_die() { printf 'streamed %s\n' "$1"; }
+    ofctl_cmd_upgrade --enable-updater --to v1.2.4 \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  ) || {
+    test_fail 'upgrade --enable-updater failed'
+    return 1
+  }
+  assert_eq 'reconfigured' "$(cat "$reconfigured" 2>/dev/null || printf '')" \
+    'the reconfigure path did not run'
+  assert_eq 'locked' "$(cat "$probe" 2>/dev/null || printf '')" \
+    'the lock was not held when the upgrade job started'
+}
+
 test_ofctl_bootstrap_installs_and_execs() {
   test_begin 'one-line bootstrap verifies sha256, installs ofctl and runs install'
   local root="$TEST_TMP/ofctl-bootstrap"
-  mkdir -p "$root/releases/v9.9.9" "$root/bin"
-  cat >"$root/releases/v9.9.9/ofctl" <<'EOF'
-#!/bin/sh
-printf 'FAKE_OFCTL:%s:%s\n' "${OPENFLARE_VERSION:-}" "$*"
-EOF
-  chmod 755 "$root/releases/v9.9.9/ofctl"
-  if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$root/releases/v9.9.9" && sha256sum ofctl >ofctl.sha256)
-  else
-    (cd "$root/releases/v9.9.9" && shasum -a 256 ofctl >ofctl.sha256)
-  fi
+  local tmpdir="$root/tmpdir"
+  mkdir -p "$root/releases" "$root/bin" "$tmpdir"
+
+  write_fake_ofctl_asset "$root/releases/v9.9.9"
+  printf '%s  ofctl\n' "$(sha256_hex "$root/releases/v9.9.9/ofctl")" \
+    >"$root/releases/v9.9.9/ofctl.sha256"
+
   local out
   out=$(
-    OPENFLARE_VERSION=v9.9.9 \
+    TMPDIR="$tmpdir" \
+      OPENFLARE_VERSION=v9.9.9 \
       OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
       OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
       sh "$INSTALLER_ROOT/install-bootstrap.sh" --base-domain example.com
   )
   if [[ $out != *'FAKE_OFCTL:v9.9.9:install --base-domain example.com'* ]]; then
-    test_fail "bootstrap did not install and exec ofctl install: $out"
+    test_fail "bootstrap did not install and run ofctl install: $out"
     return 1
   fi
   [[ -x $root/bin/ofctl ]] || {
     test_fail 'bootstrap did not install an executable ofctl'
     return 1
   }
+  local leftovers
+  leftovers=$(find "$root/bin" -maxdepth 1 -name 'ofctl.new.*' -print)
+  [[ -z $leftovers ]] || {
+    test_fail "bootstrap left a staged install behind: $leftovers"
+    return 1
+  }
+  [[ -z $(ls -A "$tmpdir") ]] || {
+    test_fail 'bootstrap leaked its temporary directory'
+    return 1
+  }
+
+  # A checksum file holding only the digest is accepted.
+  write_fake_ofctl_asset "$root/releases/v9.9.8"
+  printf '%s\n' "$(sha256_hex "$root/releases/v9.9.8/ofctl")" \
+    >"$root/releases/v9.9.8/ofctl.sha256"
+  out=$(
+    TMPDIR="$tmpdir" \
+      OPENFLARE_VERSION=v9.9.8 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh"
+  )
+  [[ $out == *'FAKE_OFCTL:v9.9.8:install'* ]] || {
+    test_fail "hash-only checksum file was rejected: $out"
+    return 1
+  }
+
+  # A checksum that names another file is refused instead of verified.
+  write_fake_ofctl_asset "$root/releases/v9.9.7"
+  printf '%s  not-ofctl\n' "$(sha256_hex "$root/releases/v9.9.7/ofctl")" \
+    >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with 'not the ofctl asset' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+
+  # Malformed checksum files fail closed before any execution.
+  printf 'deadbeef  ofctl\n' >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with '64-character sha256 digest' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  printf '%s  ofctl\n%s  ofctl\n' \
+    "$(sha256_hex "$root/releases/v9.9.7/ofctl")" \
+    "$(sha256_hex "$root/releases/v9.9.7/ofctl")" \
+    >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with 'more than one entry' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+
+  # A digest that does not match the downloaded bytes is fatal.
+  printf 'not the asset\n' >"$root/other-asset"
+  printf '%s  ofctl\n' "$(sha256_hex "$root/other-asset")" \
+    >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with 'sha256 verification failed' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+
+  # Base URL allow-list: plain http is only for an explicitly ported loopback
+  # authority, and userinfo is always refused.
   expect_failure_with 'refusing an insecure release base URL' \
     env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=http://example.com/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'refusing an insecure release base URL' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=http://127.0.0.1/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'refusing an insecure release base URL' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=http://127.0.0.1.evil:8080/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'refusing a release base URL that embeds userinfo' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=https://user@example.com/releases \
       sh "$INSTALLER_ROOT/install-bootstrap.sh"
 }
 
@@ -6077,6 +6295,9 @@ main() {
   test_ofctl_release_alignment_guard
   test_ofctl_foreign_stack_guard
   test_ofctl_uninstall_dry_run_keeps_data
+  test_ofctl_json_field_parsing
+  test_ofctl_purge_guard_and_confirmation
+  test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_upgrade_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
 

@@ -251,6 +251,23 @@ installer_acquire_install_lock() {
   # not after the installer has already dropped a lock into it.
   ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
 
+  # A command sequence that delegates back into the installer flow (ofctl
+  # upgrade --enable-updater runs a reconfigure and then keeps mutating) must
+  # hold one lock throughout. Re-entering the acquisition while this process
+  # already owns the lock is a no-op, not contention with itself.
+  if [[ -n ${INSTALLER_LOCK_DIR:-} ]]; then
+    local held=''
+    if [[ -d $INSTALLER_LOCK_DIR ]]; then
+      held=$(cat "$INSTALLER_LOCK_DIR/pid" 2>/dev/null || printf '')
+    elif [[ -f $INSTALLER_LOCK_DIR ]]; then
+      held=$(cat "$INSTALLER_LOCK_DIR" 2>/dev/null || printf '')
+    fi
+    if [[ $held == "$$" ]]; then
+      log_verbose "install lock already held by this process: $INSTALLER_LOCK_DIR"
+      return 0
+    fi
+  fi
+
   for attempt in 1 2; do
     # Atomic publish: the hard link creation is the single operation that both
     # claims the lock and publishes the holder pid. A peer either observes the

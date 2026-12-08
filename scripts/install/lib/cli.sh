@@ -15,6 +15,7 @@ OPENFLARE_INSTALL_CLI_SH=1
 
 OFCTL_JSON=0
 OFCTL_ASSUME_YES=0
+OFCTL_CONFIRM_PURGE=0
 OFCTL_ARGS=()
 OFCTL_UPDATER_CONTAINER=''
 OFCTL_POLL_INTERVAL=${OFCTL_POLL_INTERVAL:-2}
@@ -43,8 +44,11 @@ Commands:
   upgrade [--to TAG] [--channel stable|rc] [--enable-updater]
                                   start the updater's upgrade job and stream it
   repair-updater                  repair only the updater container
-  uninstall [--purge-data]        stop and remove the stack; keeps volumes and
-                                  the config root unless --purge-data
+  uninstall [--purge-data [--confirm-purge]]
+                                  stop and remove the stack; keeps volumes and
+                                  the config root unless --purge-data is
+                                  confirmed by typing "purge" (or by the
+                                  explicit --confirm-purge flag)
 
 Common options:
   --config-root PATH              default: /var/lib/openflare
@@ -77,6 +81,7 @@ ofctl_parse_options() {
   OFCTL_ARGS=()
   OFCTL_JSON=0
   OFCTL_ASSUME_YES=0
+  OFCTL_CONFIRM_PURGE=0
   INSTALLER_DRY_RUN=${INSTALLER_DRY_RUN:-0}
   while (($#)); do
     local arg=$1
@@ -152,8 +157,11 @@ ofctl_load_installation() {
 }
 
 ofctl_begin_mutation() {
-  installation_require_alignment_or_die
+  # The stored release pin is installation state: read and enforce it only
+  # after the lock is held, so a concurrent reconfigure cannot change it
+  # between the check and the mutation.
   installer_acquire_install_lock
+  installation_require_alignment_or_die
   installer_updater_exclusion_check
 }
 
@@ -327,7 +335,7 @@ ofctl_cmd_status() {
         "$(ofctl_json_escape "$status")"
     done <<<"$rows"
     printf '],"updater":{"enabled":%s,"state":"%s"},"certificates":[' \
-      "$([[ $INSTALLATION_ENABLE_UPDATER == 1 ]] && printf true || printf false)" \
+      "$(installation_truthy "$INSTALLATION_ENABLE_UPDATER" && printf true || printf false)" \
       "$(ofctl_json_escape "$updater_state")"
     local index=0
     for index in "${!cert_hosts[@]}"; do
@@ -512,9 +520,81 @@ ofctl_updater_request() {
   return "$rc"
 }
 
+# Read one string field from an updater JSON response.
+# Returns 0 with the value on stdout, 1 when the document parses but the field
+# is absent, and 2 when the document cannot be parsed. Prefer node, then jq,
+# then a strictly top-level-anchored fallback. A greedy regex is never used:
+# a decoy nested key must not be able to supply the value.
+ofctl_json_query_node() {
+  node -e '
+function main() {
+  const fs = require("node:fs")
+  const key = process.argv[1]
+  let doc
+  try {
+    doc = JSON.parse(fs.readFileSync(0, "utf8"))
+  } catch {
+    process.exitCode = 3
+    return
+  }
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value)
+  const roots = [doc]
+  if (isObject(doc)) {
+    if (isObject(doc.data)) roots.push(doc.data)
+    if (isObject(doc.data) && isObject(doc.data.job)) roots.push(doc.data.job)
+    if (isObject(doc.job)) roots.push(doc.job)
+    if (isObject(doc.error)) roots.push(doc.error)
+  }
+  for (const root of roots) {
+    if (Object.prototype.hasOwnProperty.call(root, key) && typeof root[key] === "string") {
+      process.stdout.write(root[key])
+      return
+    }
+  }
+  process.exitCode = 4
+}
+main()
+' "$1"
+}
+
+ofctl_json_query_jq() {
+  jq -er --arg field "$1" \
+    'first((., (.data? | objects), (.data? | objects | .job? | objects), (.job? | objects), (.error? | objects)) | .[$field] | strings)'
+}
+
+ofctl_json_string_field_fallback() {
+  local body=$1 key=$2 value=''
+  local trimmed=${body#"${body%%[![:space:]]*}"}
+  case $trimmed in
+    '{'*) ;;
+    *) return 2 ;;
+  esac
+  value=$(printf '%s' "$body" | sed -n '
+    s/^[[:space:]]*{[[:space:]]*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
+    s/^[[:space:]]*{[[:space:]]*"data"[[:space:]]*:[[:space:]]*{[[:space:]]*"'"$key"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p
+  ' | head -n 1)
+  if [[ -n $value ]]; then
+    printf '%s' "$value"
+    return 0
+  fi
+  return 1
+}
+
 ofctl_json_string_field() {
-  local body=$1 key=$2
-  printf '%s' "$body" | sed -n 's/.*"'"$key"'":"\([^"]*\)".*/\1/p' | head -n 1
+  local body=$1 key=$2 out='' rc=0
+  if command_exists node; then
+    out=$(printf '%s' "$body" | ofctl_json_query_node "$key") || rc=$?
+  elif command_exists jq; then
+    out=$(printf '%s' "$body" | ofctl_json_query_jq "$key") || rc=$?
+  else
+    ofctl_json_string_field_fallback "$body" "$key"
+    return $?
+  fi
+  case $rc in
+    0) printf '%s' "$out"; return 0 ;;
+    1|4) return 1 ;;
+    *) return 2 ;;
+  esac
 }
 
 ofctl_updater_require_container_or_die() {
@@ -527,7 +607,7 @@ ofctl_updater_require_container_or_die() {
 
 ofctl_updater_api_failure_or_die() {
   local context=$1 response=$2 code=$3 message
-  message=$(ofctl_json_string_field "$response" message)
+  message=$(ofctl_json_string_field "$response" message) || message=''
   [[ -n $message ]] || message=$response
   die_unavailable 'E_UPDATER_API' "$context: ${message:-exit $code}"
 }
@@ -548,9 +628,12 @@ ofctl_updater_latest_target_or_die() {
   if ((rc != 0)); then
     ofctl_updater_api_failure_or_die 'release check failed' "$response" "$rc"
   fi
-  target=$(ofctl_json_string_field "$response" latestVersion)
+  target=$(ofctl_json_string_field "$response" latestVersion) || target=''
   if [[ -z $target ]]; then
     die_unavailable 'E_UPDATER_API' 'release check returned no latestVersion; pass --to TAG explicitly'
+  fi
+  if ! release_tag_is_valid "$target"; then
+    die_unavailable 'E_UPDATER_API' "release check returned an invalid latestVersion: $target"
   fi
   printf '%s' "$target"
 }
@@ -563,7 +646,7 @@ ofctl_updater_start_job_or_die() {
   if ((rc != 0)); then
     ofctl_updater_api_failure_or_die "updater refused the upgrade to $target" "$response" "$rc"
   fi
-  job_id=$(ofctl_json_string_field "$response" id)
+  job_id=$(ofctl_json_string_field "$response" id) || job_id=''
   if [[ -z $job_id ]]; then
     die_unavailable 'E_UPDATER_API' "updater accepted the upgrade but returned no job id: ${response:0:200}"
   fi
@@ -579,8 +662,12 @@ ofctl_updater_stream_job_or_die() {
     if ((rc != 0)); then
       die_unavailable 'E_UPDATER_API' "unable to read upgrade job $job_id (exit $rc)"
     fi
-    status=$(ofctl_json_string_field "$response" status)
-    step=$(ofctl_json_string_field "$response" step)
+    status=$(ofctl_json_string_field "$response" status) || status=''
+    if [[ -z $status ]]; then
+      die_unavailable 'E_UPDATER_API' \
+        "the updater returned an unparseable or incomplete job $job_id; refusing to treat an unknown status as progress"
+    fi
+    step=$(ofctl_json_string_field "$response" step) || step=''
     if [[ "$status/$step" != "$last" ]]; then
       printf 'upgrade %s: %s (%s)\n' "$target" "$status" "$step"
       last="$status/$step"
@@ -592,7 +679,7 @@ ofctl_updater_stream_job_or_die() {
         ;;
       FAILED|INTERRUPTED)
         local error
-        error=$(ofctl_json_string_field "$response" error)
+        error=$(ofctl_json_string_field "$response" error) || error=''
         printf '%s\n' "$response" | grep -o '"20[0-9][0-9]-[^"]*"' | tail -n 20 | sed 's/^"//; s/"$//' >&2 || true
         die_unavailable 'E_UPGRADE_FAILED' \
           "upgrade job $job_id ended $status${error:+: $error}"
@@ -657,19 +744,24 @@ ofctl_cmd_upgrade() {
   fi
 
   ofctl_init
-  ofctl_load_installation
+  # Reject a missing installation before the lock creates a config root, then
+  # take the one lock this command holds for reconfigure and the job, and read
+  # the stored release state only under it.
+  installation_load_or_die
+  installer_acquire_install_lock
+  installation_load_or_die
+  installation_resolve_overlays_or_die
+  installation_compose_argv
 
   if ! installation_updater_enabled; then
     if ((enable_updater == 1)); then
       log_info 'enabling the updater through the supported reconfigure path'
       ofctl_run installer_run_install --reconfigure --enable-updater \
         --release-tag "$INSTALLATION_STORED_VERSION"
-      # reconfigure took the installer lock and returned normally; release it
-      # before this command takes it again for the cross-release job.
-      if [[ -n ${INSTALLER_LOCK_DIR:-} ]]; then
-        rm -f -- "$INSTALLER_LOCK_DIR" 2>/dev/null || true
-        INSTALLER_LOCK_DIR=''
-      fi
+      # The reconfigure path enters through the same lock entry point, which
+      # is idempotent while this process holds it. The lock therefore stays
+      # held across the state reload and the cross-release job below; it is
+      # never released by hand in between.
       installation_load_or_die
       installation_resolve_overlays_or_die
       installation_compose_argv
@@ -723,7 +815,9 @@ ofctl_cmd_upgrade() {
 
 ofctl_confirm_purge_or_die() {
   local answer=''
-  if ((OFCTL_ASSUME_YES == 1)); then
+  # --yes answers ordinary prompts; it never confirms a purge. Only typing
+  # "purge" on a terminal or the explicit, separate --confirm-purge flag does.
+  if ((OFCTL_CONFIRM_PURGE == 1)); then
     return 0
   fi
   if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
@@ -732,13 +826,67 @@ ofctl_confirm_purge_or_die() {
   fi
   if [[ ! -t 0 ]]; then
     die_input 'E_CONFIRMATION_REQUIRED' \
-      '--purge-data deletes volumes and the config root; type "purge" on a terminal or pass --yes'
+      '--purge-data deletes every volume and the config root; type "purge" on a terminal, or pass --confirm-purge for a scripted run (--yes does not confirm a purge)'
   fi
   printf 'This deletes every volume and the config root %s.\nType "purge" to continue: ' \
     "$INSTALLATION_CONFIG_ROOT" >&2
   IFS= read -r answer || answer=''
   [[ $answer == purge ]] || \
     die_input 'E_CONFIRMATION_REQUIRED' 'confirmation did not match "purge"; nothing was removed'
+}
+
+# Recursive deletion is the one irreversible operation of this CLI. Refuse any
+# path that is not obviously a dedicated OpenFlare config root: the filesystem
+# root, empty/relative paths, anything containing "..", system roots and their
+# immediate top-level children, and roots that fail the installer's own
+# config-root ownership/mode contract (mode 0700, owned by the caller, not a
+# symlink).
+ofctl_assert_purge_root_safe_or_die() {
+  local root=$1 base first second
+  local -a parts=()
+
+  [[ -n $root ]] || die_input 'E_CONFIG_PATH' 'refusing to remove an empty config root'
+  [[ $root == /* ]] || die_input 'E_CONFIG_PATH' "refusing to remove a relative config root: $root"
+  case $root in
+    *..*) die_input 'E_CONFIG_PATH' "refusing to remove a config root containing '..': $root" ;;
+  esac
+  validate_absolute_env_path_or_die OPENFLARE_CONFIG_ROOT "$root"
+  [[ $root != / ]] || die_input 'E_CONFIG_PATH' 'refusing to remove /'
+
+  case $root in
+    /bin|/boot|/dev|/etc|/home|/lib|/lib32|/lib64|/libx32|/lost+found|/media|/mnt|/opt|/proc|/root|/run|/sbin|/srv|/snap|/sys|/tmp|/usr|/var)
+      die_input 'E_CONFIG_PATH' "refusing to remove a system root: $root"
+      ;;
+  esac
+
+  IFS='/' read -r -a parts <<<"${root#/}"
+  ((${#parts[@]} >= 2)) || \
+    die_input 'E_CONFIG_PATH' "refusing to remove a top-level directory: $root"
+  first=${parts[0]}
+  if ((${#parts[@]} == 2)); then
+    second=${parts[1]}
+    case "$first/$second" in
+      var/lib|var/log|var/run|var/tmp|var/spool|var/cache|var/mail|var/www|var/opt|var/backups|\
+      usr/local|usr/lib|usr/lib64|usr/libexec|usr/share|usr/bin|usr/sbin|usr/include|usr/src|usr/opt|\
+      etc/ssl|etc/default|etc/systemd|etc/init.d|etc/cron.d|etc/security|etc/apt|etc/ssh|\
+      lib/modules|lib/firmware|opt/local|srv/www|tmp/systemd-private)
+        die_input 'E_CONFIG_PATH' "refusing to remove a system directory: $root"
+        ;;
+    esac
+  fi
+
+  base=${root##*/}
+  case $base in
+    openflare|openflare-*|openflare_*|*openflare*) ;;
+    *)
+      die_input 'E_CONFIG_PATH' \
+        "refusing to remove $root: it does not look like an OpenFlare config root"
+      ;;
+  esac
+
+  if [[ -e $root || -L $root ]]; then
+    validate_existing_exclusive_dir_or_die "$root" 0700 'config root'
+  fi
 }
 
 ofctl_cmd_uninstall() {
@@ -750,6 +898,9 @@ ofctl_cmd_uninstall() {
       --purge-data)
         purge=1
         ;;
+      --confirm-purge)
+        OFCTL_CONFIRM_PURGE=1
+        ;;
       -*)
         die_usage 'E_CLI' "unknown option: $1"
         ;;
@@ -759,9 +910,13 @@ ofctl_cmd_uninstall() {
     esac
     shift
   done
+  if ((OFCTL_CONFIRM_PURGE == 1)) && ((purge == 0)); then
+    die_usage 'E_CLI' '--confirm-purge only means something together with --purge-data'
+  fi
   ofctl_init
   ofctl_load_installation
   if ((purge == 1)); then
+    ofctl_assert_purge_root_safe_or_die "$INSTALLATION_CONFIG_ROOT"
     ofctl_confirm_purge_or_die
   fi
   ofctl_begin_mutation
@@ -775,13 +930,6 @@ ofctl_cmd_uninstall() {
     return 0
   fi
   if ((purge == 1)); then
-    if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
-      log_info "dry-run: would remove the config root $INSTALLATION_CONFIG_ROOT"
-      return 0
-    fi
-    case $INSTALLATION_CONFIG_ROOT in
-      /|'') die_input 'E_CONFIG_PATH' 'refusing to remove an unsafe config root' ;;
-    esac
     rm -rf -- "$INSTALLATION_CONFIG_ROOT"
     log_info "removed config root $INSTALLATION_CONFIG_ROOT"
   else

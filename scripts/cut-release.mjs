@@ -114,7 +114,7 @@ if (VERIFY) {
     )
   }
   ok(
-    `install.sh + install.sh.sha256 verified on the ${tag} release (sha256 ${assetReport.sha256?.slice(0, 12)}…, embedded tag matches${expectedBundle ? ', byte-identical to local repackaging' : ''}, ${assetReport.digestCount} image digests recorded)`
+    `install.sh, ofctl and install assets verified on the ${tag} release (install.sh sha256 ${assetReport.sha256?.slice(0, 12)}…, embedded tag matches${expectedBundle ? ', byte-identical to local repackaging' : ''}, ${assetReport.digestCount} image digests recorded)`
   )
 
   const view = await queryReleaseUpdate({

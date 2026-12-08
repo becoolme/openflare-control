@@ -317,15 +317,12 @@ export function parseSha256Asset(text) {
   return { hash: match[1], filename: match[2] }
 }
 
-// Verify a downloaded asset pair against the release contract. Pure — the
-// caller supplies the bytes. Returns a report; throws InstallerReleaseError
-// on hard misalignment. `expectedBundle` is the locally repackaged bundle
-// when available: the build is deterministic, so any byte difference means
-// the published asset is not what this tag produces.
-export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expectedBundle = null }) {
-  assertStableReleaseTag(tag)
+// Verify a downloaded asset against its published sha256 asset. Pure — the
+// caller supplies the bytes. `filename` is the exact asset name the checksum
+// must list; a checksum that names another file is rejected rather than being
+// used to verify whatever it points at.
+export function verifyAssetSha256Pair({ asset, sha256Asset, filename }) {
   const errors = []
-  const warnings = []
 
   let parsed = null
   try {
@@ -333,16 +330,34 @@ export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expected
   } catch (error) {
     errors.push(error.message)
   }
-  if (parsed && parsed.filename !== 'install.sh') {
-    errors.push(`install.sh.sha256 references ${parsed.filename}, not install.sh`)
+  if (parsed && parsed.filename !== filename) {
+    errors.push(`${filename}.sha256 references ${parsed.filename}, not ${filename}`)
   }
 
-  const actualHash = sha256Hex(installSh)
+  const actualHash = sha256Hex(asset)
   if (parsed && parsed.hash !== actualHash) {
     errors.push(
-      `published install.sh does not match its published sha256 (asset ${parsed.hash}, actual ${actualHash})`
+      `published ${filename} does not match its published sha256 (asset ${parsed.hash}, actual ${actualHash})`
     )
   }
+
+  return { ok: errors.length === 0, errors, sha256: actualHash }
+}
+
+// Verify a downloaded asset pair against the release contract. Pure — the
+// caller supplies the bytes. Returns a report; throws InstallerReleaseError
+// on hard misalignment. `expectedBundle` is the locally repackaged bundle
+// when available: the build is deterministic, so any byte difference means
+// the published asset is not what this tag produces.
+export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expectedBundle = null }) {
+  assertStableReleaseTag(tag)
+  const warnings = []
+  const pair = verifyAssetSha256Pair({
+    asset: installSh,
+    sha256Asset,
+    filename: 'install.sh',
+  })
+  const errors = [...pair.errors]
 
   let embedded = null
   try {
@@ -373,7 +388,7 @@ export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expected
     ok: errors.length === 0,
     errors,
     warnings,
-    sha256: actualHash,
+    sha256: pair.sha256,
     embeddedTag: embedded,
   }
 }
@@ -484,6 +499,36 @@ export async function verifyReleaseInstallerAssets({
     })
     errors.push(...pairReport.errors)
     warnings.push(...pairReport.warnings)
+  }
+
+  // The bootstrap and the operator CLI are first-class release assets too:
+  // `install` downloads and runs `ofctl`, and both must match their published
+  // checksums before users rely on them. Verify each extra pair with the same
+  // filename-anchored rule as install.sh.
+  for (const assetName of ['ofctl', 'install']) {
+    const asset = await downloadAsset({ owner, repo, tag, asset: assetName, fetchImpl })
+    const checksum = await downloadAsset({
+      owner,
+      repo,
+      tag,
+      asset: `${assetName}.sha256`,
+      fetchImpl,
+    })
+    for (const result of [asset, checksum]) {
+      if (result.missing) {
+        errors.push(
+          `release ${tag} is missing ${result.url.split('/').pop()} — the installer asset contract is not published`
+        )
+      }
+    }
+    if (!asset.missing && !checksum.missing) {
+      const extraReport = verifyAssetSha256Pair({
+        asset: asset.text,
+        sha256Asset: checksum.text,
+        filename: assetName,
+      })
+      errors.push(...extraReport.errors)
+    }
   }
 
   const digests = await downloadAsset({ owner, repo, tag, asset: 'image-digests.txt', fetchImpl })
