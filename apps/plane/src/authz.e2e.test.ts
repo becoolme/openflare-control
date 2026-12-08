@@ -282,6 +282,35 @@ maybe('authorization negative matrix e2e', () => {
       }
       expect((await call('GET', path, admin)).status).toBe(200)
     })
+
+    it('the step-up catalog and policy are master-only for every non-master principal', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'step-up',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      const base = '/api/v1/auth/step-up'
+      const before = (await ok('GET', `${base}/policy`)).data
+      for (const auth of [
+        await key(['*']),
+        await key(['teams:write']),
+        viewerA,
+        deployerB,
+        workerToken,
+      ]) {
+        expect((await call('GET', `${base}/actions`, auth)).status).toBe(403)
+        expect((await call('GET', `${base}/policy`, auth)).status).toBe(403)
+        expect((await call('PUT', `${base}/policy`, auth, { preset: 'off' })).status).toBe(403)
+        expect(
+          (await call('PUT', `${base}/policy`, auth, { actions: { 'workers.delete': 'off' } }))
+            .status
+        ).toBe(403)
+      }
+      // No denied attempt changed anything.
+      expect((await ok('GET', `${base}/policy`)).data).toEqual(before)
+      expect((await call('GET', `${base}/actions`, admin)).status).toBe(200)
+    })
   })
 
   describe('members: no cross-team reach', () => {

@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "id": "step-up",
+  "version": 1,
+  "owner": "step-up",
+  "operations": [
+    {
+      "id": "step-up.actions.list",
+      "method": "GET",
+      "path": "/api/v1/auth/step-up/actions",
+      "source": "admin/stepUp.ts#registerStepUp",
+      "input": [],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUp.e2e.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts",
+        "apps/plane/src/authz.e2e.test.ts"
+      ],
+      "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+    },
+    {
+      "id": "step-up.policy.get",
+      "method": "GET",
+      "path": "/api/v1/auth/step-up/policy",
+      "source": "admin/stepUp.ts#registerStepUp",
+      "input": [],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUp.e2e.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts",
+        "apps/plane/src/authz.e2e.test.ts"
+      ],
+      "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+    },
+    {
+      "id": "step-up.policy.put",
+      "method": "PUT",
+      "path": "/api/v1/auth/step-up/policy",
+      "source": "admin/stepUp.ts#registerStepUp",
+      "input": [],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUp.e2e.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts",
+        "apps/plane/src/authz.e2e.test.ts"
+      ],
+      "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "step-up.policy.put",
+      "method": "PUT",
+      "path": "/api/v1/auth/step-up/policy",
+      "io": "body",
+      "fields": [
+        "actions.*",
+        "graceMinutes",
+        "memberBearerAllowed",
+        "preset",
+        "requireEnrollment",
+        "signInRequired"
+      ],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in stepUp/policy.ts (registered in the OpenAPI registry); src/stepUp.unit.test.ts and src/stepUp.e2e.test.ts cover accepted bodies, 400s for out-of-range/unknown fields, unknown action ids and always-protected actions set to off."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "step-up.actions.list",
+      "method": "GET",
+      "path": "/api/v1/auth/step-up/actions",
+      "fields": [
+        "categories[].actions[].alwaysProtected",
+        "categories[].actions[].id",
+        "categories[].actions[].label",
+        "categories[].actions[].mutation",
+        "categories[].actions[].recommended",
+        "categories[].actions[].reserved",
+        "categories[].actions[].risk",
+        "categories[].id",
+        "categories[].label"
+      ],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes."
+    },
+    {
+      "operation": "step-up.policy.get",
+      "method": "GET",
+      "path": "/api/v1/auth/step-up/policy",
+      "fields": [
+        "actions.*",
+        "graceMinutes",
+        "memberBearerAllowed",
+        "preset",
+        "requireEnrollment",
+        "signInRequired",
+        "updatedAt",
+        "updatedBy"
+      ],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes."
+    },
+    {
+      "operation": "step-up.policy.put",
+      "method": "PUT",
+      "path": "/api/v1/auth/step-up/policy",
+      "fields": [
+        "actions.*",
+        "graceMinutes",
+        "memberBearerAllowed",
+        "preset",
+        "requireEnrollment",
+        "signInRequired",
+        "updatedAt",
+        "updatedBy"
+      ],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes."
+    }
+  ]
+}
