@@ -1,3 +1,9 @@
+import { request as httpsRequest } from 'node:https'
+import {
+  createPrivateNetworkPinnedLookup,
+  resolvesUnderPrivateNetworkPolicy,
+  systemDnsLookup,
+} from '../egressGuard.mjs'
 import { conciseText, RunnerError } from '../errors.mjs'
 import { isValidForgeBaseUrl } from '../job.mjs'
 import { hasControlCharacters } from '../text.mjs'
@@ -59,6 +65,75 @@ function connectionOf(job) {
  * @typedef {{
  *   url: string,
  *   headers: Record<string, string>,
+ *   body: string,
+ *   timeoutMs: number,
+ *   lookup: import('../egressGuard.mjs').PinnedLookup,
+ * }} ForgeStatusTransportInput
+ * @typedef {(input: ForgeStatusTransportInput) => Promise<{ status: number }>} ForgeStatusTransport
+ */
+
+/**
+ * Minimal HTTPS POST transport for commit statuses. Unlike a generic fetch
+ * client it never follows redirects, uses no shared agent, and accepts the
+ * pinned connect-time lookup. Response bytes are drained without buffering;
+ * only the status code is needed.
+ *
+ * @type {ForgeStatusTransport}
+ */
+export async function nodeHttpsStatusTransport(input) {
+  return await new Promise((resolve, reject) => {
+    let settled = false
+    /** @type {ReturnType<typeof httpsRequest> | null} */
+    let request = null
+    /** @param {unknown} error @param {number} [status] */
+    const finish = (error, status) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) reject(error)
+      else resolve({ status: status ?? 0 })
+    }
+    const timer = setTimeout(() => {
+      request?.destroy(new Error(`forge commit status timed out after ${input.timeoutMs}ms`))
+    }, input.timeoutMs)
+    try {
+      const target = new URL(input.url)
+      if (target.protocol !== 'https:') throw new Error('forge commit status URL must use https')
+      request = httpsRequest(
+        target,
+        {
+          method: 'POST',
+          agent: false,
+          lookup: input.lookup,
+          headers: {
+            ...input.headers,
+            'content-length': String(Buffer.byteLength(input.body, 'utf8')),
+          },
+        },
+        (response) => {
+          response.on('end', () => finish(null, response.statusCode ?? 0))
+          response.on('error', finish)
+          // A socket torn down mid-body never emits 'end'; settle instead of
+          // waiting on a timer that may no longer have a live request to abort.
+          response.on('close', () =>
+            finish(new Error('forge commit status response closed before completion'))
+          )
+          response.resume()
+        }
+      )
+    } catch (error) {
+      finish(error)
+      return
+    }
+    request.on('error', finish)
+    request.end(input.body)
+  })
+}
+
+/**
+ * @typedef {{
+ *   url: string,
+ *   headers: Record<string, string>,
  *   body: Record<string, unknown>,
  * }} ForgeStatusRequest
  * @typedef {{
@@ -71,7 +146,8 @@ function connectionOf(job) {
  *     token: string,
  *     status: import('./index.mjs').CommitStatusInput
  *   ) => ForgeStatusRequest,
- *   fetchImpl?: typeof fetch,
+ *   transport?: ForgeStatusTransport,
+ *   dnsLookup?: import('../egressGuard.mjs').DnsLookup,
  *   timeoutMs?: number,
  * }} TokenForgeOptions
  */
@@ -90,7 +166,13 @@ class TokenForgeProvider {
     this.displayName = options.displayName
     this.validRepository = options.isValidRepository
     this.buildStatusRequest = options.statusRequest
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch
+    this.transport = options.transport ?? nodeHttpsStatusTransport
+    this.dnsLookup =
+      options.dnsLookup ?? /** @type {import('../egressGuard.mjs').DnsLookup} */ (systemDnsLookup)
+    this.pinnedLookup = createPrivateNetworkPinnedLookup(
+      this.dnsLookup,
+      `${this.displayName} commit status`
+    )
     this.timeoutMs = options.timeoutMs ?? DEFAULT_STATUS_TIMEOUT_MS
   }
 
@@ -167,30 +249,30 @@ class TokenForgeProvider {
       }
     }
     const request = this.buildStatusRequest(job, connectionOf(job), credential.token, status)
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    // Node skips custom lookups for IP literals, and test transports do not
+    // implement DNS themselves, so every status request first passes the same
+    // private-network policy as a standalone check. The production transport
+    // then repeats the validation inside its pinned connect-time lookup.
+    if (!(await resolvesUnderPrivateNetworkPolicy(new URL(request.url).hostname, this.dnsLookup))) {
+      throw fail(`${this.displayName} commit status host is blocked by the egress policy`)
+    }
     let response
     try {
-      response = await this.fetchImpl(request.url, {
-        method: 'POST',
+      response = await this.transport({
+        url: request.url,
         headers: {
           accept: 'application/json',
           'content-type': 'application/json',
           ...request.headers,
         },
         body: JSON.stringify(request.body),
-        // A forge must not bounce the token to another origin.
-        redirect: 'error',
-        signal: controller.signal,
+        timeoutMs: this.timeoutMs,
+        lookup: this.pinnedLookup,
       })
-      // Drain so the connection can be reused; the body is never logged.
-      await response.arrayBuffer().catch(() => undefined)
     } catch (cause) {
       throw fail(`${this.displayName} commit status request failed`, cause)
-    } finally {
-      clearTimeout(timer)
     }
-    if (!response.ok) {
+    if (response.status < 200 || response.status >= 300) {
       throw fail(`${this.displayName} commit status returned HTTP ${response.status}`)
     }
   }
@@ -257,7 +339,7 @@ function giteaStatusRequest(job, connection, token, status) {
 }
 
 export class GitLabProvider extends TokenForgeProvider {
-  /** @param {{ fetchImpl?: typeof fetch, timeoutMs?: number }} [options] */
+  /** @param {{ transport?: ForgeStatusTransport, dnsLookup?: import('../egressGuard.mjs').DnsLookup, timeoutMs?: number }} [options] */
   constructor(options = {}) {
     super({
       ...options,
@@ -272,7 +354,7 @@ export class GitLabProvider extends TokenForgeProvider {
 }
 
 export class GiteaProvider extends TokenForgeProvider {
-  /** @param {{ fetchImpl?: typeof fetch, timeoutMs?: number }} [options] */
+  /** @param {{ transport?: ForgeStatusTransport, dnsLookup?: import('../egressGuard.mjs').DnsLookup, timeoutMs?: number }} [options] */
   constructor(options = {}) {
     super({
       ...options,

@@ -59,6 +59,9 @@ jobs:
           OPENFLARE_RUNTIME_DIR: openflare
       # Installer/compose/updater config inventory cross-consumer validation.
       - run: pnpm check:config-inventory
+      # Container templates are data files; fail when the schema or generated
+      # TypeScript/JSON artifacts drift from templates/*/template.yaml.
+      - run: pnpm check:templates
       # Management API compatibility against the PR base's committed spec.
       # Intentional breaks are shipped with the `api-breaking` label.
       - name: OpenAPI breaking-change check
@@ -68,6 +71,7 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}"
           node scripts/openapi-diff.mjs --base-ref FETCH_HEAD
+      - run: pnpm --filter openflare-advisory-feed test
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test

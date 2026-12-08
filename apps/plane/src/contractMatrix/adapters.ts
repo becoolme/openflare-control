@@ -33,7 +33,7 @@ type PathSegment = { key: string; arrayItem: boolean }
 
 function parseFieldPath(path: string): PathSegment[] {
   return path.split('.').map((part) => ({
-    key: part === '*' ? 'contractKey' : part.replace(/\[\]$/, ''),
+    key: part === '*' ? 'contractkey' : part.replace(/\[\]$/, ''),
     arrayItem: part.endsWith('[]'),
   }))
 }

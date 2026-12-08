@@ -21,6 +21,7 @@ const crumbs = computed(() => route.meta.crumbs?.(route) ?? [])
       <div class="nav-scrim" @click="navOpen = false"></div>
       <main class="main">
         <LegacyAuthBanner />
+        <AdvisoryNotice />
         <MetricAlertBanner />
         <slot />
       </main>

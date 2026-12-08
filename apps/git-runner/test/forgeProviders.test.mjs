@@ -4,7 +4,12 @@ import { RunnerError } from '../lib/errors.mjs'
 import { isSafeCloneRemote } from '../lib/gitClone.mjs'
 import { isValidForgeBaseUrl, validateGitDeploymentJob } from '../lib/job.mjs'
 import { PlaneClient } from '../lib/planeClient.mjs'
-import { forgeBasicCredential, GiteaProvider, GitLabProvider } from '../lib/providers/forge.mjs'
+import {
+  forgeBasicCredential,
+  GiteaProvider,
+  GitLabProvider,
+  nodeHttpsStatusTransport,
+} from '../lib/providers/forge.mjs'
 import { GitHubProvider } from '../lib/providers/github.mjs'
 import { GitProviderRegistry } from '../lib/providers/index.mjs'
 import { jsonResponse, testCommitSha, testJob, testToken } from './helpers.mjs'
@@ -40,16 +45,24 @@ function assertRunnerError(fn, code) {
 }
 
 /** @param {number} [status] */
-function fetchRecorder(status = 201) {
-  /** @type {{ url: string, init: RequestInit }[]} */
+function transportRecorder(status = 201) {
+  /** @type {import('../lib/providers/forge.mjs').ForgeStatusTransportInput[]} */
   const calls = []
-  /** @type {typeof fetch} */
-  const fetchImpl = async (url, init) => {
-    calls.push({ url: String(url), init: /** @type {RequestInit} */ (init) })
-    return new Response('{}', { status })
+  /** @type {import('../lib/providers/forge.mjs').ForgeStatusTransport} */
+  const transport = async (input) => {
+    calls.push(input)
+    return { status }
   }
-  return { calls, fetchImpl }
+  return { calls, transport }
 }
+
+/** @param {string[]} addresses */
+function dnsAnswers(addresses) {
+  return async () =>
+    addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }))
+}
+
+const publicDns = dnsAnswers(['93.184.216.34'])
 
 const statusInput = /** @type {const} */ ({
   state: 'failure',
@@ -176,8 +189,8 @@ test('forge providers refuse a job without a usable connection', async () => {
 })
 
 test('GitLab commit status uses the project path, PRIVATE-TOKEN and GitLab state names', async () => {
-  const { calls, fetchImpl } = fetchRecorder()
-  const provider = new GitLabProvider({ fetchImpl })
+  const { calls, transport } = transportRecorder()
+  const provider = new GitLabProvider({ transport, dnsLookup: publicDns })
   const job = /** @type {never} */ (forgeJob())
   await provider.reportCommitStatus(job, { token: FORGE_TOKEN, secrets: [] }, statusInput)
   assert.equal(calls.length, 1)
@@ -186,14 +199,9 @@ test('GitLab commit status uses the project path, PRIVATE-TOKEN and GitLab state
     call?.url,
     `https://git.example.test/forge/api/v4/projects/platform%2Fweb%2Fsite/statuses/${testCommitSha}`
   )
-  assert.equal(call?.init.method, 'POST')
-  assert.equal(call?.init.redirect, 'error')
-  assert.ok(call?.init.signal instanceof AbortSignal)
-  assert.equal(
-    /** @type {Record<string, string>} */ (call?.init.headers ?? {})['private-token'],
-    FORGE_TOKEN
-  )
-  assert.deepEqual(JSON.parse(String(call?.init.body)), {
+  assert.equal(typeof call?.lookup, 'function')
+  assert.equal(call?.headers['private-token'], FORGE_TOKEN)
+  assert.deepEqual(JSON.parse(call?.body ?? ''), {
     state: 'failed',
     name: 'openflare/git-deploy',
     description: 'build failed',
@@ -202,8 +210,8 @@ test('GitLab commit status uses the project path, PRIVATE-TOKEN and GitLab state
 })
 
 test('Gitea commit status uses the repos API and a token authorization header', async () => {
-  const { calls, fetchImpl } = fetchRecorder()
-  const provider = new GiteaProvider({ fetchImpl })
+  const { calls, transport } = transportRecorder()
+  const provider = new GiteaProvider({ transport, dnsLookup: publicDns })
   const job = /** @type {never} */ (forgeJob({ provider: 'gitea', repositoryOwner: 'team' }))
   await provider.reportCommitStatus(
     job,
@@ -215,11 +223,8 @@ test('Gitea commit status uses the repos API and a token authorization header', 
     call?.url,
     `https://git.example.test/forge/api/v1/repos/team/site/statuses/${testCommitSha}`
   )
-  assert.equal(
-    /** @type {Record<string, string>} */ (call?.init.headers ?? {}).authorization,
-    `token ${FORGE_TOKEN}`
-  )
-  assert.deepEqual(JSON.parse(String(call?.init.body)), {
+  assert.equal(call?.headers.authorization, `token ${FORGE_TOKEN}`)
+  assert.deepEqual(JSON.parse(call?.body ?? ''), {
     state: 'success',
     context: 'openflare/git-deploy',
     description: 'build failed',
@@ -229,7 +234,10 @@ test('Gitea commit status uses the repos API and a token authorization header', 
 test('forge commit status failures are RunnerErrors that never carry the token', async () => {
   const job = /** @type {never} */ (forgeJob())
   const credential = { token: FORGE_TOKEN, secrets: [] }
-  const rejected = new GitLabProvider({ fetchImpl: fetchRecorder(403).fetchImpl })
+  const rejected = new GitLabProvider({
+    transport: transportRecorder(403).transport,
+    dnsLookup: publicDns,
+  })
   await assert.rejects(
     () => rejected.reportCommitStatus(job, credential, statusInput),
     (error) =>
@@ -239,24 +247,64 @@ test('forge commit status failures are RunnerErrors that never carry the token',
       !error.message.includes(FORGE_TOKEN)
   )
   const offline = new GitLabProvider({
-    fetchImpl: async () => {
-      throw new TypeError('fetch failed')
+    transport: async () => {
+      throw new TypeError('connect failed')
     },
+    dnsLookup: publicDns,
   })
   await assert.rejects(
     () => offline.reportCommitStatus(job, credential, statusInput),
     (error) => error instanceof RunnerError && error.code === 'GITLAB_STATUS_FAILED'
   )
-  const { calls, fetchImpl } = fetchRecorder()
+  const { calls, transport } = transportRecorder()
   await assert.rejects(
     () =>
-      new GitLabProvider({ fetchImpl }).reportCommitStatus(job, credential, {
+      new GitLabProvider({ transport, dnsLookup: publicDns }).reportCommitStatus(job, credential, {
         ...statusInput,
         targetUrl: 'javascript:alert(1)',
       }),
     (error) => error instanceof RunnerError
   )
   assert.equal(calls.length, 0)
+})
+
+test('forge commit status refuses loopback and metadata DNS answers before connecting', async () => {
+  const job = /** @type {never} */ (forgeJob())
+  const credential = { token: FORGE_TOKEN, secrets: [] }
+  for (const address of ['127.0.0.1', '169.254.169.254']) {
+    const { calls, transport } = transportRecorder()
+    const provider = new GitLabProvider({ transport, dnsLookup: dnsAnswers([address]) })
+    await assert.rejects(
+      () => provider.reportCommitStatus(job, credential, statusInput),
+      (error) =>
+        error instanceof RunnerError &&
+        error.code === 'GITLAB_STATUS_FAILED' &&
+        /blocked by the egress policy/.test(error.message) &&
+        !error.message.includes(FORGE_TOKEN)
+    )
+    assert.equal(calls.length, 0, address)
+  }
+})
+
+test('production status transport connects through the supplied pinned lookup', async () => {
+  let lookups = 0
+  /** @type {import('../lib/egressGuard.mjs').PinnedLookup} */
+  const lookup = (hostname, _options, callback) => {
+    lookups += 1
+    assert.equal(hostname, 'git.example.test')
+    callback(new Error('pinned lookup vetoed the connect'), '', 0)
+  }
+  await assert.rejects(
+    nodeHttpsStatusTransport({
+      url: 'https://git.example.test/api/v4/projects/x/statuses/y',
+      headers: {},
+      body: '{}',
+      timeoutMs: 500,
+      lookup,
+    }),
+    /pinned lookup vetoed the connect/
+  )
+  assert.equal(lookups, 1)
 })
 
 test('plane client advertises the runner git providers on claim', async () => {

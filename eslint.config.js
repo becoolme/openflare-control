@@ -29,7 +29,15 @@ const nodeGlobals = {
 export default [
   js.configs.recommended,
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/.nuxt/**', '**/.output/**', 'pnpm-lock.yaml'],
+    ignores: [
+      '**/dist/**',
+      '**/node_modules/**',
+      '**/.nuxt/**',
+      '**/.output/**',
+      'pnpm-lock.yaml',
+      // Generated from templates/*/template.yaml by scripts/templates/generate.mjs.
+      'apps/plane/src/containerTemplates.generated.ts',
+    ],
   },
   {
     files: ['**/*.mjs', '**/*.js'],
