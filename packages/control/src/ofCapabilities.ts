@@ -45,6 +45,9 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * config fails to assemble. A separate bit lets the control plane roll the
    * new fork per cell without pretending every `quotas`-capable cell can
    * enforce an outbound budget.
+   *
+   * The pinned runtime does not report this bit yet; becoolme/openflare#348
+   * adds it. `OF_PENDING_RUNTIME_CAPABILITIES` keeps the gap visible in CI.
    */
   'quotasOutboundConnections',
   /** SERVICE `props` (`ctx.props`) is understood by this cell generation. */
@@ -74,7 +77,9 @@ export const OF_CELL_CAPABILITY_KEYS = [
   /** `{"type":"versionMetadata"}` bindings plus the `activeVersion`
    * `tag`/`createdAt` wire fields. */
   'versionMetadata',
-  /** Generic JSON literal bindings. Absent on the pinned reference cell. */
+  /** Generic JSON literal bindings. Absent on the pinned reference cell;
+   * becoolme/openflare#345/PR becoolme/openflare#364 add the runtime bit.
+   * Until then `OF_PENDING_RUNTIME_CAPABILITIES` records the gap. */
   'jsonBindings',
   /** `{"type":"browser"}` bindings render a service binding to the
    * `facade-browser` system worker (Browser Rendering `/v1/*` over the
@@ -82,7 +87,7 @@ export const OF_CELL_CAPABILITY_KEYS = [
   'browser',
   /** `{"type":"ai"}` bindings render a wrapped `cloudflare-internal:ai-api`
    * binding over facade-ai; inference relays to the cell's configured
-   * upstream provider. */
+   * upstream provider. becoolme/openflare#348 makes the runtime report it. */
   'ai',
   /** `BROWSER_RUN` control-plane quick-action ops are wired through the
    * tenant-local runner bridge. Separate from browser binding serving. */

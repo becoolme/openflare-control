@@ -16,6 +16,7 @@ import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { isDeepStrictEqual } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { readRuntimeCapabilities, readRuntimeLimits } from './lib/openflare-runtime-contract.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const upstream = process.env.OPENFLARE_DIR
@@ -71,6 +72,104 @@ for (const name of FILES) {
   }
 }
 
+// Cross-repository limits and capability names. The runtime owns both. Until
+// it publishes generated fixtures, derive the same values from the Rust
+// constants and `AckCapabilities` struct; when the fixtures exist, require
+// them to agree with the source and vendor them like every other wire file.
+const generated = [
+  {
+    name: 'limits.json',
+    normalize: (value) =>
+      [...value].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
+    read: () => {
+      const dst = join(localDir, 'limits.json')
+      if (!existsSync(dst)) throw new Error('local limits.json is missing')
+      const requested = JSON.parse(readFileSync(dst, 'utf8')).map(({ name, unit }) => ({
+        name,
+        unit,
+      }))
+      return readRuntimeLimits(upstream, requested)
+    },
+  },
+  {
+    name: 'capabilities.json',
+    normalize: (value) => [...value].sort(),
+    read: () => readRuntimeCapabilities(upstream),
+  },
+]
+
+/** Name the concrete limit or capability that differs, not just the file. */
+function generatedDiff(name, actual, expected) {
+  if (name === 'limits.json') {
+    const actualByName = new Map(actual.map((entry) => [entry.name, entry]))
+    const expectedByName = new Map(expected.map((entry) => [entry.name, entry]))
+    const messages = []
+    for (const [limit, want] of expectedByName) {
+      const got = actualByName.get(limit)
+      if (!got) {
+        messages.push(`limits.json: ${limit} (${want.value} ${want.unit}) is missing`)
+      } else if (got.value !== want.value || got.unit !== want.unit) {
+        messages.push(
+          `limits.json: ${limit} is ${want.value} ${want.unit} in the runtime but ${got.value} ${got.unit} here`
+        )
+      }
+    }
+    for (const limit of actualByName.keys()) {
+      if (!expectedByName.has(limit)) messages.push(`limits.json: ${limit} is not a runtime limit`)
+    }
+    return messages
+  }
+  const actualSet = new Set(actual)
+  const expectedSet = new Set(expected)
+  return [
+    ...[...expectedSet]
+      .filter((capability) => !actualSet.has(capability))
+      .map((capability) => `capabilities.json: ${capability} is missing`),
+    ...[...actualSet]
+      .filter((capability) => !expectedSet.has(capability))
+      .map((capability) => `capabilities.json: ${capability} is not a runtime capability`),
+  ]
+}
+
+for (const file of generated) {
+  const dst = join(localDir, file.name)
+  const src = join(upstreamDir, file.name)
+  let expected
+  try {
+    expected = file.normalize(file.read())
+  } catch (error) {
+    problems.push(`could not derive fixtures/of-wire/${file.name}: ${error.message}`)
+    continue
+  }
+  if (existsSync(src)) {
+    const upstreamValue = file.normalize(JSON.parse(readFileSync(src, 'utf8')))
+    const diff = generatedDiff(file.name, upstreamValue, expected)
+    if (diff.length > 0) {
+      problems.push(
+        ...diff.map(
+          (message) => `fixtures/of-wire/${message} (runtime fixture disagrees with the source)`
+        )
+      )
+      continue
+    }
+    expected = upstreamValue
+  }
+  if (!existsSync(dst)) {
+    problems.push(`missing local fixture: ${file.name}`)
+    continue
+  }
+  const localValue = file.normalize(JSON.parse(readFileSync(dst, 'utf8')))
+  const diff = generatedDiff(file.name, localValue, expected)
+  if (diff.length === 0) continue
+  if (write) {
+    writeFileSync(dst, `${JSON.stringify(expected, null, 2)}\n`)
+    copied.push(dst)
+    console.log(`updated ${file.name}`)
+  } else {
+    problems.push(...diff.map((message) => `differs from OpenFlare: ${message}`))
+  }
+}
+
 // The upstream file layout is the runtime's business, but CI runs
 // `pnpm format:check` over this repository, so re-apply Prettier to whatever
 // we copied. The comparison above stays JSON-value based, so formatting never
@@ -112,4 +211,6 @@ if (problems.length) {
   )
   process.exit(1)
 }
-console.log(`OK: ${FILES.length} wire fixtures match OpenFlare ${rev.slice(0, 12) || 'unknown'}`)
+console.log(
+  `OK: ${FILES.length + generated.length} wire contract files match OpenFlare ${rev.slice(0, 12) || 'unknown'}`
+)
