@@ -52,7 +52,19 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/advisories
           revision=0
-          if gh release view "$FEED_RELEASE" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$FEED_ASSET"; then
+          # Only a missing feed release (HTTP 404) starts at revision 1. Any
+          # other lookup failure (network, rate limit, auth) fails the job
+          # instead of silently restarting the revision sequence.
+          if ! assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$FEED_RELEASE" --jq '.assets[].name' 2>/tmp/advisories/lookup.err); then
+            if grep -q 'HTTP 404' /tmp/advisories/lookup.err; then
+              assets=''
+            else
+              cat /tmp/advisories/lookup.err >&2
+              echo "::error::cannot read the published advisory feed release; refusing to guess the revision"
+              exit 1
+            fi
+          fi
+          if grep -Fxq "$FEED_ASSET" <<<"$assets"; then
             # The asset exists: a failed download or an unreadable revision
             # must fail the job, never restart the feed at revision 1 (every
             # client would reject it as a rollback).
