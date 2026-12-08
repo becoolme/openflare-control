@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { type AdminDeps, parse, readJson, rows, sha256, teamId } from './context.js'
 import { auditHint } from '../audit.js'
 import { legacyBasicPermitted, revokePrincipalSessions } from './authSessions.js'
+import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
 
 interface Member {
   login: string
@@ -59,6 +60,23 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
       'Basic credentials are disabled for this login; sign in through the console',
       'OF_BASIC_AUTH_DISABLED'
     )
+  // Likewise the Bearer form: once the member holds a second factor, the
+  // credential only signs in to the console (which then asks for the factor).
+  if (!basic && !(await memberCredentialUsable(deps.pool, String(account.login)))) {
+    c.set('auditActor', { kind: 'member', id: String(account.login) })
+    auditHint(c, {
+      action: 'auth.member_credential.refused',
+      resourceKind: 'auth',
+      resourceId: String(account.login),
+      details: { reason: 'second_factor_enrolled' },
+      budgeted: true,
+    })
+    throw new OfControlError(
+      403,
+      MEMBER_CREDENTIAL_REQUIRES_SESSION.message,
+      MEMBER_CREDENTIAL_REQUIRES_SESSION.code
+    )
+  }
   await authorizeMemberRoute(c, deps, { login: String(account.login), credentialHash })
 }
 
