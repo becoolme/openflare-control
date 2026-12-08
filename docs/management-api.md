@@ -941,6 +941,33 @@ that no ACTIVE declaration owns returns `404`. Instance ids are the engine
 class-dir file stems — stable for the instance lifetime but not
 machine-minted resource ids.
 
+### User-defined metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
+bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+`container_mem`, `cell_silent`). A rule tests a metric — or the ratio
+`metric / denominatorMetric` — against `comparison`/`threshold` sustained for
+`forMs`, evaluated once per minute on the same 5-minute slot semantics as the
+built-ins. `match` pins series labels, `groupBy` fans the evaluation out into
+one independently-firing subject per label combination, and `rate: true`
+tests the per-second difference of a counter instead of its level (counter
+resets carry no rate and never produce negative spikes).
+
+Scoping: platform-global rules (`teamId: null`) need the master admin token.
+Team rules are written by team deployers, are limited to the `container` and
+`tenant` buckets, and have the team label forced into `match` server-side so
+a member can neither escape to another team nor evaluate cell-wide. Members
+read their own teams' rules, the admin token reads all of them, and API keys
+are refused like the rest of the metrics surface. Rule identity —
+`bucket`/`metric`/`denominatorMetric` — is immutable after creation (`400`);
+delete and recreate the rule to change what it measures. Invisible rules
+answer `404` so their existence does not leak across teams.
+
+Firing and resolution emit the `alert.firing` / `alert.resolved`
+notification events; disabling or deleting a rule resolves its open alerts
+on the next evaluation round.
+
 ### Workers Cache purge
 
 `POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache

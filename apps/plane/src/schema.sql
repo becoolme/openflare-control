@@ -1228,6 +1228,29 @@ create table if not exists plane_metric_alerts (
   detail jsonb not null default '{}',
   primary key (rule, subject)
 );
+
+-- User-defined alert rules (team-scoped or platform-global when team_id is
+-- null). Firing/resolved state lives in plane_metric_alerts under
+-- rule = 'user:<rule_id>' so rule deletion/disabling resolves through the
+-- same candidate-diffs logic as the built-in rules.
+create table if not exists plane_alert_rules (
+  rule_id text primary key,
+  team_id text references plane_teams(team_id) on delete cascade,
+  name text not null,
+  bucket text not null check (bucket in ('host','cell','container','worker','tenant','resource')),
+  metric text not null,
+  denominator_metric text,
+  match jsonb not null default '{}',
+  group_by jsonb not null default '[]',
+  comparison text not null check (comparison in ('gt','lt')),
+  threshold double precision not null,
+  for_ms bigint not null,
+  rate boolean not null default false,
+  enabled boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists plane_alert_rules_team on plane_alert_rules(team_id);
 create or replace function plane_usage_report_cpu(report jsonb)
 returns table(team_id text, cpu_ms numeric)
 language sql immutable parallel safe as $$

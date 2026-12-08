@@ -1,10 +1,20 @@
-import type { Hono } from 'hono'
+import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
 import { type AdminDeps, isMaster, parse } from './context.js'
 import { teamRole } from './members.js'
 import { pgAlertStateStore } from '../metrics/alerts.js'
+import {
+  alertRuleInput,
+  alertRulePatch,
+  createAlertRule,
+  deleteAlertRule,
+  getAlertRule,
+  listAlertRules,
+  patchAlertRule,
+  type AlertRule,
+} from '../metrics/userRules.js'
 
 const DAY_MS = 86_400_000
 const MAX_SPAN_MS = 365 * DAY_MS
@@ -122,4 +132,122 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     alerts.sort((a, b) => b.startedAt - a.startedAt)
     return c.json({ data: { alerts } })
   })
+
+  /* ------------------------------------------------------ user-defined rules
+   * Same credential model as the alerts list: the admin token or a member
+   * session; API keys are refused by the missing `metrics` scope. Members
+   * read the rules of teams they belong to and write them as deployers;
+   * platform-global rules (teamId null) belong to the admin token alone.
+   */
+  type Actor = { admin: boolean; login: string | undefined }
+  const actor = (c: Context): Actor => {
+    const header = c.req.header('authorization') ?? ''
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+    const admin = isAdminToken(token, deps.adminToken ?? '')
+    const login = admin ? undefined : (c.get('member') as { login?: string } | undefined)?.login
+    if (!admin && !login)
+      throw new OfControlError(
+        403,
+        'Alert rules require the admin token or a member session',
+        'OF_ALERT_RULES_FORBIDDEN'
+      )
+    return { admin, login }
+  }
+  const visibleTo = async (rule: AlertRule, a: Actor): Promise<'read' | 'write' | null> => {
+    if (a.admin) return 'write'
+    if (!rule.teamId || !a.login) return null
+    const role = await teamRole(deps, a.login, rule.teamId)
+    if (role === null) return null
+    return role === 'deployer' ? 'write' : 'read'
+  }
+
+  app.get('/api/v1/metrics/alert-rules', async (c) => {
+    const a = actor(c)
+    let rules = await listAlertRules(deps.pool)
+    if (!a.admin) {
+      const roles = new Map<string, string | null>()
+      for (const team of new Set(rules.flatMap((r) => (r.teamId ? [r.teamId] : []))))
+        roles.set(team, a.login ? await teamRole(deps, a.login, team) : null)
+      rules = rules.filter((r) => r.teamId !== null && roles.get(r.teamId) != null)
+    }
+    return c.json({ data: { rules } })
+  })
+
+  app.post('/api/v1/metrics/alert-rules', async (c) => {
+    const a = actor(c)
+    const input = parse(alertRuleInput, await c.req.json().catch(() => ({})))
+    if (input.teamId == null) {
+      if (!a.admin)
+        throw new OfControlError(
+          403,
+          'Platform-global alert rules require the admin token',
+          'OF_ALERT_RULES_GLOBAL_ADMIN_ONLY'
+        )
+    } else if (!a.admin) {
+      // The admin token writes rules for any team; members need the
+      // deployer role on the rule's own team.
+      if (!a.login) throw forbiddenMemberRuleWrite()
+      const role = await teamRole(deps, a.login, input.teamId)
+      if (role !== 'deployer') throw forbiddenMemberRuleWrite()
+    }
+    const rule = await createAlertRule(deps.pool, input)
+    await writeAlertRuleAudit(deps, c, 'alert_rule.create', rule)
+    return c.json({ data: { rule } }, 201)
+  })
+
+  const loadWritable = async (c: Context, write: boolean) => {
+    const a = actor(c)
+    const rule = await getAlertRule(deps.pool, c.req.param('ruleId')!)
+    if (!rule) throw new OfControlError(404, 'Alert rule not found', 'OF_ALERT_RULE_NOT_FOUND')
+    const level = await visibleTo(rule, a)
+    if (level === null || (write && level !== 'write')) {
+      // Existence of an invisible rule is not leaked: reads and writes both
+      // answer 404, matching the rest of the member surface.
+      throw new OfControlError(404, 'Alert rule not found', 'OF_ALERT_RULE_NOT_FOUND')
+    }
+    return rule
+  }
+
+  app.patch('/api/v1/metrics/alert-rules/:ruleId', async (c) => {
+    await loadWritable(c, true)
+    const patch = parse(alertRulePatch, await c.req.json().catch(() => ({})))
+    const rule = await patchAlertRule(deps.pool, c.req.param('ruleId')!, patch)
+    await writeAlertRuleAudit(deps, c, 'alert_rule.update', rule)
+    return c.json({ data: { rule } })
+  })
+
+  app.delete('/api/v1/metrics/alert-rules/:ruleId', async (c) => {
+    const rule = await loadWritable(c, true)
+    await deleteAlertRule(deps.pool, rule.ruleId)
+    await writeAlertRuleAudit(deps, c, 'alert_rule.delete', rule)
+    return c.json({ data: { deleted: true } })
+  })
+}
+
+function forbiddenMemberRuleWrite(): OfControlError {
+  return new OfControlError(
+    403,
+    'Team alert rules are written by team deployers',
+    'OF_ALERT_RULES_DEPLOYER_ONLY'
+  )
+}
+
+async function writeAlertRuleAudit(
+  deps: AdminDeps,
+  c: Context,
+  action: string,
+  rule: AlertRule
+): Promise<void> {
+  const { recordAudit } = await import('../audit.js')
+  await recordAudit(
+    c,
+    {
+      teamId: rule.teamId,
+      action,
+      resourceKind: 'alert_rule',
+      resourceId: rule.ruleId,
+      details: { name: rule.name, bucket: rule.bucket, metric: rule.metric },
+    },
+    deps.pool
+  )
 }

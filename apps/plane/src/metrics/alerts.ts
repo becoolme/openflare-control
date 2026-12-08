@@ -8,9 +8,11 @@ import type { MetricsStore } from './store.js'
 import type { Series } from './types.js'
 
 export type RuleId = 'disk_full' | 'mem_low' | 'cell_silent' | 'container_mem'
+/** Built-in rule ids, or `user:<ruleId>` for user-defined rules (metrics/userRules). */
+export type AnyRuleId = RuleId | `user:${string}`
 
 export interface AlertEvent {
-  rule: RuleId
+  rule: AnyRuleId
   subject: string
   teamId: string | null
   state: 'firing' | 'resolved'
@@ -146,7 +148,7 @@ export function pgAlertStateStore(pool: Pool): AlertStateStore {
 }
 
 interface Candidate {
-  rule: RuleId
+  rule: AnyRuleId
   subject: string
   teamId: string | null
   firing: boolean
@@ -334,13 +336,18 @@ export async function evaluateAlerts(
   cells: () => Promise<string[]>,
   now: number,
   notify: (e: AlertEvent) => void | Promise<void>,
-  cfg: AlertConfig = DEFAULT_ALERT_CONFIG
+  cfg: AlertConfig = DEFAULT_ALERT_CONFIG,
+  extraCandidates: () => Promise<Candidate[]> = async () => []
 ): Promise<AlertEvent[]> {
   const candidates = [
     ...hostRule(store, now, 'disk_full', cfg),
     ...hostRule(store, now, 'mem_low', cfg),
     ...(await cellRule(store, cells, now, cfg)),
     ...containerRule(store, now, cfg),
+    // User-defined rules share the candidate diff: a rule that stops yielding
+    // a candidate for a subject (series gone, rule disabled or deleted)
+    // resolves exactly like a built-in whose subject disappeared.
+    ...(await extraCandidates()),
   ]
   const previous = await state.load()
   const changed: AlertEvent[] = []

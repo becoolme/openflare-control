@@ -455,9 +455,13 @@
       "id": "metrics",
       "owner": "metrics",
       "api": [
+        "DELETE /api/v1/metrics/alert-rules/{ruleId}",
         "GET /api/v1/cells/{cellId}/metrics",
+        "GET /api/v1/metrics/alert-rules",
         "GET /api/v1/metrics/alerts",
-        "GET /api/v1/metrics/host"
+        "GET /api/v1/metrics/host",
+        "PATCH /api/v1/metrics/alert-rules/{ruleId}",
+        "POST /api/v1/metrics/alert-rules"
       ],
       "bindings": [],
       "runtime": [],

@@ -38,6 +38,8 @@ the management API described below.
 | `cert.failed`               | team   | error         | The TLS verification sweep moves a custom hostname to `FAILED`.                                                                                      |
 | `cell.offline`              | global | error         | The `cell_silent` metrics alert fires (a cell stopped reporting).                                                                                    |
 | `cell.recovered`            | global | info          | The `cell_silent` alert resolves.                                                                                                                    |
+| `alert.firing` | team | warning | A user-defined metric alert rule starts firing; platform-global rules fan out to global channels only. |
+| `alert.resolved` | team | info | A firing user-defined alert recovers, or its rule is disabled or deleted. |
 | `quota.threshold`           | team   | warning/error | Periodic check: monthly `requests` or `cpuMs` usage crosses 80% (warning) or 100% (error) of the team quota.                                         |
 | `auth.mfa.enrolled`         | global | warning       | A console principal enrolls an authenticator app or registers a passkey (with its nickname, never key material).                                     |
 | `auth.mfa.removed`          | global | warning       | A console principal removes its authenticator app or a passkey, or the admin resets a member's second factors (`DELETE /api/v1/members/:login/mfa`). |
