@@ -543,14 +543,16 @@ if (tlsProbeSettings.intervalMs > 0) {
     probe: probeHostnameTls,
     probeConfig: tlsProbeSettings.probeConfig,
     pendingWindowMs: tlsProbeSettings.pendingWindowMs,
+    intervalMs: tlsProbeSettings.intervalMs,
   }
   const sweep = () =>
     runTlsVerificationSweep(sweepDeps)
       .then((report) => {
         if (report.scanned > 0) {
           console.log(
-            `[openflare-plane] tls verification sweep: probed=${report.scanned} ` +
-              `active=${report.active} pending=${report.pending} failed=${report.failed}`
+            `[openflare-plane] tls verification sweep: scanned=${report.scanned} ` +
+              `active=${report.active} pending=${report.pending} failed=${report.failed} ` +
+              `unknown=${report.unknown} skipped=${report.skipped}`
           )
         }
       })

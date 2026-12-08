@@ -46,6 +46,7 @@ vars) for compatibility with existing cells and must not be renamed casually.
 | `apps/console`     | Web console: generated Nuxt SPA + same-origin API proxy service ([docs/console.md](docs/console.md))                     |
 | `deploy/k8s`       | Kustomize base, components and an example overlay for one cell                                                           |
 | `scripts`          | Render/invariant gate (`of-k8s-check`), image build, pinned workerd fetch, sanitization and sync gates                   |
+| `integrations`     | Thin agent plugin manifests (remote MCP endpoint and metadata) published from this repository                            |
 | `docs`             | Architecture, Kubernetes, API, operations, conformance and migration notes                                               |
 
 ## Try it: the whole platform in one command

@@ -651,6 +651,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Roll back a container service',
       [`POST ${CONTAINER}/rollback`],
     ],
+    [
+      'containers.rollback_settings.set',
+      'medium',
+      'Change container rollback retention',
+      [`PUT ${CONTAINER}/rollback-settings`],
+    ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [
       'containers.var.delete',
@@ -805,6 +811,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Verify a container custom domain',
       [`POST ${CONTAINER}/domains/:hostname/verify`],
+    ],
+    [
+      'containers.domain.tls_check',
+      'low',
+      'Check a container custom domain certificate',
+      [`POST ${CONTAINER}/domains/:hostname/tls-check`],
     ],
     [
       'r2.bucket.domain.add',
