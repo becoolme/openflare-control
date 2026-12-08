@@ -186,7 +186,7 @@ function describe(rule: AlertRule): string {
     <section class="card csf-sec">
       <div class="csf-sec-head">
         <h2>Alerts</h2>
-        <button class="btn" :disabled="pending" @click="refresh">{{ pending ? 'Loading…' : 'Refresh' }}</button>
+        <UiButton :loading="pending" @click="refresh">Refresh</UiButton>
       </div>
       <p v-if="error" class="err" role="alert">{{ error }}</p>
       <table v-if="alerts.length" class="tbl">
@@ -195,55 +195,53 @@ function describe(rule: AlertRule): string {
         </thead>
         <tbody>
           <tr v-for="a in alerts" :key="`${a.rule}${a.subject}`">
-            <td><span class="pill" :class="a.state === 'firing' ? 'pill-err' : 'pill-ok'">{{ a.state }}</span></td>
+            <td><UiBadge :tone="a.state === 'firing' ? 'err' : 'ok'" dot>{{ a.state }}</UiBadge></td>
             <td>{{ ruleOf(a)?.name ?? a.rule }}</td>
-            <td class="mono">{{ a.subject }}</td>
-            <td class="mono">{{ new Date(a.startedAt).toLocaleString() }}</td>
+            <td class="mono sm">{{ a.subject }}</td>
+            <td class="mono sm">{{ new Date(a.startedAt).toLocaleString() }}</td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="dim">No firing or recent alerts.</p>
+      <p v-else class="muted">No firing or recent alerts.</p>
     </section>
 
     <section class="card csf-sec">
       <div class="csf-sec-head">
         <h2>Rules</h2>
-        <button class="btn btn-pri" @click="showForm = !showForm">{{ showForm ? 'Cancel' : 'New rule' }}</button>
+        <UiButton variant="primary" @click="showForm = !showForm">{{ showForm ? 'Cancel' : 'New rule' }}</UiButton>
       </div>
 
       <form v-if="showForm" class="csf-grid" @submit.prevent="create">
-        <label class="csf-f">Name<input v-model="draft.name" class="inp" aria-label="Rule name" /></label>
+        <label class="csf-f">Name<input v-model="draft.name" class="inp" aria-label="Rule name"></label>
         <label class="csf-f">Scope
-          <select v-model="draft.scope" class="inp" aria-label="Scope">
+          <UiSelect v-model="draft.scope" aria-label="Scope">
             <option value="">platform (global — admin only)</option>
             <option v-for="t in teams" :key="t.teamId" :value="t.teamId">{{ t.teamId }}</option>
-          </select>
+          </UiSelect>
         </label>
         <label class="csf-f">Bucket
-          <select v-model="draft.bucket" class="inp" aria-label="Bucket">
+          <UiSelect v-model="draft.bucket" aria-label="Bucket">
             <option v-for="b in (draft.scope ? teamBuckets : ['host', 'cell', 'container', 'worker', 'tenant', 'resource'])" :key="b" :value="b">{{ b }}</option>
-          </select>
+          </UiSelect>
         </label>
-        <label class="csf-f">Metric<input v-model="draft.metric" class="inp mono" aria-label="Metric" spellcheck="false" /></label>
-        <label class="csf-f">Denominator (optional)<input v-model="draft.denominatorMetric" class="inp mono" aria-label="Denominator metric" spellcheck="false" placeholder="memory_max_bytes" /></label>
+        <label class="csf-f">Metric<input v-model="draft.metric" class="inp mono" aria-label="Metric" spellcheck="false"></label>
+        <label class="csf-f">Denominator (optional)<input v-model="draft.denominatorMetric" class="inp mono" aria-label="Denominator metric" spellcheck="false" placeholder="memory_max_bytes"></label>
         <label class="csf-f">Comparison
-          <select v-model="draft.comparison" class="inp" aria-label="Comparison">
+          <UiSelect v-model="draft.comparison" aria-label="Comparison">
             <option value="gt">greater than</option>
             <option value="lt">less than</option>
-          </select>
+          </UiSelect>
         </label>
-        <label class="csf-f">Threshold<input v-model.number="draft.threshold" class="inp mono" type="number" step="any" aria-label="Threshold" /></label>
-        <label class="csf-f">For (minutes)<input v-model.number="draft.forMinutes" class="inp mono" type="number" min="1" max="1440" aria-label="Duration minutes" /></label>
-        <label class="csf-f">Group by labels<input v-model="draft.groupBy" class="inp mono" aria-label="Group by" spellcheck="false" placeholder="container_id,instance" /></label>
-        <label class="csf-f">Match (k=v, …)<input v-model="draft.match" class="inp mono" aria-label="Match" spellcheck="false" placeholder="optional" /></label>
-        <label class="csf-check"><input v-model="draft.rate" type="checkbox" aria-label="Rate" /> counter rate (per-second)</label>
+        <label class="csf-f">Threshold<input v-model.number="draft.threshold" class="inp mono" type="number" step="any" aria-label="Threshold"></label>
+        <label class="csf-f">For (minutes)<input v-model.number="draft.forMinutes" class="inp mono" type="number" min="1" max="1440" aria-label="Duration minutes"></label>
+        <label class="csf-f">Group by labels<input v-model="draft.groupBy" class="inp mono" aria-label="Group by" spellcheck="false" placeholder="container_id,instance"></label>
+        <label class="csf-f">Match (k=v, …)<input v-model="draft.match" class="inp mono" aria-label="Match" spellcheck="false" placeholder="optional"></label>
+        <label class="chk-inline csf-check"><input v-model="draft.rate" type="checkbox" aria-label="Rate"> counter rate (per-second)</label>
         <ul v-if="formErrors.length" class="err-list">
           <li v-for="e in formErrors" :key="e">{{ e }}</li>
         </ul>
         <div>
-          <button class="btn btn-pri" type="submit" :disabled="creating || formErrors.length > 0">
-            {{ creating ? 'Creating…' : 'Create rule' }}
-          </button>
+          <UiButton variant="primary" type="submit" :loading="creating" :disabled="formErrors.length > 0">Create rule</UiButton>
         </div>
       </form>
 
@@ -254,38 +252,26 @@ function describe(rule: AlertRule): string {
         <tbody>
           <tr v-for="r in rules" :key="r.ruleId">
             <td>{{ r.name }}</td>
-            <td class="mono">{{ teamName(r.teamId) }}</td>
-            <td class="mono">{{ describe(r) }}</td>
+            <td class="mono sm">{{ teamName(r.teamId) }}</td>
+            <td class="mono sm">{{ describe(r) }}</td>
             <td>{{ r.bucket }}</td>
             <td>
-              <button class="btn btn-sm" :aria-label="`Toggle ${r.name}`" @click="toggle(r)">
-                {{ r.enabled ? 'on' : 'off' }}
-              </button>
+              <UiButton size="sm" :aria-label="`Toggle ${r.name}`" @click="toggle(r)">{{ r.enabled ? 'on' : 'off' }}</UiButton>
             </td>
-            <td><button class="btn btn-sm btn-danger" :aria-label="`Delete ${r.name}`" @click="remove(r)">delete</button></td>
+            <td><UiButton size="sm" class="danger" :aria-label="`Delete ${r.name}`" @click="remove(r)">delete</UiButton></td>
           </tr>
         </tbody>
       </table>
-      <p v-else class="dim">No rules yet. Built-in alerts (disk, memory, cell silence) stay active regardless.</p>
+      <p v-else class="muted">No rules yet. Built-in alerts (disk, memory, cell silence) stay active regardless.</p>
     </section>
   </div>
 </template>
 
 <style scoped>
 .page { display: grid; gap: 16px; }
-.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
-.tbl th { text-align: left; padding: 6px 8px; color: var(--dim); font-weight: 500; border-bottom: 1px solid var(--line); }
-.tbl td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
-.mono { font-family: var(--mono); font-size: 12px; }
-.dim { color: var(--dim); }
 .err { color: var(--err); }
 .err-list { color: var(--err); font-size: 13px; margin: 4px 0; padding-left: 18px; }
-.pill { padding: 1px 8px; border-radius: 999px; font-size: 12px; }
-.pill-err { background: color-mix(in srgb, var(--err) 15%, transparent); color: var(--err); }
-.pill-ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
 .csf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; margin-bottom: 14px; }
 .csf-f { display: grid; gap: 4px; font-size: 13px; }
-.csf-check { display: flex; align-items: center; gap: 8px; font-size: 13px; align-self: end; }
-.btn-sm { padding: 2px 10px; font-size: 12px; }
-.btn-danger { color: var(--err); }
+.csf-check { align-self: end; font-size: 13px; }
 </style>
