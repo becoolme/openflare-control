@@ -266,6 +266,14 @@ export function buildOpenApiDocument(
         'narrower, separately documented subsets. A member credential is refused',
         '(403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION) once the member has a second',
         'factor; it then only signs in to the console.',
+        '',
+        'Step-up: when the step-up policy protects the matched operation and the caller is a',
+        'console session (or a member credential), a request without a recent second-factor',
+        'confirmation is refused with 403 OF_STEP_UP_REQUIRED, whose error also carries',
+        '`action`, `label`, `methods`, `mode` and `resource`; confirm with',
+        '`POST /api/v1/auth/verify` (`purpose: "step_up"`) and retry, sending the returned',
+        'token as `x-openflare-step-up` in `always` mode. The master token, API keys and',
+        'worker tokens are not asked (GET /api/v1/auth/step-up/actions lists the actions).',
       ].join('\n'),
     },
     tags: [...tags].sort().map((name) => ({ name })),
@@ -309,7 +317,26 @@ export function buildOpenApiDocument(
             data: { type: 'null' },
             error: {
               type: 'object',
-              properties: { code: { type: 'string' }, message: { type: 'string' } },
+              properties: {
+                code: { type: 'string' },
+                message: { type: 'string' },
+                action: {
+                  type: 'string',
+                  description: 'OF_STEP_UP_REQUIRED: the step-up action id to confirm.',
+                },
+                label: { type: 'string', description: 'OF_STEP_UP_REQUIRED: its label.' },
+                methods: {
+                  type: 'array',
+                  items: { type: 'string', enum: ['passkey', 'totp', 'recovery'] },
+                  description:
+                    'OF_STEP_UP_REQUIRED: the factors the caller can confirm with, in order; empty when this credential cannot step up.',
+                },
+                mode: { type: 'string', enum: ['grace', 'always'] },
+                resource: {
+                  type: 'string',
+                  description: 'OF_STEP_UP_REQUIRED: the resource path the step-up must name.',
+                },
+              },
               required: ['code', 'message'],
             },
           },

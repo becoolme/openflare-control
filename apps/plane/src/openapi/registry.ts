@@ -9,6 +9,7 @@ import {
   secondFactorInput,
   totpConfirmInput,
   totpEnrollInput,
+  verifyInput,
   verifyOptionsInput,
 } from '../admin/mfa.js'
 import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
@@ -17,6 +18,7 @@ import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
@@ -57,6 +59,7 @@ import {
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
+import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
 
 /**
  * Typed request/response contracts for the stable management surface.
@@ -84,6 +87,7 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
 named('ContainerPatch', patchContainerInput)
+named('ContainerExecInput', containerExecInput)
 
 /** ISO-8601 timestamp; `null` where the column is unset. */
 const timestamp = z.string().nullable()
@@ -183,6 +187,30 @@ export const StepUpPolicy = named(
   }),
   'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
     'whose modes match exactly, otherwise `custom`.'
+)
+
+export const AlertRule = named(
+  'AlertRule',
+  z.looseObject({
+    ruleId: z.string(),
+    teamId: z.string().nullable(),
+    name: z.string(),
+    bucket: z.enum(['host', 'cell', 'container', 'worker', 'tenant', 'resource']),
+    metric: z.string(),
+    denominatorMetric: z.string().nullable(),
+    match: z.record(z.string(), z.string()),
+    groupBy: z.array(z.string()),
+    comparison: z.enum(['gt', 'lt']),
+    threshold: z.number(),
+    forMs: z.number().int(),
+    rate: z.boolean(),
+    enabled: z.boolean(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'User-defined metric alert rule. `teamId: null` marks a platform-global rule ' +
+    '(admin token only); team rules are constrained to the container/tenant buckets ' +
+    'with the team label forced into `match`.'
 )
 
 export const BackupSettings = named(
@@ -541,6 +569,49 @@ export const ContainerDeployment = named(
   })
 )
 
+const containerExecFields = {
+  execId: z.string(),
+  opId: z.string(),
+  containerId: z.string(),
+  containerName: z.string(),
+  command: z.looseObject({}),
+  replica: z.number().int().nullable(),
+  timeoutMs: z.number().int(),
+  status: z.enum(['PENDING', 'RUNNING', 'DONE', 'FAILED', 'EXPIRED']),
+  error: z.string().nullable(),
+  createdBy: z.string().nullable(),
+  createdAt: timestamp,
+  startedAt: timestamp,
+  finishedAt: timestamp,
+}
+
+export const ContainerExecSummary = named(
+  'ContainerExecSummary',
+  z.looseObject(containerExecFields),
+  'A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output.'
+)
+
+export const ContainerExec = named(
+  'ContainerExec',
+  z.looseObject({
+    ...containerExecFields,
+    result: z
+      .looseObject({
+        instance: z.string(),
+        exitCode: z.number().int(),
+        stdoutBase64: z.string(),
+        stderrBase64: z.string(),
+        stdoutBytes: z.number().int(),
+        stderrBytes: z.number().int(),
+        stdoutTruncated: z.boolean(),
+        stderrTruncated: z.boolean(),
+        durationMs: z.number().int(),
+      })
+      .nullable(),
+  }),
+  'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
+)
+
 export const Op = named(
   'Op',
   z.looseObject({
@@ -767,6 +838,37 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
     }),
+  },
+  // ------------------------------------------------------------- metrics
+  'GET /api/v1/metrics/alert-rules': {
+    summary: 'List user-defined metric alert rules',
+    description:
+      'The admin token sees every rule; a member session sees the rules of its own teams. API keys are refused.',
+    response: z.looseObject({ rules: z.array(AlertRule) }),
+  },
+  'POST /api/v1/metrics/alert-rules': {
+    summary: 'Create a user-defined metric alert rule',
+    description:
+      'Platform-global rules (`teamId: null`) require the admin token. Team rules need the deployer role ' +
+      'and are limited to the container/tenant buckets; the team label is forced into `match` server-side. ' +
+      'With `rate: true` the test is the per-second difference of a counter. Firing rules notify through ' +
+      'the `alert.firing` notification event.',
+    body: alertRuleInput,
+    status: 201,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'PATCH /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Update a user-defined metric alert rule',
+    description:
+      'Tunable fields only: identity (bucket/metric/denominatorMetric) is immutable — delete and recreate ' +
+      'the rule to change what it measures. Invisible rules answer 404.',
+    body: alertRulePatch,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'DELETE /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Delete a user-defined metric alert rule',
+    description: 'Open alerts of the rule resolve on the next evaluation round.',
+    response: z.looseObject({ deleted: z.literal(true) }),
   },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
@@ -1161,6 +1263,13 @@ export const contracts: Record<string, OperationContract> = {
             '`POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out` until verified.'
         ),
       secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe(
+          'True when the step-up policy (`require_enrollment`) requires this principal to enroll ' +
+            'a second factor first: until it does, the session only reaches the session, ' +
+            'second-factor enrollment and sign-out routes (403 OF_ENROLLMENT_REQUIRED otherwise).'
+        ),
     }),
   },
   'POST /api/v1/auth/sign-out': {
@@ -1180,6 +1289,9 @@ export const contracts: Record<string, OperationContract> = {
         .boolean()
         .describe('True while this session still needs `POST /api/v1/auth/verify`.'),
       secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe('True while the policy confines this session to second-factor enrollment.'),
     }),
   },
   'GET /api/v1/auth/sessions': {
@@ -1199,11 +1311,15 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get a passkey challenge',
     description:
       'Console session only. `purpose: "sign_in"` is for a pending session (409 ' +
-      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session, ' +
-      'to prove a passkey for removing a factor or regenerating recovery codes. Returns WebAuthn ' +
+      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session: ' +
+      'with `action` and `resource` (both from an OF_STEP_UP_REQUIRED answer) to confirm that ' +
+      'protected action, without them to prove a passkey inline for removing a factor or ' +
+      'regenerating recovery codes. `action` and `resource` apply to `step_up` only, come ' +
+      'together and must name a cataloged action and a path one of its routes serves (400 ' +
+      'OF_STEP_UP_ACTION_INVALID). Returns WebAuthn ' +
       "request options (user verification required) for the caller's passkeys and stores the " +
-      'challenge server-side, bound to this session and purpose, for 5 minutes; asking again ' +
-      'replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
+      'challenge server-side, bound to this session, purpose, action and resource, for 5 ' +
+      'minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
       '404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.',
     body: verifyOptionsInput,
     response: z.looseObject({
@@ -1212,9 +1328,10 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   'POST /api/v1/auth/verify': {
-    summary: 'Verify the second factor of a pending session',
+    summary: 'Verify a second factor (sign-in or step-up)',
     description:
-      'Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. ' +
+      'Session credential only. Without `purpose` (or `purpose: "sign_in"`), for a session whose ' +
+      'sign-in returned `secondFactorRequired: true`. ' +
       'Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), ' +
       'an unused recovery code, or a passkey assertion (`{method: "passkey", response}`) answering ' +
       'the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed ' +
@@ -1227,19 +1344,48 @@ export const contracts: Record<string, OperationContract> = {
       'day, audited as `auth.second_factor.locked` and notified); past either, 429 ' +
       'OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as ' +
       '`auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key ' +
-      'material); codes are never recorded.',
-    body: secondFactorInput,
-    response: z.looseObject({
-      token: z.string(),
-      principal: SessionPrincipal,
-      aal: z.literal(2),
-      session: ConsoleSession,
-      recoveryCodesRemaining: z
-        .number()
-        .int()
-        .optional()
-        .describe('Present when a recovery code was used.'),
-    }),
+      'material); codes are never recorded. ' +
+      'With `purpose: "step_up"`, `action` and `resource` (from an OF_STEP_UP_REQUIRED answer), ' +
+      'a verified session confirms one protected action: a passkey must answer the challenge ' +
+      'issued for that same action and resource. The session keeps its token; its step-up time ' +
+      'is renewed in place (opening the policy grace window), and for an action in `always` ' +
+      'mode a single-use `stepUpToken` is returned, valid for two minutes for this session, ' +
+      'action and resource only, to send as `x-openflare-step-up` when retrying the request. ' +
+      '409 OF_SECOND_FACTOR_NOT_ENROLLED for a principal without a factor. Audited as ' +
+      '`auth.step_up.succeeded` / `.failed`; repeated failures are rate limited as above and ' +
+      'notified (`auth.second_factor.repeated_failures`).',
+    body: verifyInput,
+    response: z.union([
+      z.looseObject({
+        token: z.string(),
+        principal: SessionPrincipal,
+        aal: z.literal(2),
+        session: ConsoleSession,
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+      z.looseObject({
+        purpose: z.literal('step_up'),
+        aal: z.number().int(),
+        action: z.string().nullable(),
+        resource: z.string().nullable(),
+        stepUpAt: timestamp,
+        stepUpToken: z
+          .string()
+          .regex(/^ofsu_[0-9a-f]{64}$/)
+          .optional()
+          .describe('Present for an action in `always` mode; shown once.'),
+        stepUpTokenExpiresAt: timestamp.optional(),
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+    ]),
   },
   'GET /api/v1/auth/mfa': {
     summary: "Describe the caller's second factors",
@@ -1693,5 +1839,25 @@ export const contracts: Record<string, OperationContract> = {
       deployment: ContainerDeployment,
       revision,
     }),
+  },
+  [`POST ${C}/:name/exec`]: {
+    summary: 'Run a mediated read-only fixed-template command in a container',
+    description:
+      'No shell and no arbitrary argv: `readFile`, `listDirectory`, or `postgresDump`. ' +
+      'Requires the cell `containerExec` capability. 409 `OF_CONTAINER_EXEC_UNSUPPORTED` / `_BUSY`. ' +
+      'Output is returned through the plane only, base64-encoded and truncation-aware.',
+    body: containerExecInput,
+    status: 202,
+    response: z.looseObject({ exec: ContainerExec }),
+  },
+  [`GET ${C}/:name/exec`]: {
+    summary: 'List recent mediated exec operations of a container',
+    description:
+      'Returns the 50 most recent operations without their output; read one operation to get its bounded output.',
+    response: z.looseObject({ execs: z.array(ContainerExecSummary) }),
+  },
+  [`GET ${C}/:name/exec/:execId`]: {
+    summary: 'Get a mediated exec operation and bounded output',
+    response: z.looseObject({ exec: ContainerExec }),
   },
 }

@@ -104,6 +104,12 @@ services:
       # archives to these before upload; empty means volume backups are
       # refused (409 OF_VOLUME_BACKUP_NO_ENCRYPTION). Identities are rejected.
       OPENFLARE_BACKUP_AGE_RECIPIENTS: ${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
+      # Signed release advisories. Empty values keep the bundled feed URL and
+      # public keys; a self-hosted mirror/private feed can override both.
+      OPENFLARE_ADVISORY_FEED_ENABLED: ${OPENFLARE_ADVISORY_FEED_ENABLED:-1}
+      OPENFLARE_ADVISORY_FEED_URL: ${OPENFLARE_ADVISORY_FEED_URL:-}
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: ${OPENFLARE_ADVISORY_PUBLIC_KEYS:-}
+      OPENFLARE_IMAGE_DIGESTS: ${OPENFLARE_IMAGE_DIGESTS:-}
       # Optional GitHub webhook ingress preparation. Empty means disabled;
       # the installer writes these exact container paths only when the
       # operator explicitly opts into gitdeploy. Compose has no per-service
@@ -327,6 +333,11 @@ services:
       OPENFLARE_COSIGN_BIN: ${OPENFLARE_COSIGN_BIN:-}
       OPENFLARE_COSIGN_URL: ${OPENFLARE_COSIGN_URL:-}
       OPENFLARE_COSIGN_SHA256: ${OPENFLARE_COSIGN_SHA256:-}
+      # Same signed advisory feed and bundled keys as the plane.
+      OPENFLARE_ADVISORY_FEED_ENABLED: ${OPENFLARE_ADVISORY_FEED_ENABLED:-1}
+      OPENFLARE_ADVISORY_FEED_URL: ${OPENFLARE_ADVISORY_FEED_URL:-}
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: ${OPENFLARE_ADVISORY_PUBLIC_KEYS:-}
+      OPENFLARE_IMAGE_DIGESTS: ${OPENFLARE_IMAGE_DIGESTS:-}
     secrets:
       - openflare_updater_token
     volumes:

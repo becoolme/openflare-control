@@ -1578,7 +1578,6 @@ install.sh.sha256
 | `scripts/all-in-one-reconcile.mjs`                          | 新增 updater/升级后的受控配置 reconcile                                                                                                      |
 | `deploy/docker/all-in-one/traefik/traefik.template.yml`     | 新增静态配置模板                                                                                                                             |
 | `deploy/docker/all-in-one/traefik/edge-routes.template.yml` | 新增 file-provider 路由模板                                                                                                                  |
-| `deploy/docker/all-in-one/traefik/tenant-ingress.yml`       | 移除或改为 legacy/dev 示例，停止描述 first-handshake per-SNI                                                                                 |
 | `docker-compose.all-in-one.yml`                             | 改为挂载生成的 static/dynamic config；移除 Traefik Docker provider/socket-proxy 依赖；传入 Cloudflare file secrets；updater 挂载 config root |
 | `apps/plane/src/admin/context.ts`                           | hostname/base domain normalization 和 validation helper                                                                                      |
 | `apps/plane/src/admin/workers.ts`                           | managed hostname claim、reserved label、冲突 409                                                                                             |
@@ -1689,7 +1688,8 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 - 新增 required env 时 preflight fail closed；
 - reconcile 成功后升级继续；
 - reconcile 失败触发 rollback；
-- updater-drill 覆盖该场景。
+- updater-drill 覆盖该场景；
+- 真实上一版本（N-1/N-2）带数据升级到候选版本，数据、凭据、密钥、绑定、审计与回滚点全部存活（`scripts/e2e-upgrade.mjs`，见 [upgrades.md](upgrades.md#previous-release-upgrade-e2e)）。
 
 ## 20. 负路径设计
 

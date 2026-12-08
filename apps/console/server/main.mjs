@@ -19,15 +19,16 @@
  * M9: `<NAME>_FILE` takes precedence over `<NAME>` (Docker Compose secrets),
  * keeping the values out of the container environment.
  */
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
-import { extname, join, normalize, resolve, sep } from 'node:path'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createProxy } from './proxy.mjs'
 import { proxyTarget } from './proxyPath.mjs'
 import { updateTarget } from './updatePath.mjs'
 import { readBoundedResponseJson } from './httpResponse.mjs'
+import { createStaticFiles } from './staticFiles.mjs'
 import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
@@ -36,6 +37,7 @@ import {
   SIGN_IN_PATH,
   SIGN_OUT_PATH,
   ROTATING_PATHS,
+  VERIFY_PATH,
   canonicalPath,
   clearSessionCookies,
   clientIp,
@@ -58,6 +60,7 @@ const here = fileURLToPath(new URL('.', import.meta.url))
 const built = resolve(here, '../public')
 const generated = resolve(here, '../.output/public')
 const publicDir = process.env.CONSOLE_PUBLIC_DIR ?? (existsSync(built) ? built : generated)
+const { safePath, sendFile } = createStaticFiles(publicDir)
 const port = Number(process.env.PORT ?? 8788)
 const planeUrl = (process.env.PLANE_URL ?? 'http://127.0.0.1:8787').replace(/\/$/, '')
 const secret = (name) => {
@@ -147,47 +150,7 @@ async function legacyAdminPermitted(res) {
   return false
 }
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2',
-  '.woff': 'font/woff',
-  '.map': 'application/json; charset=utf-8',
-}
-
-function safePath(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0] ?? '/')
-  const rel = normalize(decoded).replace(/^(\.\.[/\\])+/, '')
-  const full = join(publicDir, rel === '/' ? 'index.html' : rel)
-  if (full !== publicDir && !full.startsWith(publicDir + sep)) return null
-  return full
-}
-
-function sendFile(req, res, file, status = 200) {
-  if (!existsSync(file) || !statSync(file).isFile()) return false
-  const type = MIME[extname(file)] ?? 'application/octet-stream'
-  const etag = `W/"${statSync(file).size.toString(16)}-${statSync(file).mtimeMs.toString(16)}"`
-  if (req.headers['if-none-match'] === etag) {
-    res.writeHead(304).end()
-    return true
-  }
-  res.writeHead(status, {
-    'content-type': type,
-    etag,
-    'cache-control': file.includes('/_nuxt/') ? 'public, max-age=31536000, immutable' : 'no-cache',
-  })
-  createReadStream(file).pipe(res)
-  return true
-}
+// `safePath` / `sendFile` (static SPA delivery) live in ./staticFiles.mjs.
 
 // Every admin-token request in legacy Basic mode tells the plane it relays a
 // Basic browser login, so the plane can refuse it once the admin enrolled a
@@ -433,7 +396,7 @@ async function signIn(req, res) {
   )
 }
 
-/** POST /api/v1/auth/verify (the second sign-in step), POST
+/** POST /api/v1/auth/verify (the second sign-in step, or a step-up), POST
  *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app) and POST
  *  /api/v1/auth/mfa/passkeys (registering a passkey). The plane checks the
  *  proof and replaces the session with a new one; the console swaps the
@@ -451,6 +414,10 @@ async function rotateSession(req, res, path) {
       error: { code: 'OF_REQUEST_TOO_LARGE', message: 'verification request is too large' },
     })
   }
+  // Enrolling a factor next to an existing one can itself need a step-up;
+  // an `always` confirmation comes back as a single-use token the page
+  // sends with the retried request.
+  const stepUp = req.headers['x-openflare-step-up']
   let upstream
   try {
     upstream = await fetch(planeUrl + path, {
@@ -459,6 +426,9 @@ async function rotateSession(req, res, path) {
         authorization: `Session ${token}`,
         'content-type': 'application/json',
         'x-openflare-console-request': '1',
+        ...(typeof stepUp === 'string' && /^ofsu_[0-9a-f]{64}$/.test(stepUp)
+          ? { 'x-openflare-step-up': stepUp }
+          : {}),
       },
       body,
       redirect: 'manual',
@@ -472,6 +442,18 @@ async function rotateSession(req, res, path) {
   const result = await readBoundedResponseJson(upstream, 64 * 1024, 'verify response').catch(
     () => null
   )
+  // A step-up (`purpose: "step_up"`) renews the existing session instead of
+  // replacing it: no session token comes back, only the confirmation and,
+  // for an action in `always` mode, a short-lived single-use step-up token
+  // the page sends with the retried request. The cookie stays as it is.
+  if (
+    upstream.status === 200 &&
+    path === VERIFY_PATH &&
+    result?.data?.purpose === 'step_up' &&
+    result.data.token === undefined
+  ) {
+    return sendJson(res, 200, { data: result.data })
+  }
   if (upstream.status !== 200 || !result?.data?.token) {
     const retryAfter = upstream.headers.get('retry-after')
     return sendJson(
