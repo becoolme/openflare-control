@@ -18,6 +18,7 @@ import { OfControlError } from 'openflare-control'
 import {
   DEFAULT_RESERVED_WORKER_LABELS,
   type AdminDeps,
+  adminTokenValue,
   normalizeBaseDomain,
   normalizeReservedWorkerLabels,
   isAdminToken,
@@ -90,7 +91,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // No cell-token fallback: main.ts refuses to boot without a distinct
   // PLANE_ADMIN_TOKEN, so an absent adminToken means a test wired the app
   // directly — fail closed rather than widen the management surface.
-  const expected = normalizedDeps.adminToken ?? ''
+  const expected = adminTokenValue(normalizedDeps)
   // Audit first, so it observes the authorizers' 401/403 verdicts too.
   app.use(
     '/api/v1/*',
