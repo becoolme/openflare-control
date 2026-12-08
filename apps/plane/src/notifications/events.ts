@@ -96,6 +96,19 @@ export const NOTIFICATION_EVENTS = {
     description:
       "The admin's second factor was cleared with the break-glass command inside the plane container.",
   },
+  'alert.firing': {
+    scope: 'team',
+    severity: 'warning',
+    emitted: true,
+    description:
+      'A user-defined metric alert rule started firing. Team rules reach the team channels; platform-global rules reach only global channels.',
+  },
+  'alert.resolved': {
+    scope: 'team',
+    severity: 'info',
+    emitted: true,
+    description: 'A previously firing user-defined alert rule returned within its threshold.',
+  },
 } as const satisfies Record<
   string,
   {

@@ -107,8 +107,9 @@ unit is **upstream reference + digest + tests/docs**:
 3. Update every compose/e2e/drill occurrence in the same commit.
 4. Update the inventory table above.
 5. Run `node --test scripts/test/image-pinning.test.mjs` and the installer
-   test suite. The regression test fails if a mutable third-party default or
-   an inventory drift is reintroduced.
+   test suite. The regression test discovers every compose YAML file in the
+   repository — including dev, e2e and CI overlays — and fails if a mutable
+   third-party default or an inventory drift is reintroduced.
 
 If an operator override such as `TRAEFIK_IMAGE` or `S3_IMAGE` is used, it must
 also be digest-pinned. A mutable override in the rendered installer compose
