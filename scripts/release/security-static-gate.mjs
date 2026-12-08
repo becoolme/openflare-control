@@ -75,10 +75,21 @@ const requiredTokens = [
     tokens: [
       'matchedRoutes',
       'MASTER_ONLY_SEGMENTS',
+      "'api-tokens'",
       'revoked_at is null',
       'expires_at>now()',
       'OF_API_KEY_MASTER_ONLY',
     ],
+  },
+  {
+    file: 'apps/plane/src/admin/cells.ts',
+    why: 'the cell pull token (sole credential for internal secret pulls) is issued only with the master token',
+    tokens: ['requireMasterToken(c, deps)'],
+  },
+  {
+    file: 'apps/plane/src/admin/edge.ts',
+    why: 'edge-router tokens are minted, listed and revoked only with the master token',
+    tokens: ['requireMasterToken(c, deps)'],
   },
   {
     file: 'apps/plane/src/outboundUrl.ts',
@@ -137,8 +148,15 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/workerTokens.ts',
-    why: 'worker tokens remain pinned to exactly one worker and operation grant',
-    tokens: ['worker_id', 'revoked_at is null', 'expires_at>now()', 'url.searchParams.getAll'],
+    why: 'worker tokens remain pinned to exactly one worker and operation grant, are issued only with the master token, and expire within the TTL cap',
+    tokens: [
+      'worker_id',
+      'revoked_at is null',
+      'expires_at>now()',
+      'url.searchParams.getAll',
+      'requireMasterToken(c, deps)',
+      'WORKER_TOKEN_MAX_TTL_MS',
+    ],
   },
   {
     file: 'apps/plane/src/routes.ts',

@@ -162,6 +162,19 @@ maybe('console sign-in sessions e2e', () => {
     expect(approve.status, JSON.stringify(approve.body)).toBe(200)
   })
 
+  it('an admin session passes the master-only credential gate; a member session does not', async () => {
+    const tokens = `/api/v1/cells/${CELL}/teams/${teamB}/workers/app/api-tokens`
+    const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString()
+    const body = { label: 'session-issued', scopes: ['logs:read'], expiresAt }
+    const t = await token('admin', PASSWORD)
+    expect((await call('GET', tokens, session(t))).status).toBe(200)
+    const minted = await call('POST', tokens, session(t, true), body)
+    expect(minted.status, JSON.stringify(minted.body)).toBe(201)
+    const m = await token(viewer, viewerCredential)
+    expect((await call('GET', tokens, session(m))).status).toBe(403)
+    expect((await call('POST', tokens, session(m, true), body)).status).toBe(403)
+  })
+
   it('a member session holds exactly the member permissions', async () => {
     const t = await token(viewer, viewerCredential)
     const who = await call('GET', '/api/v1/auth/session', session(t))

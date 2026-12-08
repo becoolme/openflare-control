@@ -723,8 +723,10 @@ describe.skipIf(!run)('workers browser e2e', () => {
     // version diff: defaults compare against the active version
     const diff = page.locator('details.version-diff')
     await diff.locator('summary').click()
-    const from = diff.getByLabel('From')
-    const to = diff.getByLabel('To')
+    // Anchored, case-sensitive: the accessible name includes the selected
+    // version id, so a plain 'To' substring also matches 'From v-…to…'.
+    const from = diff.getByLabel(/^From\b/)
+    const to = diff.getByLabel(/^To\b/)
     expect(await to.inputValue()).toBe(v3)
     expect([v1, v2]).toContain(await from.inputValue())
     await from.selectOption(v2)

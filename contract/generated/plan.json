@@ -2577,6 +2577,150 @@
     },
     {
       "schemaVersion": 1,
+      "id": "step-up",
+      "version": 1,
+      "owner": "step-up",
+      "operations": [
+        {
+          "id": "step-up.actions.list",
+          "method": "GET",
+          "path": "/api/v1/auth/step-up/actions",
+          "source": "admin/stepUp.ts#registerStepUp",
+          "input": [],
+          "owner": "step-up",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUp.e2e.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts",
+            "apps/plane/src/authz.e2e.test.ts"
+          ],
+          "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+        },
+        {
+          "id": "step-up.policy.get",
+          "method": "GET",
+          "path": "/api/v1/auth/step-up/policy",
+          "source": "admin/stepUp.ts#registerStepUp",
+          "input": [],
+          "owner": "step-up",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUp.e2e.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts",
+            "apps/plane/src/authz.e2e.test.ts"
+          ],
+          "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+        },
+        {
+          "id": "step-up.policy.put",
+          "method": "PUT",
+          "path": "/api/v1/auth/step-up/policy",
+          "source": "admin/stepUp.ts#registerStepUp",
+          "input": [],
+          "owner": "step-up",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/stepUp.e2e.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts",
+            "apps/plane/src/authz.e2e.test.ts"
+          ],
+          "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "step-up.policy.put",
+          "method": "PUT",
+          "path": "/api/v1/auth/step-up/policy",
+          "io": "body",
+          "fields": [
+            "actions.*",
+            "graceMinutes",
+            "memberBearerAllowed",
+            "preset",
+            "requireEnrollment",
+            "signInRequired"
+          ],
+          "owner": "step-up",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in stepUp/policy.ts (registered in the OpenAPI registry); src/stepUp.unit.test.ts and src/stepUp.e2e.test.ts cover accepted bodies, 400s for out-of-range/unknown fields, unknown action ids and always-protected actions set to off."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "step-up.actions.list",
+          "method": "GET",
+          "path": "/api/v1/auth/step-up/actions",
+          "fields": [
+            "categories[].actions[].alwaysProtected",
+            "categories[].actions[].id",
+            "categories[].actions[].label",
+            "categories[].actions[].mutation",
+            "categories[].actions[].recommended",
+            "categories[].actions[].reserved",
+            "categories[].actions[].risk",
+            "categories[].id",
+            "categories[].label"
+          ],
+          "owner": "step-up",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes."
+        },
+        {
+          "operation": "step-up.policy.get",
+          "method": "GET",
+          "path": "/api/v1/auth/step-up/policy",
+          "fields": [
+            "actions.*",
+            "graceMinutes",
+            "memberBearerAllowed",
+            "preset",
+            "requireEnrollment",
+            "signInRequired",
+            "updatedAt",
+            "updatedBy"
+          ],
+          "owner": "step-up",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes."
+        },
+        {
+          "operation": "step-up.policy.put",
+          "method": "PUT",
+          "path": "/api/v1/auth/step-up/policy",
+          "fields": [
+            "actions.*",
+            "graceMinutes",
+            "memberBearerAllowed",
+            "preset",
+            "requireEnrollment",
+            "signInRequired",
+            "updatedAt",
+            "updatedBy"
+          ],
+          "owner": "step-up",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/stepUp.e2e.test.ts asserts the returned catalog and effective policy envelopes."
+        }
+      ],
+      "file": "step-up.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "volume-backups",
       "version": 1,
       "owner": "backups",
@@ -3153,6 +3297,57 @@
       "owner": "queues"
     },
     {
+      "id": "step-up.actions.list",
+      "method": "GET",
+      "path": "/api/v1/auth/step-up/actions",
+      "source": "admin/stepUp.ts#registerStepUp",
+      "input": [],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUp.e2e.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts",
+        "apps/plane/src/authz.e2e.test.ts"
+      ],
+      "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+    },
+    {
+      "id": "step-up.policy.get",
+      "method": "GET",
+      "path": "/api/v1/auth/step-up/policy",
+      "source": "admin/stepUp.ts#registerStepUp",
+      "input": [],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUp.e2e.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts",
+        "apps/plane/src/authz.e2e.test.ts"
+      ],
+      "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+    },
+    {
+      "id": "step-up.policy.put",
+      "method": "PUT",
+      "path": "/api/v1/auth/step-up/policy",
+      "source": "admin/stepUp.ts#registerStepUp",
+      "input": [],
+      "owner": "step-up",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/stepUp.e2e.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts",
+        "apps/plane/src/authz.e2e.test.ts"
+      ],
+      "description": "Step-up action catalog and policy (master token only). The PUT body is the production strict zod schema in stepUp/policy.ts that the OpenAPI registry imports; src/stepUp.e2e.test.ts drives real HTTP requests through createApp against Postgres and src/authz.e2e.test.ts pins master-only access."
+    },
+    {
       "id": "backups.settings.get",
       "method": "GET",
       "path": "/api/v1/backups/settings",
@@ -3281,7 +3476,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2150,
+    "generatedCases": 2175,
     "deferred": []
   },
   "cases": [
@@ -175426,6 +175621,1268 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "actions.*",
+      "derivedField": {
+        "path": "actions.*",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
+        },
+        "values": [
+          "off",
+          "grace",
+          "always"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "actions.*",
+      "derivedField": {
+        "path": "actions.*",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
+        },
+        "values": [
+          "off",
+          "grace",
+          "always"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "actions.*",
+      "derivedField": {
+        "path": "actions.*",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
+        },
+        "values": [
+          "off",
+          "grace",
+          "always"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "actions.*",
+      "derivedField": {
+        "path": "actions.*",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
+        },
+        "values": [
+          "off",
+          "grace",
+          "always"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "graceMinutes",
+      "derivedField": {
+        "path": "graceMinutes",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 60,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 61,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "graceMinutes",
+      "derivedField": {
+        "path": "graceMinutes",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 60,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "graceMinutes",
+      "derivedField": {
+        "path": "graceMinutes",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 60,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 60
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 60
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "graceMinutes",
+      "derivedField": {
+        "path": "graceMinutes",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 60,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "graceMinutes",
+      "derivedField": {
+        "path": "graceMinutes",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 60,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "graceMinutes",
+      "derivedField": {
+        "path": "graceMinutes",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 60,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "graceMinutes",
+      "derivedField": {
+        "path": "graceMinutes",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 60,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.memberBearerAllowed.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "memberBearerAllowed",
+      "derivedField": {
+        "path": "memberBearerAllowed",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.memberBearerAllowed.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "memberBearerAllowed",
+      "derivedField": {
+        "path": "memberBearerAllowed",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.memberBearerAllowed.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "memberBearerAllowed",
+      "derivedField": {
+        "path": "memberBearerAllowed",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "preset",
+      "derivedField": {
+        "path": "preset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recommended",
+            "strict",
+            "off"
+          ]
+        },
+        "values": [
+          "recommended",
+          "strict",
+          "off"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "preset",
+      "derivedField": {
+        "path": "preset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recommended",
+            "strict",
+            "off"
+          ]
+        },
+        "values": [
+          "recommended",
+          "strict",
+          "off"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "preset",
+      "derivedField": {
+        "path": "preset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recommended",
+            "strict",
+            "off"
+          ]
+        },
+        "values": [
+          "recommended",
+          "strict",
+          "off"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "preset",
+      "derivedField": {
+        "path": "preset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "recommended",
+            "strict",
+            "off"
+          ]
+        },
+        "values": [
+          "recommended",
+          "strict",
+          "off"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "requireEnrollment",
+      "derivedField": {
+        "path": "requireEnrollment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "admin",
+            "everyone"
+          ]
+        },
+        "values": [
+          "off",
+          "admin",
+          "everyone"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "requireEnrollment",
+      "derivedField": {
+        "path": "requireEnrollment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "admin",
+            "everyone"
+          ]
+        },
+        "values": [
+          "off",
+          "admin",
+          "everyone"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "requireEnrollment",
+      "derivedField": {
+        "path": "requireEnrollment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "admin",
+            "everyone"
+          ]
+        },
+        "values": [
+          "off",
+          "admin",
+          "everyone"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "requireEnrollment",
+      "derivedField": {
+        "path": "requireEnrollment",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "off",
+            "admin",
+            "everyone"
+          ]
+        },
+        "values": [
+          "off",
+          "admin",
+          "everyone"
+        ]
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "signInRequired",
+      "derivedField": {
+        "path": "signInRequired",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "signInRequired",
+      "derivedField": {
+        "path": "signInRequired",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/auth/step-up/policy",
+      "operationPart": "body",
+      "path": "signInRequired",
+      "derivedField": {
+        "path": "signInRequired",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "actions": {
+          "contractKey": "off"
+        },
+        "graceMinutes": 1,
+        "memberBearerAllowed": true,
+        "preset": "recommended",
+        "requireEnrollment": "off",
+        "signInRequired": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_backups_settings.body.retentionCount.above-max",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -184148,6 +185605,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "80dda227041b56b3d141b42b112ce8ab3d7c5bd051ca6ce5a18d553855b4435f",
-  "planDigest": "5459bbcec36ba7f19f1f0ea55522a199ab6baff3546a36ed77837dc26e60f272"
+  "definitionsDigest": "1687437ce10a601efa89bf6d90987d2e01a436a9a9eebe9e19bfefb693276365",
+  "planDigest": "d3af1b1dd521f3d1f1ceb4ffcbae9ee880f7dabc6f3443302b58489589235e9d"
 }

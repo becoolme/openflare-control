@@ -144,6 +144,28 @@ export function isAdminToken(got: string, expected: string): boolean {
 }
 
 /**
+ * Hard master-token gate for routes that issue, list or revoke credentials
+ * (cell pull tokens, edge tokens, worker `ofw_` tokens). It runs inside the
+ * handler, independent of the API-key scope matrix, so no API key (even
+ * `*`), member or worker token can mint a credential if that matrix changes.
+ * The master token and an admin console session both qualify.
+ */
+export function requireMasterToken(c: Context, deps: Pick<AdminDeps, 'adminToken'>): void {
+  // An admin console session resolves to the master principal; it carries no
+  // Bearer header, so honour the resolved principal before the header check.
+  if (isMaster(c)) return
+  const header = c.req.header('authorization') ?? ''
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  if (!isAdminToken(token, deps.adminToken ?? '')) {
+    throw new OfControlError(
+      403,
+      'Issuing or managing credentials requires the master admin token',
+      'OF_CREDENTIAL_MASTER_ONLY'
+    )
+  }
+}
+
+/**
  * Read the request body with the byte cap enforced WHILE streaming — a
  * chunked body without an honest content-length cannot force the whole
  * payload into memory before the size check runs.

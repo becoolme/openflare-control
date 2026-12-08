@@ -175,7 +175,11 @@ credential and role inside its transaction.
 
 `GET/POST /api/v1/api-keys` and `PATCH/DELETE /api/v1/api-keys/{id}` manage
 plural operator credentials. Key management always requires the master admin
-token, including for a key with `*` scope. Plaintext is returned only by the
+token, including for a key with `*` scope. The same holds for every other
+credential-issuing route: the cell pull token (`POST /api/v1/cells/{cellId}/token`),
+edge-router tokens (`/api/v1/edge/tokens*`) and per-worker `ofw_` tokens
+(`.../workers/{name}/api-tokens*`) answer 403 `OF_CREDENTIAL_MASTER_ONLY` to
+any API key, member or worker token. Plaintext is returned only by the
 create call; the plane stores only its SHA-256. Keys can carry any combination
 of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 `r2`, `queues`, `hyperdrive`, `workflows`, `durable-objects`, `domains`,
@@ -279,7 +283,7 @@ keys hold no team memberships, so a key broad enough to pass its
 | ------ | -------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | GET    | `/api/v1/cells`                        | list cells + revision, capabilities, worker/publication counts                                        |
 | POST   | `/api/v1/cells`                        | `{cellId}` create (idempotent)                                                                        |
-| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token; plaintext returned once                                             |
+| POST   | `/api/v1/cells/{cellId}/token`         | issue/rotate the cell pull token (master token only); plaintext returned once                         |
 | GET    | `/api/v1/cells/{cellId}`               | cell state, counts, latest publication                                                                |
 | PUT    | `/api/v1/cells/{cellId}/endpoint`      | `{endpoints: ["host:port", ...]}` edge-registry write (1-8 validated entries, bracketed IPv6 allowed) |
 | DELETE | `/api/v1/cells/{cellId}/endpoint`      | remove the cell from the edge registry                                                                |

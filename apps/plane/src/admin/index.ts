@@ -45,6 +45,7 @@ import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
+import { registerStepUp } from './stepUp.js'
 import {
   OPENAPI_PATH,
   buildOpenApiDocument,
@@ -154,6 +155,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerCliAuth(app, normalizedDeps)
   registerAuthSessions(app, normalizedDeps)
   registerAudit(app, normalizedDeps)
+  registerStepUp(app, normalizedDeps)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member
   // credential may read it). Built lazily from the final route table.

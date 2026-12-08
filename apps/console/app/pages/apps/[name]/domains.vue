@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { DNS_LABEL, standalonePath, type StandaloneDomain } from '~/utils/standaloneContainers'
 definePageMeta({
-  nav: 'Containers',
-  crumbs: (r) => [{ label: 'containers', to: '/containers' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/containers/s/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
+  nav: 'Apps',
+  crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
@@ -71,11 +71,11 @@ async function remove() {
 
 <template>
   <section class="card" style="padding: 0">
-    <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Domains</span><span class="muted" style="font-size: 12px; margin-left: 8px">public HTTPS hostnames routed to a container port</span></div>
+    <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Domains</span><span class="muted" style="font-size: 12px; margin-left: 8px">public HTTPS hostnames routed to an app port</span></div>
     <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
     <table class="tbl">
       <tbody>
-        <tr v-if="!domains.length && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiBadge tone="neu">Internal</UiBadge> No public domain — only Workers and containers in the same environment can reach it.</td></tr>
+        <tr v-if="!domains.length && !loadError"><td colspan="3" class="muted" style="padding: 14px 16px"><UiBadge tone="neu">Internal</UiBadge> No public domain — only Workers and apps in the same environment can reach it.</td></tr>
         <template v-for="d in domains" :key="d.hostname">
           <tr :data-domain="d.hostname">
             <td class="mono"><a :href="`https://${d.hostname}`" target="_blank" rel="noopener" style="color: inherit">{{ d.hostname }}</a> <UiBadge v-if="d.status" :tone="statusTone(d.status)">{{ d.status.toLowerCase() }}</UiBadge></td>
@@ -105,7 +105,7 @@ async function remove() {
           <td style="text-align: right"><UiButton variant="primary" size="sm" :disabled="action.pending.value || !hostname.trim() || !!hostError" @click="add">Add</UiButton></td>
         </tr>
         <tr v-else-if="container" data-no-http>
-          <td colspan="3" class="muted sm" style="padding: 14px 16px">This container exposes no HTTP port, so it cannot serve a domain. <template v-if="container.ports.some((p) => p.protocol === 'tcp')">Reach its TCP ports from outside the cell with <NuxtLink :to="standalonePath(container)" class="lnk">Public TCP</NuxtLink> on Overview.</template></td>
+          <td colspan="3" class="muted sm" style="padding: 14px 16px">This app exposes no HTTP port, so it cannot serve a domain. <template v-if="container.ports.some((p) => p.protocol === 'tcp')">Reach its TCP ports from outside the cell with <NuxtLink :to="standalonePath(container)" class="lnk">Public TCP</NuxtLink> on Overview.</template></td>
         </tr>
       </tbody>
     </table>
@@ -113,7 +113,7 @@ async function remove() {
   <UiDialog :open="!!removing" label="Remove domain" width="400px" alert @close="removing = null">
     <template #title>Remove {{ removing }}?</template>
     <div class="dlg-body">
-      <p class="muted" style="font-size: 13px; margin: 0">Requests to this hostname stop reaching the container.</p>
+      <p class="muted" style="font-size: 13px; margin: 0">Requests to this hostname stop reaching the app.</p>
       <div class="dlg-acts">
         <UiButton variant="secondary" @click="removing = null">Cancel</UiButton>
         <UiButton variant="primary" style="background: var(--err)" :disabled="action.pending.value" @click="remove">Remove</UiButton>

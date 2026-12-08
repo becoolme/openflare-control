@@ -1191,6 +1191,237 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/auth/step-up/actions": {
+      "get": {
+        "operationId": "get_auth_step_up_actions",
+        "summary": "List step-up actions",
+        "description": "Master token only. The action catalog grouped by category.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "categories": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "enum": [
+                                  "auth",
+                                  "identity",
+                                  "destructive",
+                                  "secrets",
+                                  "installation",
+                                  "sensitive_reads",
+                                  "workers",
+                                  "containers",
+                                  "data",
+                                  "domains",
+                                  "teams",
+                                  "operations"
+                                ]
+                              },
+                              "label": {
+                                "type": "string"
+                              },
+                              "actions": {
+                                "type": "array",
+                                "items": {
+                                  "$ref": "#/components/schemas/StepUpAction"
+                                }
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "label",
+                              "actions"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "categories"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/auth/step-up/policy": {
+      "get": {
+        "operationId": "get_auth_step_up_policy",
+        "summary": "Get the step-up policy",
+        "description": "Master token only. Without a stored policy the Recommended preset applies.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/StepUpPolicy"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_auth_step_up_policy",
+        "summary": "Update the step-up policy",
+        "description": "Master token only. Omitted fields keep their value; `preset` resets every action mode before `actions` applies. Unknown action ids, and `off` for an always-protected action, are rejected with 400. Audited as `auth.policy.updated` with a before/after diff.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "preset": {
+                    "type": "string",
+                    "enum": [
+                      "recommended",
+                      "strict",
+                      "off"
+                    ]
+                  },
+                  "requireEnrollment": {
+                    "type": "string",
+                    "enum": [
+                      "off",
+                      "admin",
+                      "everyone"
+                    ]
+                  },
+                  "signInRequired": {
+                    "type": "boolean"
+                  },
+                  "graceMinutes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 60
+                  },
+                  "memberBearerAllowed": {
+                    "type": "boolean"
+                  },
+                  "actions": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "off",
+                            "grace",
+                            "always"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/StepUpPolicy"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/backup-destinations": {
       "get": {
         "operationId": "get_backup_destinations",
@@ -11728,17 +11959,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "workers:read"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "workers:read"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       },
       "post": {
@@ -11786,17 +12011,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "workers:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "workers:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -11854,17 +12073,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "workers:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "workers:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -17949,17 +18162,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "cells:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "cells:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -18592,17 +18799,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "edge:read"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "edge:read"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       },
       "post": {
@@ -18622,17 +18823,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "edge:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "edge:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -18664,17 +18859,11 @@
         "security": [
           {
             "adminToken": []
-          },
-          {
-            "apiKey": [
-              "edge:write"
-            ]
           }
         ],
-        "x-openflare-scope": [
-          "edge:write"
-        ],
-        "x-openflare-scope-check": "scope",
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
         "x-openflare-typed": false
       }
     },
@@ -25538,6 +25727,123 @@
           "bucket_name",
           "created_at"
         ]
+      },
+      "StepUpAction": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "risk": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "recommended": {
+            "type": "string",
+            "enum": [
+              "off",
+              "grace",
+              "always"
+            ]
+          },
+          "alwaysProtected": {
+            "type": "boolean"
+          },
+          "mutation": {
+            "type": "boolean"
+          },
+          "reserved": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "risk",
+          "recommended",
+          "alwaysProtected",
+          "mutation",
+          "reserved"
+        ],
+        "description": "A cataloged step-up action. `reserved` actions have no route yet; `alwaysProtected` actions cannot be set to `off`."
+      },
+      "StepUpPolicy": {
+        "type": "object",
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "recommended",
+              "strict",
+              "off",
+              "custom"
+            ]
+          },
+          "requireEnrollment": {
+            "type": "string",
+            "enum": [
+              "off",
+              "admin",
+              "everyone"
+            ]
+          },
+          "signInRequired": {
+            "type": "boolean"
+          },
+          "graceMinutes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "memberBearerAllowed": {
+            "type": "boolean"
+          },
+          "actions": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "off",
+                "grace",
+                "always"
+              ]
+            }
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "preset",
+          "requireEnrollment",
+          "signInRequired",
+          "graceMinutes",
+          "memberBearerAllowed",
+          "actions",
+          "updatedAt",
+          "updatedBy"
+        ],
+        "description": "Effective step-up policy: every cataloged action with its mode. `preset` names the preset whose modes match exactly, otherwise `custom`."
       },
       "Team": {
         "type": "object",

@@ -4651,6 +4651,68 @@
       ]
     },
     {
+      "id": "step-up",
+      "owner": "step-up",
+      "api": [
+        {
+          "key": "GET /api/v1/auth/step-up/actions",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/auth/step-up/policy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/auth/step-up/policy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "step-up",
+          "source": "contract/definitions/step-up.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.invalid-choice",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.null",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.omit",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.actions.*.wrong-type",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.above-max",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.below-min",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.max",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.min",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.null",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.omit",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.graceMinutes.wrong-type",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.memberBearerAllowed.null",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.memberBearerAllowed.omit",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.memberBearerAllowed.wrong-type",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.invalid-choice",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.null",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.omit",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.preset.wrong-type",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.invalid-choice",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.null",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.omit",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.requireEnrollment.wrong-type",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.null",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.omit",
+        "derived.operation.PUT_api_v1_auth_step_up_policy.body.signInRequired.wrong-type"
+      ]
+    },
+    {
       "id": "tail-workers",
       "owner": "tail-workers",
       "api": [],

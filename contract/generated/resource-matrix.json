@@ -234,6 +234,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.step-up.references",
+    "layer": "resource-catalog",
+    "resource": "step-up",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.tail-workers.references",
     "layer": "resource-catalog",
     "resource": "tail-workers",

@@ -184,6 +184,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/auth/step-up/actions"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/step-up/policy"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/backup-destinations"
     },
     {
@@ -1161,6 +1169,10 @@
     {
       "method": "POST",
       "path": "/api/v1/teams/{teamId}/registry-credentials"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/auth/step-up/policy"
     },
     {
       "method": "PUT",
@@ -3629,6 +3641,195 @@
         },
         {
           "path": "[].userAgent",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/auth/step-up/actions",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "categories[].actions[].alwaysProtected",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "categories[].actions[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "categories[].actions[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "categories[].actions[].mutation",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "categories[].actions[].recommended",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["off", "grace", "always"]
+          },
+          "values": ["off", "grace", "always"]
+        },
+        {
+          "path": "categories[].actions[].reserved",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "categories[].actions[].risk",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["low", "medium", "high", "critical"]
+          },
+          "values": ["low", "medium", "high", "critical"]
+        },
+        {
+          "path": "categories[].id",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "auth",
+              "identity",
+              "destructive",
+              "secrets",
+              "installation",
+              "sensitive_reads",
+              "workers",
+              "containers",
+              "data",
+              "domains",
+              "teams",
+              "operations"
+            ]
+          },
+          "values": [
+            "auth",
+            "identity",
+            "destructive",
+            "secrets",
+            "installation",
+            "sensitive_reads",
+            "workers",
+            "containers",
+            "data",
+            "domains",
+            "teams",
+            "operations"
+          ]
+        },
+        {
+          "path": "categories[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/auth/step-up/policy",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "actions.*",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["off", "grace", "always"]
+          },
+          "values": ["off", "grace", "always"]
+        },
+        {
+          "path": "graceMinutes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "memberBearerAllowed",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preset",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["recommended", "strict", "off", "custom"]
+          },
+          "values": ["recommended", "strict", "off", "custom"]
+        },
+        {
+          "path": "requireEnrollment",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["off", "admin", "everyone"]
+          },
+          "values": ["off", "admin", "everyone"]
+        },
+        {
+          "path": "signInRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "updatedBy",
           "type": "string",
           "optional": false,
           "nullable": true,
@@ -17305,6 +17506,149 @@
         },
         {
           "path": "environment.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/auth/step-up/policy",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "actions.*",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["off", "grace", "always"]
+          },
+          "values": ["off", "grace", "always"]
+        },
+        {
+          "path": "graceMinutes",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 60,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "memberBearerAllowed",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preset",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["recommended", "strict", "off"]
+          },
+          "values": ["recommended", "strict", "off"]
+        },
+        {
+          "path": "requireEnrollment",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["off", "admin", "everyone"]
+          },
+          "values": ["off", "admin", "everyone"]
+        },
+        {
+          "path": "signInRequired",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "actions.*",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["off", "grace", "always"]
+          },
+          "values": ["off", "grace", "always"]
+        },
+        {
+          "path": "graceMinutes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "memberBearerAllowed",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "preset",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["recommended", "strict", "off", "custom"]
+          },
+          "values": ["recommended", "strict", "off", "custom"]
+        },
+        {
+          "path": "requireEnrollment",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["off", "admin", "everyone"]
+          },
+          "values": ["off", "admin", "everyone"]
+        },
+        {
+          "path": "signInRequired",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "updatedBy",
           "type": "string",
           "optional": false,
           "nullable": true,

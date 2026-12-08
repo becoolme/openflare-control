@@ -27,6 +27,8 @@ import type {
   Project,
   Queue,
   R2Bucket,
+  StepUpAction,
+  StepUpPolicy,
   Team,
   VolumeBackup,
   VolumeBackupPolicy,
@@ -406,6 +408,77 @@ export class PlaneOpenApiClient {
         signedOut: true
       }
     }>('POST', `/api/v1/auth/sign-out`, {}, undefined)
+  }
+
+  async getAuthStepUpActions(_args: Record<string, never>): Promise<{
+    data: {
+      categories: Array<{
+        id:
+          | 'auth'
+          | 'identity'
+          | 'destructive'
+          | 'secrets'
+          | 'installation'
+          | 'sensitive_reads'
+          | 'workers'
+          | 'containers'
+          | 'data'
+          | 'domains'
+          | 'teams'
+          | 'operations'
+        label: string
+        actions: Array<StepUpAction>
+      }>
+    }
+  }> {
+    return this.request<{
+      data: {
+        categories: Array<{
+          id:
+            | 'auth'
+            | 'identity'
+            | 'destructive'
+            | 'secrets'
+            | 'installation'
+            | 'sensitive_reads'
+            | 'workers'
+            | 'containers'
+            | 'data'
+            | 'domains'
+            | 'teams'
+            | 'operations'
+          label: string
+          actions: Array<StepUpAction>
+        }>
+      }
+    }>('GET', `/api/v1/auth/step-up/actions`, {}, undefined)
+  }
+
+  async getAuthStepUpPolicy(_args: Record<string, never>): Promise<{
+    data: StepUpPolicy
+  }> {
+    return this.request<{
+      data: StepUpPolicy
+    }>('GET', `/api/v1/auth/step-up/policy`, {}, undefined)
+  }
+
+  async putAuthStepUpPolicy(args: {
+    body: {
+      preset?: 'recommended' | 'strict' | 'off'
+      requireEnrollment?: 'off' | 'admin' | 'everyone'
+      signInRequired?: boolean
+      graceMinutes?: number
+      memberBearerAllowed?: boolean
+      actions?: {
+        [key: string]: 'off' | 'grace' | 'always' | null
+      }
+    }
+  }): Promise<{
+    data: StepUpPolicy
+  }> {
+    return this.request<{
+      data: StepUpPolicy
+    }>('PUT', `/api/v1/auth/step-up/policy`, {}, args.body)
   }
 
   async getBackupDestinations(_args: Record<string, never>): Promise<unknown> {
@@ -6052,4 +6125,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 312 as const
+export const generatedOpenApiOperationCount = 315 as const
