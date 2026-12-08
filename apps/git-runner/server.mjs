@@ -20,8 +20,8 @@ const fallbackLogger = createConsoleLogger(redactor)
 
 try {
   const config = loadConfig()
-  redactor.add(config.bearerToken)
-  redactor.add(config.githubPrivateKey)
+  redactor.addStatic(config.bearerToken)
+  redactor.addStatic(config.githubPrivateKey)
   const logger = createConsoleLogger(redactor)
 
   const processRunner = new SpawnProcessRunner()
