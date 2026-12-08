@@ -1,9 +1,13 @@
 # Changelog
 
-## 2026-12-07 — unreleased: second-factor coverage for member credentials
+## 2026-12-08 — 0.12.1: console two-factor authentication and release gate repairs
 
+0.12.0 was tagged but never published: its release security gate failed before any image was pushed. 0.12.1 carries everything in 0.12.0 plus the changes below. Upgrade from 0.11.x straight to 0.12.1, and read the 0.12.0 upgrade notes too.
+
+- **Console two-factor authentication.** The admin and team members can add a TOTP authenticator app as a second factor, with ten single-use recovery codes. With a factor enrolled, a password sign-in opens a restricted session that can only finish the sign-in at the new `/sign-in` second step; any other route returns `403 OF_SECOND_FACTOR_REQUIRED`. Settings (and Workspace for members) has a Two-factor authentication panel. The master admin can reset a member's factor with `DELETE /api/v1/members/:login/mfa`, and a break-glass command inside the plane container clears the admin's own factor. New routes: `GET /api/v1/auth/mfa`, `POST`/`DELETE /api/v1/auth/mfa/totp`, `POST /api/v1/auth/mfa/totp/confirm`, `POST /api/v1/auth/mfa/recovery-codes` and `POST /api/v1/auth/verify`. Enrolling, removing and regenerating need a console session.
 - **A member with two-factor authentication can no longer use its `ofm_` credential outside console sign-in.** As a Bearer token on the management API (directly or through the console) it gets `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, audited as `auth.member_credential.refused`, and the MCP OAuth authorize page refuses it. Confirming a factor revokes the member's MCP OAuth tokens and unredeemed codes made from the credential. Members without a factor are unchanged.
 - **Migration:** before a member turns on two-factor authentication, scripts and integrations that use its `ofm_` credential need another credential from the master admin: the narrowest that does the job, a worker token (`ofw_`) for one worker or an API key (`ofk_`) limited to the scopes needed.
+- **The release security gate runs again.** Its quality job now builds the contract-matrix report that the test-counter check reads and strips terminal colour codes before counting, and the full resource matrix's provider fixture reuses the `[vectorize]` store the all-in-one config already ships instead of refusing to start. Both broke the 0.12.0 release; neither changes what ships.
 
 ## 2026-12-07 — 0.12.0: container volume backups, public TCP and more database templates, D1 CSV import, Vectorize storage, and signed releases
 
