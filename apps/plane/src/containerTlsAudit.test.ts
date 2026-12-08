@@ -1,7 +1,10 @@
-/** Pure post-deploy TLS audit aggregation — no database, no network. */
+/** Post-deploy TLS audit aggregation and scheduling — no database, no network. */
 import { describe, expect, it } from 'vitest'
-import { summarizeContainerTlsAudit } from './containerTlsAudit.js'
-import type { TlsProbeRunState } from './tlsVerification.js'
+import {
+  createContainerTlsAuditScheduler,
+  summarizeContainerTlsAudit,
+} from './containerTlsAudit.js'
+import type { TlsProbeDeps, TlsProbeRunState } from './tlsVerification.js'
 
 const now = new Date('2026-01-15T12:00:00Z')
 const checkedAt = new Date('2026-01-15T12:00:00Z')
@@ -95,5 +98,133 @@ describe('summarizeContainerTlsAudit', () => {
     expect(audit.status).toBe('unknown')
     expect(audit.error).toBe('probe runner error: boom')
     expect(audit.hostnames[0]?.actionRequired).toBe(false)
+  })
+})
+
+describe('summarizeContainerTlsAudit with skipped probes', () => {
+  it('records a hostname locked by another probe as unknown, not failed', () => {
+    const audit = summarizeContainerTlsAudit(
+      [{ outcome: 'busy', hostname: 'app.example.com', checkedAt }],
+      now
+    )
+    expect(audit.status).toBe('unknown')
+    expect(audit.hostnames[0]).toMatchObject({
+      status: 'UNKNOWN',
+      actionRequired: false,
+      error: expect.stringContaining('in progress'),
+    })
+  })
+
+  it('uses a recently stored verdict as evidence', () => {
+    const audit = summarizeContainerTlsAudit(
+      [
+        persisted({
+          outcome: 'cached',
+          status: 'FAILED',
+          error: 'no certificate issued',
+          errorKind: 'no-cert',
+          actionRequired: true,
+        }),
+      ],
+      now
+    )
+    expect(audit.status).toBe('failed')
+    expect(audit.hostnames[0]).toMatchObject({ status: 'FAILED', actionRequired: true })
+  })
+})
+
+describe('createContainerTlsAuditScheduler', () => {
+  const deps = {} as TlsProbeDeps
+  const deferred = () => {
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => (resolve = r))
+    return { promise, resolve }
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('caps concurrent audits process-wide', async () => {
+    const gates = new Map<string, ReturnType<typeof deferred>>()
+    let running = 0
+    let maxRunning = 0
+    const scheduler = createContainerTlsAuditScheduler({
+      concurrency: 2,
+      run: async (_deps, containerId) => {
+        running += 1
+        maxRunning = Math.max(maxRunning, running)
+        const gate = deferred()
+        gates.set(containerId, gate)
+        await gate.promise
+        running -= 1
+      },
+    })
+    for (let i = 0; i < 5; i += 1) scheduler.schedule(deps, `ctr_${i}`, `dep_${i}`)
+    await tick()
+    expect(running).toBe(2)
+    while (gates.size > 0) {
+      for (const [id, gate] of [...gates]) {
+        gates.delete(id)
+        gate.resolve()
+      }
+      await tick()
+    }
+    await scheduler.idle()
+    expect(maxRunning).toBe(2)
+  })
+
+  it('lets a newer audit supersede a queued one for the same container', async () => {
+    const ran: string[] = []
+    const first = deferred()
+    const scheduler = createContainerTlsAuditScheduler({
+      concurrency: 1,
+      run: async (_deps, containerId, deploymentId) => {
+        ran.push(`${containerId}:${deploymentId}`)
+        if (deploymentId === 'dep_1') await first.promise
+      },
+    })
+    scheduler.schedule(deps, 'ctr_a', 'dep_1')
+    await tick()
+    scheduler.schedule(deps, 'ctr_a', 'dep_2')
+    scheduler.schedule(deps, 'ctr_a', 'dep_3')
+    first.resolve()
+    await scheduler.idle()
+    // dep_1 was already running; dep_2 was replaced while queued.
+    expect(ran).toEqual(['ctr_a:dep_1', 'ctr_a:dep_3'])
+  })
+
+  it('never runs two audits for one container in parallel', async () => {
+    let running = 0
+    let maxRunning = 0
+    const scheduler = createContainerTlsAuditScheduler({
+      concurrency: 2,
+      run: async () => {
+        running += 1
+        maxRunning = Math.max(maxRunning, running)
+        await tick()
+        running -= 1
+      },
+    })
+    scheduler.schedule(deps, 'ctr_a', 'dep_1')
+    await Promise.resolve()
+    scheduler.schedule(deps, 'ctr_a', 'dep_2')
+    await scheduler.idle()
+    expect(maxRunning).toBe(1)
+  })
+
+  it('contains audit failures', async () => {
+    const errors: unknown[] = []
+    const original = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      const scheduler = createContainerTlsAuditScheduler({
+        run: async () => {
+          throw new Error('database unavailable')
+        },
+      })
+      scheduler.schedule(deps, 'ctr_a', 'dep_1')
+      await scheduler.idle()
+    } finally {
+      console.error = original
+    }
+    expect(errors).toHaveLength(1)
   })
 })

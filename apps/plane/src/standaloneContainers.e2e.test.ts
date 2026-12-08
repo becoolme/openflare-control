@@ -293,6 +293,15 @@ maybe('standalone containers e2e', () => {
     const row = detail.body.data.container.hostnames.find((h: any) => h.hostname === host)
     expect(row).toMatchObject({ tlsStatus: 'FAILED', tlsActionRequired: true })
     expect(row.tlsNextRetryAt).toEqual(expect.any(String))
+    // Right after the audit the per-host minimum interval answers from the
+    // stored verdict; past it, retry-now performs a fresh handshake.
+    const throttled = await call('POST', `${base}/shop/domains/${host}/tls-check`)
+    expect(throttled.status).toBe(200)
+    expect(throttled.body.data).toMatchObject({ hostname: host, cached: true, tlsStatus: 'FAILED' })
+    await pool.query(
+      `update plane_hostnames set tls_checked_at=now()-interval '31 seconds' where hostname=$1`,
+      [host]
+    )
     const manual = await call('POST', `${base}/shop/domains/${host}/tls-check`)
     expect(manual.status).toBe(200)
     expect(manual.body.data).toMatchObject({
@@ -311,29 +320,61 @@ maybe('standalone containers e2e', () => {
     ).rows
     const activeDeploymentId = (await call('GET', `${base}/shop`)).body.data.container
       .activeDeploymentId
-    let running = 0
-    let maxRunning = 0
-    let calls = 0
+    const calls = new Map<string, number>()
+    const running = new Map<string, number>()
+    let maxRunningForHost = 0
+    let releaseGate!: () => void
+    const gate = new Promise<void>((resolve) => (releaseGate = resolve))
+    let auditStarted!: () => void
+    const started = new Promise<void>((resolve) => (auditStarted = resolve))
     const deps = {
       pool,
-      probe: async () => {
-        calls += 1
-        running += 1
-        maxRunning = Math.max(maxRunning, running)
-        await new Promise((resolve) => setTimeout(resolve, 30))
-        running -= 1
+      // Lift the per-host minimum interval so only the lock decides who probes.
+      minProbeIntervalMs: 0,
+      probe: async (hostname: string) => {
+        calls.set(hostname, (calls.get(hostname) ?? 0) + 1)
+        // Other hostnames in the shared database stay untouched: a throwing
+        // probe is inconclusive and persists nothing.
+        if (hostname !== host) throw new Error('not under test')
+        running.set(hostname, (running.get(hostname) ?? 0) + 1)
+        maxRunningForHost = Math.max(maxRunningForHost, running.get(hostname)!)
+        auditStarted()
+        await gate
+        running.set(hostname, running.get(hostname)! - 1)
         return { ok: true, certExpiresAt: new Date(Date.now() + 60 * 86_400_000) } as TlsProbeResult
       },
       probeConfig: { timeoutMs: 1000, port: 443 },
       pendingWindowMs: 30 * 60_000,
       intervalMs: 600_000,
     }
-    await Promise.all([
-      auditContainerTls(deps, target.container_id, activeDeploymentId),
-      runTlsVerificationSweep(deps, { batchSize: 100, concurrency: 1 }),
-    ])
-    expect(calls).toBeGreaterThanOrEqual(2)
-    expect(maxRunning).toBe(1)
+    const audit = auditContainerTls(deps, target.container_id, activeDeploymentId)
+    await started
+    // The sweep reaches the hostname while the audit holds its lock: it skips
+    // it instead of queueing a connection behind the handshake.
+    const sweep = await runTlsVerificationSweep(deps, { batchSize: 10_000, concurrency: 1 })
+    expect(calls.get(host)).toBe(1)
+    expect(sweep.skipped).toBeGreaterThanOrEqual(1)
+    releaseGate()
+    const report = await audit
+    expect(maxRunningForHost).toBe(1)
+    expect(report?.hostnames.find((h) => h.hostname === host)?.status).toBe('ACTIVE')
+
+    // A hostname locked elsewhere is recorded as skipped, not waited on.
+    const holder = await pool.connect()
+    const key = `openflare/tls-probe/${host}`
+    try {
+      await holder.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+      const before = calls.get(host)
+      const skipped = await auditContainerTls(deps, target.container_id, activeDeploymentId)
+      expect(calls.get(host)).toBe(before)
+      expect(skipped?.hostnames.find((h) => h.hostname === host)).toMatchObject({
+        status: 'UNKNOWN',
+        error: expect.stringContaining('skipped'),
+      })
+    } finally {
+      await holder.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
+      holder.release()
+    }
   })
 
   it('deploys, edits vars/secrets, restarts and rolls back', async () => {

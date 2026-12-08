@@ -40,15 +40,21 @@
  * The sweep re-probes every verified custom hostname on a fixed cadence,
  * oldest-first. Rows are written per-probe in short transactions — a probe
  * is slow network I/O and must never hold a database transaction open. Every
- * probe is serialized by a per-host PostgreSQL advisory lock because the first
+ * probe runs under a per-host PostgreSQL advisory lock because the first
  * handshake against a new exact-host route is also what triggers Traefik's
  * ACME issuance; the sweep, the manual retry endpoint and post-deploy audits
- * therefore share one issuance-trigger critical section per hostname.
+ * therefore share one issuance-trigger critical section per hostname. The
+ * lock is try-only: a contender skips instead of queueing, and the holder
+ * enforces a per-host minimum interval between handshakes, so bursts of
+ * retries collapse into at most one handshake per interval.
  */
-import type { Pool } from 'pg'
+import type { Pool, PoolClient } from 'pg'
+import { OfControlError } from 'openflare-control'
 import { enqueueNotification } from './notifications/outbox.js'
 import {
   probeHostnameTls,
+  TLS_CHECK_FRESH_MS,
+  TLS_PROBE_MIN_INTERVAL_MS,
   type TlsProbeConfig,
   type TlsProbeErrorKind,
   type TlsProbeFn,
@@ -110,6 +116,10 @@ export interface TlsProbeDeps {
   pendingWindowMs: number
   /** Automatic retry cadence, used only to expose the next retry time. */
   intervalMs?: number
+  /** Per-host floor between two handshakes; defaults to
+   * TLS_PROBE_MIN_INTERVAL_MS. A stored verdict younger than this is returned
+   * instead of probing again, even when it is actionable. */
+  minProbeIntervalMs?: number
 }
 
 export interface HostnameTlsRow {
@@ -123,10 +133,7 @@ export interface HostnameTlsRow {
   route_enabled?: boolean | null
 }
 
-export interface PersistedTlsState {
-  /** `ok`/`failed` describe the completed probe observation, not the stored
-   * lifecycle state: an issuance-consistent failure can still persist PENDING. */
-  outcome: 'ok' | 'failed'
+interface StoredTlsFields {
   hostname: string
   status: TlsStatus
   error: string | null
@@ -137,6 +144,18 @@ export interface PersistedTlsState {
   nextRetryAt: Date | null
 }
 
+export interface PersistedTlsState extends StoredTlsFields {
+  /** `ok`/`failed` describe the completed probe observation, not the stored
+   * lifecycle state: an issuance-consistent failure can still persist PENDING. */
+  outcome: 'ok' | 'failed'
+}
+
+/** No handshake ran: the stored verdict was observed inside the per-host
+ * minimum probe interval and is returned as-is. */
+export interface CachedTlsState extends StoredTlsFields {
+  outcome: 'cached'
+}
+
 export interface UnknownTlsState {
   outcome: 'unknown'
   hostname: string
@@ -144,45 +163,71 @@ export interface UnknownTlsState {
   checkedAt: Date
 }
 
-export type TlsProbeRunState = PersistedTlsState | UnknownTlsState
+/** Another probe for the same hostname holds the issuance lock. Nothing ran
+ * and nothing was written; the holder's result lands in the stored state. */
+export interface BusyTlsState {
+  outcome: 'busy'
+  hostname: string
+  checkedAt: Date
+}
+
+export type TlsProbeRunState = PersistedTlsState | CachedTlsState | UnknownTlsState | BusyTlsState
+
+export type TlsHostnameLockResult<T> = { acquired: true; value: T } | { acquired: false }
 
 /**
- * Serialize all probe/issuance triggers for one hostname. PostgreSQL advisory
- * locks are session-scoped rather than transaction-scoped here because the
- * critical section deliberately spans slow network I/O but no transaction.
- * The lock is keyed by a 64-bit extended hash; collisions only over-serialize,
- * they never weaken correctness.
+ * Run `fn` while holding the per-hostname probe/issuance lock, or return
+ * `{ acquired: false }` immediately when another session holds it. Waiting is
+ * deliberately impossible: a waiter would pin a pooled connection for the
+ * whole length of someone else's network probe, and a burst of waiters could
+ * exhaust the pool. The lock is a PostgreSQL session advisory lock on a
+ * dedicated client, because the critical section spans slow network I/O but
+ * no transaction; `fn` receives that client and must run every query of the
+ * critical section on it, so one probe never needs a second connection.
+ * The key is a 64-bit extended hash; collisions only over-serialize.
  */
 export async function withTlsHostnameLock<T>(
   pool: Pool,
   hostname: string,
-  fn: () => Promise<T>
-): Promise<T> {
+  fn: (client: PoolClient) => Promise<T>
+): Promise<TlsHostnameLockResult<T>> {
   const client = await pool.connect()
   const key = `openflare/tls-probe/${hostname}`
-  let locked = false
+  let acquired: boolean
   try {
-    await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
-    locked = true
-    return await fn()
-  } finally {
-    let releaseError: unknown = null
-    if (locked) {
-      try {
-        await client.query('select pg_advisory_unlock(hashtextextended($1, 0))', [key])
-      } catch (error) {
-        releaseError = error
-      }
-    }
-    // If unlocking itself failed the connection is not reusable; destroying it
-    // is also what makes PostgreSQL drop the session-level lock.
-    client.release(
-      releaseError instanceof Error
-        ? releaseError
-        : releaseError
-          ? new Error('TLS hostname lock release failed')
-          : undefined
+    const res = await client.query<{ locked: boolean }>(
+      'select pg_try_advisory_lock(hashtextextended($1, 0)) as locked',
+      [key]
     )
+    acquired = res.rows[0]?.locked === true
+  } catch (error) {
+    // The server may have granted the lock before the error surfaced (for
+    // example a dropped response). Destroying the connection ends the session
+    // and with it any session lock, so it can never return to the pool.
+    client.release(true)
+    throw error
+  }
+  if (!acquired) {
+    client.release()
+    return { acquired: false }
+  }
+  try {
+    return { acquired: true, value: await fn(client) }
+  } finally {
+    let destroy = false
+    try {
+      const res = await client.query<{ unlocked: boolean }>(
+        'select pg_advisory_unlock(hashtextextended($1, 0)) as unlocked',
+        [key]
+      )
+      destroy = res.rows[0]?.unlocked !== true
+    } catch {
+      destroy = true
+    }
+    // An unlock that failed or released nothing leaves the session state in
+    // doubt; destroying the connection is what guarantees PostgreSQL drops
+    // every session-level lock it might still hold.
+    client.release(destroy ? true : undefined)
   }
 }
 
@@ -191,130 +236,173 @@ function conciseProbeError(error: unknown): string {
   return `probe runner error: ${message.replace(/\s+/g, ' ').trim().slice(0, 120) || 'unknown'}`
 }
 
+type LockedHostnameRow = HostnameTlsRow & Omit<TlsStateRow, 'tls_status'>
+
+function storedTlsState(row: LockedHostnameRow, now: Date): CachedTlsState {
+  return {
+    outcome: 'cached',
+    hostname: row.hostname,
+    status: String(row.tls_status) as TlsStatus,
+    error: asString(row.tls_error),
+    errorKind: asString(row.tls_error_kind) as TlsProbeErrorKind | null,
+    checkedAt: asDate(row.tls_checked_at) ?? now,
+    certExpiresAt: asDate(row.cert_expires_at),
+    actionRequired: tlsActionRequiredForRow(row, now),
+    nextRetryAt: asDate(row.tls_next_retry_at),
+  }
+}
+
 /** Probe one hostname row and persist the verdict. Shared by the sweep, the
  * on-demand endpoints and post-deploy audits so all write exactly the same
- * state shape and pass through the same per-host issuance lock. */
+ * state shape and pass through the same per-host issuance lock. Contention
+ * returns `busy` without waiting; a verdict younger than the minimum probe
+ * interval returns `cached` without a handshake. */
 export async function probeAndPersistTlsState(
   deps: TlsProbeDeps,
   row: HostnameTlsRow
 ): Promise<TlsProbeRunState> {
-  return withTlsHostnameLock(deps.pool, row.hostname, async () => {
-    const now = new Date()
-    // Callers necessarily read their target before waiting on the advisory
-    // lock. Re-read inside the critical section so a queued retry classifies
-    // against the verdict written by the probe that just held the lock, and so
-    // a route disabled or unverified meanwhile is never probed.
-    const current = await deps.pool.query<HostnameTlsRow>(
-      `select id, hostname, verified_at, tls_status, status, kind, route_enabled
-         from plane_hostnames where id=$1`,
-      [row.id]
-    )
-    const currentRow = current.rows[0]
-    if (!currentRow) {
-      return {
-        outcome: 'unknown',
-        hostname: row.hostname,
-        error: 'hostname disappeared before the probe acquired its lock',
-        checkedAt: now,
+  const minIntervalMs = Math.max(0, deps.minProbeIntervalMs ?? TLS_PROBE_MIN_INTERVAL_MS)
+  const locked = await withTlsHostnameLock(
+    deps.pool,
+    row.hostname,
+    async (client): Promise<TlsProbeRunState> => {
+      const now = new Date()
+      // Callers read their target before taking the lock. Re-read inside the
+      // critical section so the probe classifies against the latest verdict,
+      // honours the minimum interval against the latest check time, and never
+      // probes a route disabled or unverified meanwhile.
+      const current = await client.query<LockedHostnameRow>(
+        `select id, hostname, verified_at, tls_status, status, kind, route_enabled,
+                tls_error, tls_error_kind, tls_checked_at, cert_expires_at,
+                tls_action_required, tls_next_retry_at
+           from plane_hostnames where id=$1`,
+        [row.id]
+      )
+      const currentRow = current.rows[0]
+      if (!currentRow) {
+        return {
+          outcome: 'unknown',
+          hostname: row.hostname,
+          error: 'hostname disappeared before the probe acquired its lock',
+          checkedAt: now,
+        }
       }
-    }
-    if (
-      currentRow.kind !== 'CUSTOM' ||
-      currentRow.status !== 'VERIFIED' ||
-      currentRow.route_enabled !== true
-    ) {
-      return {
-        outcome: 'unknown',
-        hostname: row.hostname,
-        error: 'hostname is no longer a verified route-enabled custom hostname',
-        checkedAt: now,
+      if (
+        currentRow.kind !== 'CUSTOM' ||
+        currentRow.status !== 'VERIFIED' ||
+        currentRow.route_enabled !== true
+      ) {
+        return {
+          outcome: 'unknown',
+          hostname: row.hostname,
+          error: 'hostname is no longer a verified route-enabled custom hostname',
+          checkedAt: now,
+        }
       }
-    }
-    let result: TlsProbeResult
-    try {
-      result = await deps.probe(currentRow.hostname, deps.probeConfig)
-    } catch (error) {
-      // The probe contract is total — it classifies instead of throwing — but a
-      // substituted or future implementation can fail inconclusively. UNKNOWN is
-      // deliberately not persisted: the previous observed truth remains the best
-      // available state, with its original timestamp proving its age.
-      return {
-        outcome: 'unknown',
-        hostname: row.hostname,
-        error: conciseProbeError(error),
-        checkedAt: now,
+      const lastCheckedAt = asDate(currentRow.tls_checked_at)
+      if (
+        currentRow.tls_status &&
+        lastCheckedAt &&
+        now.getTime() - lastCheckedAt.getTime() < minIntervalMs
+      ) {
+        return storedTlsState(currentRow, now)
       }
-    }
-    const verdict = classifyProbeOutcome({
-      result,
-      verifiedAt: currentRow.verified_at ? new Date(currentRow.verified_at) : null,
-      priorStatus: currentRow.tls_status,
-      now,
-      pendingWindowMs: deps.pendingWindowMs,
-    })
-    const renewalOverdue =
-      verdict.status === 'ACTIVE' &&
-      verdict.certExpiresAt !== null &&
-      verdict.certExpiresAt.getTime() - now.getTime() < TLS_RENEWAL_OVERDUE_MS
-    const actionRequired = verdict.status === 'FAILED' || renewalOverdue
-    const nextRetryAt =
-      (verdict.status === 'ACTIVE' && !renewalOverdue) || !deps.intervalMs || deps.intervalMs <= 0
-        ? null
-        : new Date(now.getTime() + deps.intervalMs)
-    const updated = await deps.pool.query<{ team_id: string | null; owner_name: string | null }>(
-      `with updated as (
-         update plane_hostnames h set
-           tls_status=$2, tls_error=$3, tls_error_kind=$4, tls_checked_at=$5,
-           cert_expires_at=$6, tls_action_required=$7, tls_next_retry_at=$8
-         where h.id=$1
-         returning h.worker_id, h.container_id
-       )
-       select coalesce(w.team_id, ct.team_id) as team_id,
-              coalesce(w.name, ct.name) as owner_name
-         from updated u
-         left join plane_workers w on w.id=u.worker_id
-         left join plane_containers ct on ct.container_id=u.container_id`,
-      [
-        row.id,
-        verdict.status,
-        verdict.error,
-        verdict.errorKind,
+      let result: TlsProbeResult
+      try {
+        result = await deps.probe(currentRow.hostname, deps.probeConfig)
+      } catch (error) {
+        // The probe contract is total — it classifies instead of throwing — but
+        // a substituted implementation can still fail. Treat it like any other
+        // inconclusive observation.
+        return {
+          outcome: 'unknown',
+          hostname: row.hostname,
+          error: conciseProbeError(error),
+          checkedAt: now,
+        }
+      }
+      if (!result.ok && result.inconclusive) {
+        // A local resolver or network fault says nothing about the hostname.
+        // UNKNOWN is deliberately not persisted: the previous observed truth
+        // remains the best available state, with its own timestamp proving
+        // its age.
+        return { outcome: 'unknown', hostname: row.hostname, error: result.error, checkedAt: now }
+      }
+      const verdict = classifyProbeOutcome({
+        result,
+        verifiedAt: currentRow.verified_at ? new Date(currentRow.verified_at) : null,
+        priorStatus: currentRow.tls_status,
         now,
-        verdict.certExpiresAt,
+        pendingWindowMs: deps.pendingWindowMs,
+      })
+      const renewalOverdue =
+        verdict.status === 'ACTIVE' &&
+        verdict.certExpiresAt !== null &&
+        verdict.certExpiresAt.getTime() - now.getTime() < TLS_RENEWAL_OVERDUE_MS
+      const actionRequired = verdict.status === 'FAILED' || renewalOverdue
+      const nextRetryAt =
+        (verdict.status === 'ACTIVE' && !renewalOverdue) || !deps.intervalMs || deps.intervalMs <= 0
+          ? null
+          : new Date(now.getTime() + deps.intervalMs)
+      const updated = await client.query<{ team_id: string | null; owner_name: string | null }>(
+        `with updated as (
+           update plane_hostnames h set
+             tls_status=$2, tls_error=$3, tls_error_kind=$4, tls_checked_at=$5,
+             cert_expires_at=$6, tls_action_required=$7, tls_next_retry_at=$8
+           where h.id=$1
+           returning h.worker_id, h.container_id
+         )
+         select coalesce(w.team_id, ct.team_id) as team_id,
+                coalesce(w.name, ct.name) as owner_name
+           from updated u
+           left join plane_workers w on w.id=u.worker_id
+           left join plane_containers ct on ct.container_id=u.container_id`,
+        [
+          row.id,
+          verdict.status,
+          verdict.error,
+          verdict.errorKind,
+          now,
+          verdict.certExpiresAt,
+          actionRequired,
+          nextRetryAt,
+        ]
+      )
+      // Notify on the transition into FAILED only — a hostname that stays
+      // broken is re-probed every sweep and must not page on every pass.
+      const teamId = updated.rows[0]?.team_id
+      if (verdict.status === 'FAILED' && currentRow.tls_status !== 'FAILED' && teamId) {
+        await enqueueNotification(client, {
+          type: 'cert.failed',
+          teamId,
+          title: `TLS check failing for ${row.hostname}`,
+          summary: `Custom hostname ${row.hostname} failed TLS verification: ${verdict.error ?? 'unknown error'}`,
+          data: {
+            hostname: row.hostname,
+            owner: updated.rows[0]?.owner_name ?? null,
+            errorKind: verdict.errorKind,
+            error: verdict.error,
+            previousStatus: currentRow.tls_status,
+          },
+        })
+      }
+      return {
+        outcome: result.ok ? 'ok' : 'failed',
+        hostname: row.hostname,
+        status: verdict.status,
+        error: verdict.error,
+        errorKind: verdict.errorKind,
+        checkedAt: now,
+        certExpiresAt: verdict.certExpiresAt,
         actionRequired,
         nextRetryAt,
-      ]
-    )
-    // Notify on the transition into FAILED only — a hostname that stays broken
-    // is re-probed every sweep and must not page on every pass.
-    const teamId = updated.rows[0]?.team_id
-    if (verdict.status === 'FAILED' && currentRow.tls_status !== 'FAILED' && teamId) {
-      await enqueueNotification(deps.pool, {
-        type: 'cert.failed',
-        teamId,
-        title: `TLS check failing for ${row.hostname}`,
-        summary: `Custom hostname ${row.hostname} failed TLS verification: ${verdict.error ?? 'unknown error'}`,
-        data: {
-          hostname: row.hostname,
-          owner: updated.rows[0]?.owner_name ?? null,
-          errorKind: verdict.errorKind,
-          error: verdict.error,
-          previousStatus: currentRow.tls_status,
-        },
-      })
+      }
     }
-    return {
-      outcome: result.ok ? 'ok' : 'failed',
-      hostname: row.hostname,
-      status: verdict.status,
-      error: verdict.error,
-      errorKind: verdict.errorKind,
-      checkedAt: now,
-      certExpiresAt: verdict.certExpiresAt,
-      actionRequired,
-      nextRetryAt,
-    }
-  })
+  )
+  if (!locked.acquired) {
+    return { outcome: 'busy', hostname: row.hostname, checkedAt: new Date() }
+  }
+  return locked.value
 }
 
 export interface TlsSweepReport {
@@ -323,6 +411,9 @@ export interface TlsSweepReport {
   pending: number
   failed: number
   unknown: number
+  /** Rows another probe held the lock for, or probed inside the minimum
+   * interval; their stored verdict is already current. */
+  skipped: number
 }
 
 /**
@@ -347,7 +438,7 @@ export async function runTlsVerificationSweep(
       limit $1`,
     [batchSize]
   )
-  const report = { scanned: 0, active: 0, pending: 0, failed: 0, unknown: 0 }
+  const report = { scanned: 0, active: 0, pending: 0, failed: 0, unknown: 0, skipped: 0 }
   const queue = [...rows]
   const workers = Array.from({ length: Math.min(concurrency, queue.length) }, async () => {
     for (;;) {
@@ -356,6 +447,7 @@ export async function runTlsVerificationSweep(
       try {
         const state = await probeAndPersistTlsState(deps, row)
         if (state.outcome === 'unknown') report.unknown += 1
+        else if (state.outcome === 'busy' || state.outcome === 'cached') report.skipped += 1
         else if (state.status === 'ACTIVE') report.active += 1
         else if (state.status === 'PENDING') report.pending += 1
         else report.failed += 1
@@ -446,4 +538,62 @@ export function mapTlsWireFields(
     out.tlsStale = now.getTime() - checkedAt.getTime() > 3 * intervalMs
   }
   return out
+}
+
+/**
+ * Manual "retry now" for one hostname row, shared by the worker and container
+ * endpoints. The caller has already checked ownership and route eligibility.
+ * A stored verdict is served without a handshake when it is younger than the
+ * per-host minimum probe interval, or younger than TLS_CHECK_FRESH_MS and not
+ * actionable. Contention with another probe answers 409
+ * OF_TLS_CHECK_IN_PROGRESS; an inconclusive probe answers 503
+ * OF_TLS_CHECK_UNKNOWN. Neither writes anything.
+ */
+export async function runManualTlsCheck(
+  deps: TlsProbeDeps,
+  row: Record<string, unknown>,
+  now: Date = new Date()
+): Promise<Record<string, unknown>> {
+  const hostname = String(row.hostname)
+  const checkedAt = asDate(row.tls_checked_at)
+  const minIntervalMs = Math.max(0, deps.minProbeIntervalMs ?? TLS_PROBE_MIN_INTERVAL_MS)
+  const freshForMs = Math.max(
+    minIntervalMs,
+    tlsActionRequiredForRow(row, now) ? 0 : TLS_CHECK_FRESH_MS
+  )
+  if (row.tls_status && checkedAt && now.getTime() - checkedAt.getTime() < freshForMs) {
+    return { hostname, cached: true, ...mapTlsWireFields(row, deps.intervalMs, now) }
+  }
+  const state = await probeAndPersistTlsState(deps, {
+    id: String(row.id),
+    hostname,
+    verified_at: asDate(row.verified_at),
+    tls_status: asString(row.tls_status),
+  })
+  if (state.outcome === 'busy') {
+    throw new OfControlError(
+      409,
+      'A TLS check for this hostname is already running; its result will be stored shortly',
+      'OF_TLS_CHECK_IN_PROGRESS'
+    )
+  }
+  if (state.outcome === 'unknown') {
+    throw new OfControlError(
+      503,
+      `TLS check inconclusive; stored state left unchanged: ${state.error}`,
+      'OF_TLS_CHECK_UNKNOWN'
+    )
+  }
+  return {
+    hostname,
+    cached: state.outcome === 'cached',
+    tlsStatus: state.status,
+    tlsError: state.error,
+    tlsErrorKind: state.errorKind,
+    tlsCheckedAt: state.checkedAt.toISOString(),
+    certExpiresAt: state.certExpiresAt?.toISOString() ?? null,
+    tlsActionRequired: state.actionRequired,
+    tlsNextRetryAt: state.nextRetryAt?.toISOString() ?? null,
+    tlsStale: false,
+  }
 }

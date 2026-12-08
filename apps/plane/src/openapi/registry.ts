@@ -1051,7 +1051,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/hostnames/:hostname/tls-check`]: {
     summary: 'Probe a verified custom worker hostname TLS state now',
     description:
-      'Runs the same locked probe+persist pipeline as the sweep. A fresh non-actionable verdict is returned cached; an actionable verdict is retried so retry-now performs a new handshake. Inconclusive probe-runner failures return 503 and leave stored state unchanged.',
+      'Runs the same locked probe+persist pipeline as the sweep. A fresh non-actionable verdict is returned cached; an actionable verdict is retried so retry-now performs a new handshake, at most once per 30-second per-host minimum interval (inside it the stored verdict is returned with `cached: true`). 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running; its verdict is persisted shortly. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
     response: TlsCheckResult,
   },
   [`DELETE ${W}/hostnames/:hostname`]: {
@@ -1748,7 +1748,7 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${C}/:name/domains/:hostname/tls-check`]: {
     summary: 'Probe a verified custom container domain TLS state now',
     description:
-      'Manual retry for certificate verification. It shares the per-host issuance lock with post-deploy audits and the automatic sweep; inconclusive probe-runner failures return 503 and leave stored state unchanged.',
+      'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
     response: TlsCheckResult,
   },
   [`GET ${C}/:name/deployments`]: {

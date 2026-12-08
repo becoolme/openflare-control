@@ -24,12 +24,7 @@ import {
 } from './context.js'
 import { runPlaneCellClientTransaction } from '../store.js'
 import { assertHostnameWritesSafe } from '../hostnames.js'
-import {
-  mapTlsWireFields,
-  probeAndPersistTlsState,
-  tlsActionRequiredForRow,
-} from '../tlsVerification.js'
-import { TLS_CHECK_FRESH_MS } from '../tlsProbe.js'
+import { runManualTlsCheck } from '../tlsVerification.js'
 import {
   lockWorkerEnvBeforeCell,
   mutateCellAndPublish,
@@ -410,9 +405,9 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
    * On-demand TLS probe for one verified custom hostname. Runs the same
    * probe+persist pipeline as the background sweep and returns the fresh
    * verdict, so an operator who just fixed DNS gets immediate feedback
-   * instead of waiting for the next cadence. A verdict younger than
-   * TLS_CHECK_FRESH_MS is served from the store rather than re-probed —
-   * re-checks are for debugging, not for hammering the edge.
+   * instead of waiting for the next cadence. A recent verdict is served from
+   * the store rather than re-probed (see runManualTlsCheck) — every handshake
+   * can trigger an edge issuance attempt, so retries are rate-limited per host.
    */
   app.post(
     '/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname/tls-check',
@@ -454,22 +449,7 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           'Enable the hostname route first — the edge does not serve disabled routes, so there is nothing to probe'
         )
       }
-      const checkedAt = row.tls_checked_at ? new Date(String(row.tls_checked_at)) : null
-      if (
-        row.tls_status &&
-        checkedAt &&
-        Date.now() - checkedAt.getTime() < TLS_CHECK_FRESH_MS &&
-        !tlsActionRequiredForRow(row)
-      ) {
-        return c.json({
-          data: {
-            hostname: host,
-            cached: true,
-            ...mapTlsWireFields(row, tls.intervalMs),
-          },
-        })
-      }
-      const state = await probeAndPersistTlsState(
+      const data = await runManualTlsCheck(
         {
           pool: deps.pool,
           probe: tls.probe,
@@ -477,34 +457,9 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
           pendingWindowMs: tls.pendingWindowMs,
           intervalMs: tls.intervalMs,
         },
-        {
-          id: String(row.id),
-          hostname: String(row.hostname),
-          verified_at: row.verified_at ? new Date(String(row.verified_at)) : null,
-          tls_status: (row.tls_status as string | null) ?? null,
-        }
+        row
       )
-      if (state.outcome === 'unknown') {
-        throw new OfControlError(
-          503,
-          `TLS check inconclusive; stored state left unchanged: ${state.error}`,
-          'OF_TLS_CHECK_UNKNOWN'
-        )
-      }
-      return c.json({
-        data: {
-          hostname: host,
-          cached: false,
-          tlsStatus: state.status,
-          tlsError: state.error,
-          tlsErrorKind: state.errorKind,
-          tlsCheckedAt: state.checkedAt.toISOString(),
-          certExpiresAt: state.certExpiresAt?.toISOString() ?? null,
-          tlsActionRequired: state.actionRequired,
-          tlsNextRetryAt: state.nextRetryAt?.toISOString() ?? null,
-          tlsStale: false,
-        },
-      })
+      return c.json({ data })
     }
   )
 

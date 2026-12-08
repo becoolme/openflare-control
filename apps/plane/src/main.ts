@@ -538,8 +538,9 @@ if (tlsProbeSettings.intervalMs > 0) {
       .then((report) => {
         if (report.scanned > 0) {
           console.log(
-            `[openflare-plane] tls verification sweep: probed=${report.scanned} ` +
-              `active=${report.active} pending=${report.pending} failed=${report.failed} unknown=${report.unknown}`
+            `[openflare-plane] tls verification sweep: scanned=${report.scanned} ` +
+              `active=${report.active} pending=${report.pending} failed=${report.failed} ` +
+              `unknown=${report.unknown} skipped=${report.skipped}`
           )
         }
       })
