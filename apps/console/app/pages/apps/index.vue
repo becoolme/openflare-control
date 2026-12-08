@@ -1,0 +1,173 @@
+<script setup lang="ts">
+import { ConsoleApiError } from '../../composables/useConsoleApi'
+import { splitContainerImage } from '~/utils/containers'
+import { REGISTRY_CREDENTIALS_PAGE } from '~/utils/registryCredentials'
+import {
+  NEW_APP_PAGE,
+  appSource,
+  containerStatusTone,
+  isInternal,
+  isStandaloneRow,
+  normalizeStandaloneRow,
+  standalonePath,
+  type AppSource,
+  type ContainerListRow,
+  type StandaloneContainerRow,
+} from '~/utils/standaloneContainers'
+/** Apps: standalone, long-running services on the active cell. Containers a
+ *  worker declares with `[[containers]]` live on that worker's Containers tab. */
+definePageMeta({
+  nav: 'Apps',
+  crumbs: () => [{ label: 'apps' }],
+})
+
+const route = useRoute()
+const router = useRouter()
+const { activeCell } = useCellSelection()
+const { has } = useCellCapabilities()
+const available = computed(() => has('standaloneContainers'))
+
+const { data, pending, error } = useLazyAsyncData(
+  () => `apps:${activeCell.value}`,
+  async () => {
+    if (!activeCell.value) return { apps: [] as StandaloneContainerRow[], supported: true }
+    try {
+      const res = await consoleApi<{ containers: ContainerListRow[] }>(
+        `/api/v1/cells/${encodeURIComponent(activeCell.value)}/containers?kind=standalone`
+      )
+      // A plane that ignores `kind` still answers with worker rows mixed in.
+      const apps = (res.containers ?? []).map(normalizeStandaloneRow).filter(isStandaloneRow)
+      return { apps, supported: true }
+    } catch (e) {
+      // The control plane predates containers: say so instead of failing.
+      if (e instanceof ConsoleApiError && (e.status === 404 || e.status === 501)) {
+        return { apps: [] as StandaloneContainerRow[], supported: false }
+      }
+      throw e
+    }
+  },
+  { watch: [activeCell] }
+)
+
+const apps = computed(() => data.value?.apps ?? [])
+const supported = computed(() => data.value?.supported !== false)
+
+const project = ref(typeof route.query.project === 'string' ? route.query.project : '')
+watch(project, (p) => void router.replace({ query: { ...route.query, project: p || undefined } }))
+const projects = computed(() =>
+  [...new Set(apps.value.map((c) => c.projectName).filter((p): p is string => !!p))].sort()
+)
+
+const query = ref('')
+const filtered = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return apps.value.filter((c) => {
+    if (project.value && c.projectName !== project.value) return false
+    return !q || [c.name, c.image, ...c.hostnames].some((v) => v.toLowerCase().includes(q))
+  })
+})
+const running = computed(() => apps.value.filter((c) => containerStatusTone(c.status) === 'ok').length)
+const withDomains = computed(() => apps.value.filter((c) => !isInternal(c.hostnames)).length)
+
+const SOURCE_LABEL: Record<AppSource, string> = { image: 'Image' }
+function updatedLabel(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString()
+}
+const splitImage = splitContainerImage
+</script>
+
+<template>
+  <div class="wrap pg-apps-list" style="display: flex; flex-direction: column; gap: 20px">
+    <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap">
+      <div>
+        <div class="gl" style="margin-bottom: 6px">Compute</div>
+        <h1 style="margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -0.03em">Apps</h1>
+        <p class="muted" style="margin: 6px 0 0; font-size: 13.5px">
+          Apps run as long-lived services with their own domains, variables and volumes.
+          Containers a worker declares with <code>[[containers]]</code> are on that worker's Containers tab.
+        </p>
+      </div>
+      <div v-if="available" style="display: flex; gap: 8px">
+        <UiButton variant="secondary" :to="REGISTRY_CREDENTIALS_PAGE"><UiIcon name="lock" />Registry credentials</UiButton>
+        <UiButton variant="primary" :to="NEW_APP_PAGE"><UiIcon name="plus" />New app</UiButton>
+      </div>
+    </div>
+
+    <section v-if="!available" class="card" style="padding: 16px 18px" role="status" data-apps-unavailable>
+      <div style="font-weight: 600">Apps are not available on this cell</div>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px">
+        Cell <span class="mono">{{ activeCell || '—' }}</span> does not run standalone apps.
+        <NuxtLink to="/workers">Workers</NuxtLink> can still declare containers with <code>[[containers]]</code>.
+      </p>
+    </section>
+
+    <section v-else-if="!supported" class="card" style="padding: 16px 18px" role="status">
+      <div style="font-weight: 600">This control plane does not list apps yet</div>
+      <p class="muted" style="margin: 6px 0 0; font-size: 13px">Apps will appear here once the plane is updated.</p>
+    </section>
+
+    <section v-else-if="!pending && !error && apps.length === 0" class="card" style="padding: 32px 24px; text-align: center" data-apps-empty>
+      <div style="font-weight: 600; font-size: 15px">No apps yet</div>
+      <p class="muted" style="margin: 6px auto 16px; font-size: 13px; max-width: 460px">
+        Deploy a container image as a long-lived service on {{ activeCell || 'this cell' }}.
+      </p>
+      <UiButton variant="primary" :to="NEW_APP_PAGE"><UiIcon name="plus" />New app</UiButton>
+    </section>
+
+    <template v-else>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+        <UiMetricCard label="Apps"><template #value>{{ apps.length }}</template><UiMetricFoot>{{ activeCell || 'no cell selected' }}</UiMetricFoot></UiMetricCard>
+        <UiMetricCard label="Running"><template #value>{{ apps.length ? running : '—' }}</template><UiMetricFoot>{{ apps.length ? `of ${apps.length}` : 'none deployed' }}</UiMetricFoot></UiMetricCard>
+        <UiMetricCard label="Public"><template #value>{{ apps.length ? withDomains : '—' }}</template><UiMetricFoot>with a domain</UiMetricFoot></UiMetricCard>
+      </div>
+
+      <section class="card" style="padding: 0">
+        <div style="display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--b1); flex-wrap: wrap">
+          <UiSelect v-model="project" aria-label="Project" style="min-width: 160px">
+            <option value="">All projects</option>
+            <option v-for="p in projects" :key="p" :value="p">{{ p }}</option>
+          </UiSelect>
+          <div class="inp" style="width: 280px; max-width: 100%; display: flex; align-items: center; gap: 8px; padding: 0 10px">
+            <UiIcon name="search" />
+            <input v-model="query" type="search" placeholder="Filter by name, image or domain…" aria-label="Filter apps" style="background: none; border: none; outline: none; color: inherit; font: inherit; width: 100%; padding: 7px 0" />
+          </div>
+          <div style="flex: 1"></div>
+          <span class="muted" style="font-size: 12.5px">{{ filtered.length }} of {{ apps.length }}</span>
+        </div>
+        <table class="tbl">
+          <thead><tr><th>Name</th><th>Source</th><th>Image</th><th>Status</th><th>Domains</th><th>Updated</th></tr></thead>
+          <tbody>
+            <UiSkeletonRows v-if="pending && !data" :cols="6" label="Loading apps…" />
+            <tr v-else-if="error"><td colspan="6" style="padding: 18px; color: var(--err)">{{ error.message }}</td></tr>
+            <tr v-for="c in filtered" :key="`${c.teamId}:${c.name}`" :data-app="c.name" :data-standalone="c.name">
+              <td>
+                <NuxtLink class="nm" :to="standalonePath(c)">{{ c.name }}</NuxtLink>
+                <div v-if="c.projectName" class="sm">{{ c.projectName }}<template v-if="c.environmentName"> / {{ c.environmentName }}</template></div>
+              </td>
+              <td><UiBadge tone="neu" :data-source="appSource(c)">{{ SOURCE_LABEL[appSource(c)] }}</UiBadge></td>
+              <td>
+                <template v-if="c.image">
+                  <div class="nm" style="overflow-wrap: anywhere">{{ splitImage(c.image).name }}</div>
+                  <div v-if="splitImage(c.image).digest" class="sm">sha256:{{ splitImage(c.image).digest }}…</div>
+                </template>
+                <span v-else class="dim">—</span>
+              </td>
+              <td><UiBadge :tone="containerStatusTone(c.status)" dot>{{ c.status }}</UiBadge></td>
+              <td>
+                <UiBadge v-if="isInternal(c.hostnames)" tone="neu">Internal</UiBadge>
+                <div v-for="host in c.hostnames" v-else :key="host" class="mono sm" style="overflow-wrap: anywhere">{{ host }}</div>
+              </td>
+              <td class="sm">{{ updatedLabel(c.updatedAt) }}</td>
+            </tr>
+            <tr v-if="!pending && !error && apps.length > 0 && filtered.length === 0"><td colspan="6" class="muted" style="padding: 18px">No apps match these filters.</td></tr>
+          </tbody>
+        </table>
+        <div style="padding: 10px 14px; border-top: 1px solid var(--b1); font-size: 12.5px" class="muted">
+          {{ filtered.length }} app{{ filtered.length === 1 ? '' : 's' }}
+        </div>
+      </section>
+    </template>
+  </div>
+</template>

@@ -37,14 +37,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     heading: 'Compute',
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
+      { key: 'Apps', label: 'Apps', to: '/apps', requires: 'standaloneContainers' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows' },
       { key: 'BrowserRun', label: 'Browser Run', to: '/browser-run', requires: 'browser' },
-      {
-        key: 'Containers',
-        label: 'Containers',
-        to: '/containers',
-        requires: ['containers', 'standaloneContainers'],
-      },
     ],
   },
   {

@@ -171,7 +171,7 @@ OPENFLARE_WORKER_BASE_DOMAIN=example.com
 - `example.com` 的 Universal SSL 不覆盖它；
 - DNS-01 还可能落在不同 zone/token 权限边界内。
 
-拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。当前 console 使用 Basic Auth，风险较低；未来若引入 Cookie 会话，必须使用独立 worker 根域或严格的 `__Host-` Cookie 约束。
+拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。console 的登录会话使用 `__Host-of_session` Cookie（`Secure`、`Path=/`、不带 `Domain`），子域 worker 无法覆盖它；仍建议 worker 使用独立根域。
 
 ### 6.3 保留子域名
 
@@ -849,12 +849,13 @@ preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `r
 
 `--enable-standalone-containers` 在 Containers cell 运行时之上打开 Standalone 常驻容器（自带域名的长期服务）。它**必须**与 `--enable-containers` 同时启用，否则 validation 以 `E_CONTAINERS_INPUT` 拒绝（“requires --enable-containers”）。关闭时（默认）`.env` 不写入下表任何 key，compose 模型与未启用前逐字节一致。启用后 installer、updater、reconcile hook 都会在 containers overlay **之后**再叠加 `docker-compose.all-in-one.standalone-containers.yml`（复用 `containers` profile，不新增 profile）。
 
-| installer 输入 / flag                                                         | 持久化 `.env` key                        | 默认值/取值                                                                                                                                                |
-| ----------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers`   | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                                                                                    |
-| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱）                                                                |
-| `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS` / `--standalone-public-tcp-address` | `OF_STANDALONE_PUBLIC_TCP_ADDRESS`       | 空（默认，公网 TCP 关闭）。设置为租户连接用的 IP 或域名后，独立容器（如 PostgreSQL、Redis）可按端口申请公网 TCP 暴露；不终止 TLS，需在宿主防火墙放行端口池 |
-| `OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS` / `--standalone-public-tcp-ports`     | `OF_STANDALONE_PUBLIC_TCP_PORTS`         | `20000-20999`（默认；需 ≥ 1024，最多 8192 个端口）                                                                                                         |
+| installer 输入 / flag                                                         | 持久化 `.env` key                        | 默认值/取值                                                                                                                                                                                         |
+| ----------------------------------------------------------------------------- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers`   | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                                                                                                                             |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱）                                                                                                         |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS` / `--standalone-public-tcp-address` | `OF_STANDALONE_PUBLIC_TCP_ADDRESS`       | 空（默认，公网 TCP 关闭）。设置为租户连接用的 IP 或域名后，独立容器（如 PostgreSQL、Redis）可按端口申请公网 TCP 暴露；不终止 TLS，需在宿主防火墙放行端口池                                          |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS` / `--standalone-public-tcp-ports`     | `OF_STANDALONE_PUBLIC_TCP_PORTS`         | `20000-20999`（默认；需 ≥ 1024，最多 8192 个端口）                                                                                                                                                  |
+| `OF_TLS_BIND`（环境变量；无独立 flag）                                        | `OF_TLS_BIND`                            | 启用 Standalone 时必须为本机特定 IPv4；未设置时 installer 用主 egress route 的源地址自动检测。显式 `0.0.0.0` 会被拒绝，因为 docker-proxy 通配监听会抢占未来 per-environment bridge gateway 的 `:80` |
 
 overlay 内容与权限边界：
 
@@ -1525,7 +1526,7 @@ openflare-git-builder   # ephemeral build image
 - runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
-- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `e9749349934cdd40e430b1afa5cc2cb6465b322c`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `9215aa49fd7b77328103925e122bd6ef069fd671`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖完整十二镜像 train，包括 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
 启用要求：

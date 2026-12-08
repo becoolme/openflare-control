@@ -2,7 +2,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
-import { type AdminDeps, isAdminToken, parse } from './context.js'
+import { type AdminDeps, isMaster, parse } from './context.js'
 import { teamRole } from './members.js'
 import { pgAlertStateStore } from '../metrics/alerts.js'
 
@@ -41,9 +41,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   // Platform-admin surface: a scoped key or member session is authenticated by
   // the /api/v1/* middleware and then refused here.
   app.use('/api/v1/metrics/host', async (c, next) => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    if (!isAdminToken(token, deps.adminToken ?? '')) {
+    if (!isMaster(c)) {
       throw new OfControlError(
         403,
         'Host metrics require the master admin token',
@@ -101,9 +99,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   // reach this route (no `metrics` resource scope, so the key gate refuses).
   app.get('/api/v1/metrics/alerts', async (c) => {
     const q = parse(alertsQuery, c.req.query())
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    const admin = isAdminToken(token, deps.adminToken ?? '')
+    const admin = isMaster(c)
     const login = admin ? undefined : (c.get('member') as { login?: string } | undefined)?.login
     // Neither the admin token nor a member session (e.g. a worker token):
     // refuse outright instead of falling through to the unfiltered list.

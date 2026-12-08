@@ -194,14 +194,14 @@ external database.
 
 ## Ports
 
-| Service                 | Default                                        |
-| ----------------------- | ---------------------------------------------- |
-| traefik (profile `tls`) | `0.0.0.0:80/443` (`OF_TLS_BIND`)               |
-| console                 | `127.0.0.1:8788` (`CONSOLE_BIND`)              |
-| plane                   | `127.0.0.1:8787` (`PLANE_BIND`)                |
-| of-host ingress         | `127.0.0.1:8080` (`OF_BIND` + `OF_PORT`)       |
-| worker-dns              | `127.0.0.1:15353` udp/tcp (`WORKERS_DNS_PORT`) |
-| postgres                | unpublished (internal only)                    |
+| Service                 | Default                                                                                                                             |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| traefik (profile `tls`) | `0.0.0.0:80/443` (`OF_TLS_BIND`; the installer writes the host's primary local IPv4 instead when Standalone containers are enabled) |
+| console                 | `127.0.0.1:8788` (`CONSOLE_BIND`)                                                                                                   |
+| plane                   | `127.0.0.1:8787` (`PLANE_BIND`)                                                                                                     |
+| of-host ingress         | `127.0.0.1:8080` (`OF_BIND` + `OF_PORT`)                                                                                            |
+| worker-dns              | `127.0.0.1:15353` udp/tcp (`WORKERS_DNS_PORT`)                                                                                      |
+| postgres                | unpublished (internal only)                                                                                                         |
 
 ## Local worker hostnames
 
@@ -319,7 +319,27 @@ API (`/api/v1`) is never exposed publicly: use the loopback `PLANE_BIND`
   `PLANE_SECRETS_KEY`, `CONSOLE_AUTH_PASSWORD`) are mounted as **files** via
   Compose `secrets` (`<NAME>_FILE`), never as container environment, so they
   are absent from `docker inspect` / `/proc/1/environ`. A missing env still
-  fails closed in the app at startup.
+  fails closed in the app at startup. The plane also reads
+  `CONSOLE_AUTH_PASSWORD`: it verifies the administrator's console sign-in.
+- **Console sign-in**: browsers sign in on `/sign-in` (`admin` with
+  `CONSOLE_AUTH_PASSWORD`, or a member login and credential) and get a
+  revocable session in an HttpOnly, `SameSite=Strict` cookie. Behind the tls
+  profile's Traefik edge the cookie is `__Host-of_session` and `Secure`
+  (`CONSOLE_TRUST_PROXY` defaults to `true` here; set it to `false` if you
+  publish the console port another way). On the loopback dev port it is a
+  plain `of_session` cookie. Sign-in throttling and the per-address
+  second-factor attempt limits key on the client address taken from
+  `X-Forwarded-For` when `CONSOLE_TRUST_PROXY` (or, on the plane,
+  `PLANE_TRUST_PROXY` / `PLANE_MCP_TRUST_PROXY`) is on; enable them only
+  behind a proxy that overwrites that header, as Traefik does here.
+  Passkeys as a second factor need `CONSOLE_PUBLIC_ORIGIN` in `.env`, set to
+  the console's origin as browsers open it (`https://<OPENFLARE_CONSOLE_HOST>`);
+  without it Settings explains that passkeys are unavailable and the
+  authenticator app remains. Passkeys stay bound to that origin, so changing
+  the console host means registering them again.
+  `CONSOLE_LEGACY_BASIC_AUTH=true` restores the
+  deprecated HTTP Basic gate for one transition period. See
+  [docs/console.md](../../../docs/console.md#sign-in-and-sessions).
 
 ## vs standalone (`openflare/deploy/standalone`)
 

@@ -64,6 +64,9 @@ export interface AuditHint {
   resourceId?: string
   actor?: AuditActor
   details?: Record<string, unknown>
+  /** Count a denied request against the credential-failure budget, like a
+   * 401: for refusals any holder of a credential can trigger at will. */
+  budgeted?: boolean
 }
 
 /** Set by MCP `execute` on its in-process management calls (`app.request`'s
@@ -81,6 +84,9 @@ declare module 'hono' {
     auditActor?: AuditActor
     auditHint?: AuditHint
     auditRecorded?: boolean
+    /** The handler wrote every audit row for this request itself (sign-in),
+        including failures; the middleware records nothing. */
+    auditHandled?: boolean
     auditPool?: Pool
     auditTrustProxy?: boolean
     requestId?: string
@@ -208,6 +214,7 @@ function claimedActor(header: string): AuditActor {
     const login = decoded.match(/^([a-z][a-z0-9_-]{0,62}):/)?.[1]
     return { kind: 'member', id: login ?? '' }
   }
+  if (header.startsWith('Session ')) return { kind: 'member', id: '' }
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (token.startsWith('ofk_')) return { kind: 'api_key', id: '' }
   if (token.startsWith('ofm_')) return { kind: 'member', id: '' }
@@ -281,6 +288,16 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/backups/volumes/:volumeId/run': 'backup.volume.run',
   'GET /api/v1/backups/volumes/:volumeId/history': 'backup.volume.history',
   'GET /api/v1/identity': 'member.login',
+  'PUT /api/v1/auth/step-up/policy': 'auth.policy.updated',
+  'POST /api/v1/auth/mfa/totp': 'auth.mfa.enrollment_started',
+  'POST /api/v1/auth/mfa/totp/confirm': 'auth.mfa.enrolled',
+  'DELETE /api/v1/auth/mfa/totp': 'auth.mfa.removed',
+  'POST /api/v1/auth/mfa/recovery-codes': 'auth.recovery_codes.regenerated',
+  'POST /api/v1/auth/mfa/passkeys/options': 'auth.mfa.enrollment_started',
+  'POST /api/v1/auth/mfa/passkeys': 'auth.mfa.enrolled',
+  'PATCH /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.renamed',
+  'DELETE /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.removed',
+  'DELETE /api/v1/members/:login/mfa': 'auth.mfa.reset',
   'POST /api/v1/maintenance/prune': 'retention.prune',
   'POST /api/internal/git-deploy/jobs/:jobId/deploy': 'git_deploy.deploy',
   'POST /api/internal/git-deploy/jobs/:jobId/complete': 'git_deploy.complete',
@@ -303,6 +320,8 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack',
   // The audit endpoints record their own events.
   'POST /api/v1/audit-events',
+  // Issues a WebAuthn challenge; the verification that answers it is audited.
+  'POST /api/v1/auth/verify/options',
 ])
 
 /** Reads that are themselves security-relevant. */
@@ -406,7 +425,7 @@ function resourceIdOf(params: Record<string, string>): string {
 
 /** Process-wide cap on credential-failure events so a brute-force or a
  * misconfigured client cannot flood the table. */
-class FailureBudget {
+export class FailureBudget {
   private windowStart = 0
   private used = 0
   constructor(
@@ -436,6 +455,24 @@ async function failedCredentialActor(
   header: string
 ): Promise<{ actor: AuditActor; reason: string }> {
   const claimed = claimedActor(header)
+  const session = header.startsWith('Session ') ? header.slice(8).trim() : ''
+  if (/^ofs_[0-9a-f]{64}$/.test(session)) {
+    const {
+      rows: [owner],
+    } = await pool.query(
+      'select principal_kind, login from plane_console_sessions where id_hash=$1',
+      [sha256(session)]
+    )
+    if (owner)
+      return {
+        actor:
+          owner.principal_kind === 'admin'
+            ? { kind: 'admin', id: 'master' }
+            : { kind: 'member', id: String(owner.login) },
+        reason: 'session_expired_or_revoked',
+      }
+    return { actor: { kind: 'system', id: 'anonymous' }, reason: 'unknown_session' }
+  }
   const token = header.startsWith('Bearer ')
     ? header.slice(7).trim()
     : header.startsWith('Basic ')
@@ -546,6 +583,7 @@ async function recordFromMiddleware(
   error: unknown,
   budget: FailureBudget
 ): Promise<void> {
+  if (c.get('auditHandled')) return
   const method = c.req.method
   const route = matchedRoutes(c).find((r) => r.method !== 'ALL')
   const template = route?.path ?? null
@@ -584,6 +622,8 @@ async function recordFromMiddleware(
     })
     return
   }
+
+  if (status === 403 && hint.budgeted && !budget.take()) return
 
   const mutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
   if (status !== 403) {

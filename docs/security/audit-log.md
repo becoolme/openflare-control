@@ -46,6 +46,44 @@ console (**Audit log** in the side navigation) or through
 - **Sensitive reads**: backup downloads, and member logins: a successful
   `GET /api/v1/identity` that carries `x-openflare-audit-login: 1` is recorded
   as `member.login`.
+- **Console sign-in**: `auth.sign_in` (with the session's public id),
+  `auth.sign_in_failed` (`details.reason`: `invalid_credentials` or
+  `admin_sign_in_disabled`, plus `lockedForSeconds` when the attempt tripped
+  the rate limit; the actor is named only when the login exists),
+  `auth.sign_out` and `auth.session.revoked` (one session, or
+  `revoke-others` with the count). The recorded address is the browser's, as
+  relayed by the console. `auth.sign_in` carries `secondFactorRequired`.
+- **Second factor**: `auth.mfa.enrollment_started`, `auth.reauth.failed`
+  (a wrong current password when starting enrollment; `details.purpose`
+  `enroll`), `auth.mfa.enrolled` (with the number of recovery codes issued,
+  the new session's public id and the one it `replaced`; for a member also
+  `mcpGrantsRevoked`, the MCP OAuth tokens and codes made from its credential
+  that were revoked), `auth.member_credential.refused` (a member's `ofm_`
+  credential used as a Bearer token or on the MCP authorize page after the
+  member enrolled a factor: `details.reason` `second_factor_enrolled`, and
+  `details.route` for the authorize page; capped per minute like
+  `auth.failed`), `auth.mfa.removed`
+  (`details.verifiedWith`, `lastFactor` and `sessionsRevoked`, the other
+  sessions ended, which is 0 unless the last factor went; for a member also
+  `mcpGrantsRevoked`), `auth.mfa.renamed` (a passkey's new and
+  `previousNickname`), `auth.recovery_codes.regenerated`,
+  `auth.recovery_code.used`, `auth.second_factor.succeeded` (method, the new
+  session's public id and the one it `replaced`) and
+  `auth.second_factor.failed` (`details.method`, `details.purpose`:
+  `sign_in`, `enroll`, `remove` or `regenerate`, plus `lockedForSeconds` when
+  the attempt tripped the limit; for a passkey `details.reason`:
+  `unknown_challenge`, `unknown_credential`, `user_handle_mismatch`,
+  `verification_failed` or `sign_count_regression`), `auth.second_factor.locked` (the
+  account-wide attempt ceiling locked every address: `details.purpose`,
+  `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
+  the admin (with the sessions revoked and `mcpGrantsRevoked`) and the break-glass reset of the
+  admin (`actor_kind=system`, `actor_id=break-glass`,
+  `details.severity=high`). Every passkey event carries `details.method`
+  `passkey`, the passkey's `passkeyId` and `nickname` (the admin login is
+  shared, so the nickname tells operators apart); a passkey used as proof is
+  named by `verifiedWithPasskey` or `passkeyId`. Codes, secrets,
+  `otpauth://` URIs, WebAuthn challenges, credential IDs and public keys are
+  never recorded.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
   `git_runner`.
 - **Audit exports** as `audit.export`, with the filters used.
@@ -128,5 +166,6 @@ address.
   `api_key.update` (label, scopes, expiry).
 - The plane has no backup restore endpoint, so restores are not audited.
 - The console proxy forwards client `X-Forwarded-For` unchanged and does not
-  yet report its own Basic-auth login failures or in-panel update triggers
-  (`console.login.failed`, `update.*`); the reporting endpoint exists.
+  yet report in-panel update triggers (`update.*`), nor failed logins in the
+  deprecated `CONSOLE_LEGACY_BASIC_AUTH` mode (`console.login.failed`); the
+  reporting endpoint exists. Session sign-ins are recorded by the plane.

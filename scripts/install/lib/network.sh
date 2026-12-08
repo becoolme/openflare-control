@@ -79,6 +79,51 @@ detect_public_ipv4() {
   assert_not_unacknowledged_nat
 }
 
+# The edge bind address must be a local, specific IPv4 when Standalone
+# containers are enabled. The public IPv4 is not always the right answer on a
+# NAT/port-forwarded host, so the default is the source address of the host's
+# primary IPv4 egress route; operators on multi-homed machines can override it
+# explicitly with OF_TLS_BIND.
+detect_primary_egress_ipv4() {
+  command_exists ip || \
+    die_unavailable 'E_TLS_BIND' 'iproute2 is required to detect the primary egress IPv4 for OF_TLS_BIND; set OF_TLS_BIND explicitly'
+  local route src
+  route=$(ip -o -4 route get 1.0.0.1 2>/dev/null | head -n 1) || route=''
+  [[ -n $route ]] || \
+    die_unavailable 'E_TLS_BIND' 'unable to read the primary IPv4 egress route; set OF_TLS_BIND explicitly'
+  src=$(awk '{for (i=1; i<=NF; i++) if ($i=="src") {print $(i+1); exit}}' <<<"$route")
+  ipv4_syntax_valid "$src" || \
+    die_unavailable 'E_TLS_BIND' "unable to detect a primary egress IPv4 from '$route'; set OF_TLS_BIND explicitly"
+  printf '%s' "$src"
+}
+
+tls_bind_address_is_local() {
+  local wanted=$1 line addr
+  while IFS= read -r line; do
+    addr=${line#* inet }
+    addr=${addr%%/*}
+    [[ -n $addr && $addr != "$line" && $addr == "$wanted" ]] && return 0
+  done < <(ip -o -4 addr show 2>/dev/null)
+  return 1
+}
+
+resolve_tls_bind_or_die() {
+  [[ -n ${OF_TLS_BIND:-} || ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]] || return 0
+
+  if [[ -z ${OF_TLS_BIND:-} ]]; then
+    OF_TLS_BIND=$(detect_primary_egress_ipv4)
+    log_verbose "using detected primary egress IPv4 for OF_TLS_BIND: $OF_TLS_BIND"
+  fi
+  validate_tls_bind_input_or_die
+
+  # Wildcard remains the historical compose default when Standalone is off;
+  # there is no local interface ownership to prove for it. A specific address,
+  # however, must exist now or docker-proxy will fail only at compose-up time.
+  [[ $OF_TLS_BIND != 0.0.0.0 ]] || return 0
+  tls_bind_address_is_local "$OF_TLS_BIND" || \
+    die_unavailable 'E_TLS_BIND' "OF_TLS_BIND=$OF_TLS_BIND is not assigned to a local IPv4 interface (or iproute2 is unavailable); set the host interface address Traefik should bind"
+}
+
 assert_not_unacknowledged_nat() {
   if ! command_exists ip; then
     die_unavailable 'E_PUBLIC_IP' 'iproute2 is unavailable, so NAT cannot be ruled out; set OPENFLARE_PUBLIC_IPV4 explicitly'

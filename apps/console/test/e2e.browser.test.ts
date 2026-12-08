@@ -21,6 +21,8 @@ import {
   ingestPodReport,
   PASSWORD,
   seedResourceSample,
+  signIn,
+  signedInContext,
   type Harness,
 } from './harness.js'
 
@@ -97,9 +99,7 @@ maybe('console browser e2e (real chromium clicks)', () => {
 
   async function openPage(path: string): Promise<Page> {
     const origin = `http://127.0.0.1:${harness.consolePort}`
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
-    })
+    const ctx = await signedInContext(browser, harness.consolePort)
     // pin the cell + team selection cookies so the active selection is correct
     // from the first render: several one-shot actions key off it at the moment
     // they are invoked — the create-worker submit fails closed without it, and
@@ -124,6 +124,44 @@ maybe('console browser e2e (real chromium clicks)', () => {
     await page.getByRole('main').first().waitFor()
     return page
   }
+
+  it('signs in through the sign-in page, returns to the page asked for and signs out', async () => {
+    const origin = `http://127.0.0.1:${harness.consolePort}`
+    const ctx = await browser.newContext()
+    try {
+      const page = await ctx.newPage()
+      await page.goto(`${origin}/settings?tab=general`)
+      // A signed-out navigation lands on the sign-in page with its target kept.
+      await page.waitForURL((u) => u.pathname === '/sign-in')
+      expect(new URL(page.url()).searchParams.get('next')).toBe('/settings?tab=general')
+      await page.getByLabel('Login').fill('admin')
+      await page.getByLabel('Password').fill('not-the-console-password')
+      await page.getByRole('button', { name: 'Sign in' }).click()
+      await waitText(page, '[role="alert"]', /Invalid login or password/)
+      expect((await ctx.cookies()).some((c) => c.name === 'of_session')).toBe(false)
+
+      await page.getByLabel('Password').fill(PASSWORD)
+      await page.getByRole('button', { name: 'Sign in' }).click()
+      await page.waitForURL((u) => u.pathname === '/settings')
+      const cookie = (await ctx.cookies()).find((c) => c.name === 'of_session')
+      expect(cookie).toMatchObject({ httpOnly: true, sameSite: 'Strict', path: '/' })
+      // The page script cannot read the session token.
+      expect(await page.evaluate(() => document.cookie)).not.toContain('ofs_')
+      await waitText(page, '[data-test="account"]', /admin/)
+      await visible(page, '[data-test="security-sessions"] tr[data-session]')
+
+      await page.locator('[data-test="sign-out"]').click()
+      await page.waitForURL((u) => u.pathname === '/sign-in')
+      expect((await ctx.cookies()).some((c) => c.name === 'of_session')).toBe(false)
+      // The signed-out token no longer works anywhere.
+      const replay = await fetch(`${origin}/api/v1/auth/session`, {
+        headers: { cookie: `of_session=${cookie!.value}` },
+      })
+      expect(replay.status).toBe(401)
+    } finally {
+      await ctx.close()
+    }
+  })
 
   it('workers page: create dialog creates a real worker end-to-end', async () => {
     const page = await openPage('/workers')
@@ -1135,19 +1173,22 @@ maybe('console browser e2e (real chromium clicks)', () => {
       const password = await admin.getByLabel(/Login credential for/).inputValue()
       const grant = '/api/v1/teams/' + team + '/members/' + login
       const account = '/api/v1/members/' + login
-      const basic = 'Basic ' + Buffer.from(login + ':' + password).toString('base64')
+      // A member console session (cookie), next to the member's own Bearer credential.
+      const session = { cookie: await signIn(harness.consolePort, login, password) }
       const call = (
         path: string,
-        authorization = 'Bearer ' + password,
+        auth: Record<string, string> = { authorization: 'Bearer ' + password },
         method = 'GET',
         body?: unknown
       ) =>
         fetch(host + path, {
-          headers: { authorization, 'content-type': 'application/json' },
+          headers: { ...auth, 'content-type': 'application/json' },
           method,
           body: body ? JSON.stringify(body) : undefined,
+          redirect: 'manual',
         })
-      ctx = await browser.newContext({ httpCredentials: { username: login, password } })
+      // The member signs in through the real sign-in page and lands on the workspace.
+      ctx = await signedInContext(browser, harness.consolePort, { login, password, viaPage: true })
       const page = await ctx.newPage()
       await page.goto(host)
       await page.waitForURL('**/workspace')
@@ -1176,10 +1217,15 @@ maybe('console browser e2e (real chromium clicks)', () => {
         ).status
       ).toBe(403)
       expect((await call('/api/v1/members')).status).toBe(403)
-      expect((await call('/api/update/status', basic)).status).toBe(403)
-      expect((await call('/api/internal/git-deploy/jobs', basic)).status).toBe(403)
+      expect((await call('/api/update/status', session)).status).toBe(403)
+      expect((await call('/api/internal/git-deploy/jobs', session)).status).toBe(404)
+      // A member session cannot open admin pages: they redirect to the workspace.
+      const adminPage = await call('/settings', session)
+      expect(adminPage.status).toBe(302)
+      expect(adminPage.headers.get('location')).toBe('/workspace')
       expect((await api(harness.consolePort, 'PUT', grant, { role: 'deployer' })).status).toBe(200)
-      expect((await call(base(team) + '/deploy-source', basic, 'POST', requestBody)).status).toBe(
+      // No CSRF header: a cookie-authenticated mutation is refused.
+      expect((await call(base(team) + '/deploy-source', session, 'POST', requestBody)).status).toBe(
         403
       )
       expect(
@@ -1264,9 +1310,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
       const rotation = await api(harness.consolePort, 'POST', account + '/rotate')
       const replacement = (rotation.body.data as { credential: string }).credential
       expect((await call('/api/v1/identity')).status).toBe(401)
-      expect((await call('/api/v1/identity', 'Bearer ' + replacement)).status).toBe(200)
+      // Rotating the credential also ends the member's console sessions.
+      expect((await call('/api/v1/identity', session)).status).toBe(401)
+      const replacementAuth = { authorization: 'Bearer ' + replacement }
+      expect((await call('/api/v1/identity', replacementAuth)).status).toBe(200)
       expect((await api(harness.consolePort, 'DELETE', account)).status).toBe(200)
-      expect((await call(base(other) + '/metrics', 'Bearer ' + replacement)).status).toBe(401)
+      expect((await call(base(other) + '/metrics', replacementAuth)).status).toBe(401)
     } finally {
       await ctx?.close()
       await admin.context().close()

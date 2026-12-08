@@ -12,6 +12,7 @@
     "start": "node dist/main.js",
     "migrate": "tsx src/migrate.ts",
     "migrate:hostnames": "tsx src/migrateHostnames.ts",
+    "mfa:break-glass": "tsx src/mfaBreakGlass.ts",
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
@@ -21,6 +22,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "@simplewebauthn/server": "14.1.0",
     "hono": "^4.6.0",
     "nodemailer": "^10.6.0",
     "openflare-control": "workspace:*",

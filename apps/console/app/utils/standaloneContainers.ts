@@ -452,10 +452,22 @@ function hcOnTcpHttp(d: ContainerSpecDraft): boolean {
   )
 }
 
+/** Names that collide with static pages under `/apps` (`/apps/new`,
+ *  `/apps/registry-credentials`). The plane accepts them, but the console could
+ *  not open such an app, so the create form refuses them. */
+export const RESERVED_APP_NAMES: readonly string[] = ['new', 'registry-credentials']
+export function isReservedAppName(name: string): boolean {
+  return RESERVED_APP_NAMES.includes(name)
+}
+function reservedAppNameError(name: string): string {
+  return `"${name}" is reserved by the console; pick another name.`
+}
+
 export function createErrors(d: CreateDraft): string[] {
   const errors: string[] = []
   if (!DNS_LABEL.test(d.name))
     errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
+  else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
   if (d.project && !DNS_LABEL.test(d.project))
     errors.push('Project name must be a lowercase DNS label.')
   if (d.environment && !DNS_LABEL.test(d.environment))
@@ -617,8 +629,21 @@ export function containerStatusTone(
   }
 }
 
+/** Console list of standalone containers, shown to users as Apps. */
+export const APPS_PAGE = '/apps'
+export const NEW_APP_PAGE = '/apps/new'
+
+/** Console page of one app (a standalone container); `sub` is a tab path such as `/logs`. */
 export function standalonePath(c: { name: string; teamId: string }, sub = ''): string {
-  return `/containers/s/${encodeURIComponent(c.name)}${sub}?team=${encodeURIComponent(c.teamId)}`
+  return `${APPS_PAGE}/${encodeURIComponent(c.name)}${sub}?team=${encodeURIComponent(c.teamId)}`
+}
+
+/** Where an app's code comes from. Only prebuilt images exist today; upload
+ *  and repository sources are added by the phases that implement them. */
+export type AppSource = 'image'
+
+export function appSource(_row: { image?: string | null }): AppSource {
+  return 'image'
 }
 
 export function standaloneApiPath(cell: string, teamId: string, name?: string): string {
@@ -711,6 +736,7 @@ export function templateErrors(d: TemplateDraft): string[] {
   const errors: string[] = []
   if (!DNS_LABEL.test(d.name))
     errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
+  else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
   if (d.project && !DNS_LABEL.test(d.project))
     errors.push('Project name must be a lowercase DNS label.')
   if (d.environment && !DNS_LABEL.test(d.environment))

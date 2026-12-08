@@ -106,6 +106,8 @@ export function regexNegative(field) {
   if (!pattern) return null
   if (pattern.startsWith('^ofpg:')) return 'wrong-prefix:resource'
   if (pattern.includes('[a-z0-9-]{0,62}:')) return 'missing-colon'
+  // A negated control-character class accepts any printable text.
+  if (pattern.includes('\\p{Cc}')) return 'bell\u0007char'
   return 'not valid!'
 }
 

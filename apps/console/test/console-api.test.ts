@@ -34,6 +34,38 @@ describe('consoleApi request headers', () => {
   })
 })
 
+describe('consoleApi session expiry', () => {
+  const assign = vi.fn()
+  beforeEach(() => {
+    fetchMock.mockReset()
+    assign.mockReset()
+    vi.stubGlobal('location', { pathname: '/workers', search: '?team=a', hash: '', assign })
+  })
+
+  const reject = (statusCode: number, code: string) =>
+    fetchMock.mockRejectedValue({ statusCode, data: { error: { code, message: 'no' } } })
+
+  it('sends the browser to sign-in when the session ended', async () => {
+    for (const code of ['OF_SESSION_REQUIRED', 'OF_SESSION_INVALID']) {
+      reject(401, code)
+      await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 401, code })
+    }
+    expect(assign).toHaveBeenCalledTimes(2)
+    expect(assign).toHaveBeenLastCalledWith('/sign-in?next=%2Fworkers%3Fteam%3Da')
+  })
+
+  it('leaves other errors and the sign-in page alone', async () => {
+    reject(401, 'OF_UNAUTHORIZED')
+    await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 401 })
+    reject(403, 'OF_FORBIDDEN')
+    await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 403 })
+    vi.stubGlobal('location', { pathname: '/sign-in', search: '', hash: '', assign })
+    reject(401, 'OF_SESSION_REQUIRED')
+    await expect(consoleApi('/api/v1/cells')).rejects.toMatchObject({ status: 401 })
+    expect(assign).not.toHaveBeenCalled()
+  })
+})
+
 afterAll(() => {
   vi.unstubAllGlobals()
 })

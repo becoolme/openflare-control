@@ -16,6 +16,7 @@ export default defineConfig({
         'src/main.ts',
         'src/migrate.ts',
         'src/migrateHostnames.ts',
+        'src/mfaBreakGlass.ts',
         'src/seed.ts',
         'src/maintain.ts',
         'src/openapi/cli.ts',

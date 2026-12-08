@@ -166,6 +166,27 @@ export async function pruneRetention(
   d1TransferArtifacts?: D1TransferArtifactStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
+  // Dead console sessions carry no audit value of their own (sign-in,
+  // sign-out and revocation are audit events); keep them 30 days so the
+  // sessions list can still explain a recent forced sign-out.
+  await pool.query(
+    `delete from plane_console_sessions
+      where coalesce(revoked_at, least(expires_at, idle_expires_at)) < now() - interval '30 days'`
+  )
+  // An abandoned TOTP enrollment (never confirmed) stops being usable after
+  // ten minutes; drop its sealed secret a day later.
+  await pool.query(
+    `delete from plane_mfa_totp where confirmed_at is null and created_at < now() - interval '1 day'`
+  )
+  // WebAuthn challenges live five minutes; one never answered is dead.
+  await pool.query(`delete from plane_mfa_challenges where expires_at < now() - interval '1 hour'`)
+  // Attempt counters only matter while a window or lock is open, except the
+  // principal-wide strikes, which stay until a successful check or a reset.
+  await pool.query(
+    `delete from plane_mfa_attempts
+      where coalesce(locked_until, last_failure_at) < now() - interval '1 day'
+        and (bucket <> '*' or strikes = 0)`
+  )
   await pruneD1QueryInsights(pool)
   // OAuth rows are useful audit state after expiry/revocation, but the sealed
   // delegated management credential is not. Clear it independently of the
