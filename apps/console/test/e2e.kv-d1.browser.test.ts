@@ -138,14 +138,42 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
     EXECUTE: (op) => {
       const tables = dbTables(op.databaseId!)
       /** rows for one statement of the (possibly multi-statement) SQL */
-      const one = (sql: string): Record<string, unknown>[] => {
-        const ddl = /^SELECT sql FROM sqlite_master .*name = '([^']+)'/i.exec(sql)
-        if (ddl) return tables.has(ddl[1]!) ? [{ sql: `CREATE TABLE "${ddl[1]}" (...)` }] : []
+      const one = (sql: string, params: unknown[] = []): Record<string, unknown>[] => {
+        const ddl = /^SELECT (?:type, )?sql FROM sqlite_master .*name = '([^']+)'/i.exec(sql)
+        if (ddl)
+          return tables.has(ddl[1]!)
+            ? [{ type: 'table', sql: `CREATE TABLE "${ddl[1]}" (...)` }]
+            : []
         if (/sqlite_master/i.test(sql)) {
           const names = [...tables.keys()].sort()
           return /SELECT name, sql/i.test(sql)
             ? names.map((name) => ({ name, sql: `CREATE TABLE "${name}" (...)` }))
             : names.map((name) => ({ name }))
+        }
+        const insert = /^INSERT INTO "([^"]+)" \(([^)]*)\) VALUES (.+)$/i.exec(sql)
+        if (insert) {
+          const table = insert[1]!
+          const cols = insert[2]!.split(',').map((c) => c.trim().replace(/^"|"$/g, ''))
+          const rows = tables.get(table) ?? []
+          let p = 0
+          for (const tuple of insert[3]!.matchAll(/\(([^)]*)\)/g)) {
+            const valueCount = tuple[1]!.split(',').filter((v) => v.trim() === '?').length
+            const row: Record<string, unknown> = {}
+            for (let i = 0; i < valueCount; i++) row[cols[i]!] = params[p++]
+            if (!('id' in row)) {
+              row.id = rows.reduce((max, r) => Math.max(max, Number(r.id) || 0), 0) + 1
+            }
+            rows.push(row)
+          }
+          tables.set(table, rows)
+          return []
+        }
+        const defaultInsert = /^INSERT INTO "([^"]+)" DEFAULT VALUES$/i.exec(sql)
+        if (defaultInsert) {
+          const rows = tables.get(defaultInsert[1]!) ?? []
+          rows.push({ id: rows.reduce((max, r) => Math.max(max, Number(r.id) || 0), 0) + 1 })
+          tables.set(defaultInsert[1]!, rows)
+          return []
         }
         const create = /^CREATE TABLE "([^"]+)"/i.exec(sql)
         if (create) {
@@ -178,7 +206,12 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
         .filter(Boolean)
       return {
         status: 'DONE',
-        result: { results: parts.flatMap((p) => envelope(one(p)).results) },
+        result: {
+          results: parts.flatMap(
+            (p, i) =>
+              envelope(one(p, i === 0 ? ((op.payload.params as unknown[]) ?? []) : [])).results
+          ),
+        },
       }
     },
     MIGRATIONS_APPLY: (op) => {
@@ -835,6 +868,37 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       String(op.payload.sql).startsWith('PRAGMA table_info("users")')
     )
     expect(schemaOp).toHaveLength(1)
+
+    // ---- add data ----
+    await explorer.getByRole('button', { name: 'Add data' }).click()
+    const nameInput = explorer.getByLabel('name', { exact: true })
+    await shown(nameInput)
+    // an INTEGER PRIMARY KEY starts on "default" so SQLite assigns the rowid
+    expect(
+      await explorer.getByRole('button', { name: 'id default' }).getAttribute('aria-pressed')
+    ).toBe('true')
+    await nameInput.fill(`O'Brien; SELECT ✓`)
+    await explorer.getByRole('button', { name: 'note default' }).click()
+    await explorer.getByRole('button', { name: 'Insert', exact: true }).click()
+    await shown(explorer.getByText('1 row inserted'))
+    const insert = await cell.waitFor(
+      (op) => op.kind === 'EXECUTE' && String(op.payload.sql).startsWith('INSERT INTO "users"')
+    )
+    expect(insert.payload).toEqual({
+      sql: 'INSERT INTO "users" ("name") VALUES (?)',
+      params: [`O'Brien; SELECT ✓`],
+    })
+
+    // Copy as SQL emits the same literal statement
+    await nameInput.fill('copy me')
+    await explorer.getByRole('button', { name: 'Copy as SQL' }).click()
+    await shown(toast(page, 'SQL copied'))
+    expect(await clipboard(page)).toBe(`INSERT INTO "users" ("name") VALUES ('copy me');`)
+
+    // View rows invalidates and reloads Data with the new total
+    await explorer.getByRole('link', { name: 'View rows' }).click()
+    await shown(explorer.locator('td.mono', { hasText: `O'Brien; SELECT ✓` }))
+    await shown(explorer.getByText('1–2 of 2 rows'))
 
     // "Query in console" carries the page query over and runs it
     await explorer.getByRole('button', { name: 'Query in console' }).click()
