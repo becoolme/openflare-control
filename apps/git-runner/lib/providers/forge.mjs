@@ -113,6 +113,11 @@ export async function nodeHttpsStatusTransport(input) {
         (response) => {
           response.on('end', () => finish(null, response.statusCode ?? 0))
           response.on('error', finish)
+          // A socket torn down mid-body never emits 'end'; settle instead of
+          // waiting on a timer that may no longer have a live request to abort.
+          response.on('close', () =>
+            finish(new Error('forge commit status response closed before completion'))
+          )
           response.resume()
         }
       )
