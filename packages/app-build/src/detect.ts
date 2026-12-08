@@ -414,7 +414,9 @@ function detectPackageManager(
 ): PackageManagerSelection {
   const evidence: string[] = []
   const present = LOCKFILES.filter((lockfile) => hasRootFile(files, lockfile.name))
-  const declared = pkg?.packageManager?.match(/^(npm|pnpm|yarn)@([^\s]+)$/)
+  const declared = pkg?.packageManager?.match(
+    /^(npm|pnpm|yarn)@([0-9A-Za-z][0-9A-Za-z.+-]{0,127})$/
+  )
   let name: AppPackageManager
   let version: string | null = null
   let lockfile: string | null = null
@@ -511,7 +513,7 @@ function pythonEntryModule(files: readonly string[]): string | null {
 }
 
 function djangoWsgiModule(files: readonly string[]): string | null {
-  const wsgi = files.find((file) => file === 'wsgi.py' || file.endsWith('/wsgi.py'))
+  const wsgi = files.find((file) => /^(?:[A-Za-z_][A-Za-z0-9_]*\/)*wsgi\.py$/.test(file))
   if (!wsgi) return null
   return wsgi.replace(/\.py$/, '').replace(/\//g, '.')
 }
