@@ -234,14 +234,84 @@ OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
   nothing on their own.
 
 - **Not covered by the second factor.** The admin Bearer token used by
-  automation and operator API keys are **not** asked for a second factor;
-  treat them as secrets that bypass it. The step-up setting
-  `memberBearerAllowed` only concerns members without a factor.
+  automation, operator API keys (`ofk_`), worker tokens (`ofw_`) and MCP
+  calls are **not** asked for a second factor, at sign-in or at step-up;
+  treat them as secrets that bypass it. Issuing each of them is itself a
+  protected step-up action ([Step-up](#step-up)).
 
 Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
 code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
 rotation, pending gating, replay, concurrent and per-address attempt limits,
 removal revoking other sessions, legacy Basic, member reset, break-glass).
+
+### Step-up
+
+A verified console session can be asked to confirm a second factor again
+before a protected management action. The catalog (`stepUp/catalog.ts`,
+`GET /api/v1/auth/step-up/actions`) maps every protected route to one action
+id with a risk and a recommended mode; the policy
+(`GET`/`PUT /api/v1/auth/step-up/policy`, master or admin session only,
+`403 OF_STEP_UP_MASTER_ONLY` otherwise) sets each action to `off`, `grace` or
+`always`. Always-protected actions (changing the policy, enrolling or
+removing a factor, regenerating recovery codes, resetting a member's factor)
+cannot be set to `off`. A preset (`recommended`, `strict`, `off`) resets every
+action; with no row stored the policy is `recommended`, which protects CLI
+login approval (`cli_auth.approve`), API key creation (`api_keys.create`) and
+MCP consent (`mcp.consent.approve`) among others.
+
+- **Enforcement.** `stepUpMiddleware` (`stepUp/enforce.ts`) runs on
+  `/api/v1/*` after authentication and before the handler, so a caller may be
+  asked to step up before the handler's own authorization refuses it.
+  - `grace`: passes when the session verified a factor (at sign-in or by a
+    step-up) within `graceMinutes` (1–60, default 5).
+  - `always`: passes only with `x-openflare-step-up: ofsu_…`, a single-use
+    token minted for this session, this action and this request path,
+    valid for two minutes. A token for anything else is refused and left
+    unspent. Expired tokens are pruned when new ones are minted.
+  - Otherwise `403 OF_STEP_UP_REQUIRED` with `action`, `label`, `methods`
+    (what the caller can verify with: `passkey`, `totp`, `recovery`),
+    `mode` and `resource` next to `code` and `message`, audited as
+    `auth.step_up.denied` (`details.stepUpAction`, `mode`, `reason`:
+    `never_verified`, `grace_expired`, `token_missing`, `token_invalid` or
+    `member_credential`; budgeted).
+- **Confirming.** `POST /api/v1/auth/verify` with `purpose: "step_up"`,
+  `action` and `resource` (as returned in the 403) and a TOTP code, a
+  recovery code or a passkey assertion. A passkey must answer a challenge
+  from `POST /api/v1/auth/verify/options` issued for the same purpose,
+  action and resource. The session keeps its token and its step-up time is
+  renewed (opening the grace window); for an `always` action the answer
+  carries `stepUpToken`. Audited as `auth.step_up.succeeded` /
+  `auth.step_up.failed`; failures share the second-factor attempt limits,
+  and a lockout from repeated failures is notified
+  (`auth.second_factor.repeated_failures`).
+- **Principals.**
+  - Console sessions are enforced once the principal holds a factor. A
+    session without one is not (it has nothing to confirm with);
+    `requireEnrollment` governs it instead.
+  - A member's `ofm_` credential (Bearer or legacy Basic) cannot step up: a
+    protected action is refused with `methods: []`, unless the policy sets
+    `memberBearerAllowed`. The MCP consent form refuses a member credential
+    the same way.
+  - The master admin token, API keys (`ofk_`), worker tokens (`ofw_`) and
+    MCP calls are not enforced.
+- **Exempt from the middleware.** Removing a factor and regenerating
+  recovery codes check a fresh proof carried in the body (above), which is
+  stronger than either mode. Adding a factor next to an existing one
+  (`auth.mfa.enroll`) is always protected.
+- **`requireEnrollment`** (`off`, `admin`, `everyone`). While it applies to
+  a session whose principal has no factor, the session reaches only session
+  housekeeping and enrollment routes (`GET /auth/session`, `/auth/sign-out`,
+  `/auth/sessions…`, `GET /auth/mfa`, `POST /auth/mfa/totp`,
+  `/auth/mfa/totp/confirm`, `/auth/mfa/passkeys/options`,
+  `/auth/mfa/passkeys`); anything else is `403 OF_ENROLLMENT_REQUIRED`, and
+  `GET /auth/session` reports `enrollmentRequired`. `signInRequired: false`
+  stops asking for the factor at sign-in (step-up still asks).
+
+Pinned by `stepUp.unit.test.ts` (catalog coverage, presets, policy
+validation), `stepUp.e2e.test.ts` (policy API), `stepUpEnforce.e2e.test.ts`
+(grace, always tokens and their binding, member credentials, unenforced
+principals, enrollment gate, audit), the negatives in `authz.e2e.test.ts`
+and the console's `e2e.backend.test.ts` and `e2e.stepup.browser.test.ts`.
 
 ## Tenancy boundary
 
@@ -372,6 +442,32 @@ Responses never return the generic-webhook signing secret except from create and
 path-masked because the URL itself is the credential. Delivery egress goes through
 the shared SSRF guard in `outboundUrl.ts` (see `docs/notifications.md`).
 Pinned by the notification-channel block in `authz.e2e.test.ts`.
+
+## Metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/:ruleId` have no API-key resource segment, so no
+API key (not even `*`) reaches them. The master principal (the master token
+or an admin console session, resolved by the `/api/v1/*` middleware and read
+with `isMaster`) manages every rule, including platform-global rules
+(`teamId: null`), which no member can create, read or change.
+
+Members (console session or `ofm_` credential) pass `authorizeMemberRoute`
+for these paths because the team is only known inside the handler: in the
+body on create, in the stored row on update and delete. The handler then
+checks the member's `plane_team_members` row for that team: any grant lists
+the team's rules, `deployer` creates, updates and deletes them. A rule of
+another team, or a global rule, answers `404` on update and delete so its
+existence does not leak. Team rules are limited to the `container` and
+`tenant` buckets, and the team label is forced into `match` server-side, so a
+team rule can only ever evaluate that team's series.
+
+Creating a rule is capped at 50 rules per team (global rules count as one
+scope; `409 OF_ALERT_RULE_LIMIT`). The mutations are step-up actions
+`metrics.alert_rule.create`, `metrics.alert_rule.update` and
+`metrics.alert_rule.delete` (operations category, `off` under Recommended),
+and are audited as `alert_rule.create`, `alert_rule.update` and
+`alert_rule.delete`. Pinned by `metricAlerts.e2e.test.ts`.
 
 ## Container exec
 

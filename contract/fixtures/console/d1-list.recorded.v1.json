@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "operation": "GET /api/v1/cells/ce2e-4f30f9/d1/databases?teamId=...",
+  "operation": "GET /api/v1/cells/ce2e-4e90b8/d1/databases?teamId=...",
   "source": "real Plane through real Console authenticated proxy",
-  "recordedAt": "2026-12-08T04:06:40.897Z",
+  "recordedAt": "2026-12-08T05:42:50.880Z",
   "redaction": "test fixture identifiers are synthetic e2e values; secrets are absent by contract",
   "response": {
     "status": 200,
@@ -10,11 +10,11 @@
       "data": {
         "databases": [
           {
-            "database_id": "e6f5fad3627976b765da2e1a95",
-            "team_id": "ce2e-team-4f30f9",
-            "cluster_id": "ce2e-4f30f9",
+            "database_id": "011770f6dda5befe6c940d3abb",
+            "team_id": "ce2e-team-4e90b8",
+            "cluster_id": "ce2e-4e90b8",
             "name": "e2e-db",
-            "created_at": "2026-12-08T04:06:40.674Z",
+            "created_at": "2026-12-08T05:42:49.879Z",
             "writer_epoch": 1,
             "writer_addr": null,
             "writer_lsn": null,

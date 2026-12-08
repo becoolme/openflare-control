@@ -316,6 +316,23 @@ maybe('TOTP second factor e2e', () => {
     expect(after.body.data.totp.enrolled).toBe(true)
     expect(after.body.data.recoveryCodes.remaining).toBe(10)
 
+    // Enrolling proved the new factor, not a step-up: the grace window is
+    // still closed, so starting another enrollment (always protected) asks.
+    const unconfirmed = await call('POST', '/api/v1/auth/mfa/totp', session(enrolled, true), {
+      password: credential,
+    })
+    expect(unconfirmed.status).toBe(403)
+    expect(unconfirmed.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'auth.mfa.enroll',
+    })
+    const stepped = await call('POST', '/api/v1/auth/verify', session(enrolled, true), {
+      purpose: 'step_up',
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(stepped.status, stepped.text).toBe(200)
+
     // One factor per principal; confirming again finds nothing pending.
     const again = await call('POST', '/api/v1/auth/mfa/totp', session(enrolled, true), {
       password: credential,

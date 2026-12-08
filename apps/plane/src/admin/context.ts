@@ -55,6 +55,9 @@ export interface AdminDeps {
   /** age X25519 recipients container volume archives are sealed to
       (OPENFLARE_BACKUP_AGE_RECIPIENTS). Empty: volume backups are refused. */
   backupAgeRecipients?: readonly string[]
+  /** How long a deploy waits for its pre-deploy volume backups before
+      failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
+  preDeployBackupTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
@@ -62,6 +65,9 @@ export interface AdminDeps {
   d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed. Absent in tests that do not exercise it;
+      the route then reports a neutral 503 instead of inventing advisories. */
+  advisories?: import('../advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
       Only safe when every request reaches the plane through a proxy that
       overwrites the header. */
@@ -69,12 +75,12 @@ export interface AdminDeps {
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest
-  /** TLS verification lifecycle for custom hostnames. Absent in tests that
-      do not exercise it: the on-demand endpoint then fails closed with 503
-      and hostnames simply expose no TLS state. */
   /** Notification transports (SMTP, webhook egress policy). Absent: email
       channels are rejected and webhooks use the production policy. */
   notifications?: import('../notifications/outbox.js').NotificationsConfig
+  /** TLS verification lifecycle for custom hostnames. Absent in tests that
+      do not exercise it: the on-demand endpoint then fails closed with 503
+      and hostnames simply expose no TLS state. */
   tlsVerification?: {
     probe: import('../tlsProbe.js').TlsProbeFn
     probeConfig: import('../tlsProbe.js').TlsProbeConfig
@@ -82,6 +88,8 @@ export interface AdminDeps {
     /** Sweep cadence — read paths derive verdict staleness from it. */
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
 }
 
 export {

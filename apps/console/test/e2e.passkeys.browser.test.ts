@@ -13,6 +13,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright'
 import { PASSWORD, bootHarness, type Harness } from './harness.js'
 
+// WebAuthn ceremonies and page reloads are slow on a loaded runner: give
+// each poll more than the default second.
+const poll = <T>(read: () => T | Promise<T>) => expect.poll(read, { timeout: 10_000 })
+
 const run =
   !!process.env.DATABASE_URL && existsSync(join(process.cwd(), '.output/public/index.html'))
 
@@ -80,16 +84,14 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
       // --- register from Settings
       await page.goto(origin + '/settings', { waitUntil: 'domcontentloaded' })
       const panel = page.locator('[data-test="security-two-factor"]')
-      await expect
-        .poll(() => panel.locator('[data-test="mfa-status"]').textContent())
-        .toContain('Off')
+      await poll(() => panel.locator('[data-test="mfa-status"]').textContent()).toContain('Off')
       expect(await panel.locator('[data-test="passkey-unavailable"]').count()).toBe(0)
       await panel.getByRole('button', { name: 'Add passkey' }).click()
       await panel.getByLabel('Passkey name').fill('Ops laptop')
       // Registering asks for the sign-in password again.
       await panel.getByLabel('Current password').fill(PASSWORD + '-wrong')
       await panel.getByRole('button', { name: 'Continue' }).click()
-      await expect.poll(() => panel.getByRole('alert').textContent()).toContain('incorrect')
+      await poll(() => panel.getByRole('alert').textContent()).toContain('incorrect')
       expect(await authenticator.credentials()).toHaveLength(0)
       const cookieBefore = await sessionCookie(ctx)
       await panel.getByLabel('Current password').fill(PASSWORD)
@@ -97,10 +99,10 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
 
       // The first factor issues the recovery codes, once.
       const shown = panel.locator('[data-test="mfa-recovery-codes"] li')
-      await expect.poll(() => shown.count()).toBe(10)
-      await expect
-        .poll(() => panel.locator('[data-test="passkey-name"]').allTextContents())
-        .toEqual(['Ops laptop'])
+      await poll(() => shown.count()).toBe(10)
+      await poll(() => panel.locator('[data-test="passkey-name"]').allTextContents()).toEqual([
+        'Ops laptop',
+      ])
       // Registering swapped the session cookie for a new, verified one.
       const cookieAfter = await sessionCookie(ctx)
       expect(cookieAfter).toMatch(/^ofs_[0-9a-f]{64}$/)
@@ -110,7 +112,7 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
       expect(held[0]!.isResidentCredential).toBe(true)
       expect(held[0]!.rpId).toBe('localhost')
       await panel.getByRole('button', { name: 'I saved them' }).click()
-      await expect.poll(() => shown.count()).toBe(0)
+      await poll(() => shown.count()).toBe(0)
       // The plane stores the public key, never anything secret; the audit
       // trail names the passkey and nothing more.
       const stored = await h.pool.query(
@@ -124,15 +126,15 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
         )
         return JSON.stringify(rows[0]?.details ?? null)
       }
-      await expect.poll(() => auditDetails('auth.mfa.enrolled')).toContain('Ops laptop')
+      await poll(() => auditDetails('auth.mfa.enrolled')).toContain('Ops laptop')
       expect(await auditDetails('auth.mfa.enrolled')).not.toMatch(/publicKey|public_key/)
 
       // --- sign out, sign back in with the passkey (offered first)
       await signOut(page)
       await signInWithPassword(page)
-      await expect
-        .poll(() => page.getByRole('heading', { name: 'Two-factor authentication' }).count())
-        .toBe(1)
+      await poll(() =>
+        page.getByRole('heading', { name: 'Two-factor authentication' }).count()
+      ).toBe(1)
       const blocked = await page.request.get(origin + '/api/v1/cells')
       expect(blocked.status()).toBe(403)
       // The authenticator app and recovery codes stay available as fallbacks.
@@ -145,29 +147,27 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
         "select last_used_at from plane_mfa_passkeys where principal_kind='admin'"
       )
       expect(used.rows[0]?.last_used_at).not.toBeNull()
-      await expect.poll(() => auditDetails('auth.second_factor.succeeded')).toContain('Ops laptop')
+      await poll(() => auditDetails('auth.second_factor.succeeded')).toContain('Ops laptop')
 
       // --- rename, then remove with a passkey proof
       await page.goto(origin + '/settings', { waitUntil: 'domcontentloaded' })
-      await expect
-        .poll(() => panel.locator('[data-test="passkey-name"]').allTextContents())
-        .toEqual(['Ops laptop'])
+      await poll(() => panel.locator('[data-test="passkey-name"]').allTextContents()).toEqual([
+        'Ops laptop',
+      ])
       await panel.getByRole('button', { name: 'Rename' }).click()
       await panel.getByLabel('New name').fill('Alice laptop')
       await panel.getByRole('button', { name: 'Save' }).click()
-      await expect
-        .poll(() => panel.locator('[data-test="passkey-name"]').allTextContents())
-        .toEqual(['Alice laptop'])
+      await poll(() => panel.locator('[data-test="passkey-name"]').allTextContents()).toEqual([
+        'Alice laptop',
+      ])
       await panel.locator('[data-test="passkey-remove"]').click()
       await panel.getByRole('button', { name: 'Remove "Alice laptop"' }).click()
-      await expect
-        .poll(() => panel.getByRole('status').textContent())
-        .toContain('Two-factor authentication is off')
+      await poll(() => panel.getByRole('status').textContent()).toContain(
+        'Two-factor authentication is off'
+      )
       // The status message can render before the refreshed list does.
-      await expect.poll(() => panel.locator('[data-test="passkey-item"]').count()).toBe(0)
-      await expect
-        .poll(() => panel.locator('[data-test="mfa-status"]').textContent())
-        .toContain('Off')
+      await poll(() => panel.locator('[data-test="passkey-item"]').count()).toBe(0)
+      await poll(() => panel.locator('[data-test="mfa-status"]').textContent()).toContain('Off')
 
       // --- password alone signs in again
       await signOut(page)
@@ -192,9 +192,9 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
       expect(res.status()).toBe(201)
       await page.goto(other + '/settings', { waitUntil: 'domcontentloaded' })
       const panel = page.locator('[data-test="security-two-factor"]')
-      await expect
-        .poll(() => panel.locator('[data-test="passkey-unavailable"]').textContent())
-        .toContain(`Passkeys work on ${origin}`)
+      await poll(() => panel.locator('[data-test="passkey-unavailable"]').textContent()).toContain(
+        `Passkeys work on ${origin}`
+      )
       expect(await panel.getByRole('button', { name: 'Add passkey' }).count()).toBe(0)
     } finally {
       await ctx.close()

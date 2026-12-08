@@ -279,6 +279,63 @@ describe('container_mem', () => {
   })
 })
 
+describe('user rule candidates', () => {
+  const userFiring = (ruleId: string, subject: string): AlertEvent => ({
+    rule: `user:${ruleId}`,
+    subject,
+    teamId: 'team-a',
+    state: 'firing',
+    startedAt: NOW - 10 * MIN,
+    detail: { ruleId },
+  })
+  const withExtra = (extra: Parameters<typeof evaluateAlerts>[6], now = NOW) =>
+    evaluateAlerts(store, state, async () => [], now, notify, undefined, extra)
+
+  it('still evaluates built-ins and holds user alerts when user rules throw', async () => {
+    writeDisk(11, 0.95)
+    await state.save(userFiring('ar_1', 'container:team-a:ctr-1'))
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const events = await withExtra(async () => {
+        throw new Error('database unavailable')
+      })
+      expect(events.map((e) => [e.rule, e.state])).toEqual([['disk_full', 'firing']])
+      expect(error).toHaveBeenCalledTimes(1)
+    } finally {
+      error.mockRestore()
+    }
+    expect(state.rows.get('user:ar_1\u0000container:team-a:ctr-1')?.state).toBe('firing')
+  })
+
+  it('keeps held rules firing and resolves missing subjects of other rules', async () => {
+    await state.save(userFiring('ar_held', 'container:team-a:ctr-1'))
+    await state.save(userFiring('ar_gone', 'container:team-a:ctr-2'))
+    const events = await withExtra(async () => ({
+      candidates: [],
+      held: new Set(['user:ar_held']),
+    }))
+    expect(events.map((e) => [e.rule, e.state])).toEqual([['user:ar_gone', 'resolved']])
+    expect(state.rows.get('user:ar_held\u0000container:team-a:ctr-1')?.state).toBe('firing')
+  })
+
+  it('resolves a held rule subject that is present and no longer breaching', async () => {
+    await state.save(userFiring('ar_held', 'container:team-a:ctr-1'))
+    const events = await withExtra(async () => ({
+      candidates: [
+        {
+          rule: 'user:ar_held',
+          subject: 'container:team-a:ctr-1',
+          teamId: 'team-a',
+          firing: false,
+          detail: {},
+        },
+      ],
+      held: new Set(['user:ar_held']),
+    }))
+    expect(events.map((e) => [e.rule, e.state])).toEqual([['user:ar_held', 'resolved']])
+  })
+})
+
 describe('resolved alert retention', () => {
   it('asks the state store to prune resolved alerts past the retention window', async () => {
     await evaluate()

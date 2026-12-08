@@ -3,7 +3,7 @@ import { storeCellReport } from './resourceHistory.js'
 import type { MetricsStore } from './metrics/store.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   OfControlError,
   bundleKeyFor,
@@ -36,6 +36,7 @@ import {
   browserRunArtifactRef,
   contentTypeMatchesAction,
 } from './browserRunArtifacts.js'
+import { browserRunPayloadForCell } from './browserRunPayload.js'
 import {
   D1_TRANSFER_ARTIFACT_ID_SHAPE,
   D1_TRANSFER_BYTES_HEADER,
@@ -58,6 +59,7 @@ import {
   BACKUP_LEGACY_LEASE_MS,
   expireStaleBackupJobs,
 } from './backupLeases.js'
+import { enqueueBackupJob } from './backupEnqueue.js'
 import { mapBackupSettings } from './admin/volumeBackups.js'
 import { VOLUME_BACKUP_OP_KIND } from './volumeBackups.js'
 import {
@@ -74,6 +76,7 @@ import {
   volumeBackupDoneRef,
 } from './cellVolumeBackups.js'
 import { enqueueNotification } from './notifications/outbox.js'
+import { StepUpRequiredError } from './stepUp/enforce.js'
 
 const meterBatchSchema = z
   .object({
@@ -180,18 +183,25 @@ export interface AppDeps {
   assetStore?: import('./assetStore.js').AssetStore
   /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
   githubWebhookSecret?: string
+  /** Compare-API fallback settings for changed-file routing (tests inject fetch). */
+  gitCompare?: import('./gitPushChangedFiles.js').PushCompareDeps
   /** Scoped backup-runner credential for /api/internal/backup. */
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
   /** age recipients container volume archives are sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** How long a deploy waits for its pre-deploy volume backups before
+      failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
+  preDeployBackupTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
+  advisories?: import('./advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
@@ -207,6 +217,8 @@ export interface AppDeps {
     pendingWindowMs: number
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
   /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
   mcp?: Partial<McpOauthConfig>
 }
@@ -330,14 +342,41 @@ function parsePromotionResult(
   return { epoch, lsn, writerAddr }
 }
 
-function errorResponse(c: Context, error: unknown): Response {
+function isForeignKeyViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23503'
+  )
+}
+
+export function errorResponse(c: Context, error: unknown): Response {
   if (error instanceof OfControlError) {
     return c.json(
       {
         data: null,
-        error: { code: error.errorCode ?? 'REQUEST_REJECTED', message: error.message },
+        error: {
+          code: error.errorCode ?? 'REQUEST_REJECTED',
+          message: error.message,
+          ...(error instanceof StepUpRequiredError ? error.responseFields : {}),
+        },
       },
       error.status as 400
+    )
+  }
+  if (isForeignKeyViolation(error)) {
+    const pg = error as { constraint?: unknown; table?: unknown }
+    console.warn('[openflare-plane] foreign key conflict:', {
+      constraint: typeof pg.constraint === 'string' ? pg.constraint : null,
+      table: typeof pg.table === 'string' ? pg.table : null,
+    })
+    return c.json(
+      {
+        data: null,
+        error: {
+          code: 'OF_RESOURCE_REFERENCED',
+          message: 'Resource is still referenced; delete dependent resources first or retry',
+        },
+      },
+      409
     )
   }
   // Unknown failures are a server fault: log the name/message (never the
@@ -415,21 +454,13 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/backup/jobs', async (c) => {
     const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
     if (!body.success) throw new OfControlError(400, 'Invalid backup job request')
-    // A dead runner's job must not hold the serialization slot forever.
-    await expireStaleBackupJobs(deps.pool)
-    const busy = await deps.pool.query(
-      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
-    )
-    if (busy.rows.length > 0) {
-      throw new OfControlError(409, 'A backup job is already active', 'OF_BACKUP_BUSY')
-    }
-    const id = randomBytes(13).toString('hex')
-    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
-      id,
-      body.data.kind ?? 'scheduled',
-      'pending',
-    ])
-    return c.json({ data: { id } }, 201)
+    // The insert is the single-flight check: race with the operator surface is
+    // decided by the one-active unique index, not by a separate read.
+    const job = await enqueueBackupJob(deps.pool, {
+      kind: body.data.kind ?? 'scheduled',
+      busyMessage: 'A backup job is already active',
+    })
+    return c.json({ data: { id: job.id } }, 201)
   })
 
   app.post('/api/internal/backup/jobs/claim', async (c) => {
@@ -688,6 +719,7 @@ export function createApp(deps: AppDeps): Hono {
     handler: createPreviewHandler({
       ...(previewDomain ? { previewDomain } : {}),
       ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
+      ...(deps.consolePublicOrigin ? { consoleBaseUrl: deps.consolePublicOrigin } : {}),
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>
@@ -697,6 +729,7 @@ export function createApp(deps: AppDeps): Hono {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
     previews,
+    ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
   // all-in-one Traefik template exposes these exact POST paths on the same
@@ -707,6 +740,7 @@ export function createApp(deps: AppDeps): Hono {
         pool: deps.pool,
         secrets: deps.secrets,
         previews,
+        ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
       })
     }
   }
@@ -1248,7 +1282,7 @@ export function createApp(deps: AppDeps): Hono {
             kind: r.kind,
             workerId: r.worker_id ?? '',
             resourceKey: r.resource_key ?? '',
-            payload: r.payload,
+            payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload),
             expiresAt: r.expires_at ? Math.floor(new Date(r.expires_at).getTime() / 1000) : null,
           })),
         },

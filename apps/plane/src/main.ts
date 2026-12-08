@@ -7,12 +7,14 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { parseCertificateTakeoverDays } from './certificateStore.js'
 import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
+import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
@@ -26,6 +28,7 @@ import {
   logNotify,
   pgAlertStateStore,
 } from './metrics/alerts.js'
+import { evaluateUserRules } from './metrics/userRules.js'
 import {
   DEFAULT_TLS_PROBE_INTERVAL_MS,
   DEFAULT_TLS_PROBE_PENDING_MS,
@@ -358,6 +361,7 @@ if (secretsKey.length < 32) {
 const metrics = openMetrics(process.env)
 const tlsProbeSettings = parseTlsProbeConfig()
 const secrets = createSecretsCipher(secretsKey)
+const certificateTakeoverDays = parseCertificateTakeoverDays()
 
 function intEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name]
@@ -381,6 +385,7 @@ const certExpiryWarnDays = intEnv(
   1,
   90
 )
+const advisories = new AdvisoryService(pool, advisoryConfigFromEnv())
 const app = createApp({
   metrics,
   // Preserve an explicit empty string as invalid input instead of silently
@@ -406,6 +411,7 @@ const app = createApp({
   // Worker secrets get an independent at-rest key: rotating
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.
   secrets,
+  certificateTakeoverDays,
   notifications: notificationsConfig,
   assetStore,
   browserRunArtifactStore,
@@ -421,6 +427,9 @@ const app = createApp({
   backupToken: backupToken || undefined,
   backupDir,
   backupAgeRecipients,
+  preDeployBackupTimeoutMs: process.env.PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS
+    ? Number(process.env.PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS)
+    : undefined,
   trustProxy: process.env.PLANE_TRUST_PROXY === '1' || process.env.PLANE_MCP_TRUST_PROXY === '1',
   tlsVerification: {
     probe: probeHostnameTls,
@@ -429,6 +438,7 @@ const app = createApp({
     intervalMs: tlsProbeSettings.intervalMs,
   },
   mcp: parseMcpConfig(),
+  advisories,
 })
 
 console.log(`openflare-plane listening on :${port}`)
@@ -439,6 +449,7 @@ console.log(
     `sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })
+advisories.start()
 
 // Rollup and retention for the sqlite metrics store. The first round runs from
 // a timer after boot, and every round yields to the event loop between steps.
@@ -462,7 +473,8 @@ const metricsRunner = startMetricsRunner({
         logNotify(event)
         await notifyAlert(event)
       },
-      alertConfigFromEnv(process.env)
+      alertConfigFromEnv(process.env),
+      () => evaluateUserRules(metrics, pool, Date.now())
     )
   },
   log: (msg, extra) => console.log(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
@@ -651,6 +663,7 @@ const shutdown = async (signal: string): Promise<void> => {
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
   jobSweeper.stop()
+  advisories.stop()
   await metricsRunner.stop()
   await notificationLoop?.stop()
   await pool.end()

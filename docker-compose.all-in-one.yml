@@ -72,19 +72,16 @@ services:
       # exclusions. The installer writes this exact comma-separated set;
       # the default mirrors plane's secure built-in list for dev compose.
       PLANE_RESERVED_WORKER_LABELS: ${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
+      # Imported acme.json certificates stop being served this many days before
+      # expiry, handing renewal to the normal ACME resolver.
+      PLANE_CERT_RENEWAL_TAKEOVER_DAYS: ${PLANE_CERT_RENEWAL_TAKEOVER_DAYS:-7}
       # M9: secrets arrive as files (compose secrets), never container env.
       # DATABASE_URL embeds the postgres password, so it is never interpolated
       # here: the installer writes the assembled URL mode 0600 under the
       # config-root secrets directory and the plane reads the mounted file.
+      # Images older than the file-secret mechanism are not supported by this
+      # file; pin such deployments to the compose file from their release.
       DATABASE_URL_FILE: /run/secrets/database_url
-      # Backward-compatible credential pass: images up to and including v0.7.4
-      # read DATABASE_URL directly and predate the file-secret mechanism, so
-      # the prebuilt quickstart cannot boot without this variable. Newer plane
-      # builds prefer the file and ignore the env value when both exist. The
-      # composite exposes nothing marginal — the same password already renders
-      # into the postgres service environment — and the installer-generated
-      # charset is RFC 3986 unreserved, so it embeds without percent-encoding.
-      DATABASE_URL: 'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane'
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
       # SQLite metrics store. Deliberately not part of the backup set: it is
@@ -110,6 +107,12 @@ services:
       # archives to these before upload; empty means volume backups are
       # refused (409 OF_VOLUME_BACKUP_NO_ENCRYPTION). Identities are rejected.
       OPENFLARE_BACKUP_AGE_RECIPIENTS: ${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
+      # Signed release advisories. Empty values keep the bundled feed URL and
+      # public keys; a self-hosted mirror/private feed can override both.
+      OPENFLARE_ADVISORY_FEED_ENABLED: ${OPENFLARE_ADVISORY_FEED_ENABLED:-1}
+      OPENFLARE_ADVISORY_FEED_URL: ${OPENFLARE_ADVISORY_FEED_URL:-}
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: ${OPENFLARE_ADVISORY_PUBLIC_KEYS:-}
+      OPENFLARE_IMAGE_DIGESTS: ${OPENFLARE_IMAGE_DIGESTS:-}
       # Optional GitHub webhook ingress preparation. Empty means disabled;
       # the installer writes these exact container paths only when the
       # operator explicitly opts into gitdeploy. Compose has no per-service
@@ -333,6 +336,11 @@ services:
       OPENFLARE_COSIGN_BIN: ${OPENFLARE_COSIGN_BIN:-}
       OPENFLARE_COSIGN_URL: ${OPENFLARE_COSIGN_URL:-}
       OPENFLARE_COSIGN_SHA256: ${OPENFLARE_COSIGN_SHA256:-}
+      # Same signed advisory feed and bundled keys as the plane.
+      OPENFLARE_ADVISORY_FEED_ENABLED: ${OPENFLARE_ADVISORY_FEED_ENABLED:-1}
+      OPENFLARE_ADVISORY_FEED_URL: ${OPENFLARE_ADVISORY_FEED_URL:-}
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: ${OPENFLARE_ADVISORY_PUBLIC_KEYS:-}
+      OPENFLARE_IMAGE_DIGESTS: ${OPENFLARE_IMAGE_DIGESTS:-}
     secrets:
       - openflare_updater_token
     volumes:
@@ -855,6 +863,9 @@ services:
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
       OF_CELL_ID: ${OF_CELL_ID:-local}
       TRAEFIK_DYNAMIC_DIR: /dynamic-out
+      # Traefik sees the same host directory at /dynamic; certificate file
+      # references in the rendered dynamic config must use that path.
+      TRAEFIK_DYNAMIC_CONTAINER_DIR: /dynamic
       TLS_MATERIALIZER_FAILURE_FILE: /tmp/openflare-tls-materializer.failed
     secrets:
       - plane_admin_token
@@ -966,8 +977,11 @@ secrets:
   # The plane's database credential is the full postgres URL assembled from
   # the persisted POSTGRES_PASSWORD. Like the Cloudflare tokens below it is
   # file-backed from the config-root secrets directory (installer-written,
-  # mode 0600), so the password never passes through environment interpolation
-  # or the rendered compose model and never lands in `docker inspect` env. A
+  # mode 0600), so the assembled URL itself never passes through environment
+  # interpolation or the rendered compose model and never lands in
+  # `docker inspect` env. POSTGRES_PASSWORD still reaches the postgres service
+  # (and backup-runner's PGPASSWORD) as environment because those upstream
+  # images require it; that is the documented remaining env exposure. A
   # missing file fails `compose up` closed.
   # Ownership contract: compose bind-mounts file secrets with host ownership
   # intact (uid/gid/mode grants are ignored outside swarm) and the plane runs
