@@ -625,6 +625,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   containers: [
     ['containers.create', 'low', 'Create a container service', [`POST ${TEAM}/containers`]],
+    [
+      'containers.compose.import',
+      'low',
+      'Review a compose file import',
+      [`POST ${TEAM}/compose/import`],
+    ],
+    [
+      'containers.compose.deploy',
+      'medium',
+      'Deploy services from a reviewed compose file',
+      [`POST ${TEAM}/compose/deploy`],
+    ],
     ['containers.update', 'medium', 'Change a container service', [`PATCH ${CONTAINER}`]],
     [
       'containers.deploy',

@@ -724,6 +724,96 @@ export function templatesApiPath(cell: string, teamId: string): string {
   return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/container-templates`
 }
 
+/* ---------- compose import ---------- */
+
+export interface ComposeIssue {
+  severity: 'error' | 'warning'
+  code: string
+  service?: string
+  path: string
+  message: string
+}
+
+export interface ComposeServicePreview {
+  name: string
+  composeName: string
+  image: string
+  command?: string[]
+  args?: string[]
+  env: { name: string; value: string }[]
+  secrets: { name: string }[]
+  ports: {
+    name: string
+    containerPort: number
+    protocol: 'tcp'
+    published: number | null
+    hostIp: string | null
+  }[]
+  volumes: { name: string; mountPath: string; readOnly: boolean; sizeGb: number; source: string }[]
+  dependsOn: { service: string; condition: string }[]
+  healthcheck?: {
+    test: string[]
+    intervalSecs: number
+    timeoutSecs: number
+    retries: number
+    startPeriodSecs: number
+  }
+  restartPolicy: RestartPolicy
+  replicas: number
+  readonlyRootfs: boolean
+  networkMode: string | null
+  pid: string | null
+}
+
+export interface ComposeFieldDiff {
+  field: string
+  from: unknown
+  to: unknown
+}
+
+export interface ComposePreviewService {
+  name: string
+  composeName: string
+  action: 'create' | 'conflict'
+  changes: ComposeFieldDiff[]
+  service: ComposeServicePreview
+}
+
+export interface ComposePreview {
+  revision: string
+  compose: { name: string | null; project: string; environment: string }
+  services: ComposePreviewService[]
+  skippedServices: string[]
+  issues: ComposeIssue[]
+  canDeploy: boolean
+}
+
+export interface ComposeDeployResult {
+  revision: string
+  compose: { name: string | null; project: string; environment: string }
+  services: {
+    name: string
+    composeName: string
+    container: StandaloneContainer & { name: string; teamId: string }
+    deployment: StandaloneDeployment
+    revision: number | null
+  }[]
+  skippedServices: string[]
+  issues: ComposeIssue[]
+}
+
+export function composeImportApiPath(cell: string, teamId: string, action: 'import' | 'deploy') {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/compose/${action}`
+}
+
+/** One-line summary of a diff value; arrays and objects are JSON. */
+export function composeDiffValue(value: unknown): string {
+  if (value === null || value === undefined) return '—'
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value)
+}
+
 export function templateDraftFor(
   t: ContainerTemplateInfo,
   prev?: Partial<TemplateDraft>
