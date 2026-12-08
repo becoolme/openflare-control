@@ -153,7 +153,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       },
       "post": {
         "operationId": "post_api_keys",
@@ -328,7 +329,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/api-keys/{id}": {
@@ -388,7 +390,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       },
       "patch": {
         "operationId": "patch_api_keys_by_id",
@@ -524,7 +527,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/audit-events": {
@@ -926,7 +930,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/mfa/passkeys": {
@@ -1110,7 +1115,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/mfa/passkeys/{id}": {
@@ -1308,7 +1314,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       },
       "patch": {
         "operationId": "patch_auth_mfa_passkeys_by_id",
@@ -1380,7 +1387,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/mfa/passkeys/options": {
@@ -1459,7 +1467,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/mfa/recovery-codes": {
@@ -1633,7 +1642,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/mfa/totp": {
@@ -1821,7 +1831,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       },
       "post": {
         "operationId": "post_auth_mfa_totp",
@@ -1901,7 +1912,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/mfa/totp/confirm": {
@@ -1993,7 +2005,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/session": {
@@ -2092,7 +2105,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/sessions": {
@@ -2136,7 +2150,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/sessions/{id}": {
@@ -2200,7 +2215,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/sessions/revoke-others": {
@@ -2251,7 +2267,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/sign-in": {
@@ -2363,7 +2380,8 @@
         "security": [],
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/sign-out": {
@@ -2414,7 +2432,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/step-up/actions": {
@@ -2500,7 +2519,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/step-up/policy": {
@@ -2542,7 +2562,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       },
       "put": {
         "operationId": "put_auth_step_up_policy",
@@ -2645,7 +2666,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/verify": {
@@ -2850,7 +2872,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/auth/verify/options": {
@@ -2931,7 +2954,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/backup-destinations": {
@@ -7067,7 +7091,8 @@
           "hyperdrive:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/hyperdrive/{hyperdriveId}/workers": {
@@ -8189,7 +8214,8 @@
           "cells:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/publications": {
@@ -10725,7 +10751,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}": {
@@ -12236,7 +12263,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}": {
@@ -12304,7 +12332,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_secrets_by_key",
@@ -12370,7 +12399,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars": {
@@ -12847,7 +12877,8 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}": {
@@ -12915,7 +12946,8 @@
           "teams:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_secrets_store_by_storeId_by_secretName",
@@ -12981,7 +13013,8 @@
           "teams:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/secrets-store/{storeId}/{secretName}/references": {
@@ -13049,7 +13082,8 @@
           "teams:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}": {
@@ -13476,7 +13510,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_workers_by_name_api_tokens",
@@ -13528,7 +13563,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens/{tokenId}": {
@@ -13590,7 +13626,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/assets/manifests": {
@@ -16860,7 +16897,8 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/git-deploy/redeploy": {
@@ -17587,7 +17625,8 @@
           "workers:read"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/secrets/{key}": {
@@ -17692,7 +17731,8 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       },
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_workers_by_name_secrets_by_key",
@@ -17813,7 +17853,8 @@
           "workers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": true
       }
     },
     "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/template-deployment": {
@@ -19679,7 +19720,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/cells/{cellId}/usage": {
@@ -20316,7 +20358,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       },
       "post": {
         "operationId": "post_edge_tokens",
@@ -20340,7 +20383,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/edge/tokens/{tokenHash}": {
@@ -20376,7 +20420,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/enrollment-info": {
@@ -20603,7 +20648,8 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/git-deploy/connections/{connectionId}": {
@@ -20780,7 +20826,8 @@
           "git-deploy:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/git-deploy/installations": {
@@ -21064,7 +21111,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       },
       "post": {
         "operationId": "post_members",
@@ -21088,7 +21136,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/members/{login}": {
@@ -21124,7 +21173,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/members/{login}/mfa": {
@@ -21206,7 +21256,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/members/{login}/rotate": {
@@ -21242,7 +21293,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/metrics/alerts": {
@@ -21862,7 +21914,8 @@
           "notifications:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/notifications/channels/{channelId}": {
@@ -22214,7 +22267,8 @@
           "notifications:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/notifications/channels/{channelId}/test": {
@@ -22849,7 +22903,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       },
       "put": {
         "operationId": "put_teams_by_teamId_members_by_login",
@@ -22892,7 +22947,8 @@
         "x-openflare-scope": [],
         "x-openflare-scope-check": "master-only",
         "x-openflare-master-only": true,
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": false
       }
     },
     "/api/v1/teams/{teamId}/notifications/channels": {
@@ -23480,7 +23536,8 @@
           "notifications:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/teams/{teamId}/notifications/channels/{channelId}": {
@@ -23872,7 +23929,8 @@
           "notifications:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": true
+        "x-openflare-typed": true,
+        "x-mcp": false
       }
     },
     "/api/v1/teams/{teamId}/notifications/channels/{channelId}/test": {
@@ -24932,7 +24990,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       },
       "post": {
         "operationId": "post_teams_by_teamId_registry_credentials",
@@ -24972,7 +25031,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/teams/{teamId}/registry-credentials/{ref}": {
@@ -25022,7 +25082,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       },
       "get": {
         "operationId": "get_teams_by_teamId_registry_credentials_by_ref",
@@ -25072,7 +25133,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       },
       "patch": {
         "operationId": "patch_teams_by_teamId_registry_credentials_by_ref",
@@ -25120,7 +25182,8 @@
           "containers:write"
         ],
         "x-openflare-scope-check": "scope",
-        "x-openflare-typed": false
+        "x-openflare-typed": false,
+        "x-mcp": true
       }
     },
     "/api/v1/teams/{teamId}/usage": {

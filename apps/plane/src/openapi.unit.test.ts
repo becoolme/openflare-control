@@ -10,6 +10,11 @@ import {
   serializeOpenApiDocument,
 } from './openapi/document.js'
 import { contracts } from './openapi/registry.js'
+import {
+  MCP_OPERATION_DECISIONS,
+  mcpOperationDecision,
+  requiresExplicitMcpDecision,
+} from './mcp/access.js'
 
 const ADMIN = 'openapi-unit-admin-token-0123456789'
 const app = createAdminApp({
@@ -46,6 +51,38 @@ describe('OpenAPI management spec', () => {
     for (const path of Object.keys(doc.paths)) {
       expect(path.startsWith('/api/v1/')).toBe(true)
       expect(path).not.toMatch(/^\/api\/internal|cli-auth|render-inputs/)
+    }
+  })
+
+  it('requires an explicit x-mcp decision for credential and authentication-looking routes', () => {
+    const routes = managementRoutes(app)
+    const keys = new Set(routes.map((route) => `${route.method} ${route.path}`))
+    const missing = routes.filter(
+      (route) =>
+        requiresExplicitMcpDecision(route.path) && !mcpOperationDecision(route.method, route.path)
+    )
+    expect(missing).toEqual([])
+    for (const key of Object.keys(MCP_OPERATION_DECISIONS)) {
+      expect(keys.has(key), `decision for unregistered route: ${key}`).toBe(true)
+    }
+  })
+
+  it('publishes MCP availability metadata and keeps hidden credential routes in the runtime document', () => {
+    expect(op('POST', '/api/v1/api-keys')).toMatchObject({ 'x-mcp': false })
+    expect(op('POST', '/api/v1/auth/sign-in')).toMatchObject({ 'x-mcp': false })
+    expect(op('POST', '/api/v1/cells/:cellId/token')).toMatchObject({ 'x-mcp': false })
+    expect(
+      op('PUT', '/api/v1/cells/:cellId/teams/:teamId/workers/:name/secrets/:key')
+    ).toMatchObject({ 'x-mcp': true })
+    expect(op('POST', '/api/v1/cli-auth/exchange')).toBeUndefined()
+
+    const runtimeDocument = buildOpenApiDocument(app, { includeExcluded: true })
+    const template = (path: string) => path.replace(/:([A-Za-z0-9_]+)/g, '{$1}')
+    for (const path of ['/api/v1/cli-auth/exchange', '/api/v1/cells/:cellId/render-inputs']) {
+      const converted = template(path)
+      const operation =
+        runtimeDocument.paths[converted]?.post ?? runtimeDocument.paths[converted]?.get
+      expect(operation, path).toMatchObject({ 'x-mcp': false })
     }
   })
 

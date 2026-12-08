@@ -238,7 +238,7 @@ maybe('MCP OAuth and meta-tools', () => {
     const response = await mcp(token.access_token, 'tools/call', {
       name: 'search',
       arguments: {
-        code: 'async () => ({ count: spec.operations.length, createCell: spec.paths["/api/v1/cells"].post.operationId, network: typeof fetch, process: typeof process })',
+        code: 'async () => ({ count: spec.operations.length, createCell: spec.paths["/api/v1/cells"].post.operationId, hasApiKeys: spec.operations.some((op) => op.path.startsWith("/api/v1/api-keys")), hasAuth: spec.operations.some((op) => op.path.startsWith("/api/v1/auth/")), network: typeof fetch, process: typeof process })',
       },
     })
     expect(response.status).toBe(200)
@@ -246,6 +246,8 @@ maybe('MCP OAuth and meta-tools', () => {
     const result = JSON.parse(response.body.result.content[0].text)
     expect(result.count).toBeGreaterThan(100)
     expect(result.createCell).toBe('post_cells')
+    expect(result.hasApiKeys).toBe(false)
+    expect(result.hasAuth).toBe(false)
     expect(result.network).toBe('undefined')
     expect(result.process).toBe('undefined')
 
@@ -279,6 +281,87 @@ maybe('MCP OAuth and meta-tools', () => {
     expect(result.authLeak).toBe(false)
   })
 
+  it('hard-denies credential operations by route template and audits every execute call', async () => {
+    const { client, token } = await completeOAuthFlow(ADMIN_TOKEN)
+    const {
+      rows: [before],
+    } = await pool.query('select coalesce(max(id), 0)::int as id from plane_audit_events')
+    const cases = [
+      ['GET', '/api/v1/cells'],
+      ['POST', '/api/v1/api-keys'],
+      ['PATCH', '/api/v1/api-keys/0123456789abcdef'],
+      ['POST', '/api/v1/cells/cell/token'],
+      ['POST', '/api/v1/cells/%63ell/token'],
+      ['POST', '/api/v1/cells/cell/%74oken'],
+      ['POST', '/api/v1/edge/tokens'],
+      ['POST', '/api/v1/cells/cell/teams/team/workers/worker/api-tokens'],
+      ['POST', '/api/v1/members'],
+      ['POST', '/api/v1/members/user/rotate'],
+      ['POST', '/api/v1/auth/sign-in'],
+      ['POST', '/api/v1/auth/mfa/totp'],
+      ['PUT', '/api/v1/auth/step-up/policy'],
+      ['POST', '/api/v1/cli-auth/exchange'],
+      ['POST', '/api/v1/notifications/channels'],
+      ['POST', '/api/v1/git-deploy/connections'],
+      ['POST', '/api/v1/cells/cell/teams/team/containers'],
+      [
+        'POST',
+        '/api/v1/cells/cell/teams/team/workers/worker/git-deploy/previews/0123456789abcdef01234567/link',
+      ],
+    ]
+    const response = await mcp(token.access_token, 'tools/call', {
+      name: 'execute',
+      arguments: {
+        code: `async () => {
+          const cases = ${JSON.stringify(cases)}
+          const out = []
+          for (const [method, path] of cases) {
+            const input = { method, path }
+            if (method !== 'GET' && method !== 'DELETE') input.body = {}
+            const result = await openflare.request(input)
+            out.push({ status: result.status, code: result.body && result.body.error && result.body.error.code })
+          }
+          return out
+        }`,
+      },
+    })
+    expect(response.status).toBe(200)
+    expect(response.body.result.isError).toBeUndefined()
+    const results = JSON.parse(response.body.result.content[0].text)
+    expect(results[0]).toEqual({ status: 200 })
+    expect(results.slice(1)).toEqual(
+      cases.slice(1).map(() => ({ status: 403, code: 'OF_MCP_OPERATION_DENIED' }))
+    )
+
+    const { rows } = await pool.query(
+      `select outcome,resource_id,details,actor_id from plane_audit_events
+        where action='mcp.execute' and id>$1 order by id`,
+      [before.id]
+    )
+    expect(rows.length).toBe(cases.length)
+    expect(rows[0]).toMatchObject({
+      outcome: 'success',
+      resource_id: '/api/v1/cells',
+      actor_id: client.client_id,
+    })
+    for (const row of rows) {
+      expect(row.details.via).toBe('mcp')
+      expect(row.details.principal).toBe('admin:admin')
+      expect(row.details.method).toMatch(/^(GET|POST|PUT|PATCH|DELETE)$/)
+      expect(row.details.route).toBeTruthy()
+      expect(row.details).not.toHaveProperty('body')
+      expect(row.details).not.toHaveProperty('query')
+      expect(row.details).not.toHaveProperty('path')
+      expect(row.details).not.toHaveProperty('response')
+    }
+    for (const row of rows.slice(1)) {
+      expect(row.outcome).toBe('denied')
+      expect(row.details.status).toBe(403)
+      expect(row.details.reason).toBe('operation_not_available_via_mcp')
+    }
+    expect(rows.filter((row) => row.resource_id === '/api/v1/cells/:cellId/token').length).toBe(3)
+  })
+
   it('preserves the delegated API-key permission model inside execute', async () => {
     const keyResponse = await app.request('/api/v1/api-keys', {
       method: 'POST',
@@ -300,10 +383,24 @@ maybe('MCP OAuth and meta-tools', () => {
     const denied = await mcp(token.access_token, 'tools/call', {
       name: 'execute',
       arguments: {
-        code: 'async () => (await openflare.request({ method: "GET", path: "/api/v1/cells/example/teams/example/workers" })).status',
+        code: 'async () => (await openflare.request({ method: "POST", path: "/api/v1/cells/example/workers", body: {} })).status',
       },
     })
     expect(JSON.parse(denied.body.result.content[0].text)).toBe(403)
+
+    const catalog = await mcp(token.access_token, 'tools/call', {
+      name: 'search',
+      arguments: {
+        code: 'async () => ({ listCells: !!spec.paths["/api/v1/cells"]?.get, createCells: !!spec.paths["/api/v1/cells"]?.post, apiKeys: !!spec.paths["/api/v1/api-keys"], cellToken: !!spec.paths["/api/v1/cells/:cellId/token"], identity: !!spec.paths["/api/v1/identity"]?.get })',
+      },
+    })
+    expect(JSON.parse(catalog.body.result.content[0].text)).toEqual({
+      listCells: true,
+      createCells: false,
+      apiKeys: false,
+      cellToken: false,
+      identity: true,
+    })
   })
 
   it('rejects out-of-surface paths and credential/header smuggling', async () => {

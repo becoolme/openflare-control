@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import type { Context } from 'hono'
-import type { AuditVia } from '../audit.js'
+import { insertAuditEvent, type AuditVia } from '../audit.js'
 import type { ManagementCatalog } from './catalog.js'
 import {
   bearerChallenge,
@@ -14,6 +14,14 @@ import {
 } from './oauth.js'
 import { readBody } from '../admin/context.js'
 import type { McpPrincipalDeps } from './principal.js'
+import {
+  filterManagementCatalogForPrincipal,
+  isMcpOperationDenied,
+  mcpAccessPolicyFromOpenApi,
+  resolveManagementRoute,
+  type McpAccessPolicy,
+} from './access.js'
+import { buildOpenApiDocument } from '../openapi/document.js'
 import { runInQuickJsSandbox, SandboxError, type ManagementApiRequest } from './sandbox.js'
 import { truncateResponse } from './truncate.js'
 
@@ -449,7 +457,62 @@ function decodeResponseBody(bytes: Buffer, contentType: string): unknown {
   }
 }
 
-function makeManagementRequester(adminApp: Hono, credential: string, via: AuditVia) {
+function managementApiError(status: number, code: string, message: string) {
+  return {
+    status,
+    ok: false,
+    headers: { 'content-type': 'application/json' },
+    body: { data: null, error: { code, message } },
+  }
+}
+
+async function recordMcpExecuteAudit(
+  deps: McpPrincipalDeps,
+  token: OAuthTokenRecord,
+  callerIp: string | null,
+  event: {
+    method: string
+    routeTemplate: string | null
+    status: number
+    reason?: string
+  }
+): Promise<void> {
+  const outcome = event.status === 403 ? 'denied' : event.status < 400 ? 'success' : 'failed'
+  try {
+    await insertAuditEvent(deps.pool, {
+      actorKind: 'mcp',
+      actorId: token.clientId,
+      action: 'mcp.execute',
+      resourceKind: 'management_api',
+      resourceId: event.routeTemplate ?? '',
+      outcome,
+      sourceIp: callerIp,
+      details: {
+        method: event.method,
+        route: event.routeTemplate,
+        status: event.status,
+        via: 'mcp',
+        principal: `${token.principalType}:${token.principalId}`,
+        ...(event.reason ? { reason: event.reason } : {}),
+      },
+    })
+  } catch (error) {
+    console.error(
+      '[openflare-plane] mcp execute audit write failed:',
+      error instanceof Error ? error.message : error
+    )
+  }
+}
+
+function makeManagementRequester(
+  adminApp: Hono,
+  credential: string,
+  via: AuditVia,
+  accessPolicy: McpAccessPolicy,
+  deps: McpPrincipalDeps,
+  token: OAuthTokenRecord,
+  callerIp: string | null
+) {
   let requestCount = 0
   return async (request: ManagementApiRequest): Promise<unknown> => {
     requestCount += 1
@@ -462,6 +525,26 @@ function makeManagementRequester(adminApp: Hono, credential: string, via: AuditV
     const path = validatePath(request.path)
     const headers = validateHeaders(request.headers)
     headers.authorization = `Bearer ${credential}`
+
+    const route = resolveManagementRoute(accessPolicy.routes, method, path)
+    if (!route) {
+      await recordMcpExecuteAudit(deps, token, callerIp, {
+        method,
+        routeTemplate: null,
+        status: 404,
+        reason: 'route_not_found',
+      })
+      return managementApiError(404, 'OF_MCP_ROUTE_NOT_FOUND', 'management API route not found')
+    }
+    if (isMcpOperationDenied(accessPolicy, method, route.path)) {
+      await recordMcpExecuteAudit(deps, token, callerIp, {
+        method,
+        routeTemplate: route.path,
+        status: 403,
+        reason: 'operation_not_available_via_mcp',
+      })
+      return managementApiError(403, 'OF_MCP_OPERATION_DENIED', 'operation not available via MCP')
+    }
 
     let body: string | undefined
     if (request.body !== undefined) {
@@ -487,18 +570,34 @@ function makeManagementRequester(adminApp: Hono, credential: string, via: AuditV
     }
 
     const url = `http://openflare.internal${path}${queryString(request.query)}`
-    const response = await adminApp.request(
-      new Request(url, {
+    let response: Response
+    try {
+      response = await adminApp.request(
+        new Request(url, {
+          method,
+          headers,
+          body,
+          signal: AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
+        }),
+        undefined,
+        // Audit attribution: the event names the MCP client and the principal
+        // it acts for, and the caller's address rather than the in-process hop.
+        { auditVia: via }
+      )
+    } catch (error) {
+      await recordMcpExecuteAudit(deps, token, callerIp, {
         method,
-        headers,
-        body,
-        signal: AbortSignal.timeout(EXECUTE_TIMEOUT_MS),
-      }),
-      undefined,
-      // Audit attribution: the event names the MCP client and the principal
-      // it acts for, and the caller's address rather than the in-process hop.
-      { auditVia: via }
-    )
+        routeTemplate: route.path,
+        status: 500,
+        reason: 'dispatch_failed',
+      })
+      throw error
+    }
+    await recordMcpExecuteAudit(deps, token, callerIp, {
+      method,
+      routeTemplate: route.path,
+      status: response.status,
+    })
     const bytes = await readLimitedBody(response, MAX_RESPONSE_BYTES)
     const responseHeaders: Record<string, string> = {}
     let headerCount = 0
@@ -543,7 +642,7 @@ async function callTool(
   input: Record<string, unknown>,
   adminApp: Hono,
   catalog: ManagementCatalog,
-  catalogJson: string,
+  accessPolicy: McpAccessPolicy,
   token: OAuthTokenRecord,
   deps: McpPrincipalDeps,
   runSandbox: <T>(operation: () => Promise<T>) => Promise<T>,
@@ -552,10 +651,20 @@ async function callTool(
   if (name === 'search') {
     const parsed = validateCodeInput(input)
     if ('error' in parsed) throw new SandboxError(parsed.error)
+    const filteredCatalog = await filterManagementCatalogForPrincipal(
+      catalog,
+      {
+        type: token.principalType,
+        id: token.principalId,
+        credentialFingerprint: token.credentialFingerprint,
+      },
+      deps,
+      accessPolicy
+    )
     const value = await runSandbox(() =>
       runInQuickJsSandbox({
         code: parsed.code,
-        catalogJson,
+        catalogJson: JSON.stringify(filteredCatalog),
         timeoutMs: SEARCH_TIMEOUT_MS,
       })
     )
@@ -574,12 +683,20 @@ async function callTool(
     const value = await runSandbox(() =>
       runInQuickJsSandbox({
         code: parsed.code,
-        openflareRequest: makeManagementRequester(adminApp, credential, {
-          kind: 'mcp',
-          clientId: token.clientId,
-          principal: `${token.principalType}:${token.principalId}`,
-          ...(callerIp ? { ip: callerIp } : {}),
-        }),
+        openflareRequest: makeManagementRequester(
+          adminApp,
+          credential,
+          {
+            kind: 'mcp',
+            clientId: token.clientId,
+            principal: `${token.principalType}:${token.principalId}`,
+            ...(callerIp ? { ip: callerIp } : {}),
+          },
+          accessPolicy,
+          deps,
+          token,
+          callerIp
+        ),
         globals: {
           ...(typeof input.cell_id === 'string' ? { cell_id: input.cell_id } : {}),
           ...(typeof input.team_id === 'string' ? { team_id: input.team_id } : {}),
@@ -642,7 +759,10 @@ export function createMcpApp(
   config: McpOauthConfig
 ): Hono {
   const app = new Hono()
-  const catalogJson = JSON.stringify(catalog)
+  const accessPolicy = mcpAccessPolicyFromOpenApi(
+    adminApp,
+    buildOpenApiDocument(adminApp, { includeExcluded: true })
+  )
   const sandboxLimiter = new SandboxConcurrencyLimiter(
     config.sandboxMaxConcurrent ?? 4,
     config.sandboxMaxConcurrentPerPrincipal ?? 2
@@ -766,7 +886,7 @@ export function createMcpApp(
               parsed.input,
               adminApp,
               catalog,
-              catalogJson,
+              accessPolicy,
               token,
               deps,
               (operation) => runSandbox(token, operation),
