@@ -390,4 +390,9 @@ export interface OfStandaloneState {
     readonly volumeId?: string
     readonly revision: number
   }[]
+  /** Internal delivery bookkeeping, never serialized: the store row ids that
+   * produced `containerDeletions`, in the same order. The plane marks this
+   * batch as delivered so the next publication can carry the remainder
+   * (runtime `MAX_CONTAINER_DELETIONS`). Omitted by in-memory callers. */
+  readonly containerDeletionIds?: readonly number[]
 }
