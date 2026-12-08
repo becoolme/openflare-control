@@ -49,6 +49,7 @@ import type { Series } from '../metrics/types.js'
 import {
   CONTAINER_VOLUME_RETENTION_MS,
   type ContainerSpec,
+  type CreateContainerInput,
   assertContainerSpec,
   createContainerInput,
   domainEntry,
@@ -62,6 +63,15 @@ import {
   tcpPortNames,
 } from '../containerSpec.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
+import {
+  composeProjectSlug,
+  composeServiceCreateInput,
+  diffComposeService,
+  foldCompose,
+  orderServices,
+  publicComposeService,
+} from '../composeImport.js'
+import { composeRevision, composeRevisionMatches } from '../composeRevision.js'
 import {
   assertTemplateImage,
   createFromTemplateInput,
@@ -84,6 +94,27 @@ import {
 } from '../containerExec.js'
 import { loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
+import {
+  DEFAULT_ROLLBACK_RETENTION,
+  MAX_ROLLBACK_RETENTION,
+  MIN_ROLLBACK_RETENTION,
+  planContainerRollback,
+  rollbackContainerInput,
+  rollbackRetentionInput,
+  sameEnvDiff,
+  type ContainerRollbackEnvDiff,
+} from '../containerRollbackPlanner.js'
+import {
+  buildEnvSnapshot,
+  currentEnvSnapshot,
+  decryptEnvSnapshot,
+  diffEnvironment,
+  encryptEnvSnapshot,
+  envSnapshotKeys,
+  specWithFrozenEnv,
+  type ContainerSecretValue,
+  type FrozenContainerEnvSnapshot,
+} from '../containerRollbackState.js'
 import {
   DEFAULT_ENVIRONMENT,
   assertEnvironmentNameFree,
@@ -118,6 +149,7 @@ const CONTAINER_METRICS = [
 const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
 const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
 const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
+const newEnvSnapshotId = () => 'env_' + randomBytes(10).toString('hex')
 
 const notFound = () => new OfControlError(404, 'Container not found', 'OF_CONTAINER_NOT_FOUND')
 
@@ -151,6 +183,35 @@ export const exposePublicPortInput = z
     confirmOpenToInternet: z.boolean().optional(),
   })
   .strict()
+
+const composeText = z
+  .string()
+  .min(1)
+  .max(512 * 1024)
+  .refine((value) => !value.includes('\u0000'), 'NUL in compose file')
+
+const composeProject = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+
+export const composeImportInput = z
+  .object({
+    compose: composeText,
+    project: composeProject.optional(),
+    environment: composeProject.optional(),
+  })
+  .strict()
+export type ComposeImportInput = z.infer<typeof composeImportInput>
+
+export const composeDeployInput = z
+  .object({
+    compose: composeText,
+    project: composeProject.optional(),
+    environment: composeProject.optional(),
+    /** Revision shown by the review screen; deployment refuses on mismatch. */
+    revision: z.string().regex(/^[0-9a-f]{64}$/),
+    confirm: z.literal(true),
+  })
+  .strict()
+export type ComposeDeployInput = z.infer<typeof composeDeployInput>
 
 export const updatePublicPortInput = z
   .object({
@@ -377,6 +438,8 @@ function mapContainer(
     environmentId: s(r.environment_id),
     status: s(r.status),
     activeDeploymentId: r.active_deployment_id == null ? null : s(r.active_deployment_id),
+    rollbackRetention:
+      r.rollback_retention == null ? DEFAULT_ROLLBACK_RETENTION : Number(r.rollback_retention),
     spec: spec ? publicSpec(spec) : null,
     /** Set when created from a template; `connection` masks the password. */
     template:
@@ -423,6 +486,10 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
   createdBy: r.created_by == null ? null : s(r.created_by),
   createdAt: iso(r.created_at),
   active: s(r.deployment_id) === activeId,
+  freezeState: s(r.freeze_state) === 'frozen' ? 'frozen' : 'legacy',
+  imageDigest: r.image_digest == null ? null : s(r.image_digest),
+  envKeys: Array.isArray(r.env_keys) ? r.env_keys.map((key) => s(key)) : [],
+  sourceCommit: r.source_commit == null ? null : s(r.source_commit),
   spec: publicSpec(r.spec as ContainerSpec),
   tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
   preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
@@ -484,25 +551,101 @@ async function viewOf(db: Db, team: string, cell: string, name: string, tlsInter
   )
 }
 
+async function secretValues(
+  client: Db,
+  cipher: AdminDeps['secrets'],
+  containerId: string
+): Promise<ContainerSecretValue[]> {
+  const list = await rows(
+    client,
+    'select key, value, as_file from plane_container_secrets where container_id=$1 order by key',
+    [containerId]
+  )
+  return list.map((row) => ({
+    name: s(row.key),
+    value: cipher.decrypt(s(row.value)),
+    asFile: row.as_file === true,
+  }))
+}
+
+/** Keep the active deployment plus the newest N other deployments (the
+ * rollback window) and remove snapshots orphaned by that bounded history.
+ * The active row is excluded explicitly instead of relying on it being the
+ * newest: `created_at` is the transaction start time, so a deployment that
+ * waited on the container lock can carry an older timestamp than a row it
+ * superseded, and rows written by other paths may be newer than the active one. */
+async function pruneDeploymentHistory(client: PoolClient, containerId: string): Promise<number> {
+  const [container] = await rows(
+    client,
+    'select rollback_retention, active_deployment_id from plane_containers where container_id=$1',
+    [containerId]
+  )
+  const retention = Number(container?.rollback_retention ?? DEFAULT_ROLLBACK_RETENTION)
+  const keep = Number.isInteger(retention)
+    ? Math.max(MIN_ROLLBACK_RETENTION, Math.min(MAX_ROLLBACK_RETENTION, retention))
+    : DEFAULT_ROLLBACK_RETENTION
+  const active = container?.active_deployment_id == null ? null : s(container.active_deployment_id)
+  const deleted = await client.query(
+    `delete from plane_container_deployments
+      where container_id=$1 and deployment_id in (
+        select deployment_id from (
+          select deployment_id,
+                 row_number() over (order by created_at desc, deployment_id desc) as rn
+            from plane_container_deployments
+           where container_id=$1 and deployment_id is distinct from $3
+        ) ranked
+        where rn > $2
+      )`,
+    [containerId, keep, active]
+  )
+  await client.query(
+    `delete from plane_container_env_snapshots snap
+      where snap.container_id=$1
+        and not exists (select 1 from plane_container_deployments dep
+                         where dep.env_snapshot_id=snap.snapshot_id)`,
+    [containerId]
+  )
+  return deleted.rowCount ?? 0
+}
+
+const bareImageDigest = (image: string): string | null => {
+  const match = image.match(/@(sha256:[0-9a-f]{64})$/)
+  return match?.[1] ?? null
+}
+
 async function insertDeployment(
   client: PoolClient,
+  cipher: AdminDeps['secrets'],
   containerId: string,
   spec: ContainerSpec,
   cause: string,
   actor: string,
   preDeployBackups: PreDeployBackupResult['backups'] = []
 ): Promise<Row> {
+  const deploymentId = newDeploymentId()
+  const snapshotId = newEnvSnapshotId()
+  const snapshot = buildEnvSnapshot(spec, await secretValues(client, cipher, containerId))
+  await client.query(
+    `insert into plane_container_env_snapshots (snapshot_id, container_id, ciphertext)
+     values ($1,$2,$3)`,
+    [snapshotId, containerId, encryptEnvSnapshot(cipher, snapshot)]
+  )
   const [dep] = await rows(
     client,
     `insert into plane_container_deployments
-       (deployment_id, container_id, spec, cause, created_by, pre_deploy_backups)
-     values ($1,$2,$3,$4,$5,$6) returning *`,
+       (deployment_id, container_id, spec, cause, created_by, image_digest, freeze_state,
+        env_snapshot_id, env_keys, source_commit, pre_deploy_backups)
+     values ($1,$2,$3,$4,$5,$6,'frozen',$7,$8,$9,$10) returning *`,
     [
-      newDeploymentId(),
+      deploymentId,
       containerId,
       JSON.stringify(spec),
       cause,
       actor,
+      bareImageDigest(spec.image),
+      snapshotId,
+      JSON.stringify(envSnapshotKeys(snapshot)),
+      null,
       JSON.stringify(preDeployBackups.map((backup) => ({ ...backup }))),
     ]
   )
@@ -510,7 +653,122 @@ async function insertDeployment(
     'update plane_containers set active_deployment_id=$2, updated_at=now() where container_id=$1',
     [containerId, dep!.deployment_id]
   )
+  await pruneDeploymentHistory(client, containerId)
   return dep!
+}
+
+async function loadRollbackTarget(
+  db: Db,
+  containerId: string,
+  deploymentId: string
+): Promise<Row | undefined> {
+  const [target] = await rows(
+    db,
+    `select dep.*, snap.ciphertext as env_snapshot_ciphertext
+       from plane_container_deployments dep
+       left join plane_container_env_snapshots snap on snap.snapshot_id=dep.env_snapshot_id
+      where dep.deployment_id=$1 and dep.container_id=$2`,
+    [deploymentId, containerId]
+  )
+  return target
+}
+
+function frozenSnapshotOf(
+  cipher: AdminDeps['secrets'],
+  target: Row
+): FrozenContainerEnvSnapshot | null {
+  if (typeof target.env_snapshot_ciphertext !== 'string' || !target.env_snapshot_ciphertext)
+    return null
+  try {
+    return decryptEnvSnapshot(cipher, target.env_snapshot_ciphertext)
+  } catch {
+    return null
+  }
+}
+
+async function rollbackPreviewOf(
+  db: Db,
+  cipher: AdminDeps['secrets'],
+  container: Row,
+  target: Row
+): Promise<{
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: string | null
+  reason: string | null
+  explanation: string
+  envDiff: ContainerRollbackEnvDiff
+  frozen: FrozenContainerEnvSnapshot | null
+}> {
+  const frozen = frozenSnapshotOf(cipher, target)
+  const current = currentEnvSnapshot(
+    container.spec as ContainerSpec,
+    await secretValues(db, cipher, s(container.container_id))
+  )
+  const envDiff = frozen
+    ? diffEnvironment(frozen, current)
+    : { frozenWins: [], removedSince: [], addedSince: [] }
+  const deploymentId = s(target.deployment_id)
+  const present = await rows(
+    db,
+    `select 1 from plane_container_runtime
+      where container_id=$1 and deployment_id=$2
+     union
+     select 1 from plane_container_instances
+      where container_id=$1 and deployment_id=$2
+     limit 1`,
+    [container.container_id, deploymentId]
+  )
+  const imageDigest = target.image_digest == null ? null : s(target.image_digest)
+  const plan = planContainerRollback(
+    {
+      frozen: s(target.freeze_state) === 'frozen' && frozen !== null,
+      imageDigest,
+      sourceCommit: target.source_commit == null ? null : s(target.source_commit),
+    },
+    {
+      containerPresent: present.length > 0,
+      // Runtime cache/registry evidence is not reported to the plane yet. A
+      // frozen registry image is therefore planned as a digest re-pull; the
+      // runner still uses its local cache when the digest happens to be there.
+      imageCached: false,
+      registryDigestAvailable: imageDigest !== null,
+    }
+  )
+  return {
+    activeDeploymentId:
+      container.active_deployment_id == null ? null : s(container.active_deployment_id),
+    targetDeploymentId: deploymentId,
+    rollbackable: plan.rollbackable,
+    mode: plan.mode,
+    reason: plan.reason,
+    explanation: plan.explanation,
+    envDiff,
+    frozen,
+  }
+}
+
+async function restoreFrozenSecrets(
+  client: PoolClient,
+  cipher: AdminDeps['secrets'],
+  containerId: string,
+  frozen: FrozenContainerEnvSnapshot
+): Promise<void> {
+  const keys = frozen.secrets.map((entry) => entry.name)
+  await client.query(
+    'delete from plane_container_secrets where container_id=$1 and not (key = any($2::text[]))',
+    [containerId, keys]
+  )
+  for (const entry of frozen.secrets) {
+    await client.query(
+      `insert into plane_container_secrets (container_id, key, value, as_file)
+       values ($1,$2,$3,$4)
+       on conflict (container_id, key) do update
+         set value=excluded.value, as_file=excluded.as_file, updated_at=now()`,
+      [containerId, entry.name, cipher.encrypt(entry.value), entry.asFile]
+    )
+  }
 }
 
 /** Ports a routed hostname points at may not disappear from the spec. */
@@ -708,6 +966,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       await assertPublicPortsKept(client, id, spec)
       const dep = await insertDeployment(
         client,
+        deps.secrets,
         id,
         spec,
         cause,
@@ -777,17 +1036,19 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   })
 
   // ---------------------------------------------------------------- create
-  app.post(base, async (c) => {
-    const { cellId: cell, teamId: team } = c.req.param()
-    const raw = await readJson(c)
-    // A template request expands server-side into a plain create body.
-    const template: ExpandedTemplate | null =
-      raw && typeof raw === 'object' && !Array.isArray(raw) && 'template' in raw
-        ? expandTemplate(parse(createFromTemplateInput, raw))
-        : null
-    const body = parse(createContainerInput, template ? template.body : raw)
-    await requireTeam(deps, team)
-    await assertCapability(deps, cell)
+  /**
+   * Create one standalone container. Shared by the create endpoint and
+   * compose import, which runs the same validations and publication path for
+   * every service in the file.
+   */
+  async function createStandaloneContainer(
+    c: Context,
+    cell: string,
+    team: string,
+    body: CreateContainerInput,
+    opts: { template?: ExpandedTemplate | null } = {}
+  ) {
+    const template = opts.template ?? null
     const image = await resolveImage(team, body.image, body.imageCredentialRef)
     const spec = specFromCreate(body, image)
     const secrets = body.secrets ?? []
@@ -883,7 +1144,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
                values ($1,$2,$3,$4)`,
               [containerId, sec.name, deps.secrets.encrypt(sec.value), sec.asFile === true]
             )
-          const deployment = await insertDeployment(client, containerId, spec, 'CREATE', actorOf(c))
+          const deployment = await insertDeployment(
+            client,
+            deps.secrets,
+            containerId,
+            spec,
+            'CREATE',
+            actorOf(c)
+          )
           if (managed)
             await claimHostname(client, {
               containerId,
@@ -924,25 +1192,229 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     )
     scheduleTlsAudit(containerId, s(mutation.result.deployment_id))
     const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
+    return {
+      container,
+      deployment: mapDeployment(mutation.result, container.activeDeploymentId),
+      revision: mutation.revision,
+      // Shown once: container secrets are write-only afterwards.
+      ...(template
+        ? {
+            generatedSecrets: [template.password],
+            connection: templateConnection(
+              template.templateId,
+              body.name,
+              spec,
+              null,
+              template.password.value
+            ),
+          }
+        : {}),
+    }
+  }
+
+  app.post(base, async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    const raw = await readJson(c)
+    // A template request expands server-side into a plain create body.
+    const template: ExpandedTemplate | null =
+      raw && typeof raw === 'object' && !Array.isArray(raw) && 'template' in raw
+        ? expandTemplate(parse(createFromTemplateInput, raw))
+        : null
+    const body = parse(createContainerInput, template ? template.body : raw)
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    return c.json({ data: await createStandaloneContainer(c, cell, team, body, { template }) }, 201)
+  })
+
+  // ------------------------------------------------------------ compose import
+  const composeBase = '/api/v1/cells/:cellId/teams/:teamId/compose'
+
+  interface ComposeTarget {
+    project: string
+    environment: string
+  }
+
+  function composeTarget(
+    input: Pick<ComposeImportInput, 'project' | 'environment'>,
+    composeName: string | null
+  ): ComposeTarget {
+    const project = input.project ?? composeProjectSlug(composeName ?? '') ?? 'compose'
+    const environment = input.environment ?? DEFAULT_ENVIRONMENT
+    if (composeProjectSlug(project) !== project)
+      throw new OfControlError(400, 'Invalid request: project must be a lowercase project slug')
+    if (composeProjectSlug(environment) !== environment)
+      throw new OfControlError(400, 'Invalid request: environment must be a lowercase slug')
+    return { project, environment }
+  }
+
+  interface ExistingComposeTarget {
+    containerId: string | null
+    projectName: string
+    environmentName: string
+    spec: ContainerSpec | null
+    secretKeys: string[]
+  }
+
+  async function existingComposeTargets(
+    cell: string,
+    team: string,
+    names: readonly string[]
+  ): Promise<Map<string, ExistingComposeTarget>> {
+    const out = new Map<string, ExistingComposeTarget>()
+    if (names.length === 0) return out
+    const list = await rows(
+      deps,
+      `select c.container_id, c.name, d.spec, p.name as project_name, e.name as environment_name,
+              coalesce((select jsonb_agg(s.key order by s.key)
+                          from plane_container_secrets s where s.container_id=c.container_id),
+                       '[]'::jsonb) as secret_keys
+         from plane_containers c
+         left join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+         join plane_project_environments e on e.environment_id=c.environment_id
+         join plane_projects p on p.project_id=e.project_id
+        where c.team_id=$1 and c.cluster_id=$2 and c.deleted_at is null
+          and c.name = any($3::text[])`,
+      [team, cell, names]
+    )
+    for (const row of list)
+      out.set(s(row.name), {
+        containerId: row.container_id == null ? null : s(row.container_id),
+        projectName: s(row.project_name),
+        environmentName: s(row.environment_name),
+        spec: (row.spec as ContainerSpec | null) ?? null,
+        secretKeys: (row.secret_keys as string[] | null) ?? [],
+      })
+    return out
+  }
+
+  async function workerNamesInUse(
+    cell: string,
+    team: string,
+    names: readonly string[]
+  ): Promise<Set<string>> {
+    if (names.length === 0) return new Set()
+    const list = await rows(
+      deps,
+      `select name from plane_workers
+        where team_id=$1 and cluster_id=$2 and status<>'DELETED' and name = any($3::text[])`,
+      [team, cell, names]
+    )
+    return new Set(list.map((row) => s(row.name)))
+  }
+
+  app.post(`${composeBase}/import`, async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    const input = parse(composeImportInput, await readJson(c))
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    const folded = foldCompose(input.compose)
+    const target = composeTarget(input, folded.name)
+    const names = folded.services.map((service) => service.name)
+    const [existing, workers] = await Promise.all([
+      existingComposeTargets(cell, team, names),
+      workerNamesInUse(cell, team, names),
+    ])
+    const issues = [...folded.issues]
+    const services = folded.services.map((service) => {
+      const current = existing.get(service.name)
+      const changes = current ? diffComposeService(service, current) : []
+      if (current) {
+        issues.push({
+          severity: 'error',
+          code: 'compose_service_exists',
+          service: service.composeName,
+          path: `services.${service.composeName}`,
+          message: `A container named '${service.name}' already exists in ${current.projectName}/${current.environmentName}; compose import only creates new services. Rename the service or delete the container first.`,
+        })
+      }
+      if (workers.has(service.name)) {
+        issues.push({
+          severity: 'error',
+          code: 'compose_name_in_use',
+          service: service.composeName,
+          path: `services.${service.composeName}`,
+          message: `A worker named '${service.name}' already exists on this cell; rename the service.`,
+        })
+      }
+      return {
+        name: service.name,
+        composeName: service.composeName,
+        action: current ? ('conflict' as const) : ('create' as const),
+        changes,
+        service: publicComposeService(service),
+      }
+    })
+    return c.json({
+      data: {
+        revision: composeRevision(deps.secrets, input.compose, target),
+        compose: { name: folded.name, ...target },
+        services,
+        skippedServices: folded.skipNames,
+        issues,
+        canDeploy: !issues.some((issue) => issue.severity === 'error'),
+      },
+    })
+  })
+
+  app.post(`${composeBase}/deploy`, async (c) => {
+    const { cellId: cell, teamId: team } = c.req.param()
+    const input = parse(composeDeployInput, await readJson(c))
+    await requireTeam(deps, team)
+    await assertCapability(deps, cell)
+    const folded = foldCompose(input.compose)
+    const target = composeTarget(input, folded.name)
+    const revision = composeRevision(deps.secrets, input.compose, target)
+    if (!composeRevisionMatches(input.revision, revision))
+      throw new OfControlError(
+        409,
+        'The compose file or target changed since it was reviewed; review the new revision before deploying',
+        'OF_COMPOSE_REVISION_MISMATCH'
+      )
+    const errors = folded.issues.filter((issue) => issue.severity === 'error')
+    if (errors.length > 0)
+      throw new OfControlError(
+        400,
+        `Compose import has blocking issues: ${errors.map((issue) => issue.code).join(', ')}`,
+        'OF_COMPOSE_IMPORT_BLOCKED'
+      )
+    const names = folded.services.map((service) => service.name)
+    const [existing, workers] = await Promise.all([
+      existingComposeTargets(cell, team, names),
+      workerNamesInUse(cell, team, names),
+    ])
+    const conflicts = names.filter((name) => existing.has(name) || workers.has(name))
+    if (conflicts.length > 0)
+      throw new OfControlError(
+        409,
+        `Container or worker names already exist on this cell: ${conflicts.join(', ')}`,
+        'OF_COMPOSE_NAME_CONFLICT'
+      )
+
+    // Every derived body goes through the same schema as a direct create, and
+    // all of them are validated before the first container is created.
+    const planned = orderServices(folded.services).map((service) => ({
+      service,
+      body: parse(createContainerInput, composeServiceCreateInput(service, target)),
+    }))
+    const created = []
+    for (const { service, body } of planned) {
+      const result = await createStandaloneContainer(c, cell, team, body)
+      created.push({
+        name: service.name,
+        composeName: service.composeName,
+        container: result.container,
+        deployment: result.deployment,
+        revision: result.revision,
+      })
+    }
     return c.json(
       {
         data: {
-          container,
-          deployment: mapDeployment(mutation.result, container.activeDeploymentId),
-          revision: mutation.revision,
-          // Shown once: container secrets are write-only afterwards.
-          ...(template
-            ? {
-                generatedSecrets: [template.password],
-                connection: templateConnection(
-                  template.templateId,
-                  body.name,
-                  spec,
-                  null,
-                  template.password.value
-                ),
-              }
-            : {}),
+          revision,
+          compose: { name: folded.name, ...target },
+          services: created,
+          skippedServices: folded.skipNames,
+          issues: folded.issues,
         },
       },
       201
@@ -1076,12 +1548,30 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     return c.json({ data: { deployments: list.map((d) => mapDeployment(d, active)) } })
   })
 
+  app.get(`${base}/:name/rollback/:deploymentId/plan`, async (c) => {
+    const { cellId: cell, teamId: team, name, deploymentId } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const target = await loadRollbackTarget(deps, s(row.container_id), deploymentId)
+    if (!target) throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+    const preview = await rollbackPreviewOf(deps, deps.secrets, row, target)
+    return c.json({
+      data: {
+        plan: {
+          activeDeploymentId: preview.activeDeploymentId,
+          targetDeploymentId: preview.targetDeploymentId,
+          rollbackable: preview.rollbackable,
+          mode: preview.mode,
+          reason: preview.reason,
+          explanation: preview.explanation,
+        },
+        envDiff: preview.envDiff,
+      },
+    })
+  })
+
   app.post(`${base}/:name/rollback`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    const body = parse(
-      z.object({ deploymentId: z.string().min(1).max(64) }).strict(),
-      await readJson(c)
-    )
+    const body = parse(rollbackContainerInput, await readJson(c))
     // Resolve the target first so the pre-deploy backup decision can compare
     // the image majors before entering the mutation transaction.
     const pending = await loadContainer(deps, team, cell, name)
@@ -1104,16 +1594,38 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       c,
       'ROLLBACK',
       async (_spec, client, row) => {
-        const [target] = await rows(
-          client,
-          'select spec from plane_container_deployments where deployment_id=$1 and container_id=$2',
-          [body.deploymentId, row.container_id]
-        )
+        const target = await loadRollbackTarget(client, s(row.container_id), body.deploymentId)
         if (!target)
           throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
-        return target.spec as ContainerSpec
+        const preview = await rollbackPreviewOf(client, deps.secrets, row, target)
+        if (!preview.rollbackable || !preview.mode || !preview.frozen)
+          throw new OfControlError(
+            409,
+            `Deployment is not rollback-able: ${preview.explanation}`,
+            'OF_ROLLBACK_UNAVAILABLE'
+          )
+        const confirmation = body.confirmation
+        if (
+          confirmation.activeDeploymentId !== preview.activeDeploymentId ||
+          confirmation.mode !== preview.mode ||
+          !sameEnvDiff(confirmation.envDiff, preview.envDiff)
+        )
+          throw new OfControlError(
+            409,
+            'Rollback confirmation does not match the current plan; fetch the rollback plan again',
+            'OF_ROLLBACK_CONFIRMATION_REQUIRED'
+          )
+        await restoreFrozenSecrets(client, deps.secrets, s(row.container_id), preview.frozen)
+        return specWithFrozenEnv(target.spec as ContainerSpec, preview.frozen)
       },
-      { action: 'container.rollback', detail: () => ({ from: body.deploymentId }) },
+      {
+        action: 'container.rollback',
+        detail: () => ({
+          from: body.deploymentId,
+          mode: body.confirmation.mode,
+          envDiff: body.confirmation.envDiff,
+        }),
+      },
       { preDeploy }
     )
     scheduleTlsAudit(s(mutation.result.container_id), s(mutation.result.deployment_id))
@@ -1125,6 +1637,41 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         revision: mutation.revision,
       },
     })
+  })
+
+  app.put(`${base}/:name/rollback-settings`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parse(rollbackRetentionInput, await readJson(c))
+    const client = await deps.pool.connect()
+    let inTransaction = false
+    try {
+      await client.query('begin')
+      inTransaction = true
+      await client.query('select pg_advisory_xact_lock(hashtext($1))', [
+        `plane-container:${team}:${cell}:${name}`,
+      ])
+      const row = await loadContainer(client, team, cell, name, true)
+      await client.query(
+        'update plane_containers set rollback_retention=$2, updated_at=now() where container_id=$1',
+        [row.container_id, body.retention]
+      )
+      const pruned = await pruneDeploymentHistory(client, s(row.container_id))
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.rollbackSettings.set',
+        targetKind: 'container',
+        targetId: s(row.container_id),
+        detail: { retention: body.retention, prunedDeployments: pruned },
+      })
+      await client.query('commit')
+      inTransaction = false
+      return c.json({ data: { rollbackRetention: body.retention, prunedDeployments: pruned } })
+    } catch (error) {
+      if (inTransaction) await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
   })
 
   app.post(`${base}/:name/restart`, async (c) => {

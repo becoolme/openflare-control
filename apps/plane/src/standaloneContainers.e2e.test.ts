@@ -9,7 +9,12 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
-import type { BundleStore } from 'openflare-control'
+import {
+  signAndRecordCellPublication,
+  OF_MAX_CONTAINER_DELETIONS,
+  type BundleStore,
+  type SnapshotSigningContext,
+} from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
@@ -38,6 +43,8 @@ class NoBundles implements BundleStore {
 maybe('standalone containers e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
+  let store: ReturnType<typeof createPlaneStore>
+  let signing: SnapshotSigningContext
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `ctr-${suffix}`
   const bareCell = `ctr-bare-${suffix}`
@@ -56,6 +63,21 @@ maybe('standalone containers e2e', () => {
     })
     const text = await res.text()
     return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+  }
+
+  async function rollbackWithConfirmation(path: string, deploymentId: string) {
+    const planned = await call('GET', `${path}/rollback/${deploymentId}/plan`)
+    expect(planned.status).toBe(200)
+    const plan = planned.body.data.plan
+    expect(plan.rollbackable).toBe(true)
+    return call('POST', `${path}/rollback`, {
+      deploymentId,
+      confirmation: {
+        activeDeploymentId: plan.activeDeploymentId,
+        mode: plan.mode,
+        envDiff: planned.body.data.envDiff,
+      },
+    })
   }
 
   async function desired(): Promise<any> {
@@ -77,14 +99,16 @@ maybe('standalone containers e2e', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    store = createPlaneStore(pool)
+    signing = resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef')
     app = createApp({
       metrics: testMetricsStore(),
-      store: createPlaneStore(pool),
+      store,
       pool,
       bundleStore: new NoBundles(),
       adminToken: TOKEN,
       secrets: cipher,
-      signing: resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef'),
+      signing,
       defaultWorkerDomain: 'apps.example.test',
       resolveHostnameTxt: async () => [['txt-ok']],
       tlsVerification: {
@@ -400,29 +424,102 @@ maybe('standalone containers e2e', () => {
       'TOKEN',
     ])
     expect((await call('DELETE', `${base}/shop/secrets/TOKEN`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/shop/vars/LEVEL`)).status).toBe(200)
 
     const restarted = await call('POST', `${base}/shop/restart`)
     expect(restarted.status).toBe(200)
     expect(restarted.body.data.deployment.cause).toBe('RESTART')
 
-    const rolled = await call('POST', `${base}/shop/rollback`, { deploymentId: first })
+    // Dirty the live environment after the frozen target: one changed key,
+    // one key added since, and one secret removed since. The plan exposes key
+    // names only and the exact confirmation is required before rollback.
+    expect((await call('PUT', `${base}/shop/vars/MODE`, { value: 'blue' })).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/secrets/DB_PASSWORD`)).status).toBe(200)
+    const planned = await call('GET', `${base}/shop/rollback/${first}/plan`)
+    expect(planned.status).toBe(200)
+    expect(planned.body.data.plan).toMatchObject({ rollbackable: true, mode: 're-pull-digest' })
+    expect(planned.body.data.envDiff).toEqual({
+      frozenWins: ['MODE'],
+      removedSince: ['DB_PASSWORD'],
+      addedSince: ['LEVEL'],
+    })
+    expect(JSON.stringify(planned.body)).not.toContain('hunter2')
+    expect(JSON.stringify(planned.body)).not.toContain('blue')
+    expect((await call('POST', `${base}/shop/rollback`, { deploymentId: first })).status).toBe(400)
+    const rolled = await rollbackWithConfirmation(`${base}/shop`, first)
     expect(rolled.status).toBe(200)
     expect(rolled.body.data.container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
-    const list = await call('GET', `${base}/shop/deployments`)
-    expect(list.body.data.deployments.map((d: any) => d.cause)).toEqual([
-      'ROLLBACK',
-      'RESTART',
-      'CONFIG',
-      'SECRETS',
-      'SECRETS',
-      'CONFIG',
-      'UPDATE',
-      'DEPLOY',
-      'CREATE',
+    expect((await call('GET', `${base}/shop/vars`)).body.data.vars).toEqual([
+      { key: 'MODE', value: 'prod' },
     ])
+    expect((await call('GET', `${base}/shop/secrets`)).body.data.keys).toEqual(['DB_PASSWORD'])
+    const list = await call('GET', `${base}/shop/deployments`)
+    expect(list.body.data.deployments[0]).toMatchObject({
+      cause: 'ROLLBACK',
+      freezeState: 'frozen',
+      imageDigest: DIGEST,
+    })
+    expect(list.body.data.deployments.every((d: any) => d.freezeState === 'frozen')).toBe(true)
+    // The plain delete endpoint still works after the rollback restored state.
+    expect((await call('DELETE', `${base}/shop/vars/MODE`)).status).toBe(200)
+    expect((await call('PUT', `${base}/shop/vars/MODE`, { value: 'prod' })).status).toBe(200)
+
+    // Rows created before freeze metadata existed use the schema defaults:
+    // legacy state, unknown digest metadata and no environment snapshot. The
+    // planner refuses them instead of guessing that a digest-looking string is
+    // sufficient evidence.
+    const shopRowId = (await call('GET', `${base}/shop`)).body.data.container.containerId
+    const shopSpec = (await call('GET', `${base}/shop`)).body.data.container.spec
+    const legacyId = `legacy-${suffix}`
+    await pool.query(
+      `insert into plane_container_deployments (deployment_id, container_id, spec, cause, created_by)
+       values ($1,$2,$3,'UPDATE','test')`,
+      [legacyId, shopRowId, JSON.stringify(shopSpec)]
+    )
+    const legacyPlan = await call('GET', `${base}/shop/rollback/${legacyId}/plan`)
+    expect(legacyPlan.status).toBe(200)
+    expect(legacyPlan.body.data.plan).toMatchObject({
+      rollbackable: false,
+      mode: null,
+      reason: 'legacy-deployment',
+    })
+
+    for (const invalid of [
+      { retention: 0 },
+      { retention: null },
+      { retention: '' },
+      { retention: -1 },
+      { retention: 101 },
+      {},
+    ]) {
+      expect((await call('PUT', `${base}/shop/rollback-settings`, invalid)).status).toBe(400)
+    }
+    // Retention counts rollback targets; the active deployment is always kept
+    // on top of them, even though the legacy row above is newer than it.
+    const retained = await call('PUT', `${base}/shop/rollback-settings`, { retention: 2 })
+    expect(retained.status).toBe(200)
+    expect(retained.body.data.rollbackRetention).toBe(2)
+    const bounded = await call('GET', `${base}/shop/deployments`)
+    expect(bounded.body.data.deployments).toHaveLength(3)
+    expect(bounded.body.data.deployments.some((d: any) => d.active)).toBe(true)
+    const activeBefore = bounded.body.data.deployments.find((d: any) => d.active).deploymentId
+    const minimal = await call('PUT', `${base}/shop/rollback-settings`, { retention: 1 })
+    expect(minimal.status).toBe(200)
+    const kept = (await call('GET', `${base}/shop/deployments`)).body.data.deployments
+    expect(kept).toHaveLength(2)
+    expect(kept.map((d: any) => d.deploymentId).sort()).toEqual([activeBefore, legacyId].sort())
+    // A new deployment keeps the previous active one as the rollback target.
+    await pool.query('delete from plane_container_deployments where deployment_id=$1', [legacyId])
+    expect((await call('POST', `${base}/shop/restart`)).status).toBe(200)
+    const afterRestart = (await call('GET', `${base}/shop/deployments`)).body.data.deployments
+    expect(afterRestart).toHaveLength(2)
+    expect(afterRestart.map((d: any) => d.deploymentId)).toContain(activeBefore)
+    const back = await rollbackWithConfirmation(`${base}/shop`, activeBefore)
+    expect(back.status).toBe(200)
+    expect((await call('PUT', `${base}/shop/rollback-settings`, { retention: 10 })).status).toBe(
+      200
+    )
     expect((await call('POST', `${base}/shop/rollback`, { deploymentId: 'dep_x' })).status).toBe(
-      404
+      400
     )
     // A routed port cannot disappear.
     expect(
@@ -1325,5 +1422,61 @@ maybe('standalone containers e2e', () => {
       [team]
     )
     expect(projectEnvLeft.rowCount).toBe(0)
+  })
+
+  it('batches container deletions at the runtime bound and carries the remainder after the ACK', async () => {
+    await pool.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+    const total = OF_MAX_CONTAINER_DELETIONS + 3
+    try {
+      await pool.query(
+        `insert into plane_container_deletions (team_id, cluster_id, container_id, revision)
+         select $1,$2,'batch_'||g,g from generate_series(1,$3) g`,
+        [team, cell, total]
+      )
+      const publish = async () => {
+        await store.runCellTransaction(cell, async (tx) => {
+          await tx.lockCell()
+          const revision = await tx.allocateRevision()
+          await signAndRecordCellPublication(tx, {
+            revision,
+            cause: 'TEST_CONTAINER_DELETION_BATCH',
+            publishedById: null,
+            publishedBySource: 'SYSTEM_RENEWAL',
+            now: new Date(),
+            signing,
+          })
+        })
+        const publication = await store.latestPublication(cell)
+        if (!publication) throw new Error('no publication')
+        return publication
+      }
+      const first = await publish()
+      const firstDeletions = (first.envelope as any).payload.containerDeletions as {
+        containerId: string
+      }[]
+      expect(firstDeletions).toHaveLength(OF_MAX_CONTAINER_DELETIONS)
+
+      // A complete snapshot replaces the previous one, so a publication made
+      // before the ACK must re-carry the SAME batch instead of starting the
+      // next slice (the cell may apply only the newest revision).
+      const retry = await publish()
+      expect((retry.envelope as any).payload.containerDeletions).toEqual(firstDeletions)
+      await store.recordPublicationAck(cell, retry.revision, {
+        status: 'APPLIED',
+        ackedAt: new Date(),
+        envelopeDigest: retry.envelopeDigest,
+      })
+
+      const second = await publish()
+      const secondDeletions = (second.envelope as any).payload.containerDeletions as {
+        containerId: string
+      }[]
+      expect(secondDeletions).toHaveLength(3)
+      expect(secondDeletions.map((d) => d.containerId)).not.toContain(
+        firstDeletions[0]!.containerId
+      )
+    } finally {
+      await pool.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+    }
   })
 })

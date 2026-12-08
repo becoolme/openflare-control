@@ -625,6 +625,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   containers: [
     ['containers.create', 'low', 'Create a container service', [`POST ${TEAM}/containers`]],
+    [
+      'containers.compose.import',
+      'low',
+      'Review a compose file import',
+      [`POST ${TEAM}/compose/import`],
+    ],
+    [
+      'containers.compose.deploy',
+      'medium',
+      'Deploy services from a reviewed compose file',
+      [`POST ${TEAM}/compose/deploy`],
+    ],
     ['containers.update', 'medium', 'Change a container service', [`PATCH ${CONTAINER}`]],
     [
       'containers.deploy',
@@ -638,6 +650,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Roll back a container service',
       [`POST ${CONTAINER}/rollback`],
+    ],
+    [
+      'containers.rollback_settings.set',
+      'medium',
+      'Change container rollback retention',
+      [`PUT ${CONTAINER}/rollback-settings`],
     ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [
