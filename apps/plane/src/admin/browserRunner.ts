@@ -11,6 +11,25 @@ export const BROWSER_RUN_TOKEN_VAR = 'BROWSER_RUN_TOKEN'
 
 export const browserRunRunnerSource = `const ACTIONS = new Set(["content", "screenshot", "pdf"])
 
+const textEncoder = new TextEncoder()
+
+const tokenDigest = async (value) => {
+  const bytes = textEncoder.encode(value)
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))
+}
+
+// Hash both sides to a fixed 32 bytes and walk every byte. Digesting hides
+// the token length and the XOR pass makes the compared duration independent
+// of a matching prefix.
+const tokenMatches = async (presented, expected) => {
+  if (typeof presented !== "string" || typeof expected !== "string") return false
+  if (!presented || !expected) return false
+  const [a, b] = await Promise.all([tokenDigest(presented), tokenDigest(expected)])
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i]
+  return diff === 0
+}
+
 const json = (value, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -285,7 +304,7 @@ export default {
     const authorization = request.headers.get("authorization") || ""
     const bearer = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : null
     const presented = bearer || request.headers.get("x-openflare-browser-run-token")
-    if (!env.BROWSER_RUN_TOKEN || presented !== env.BROWSER_RUN_TOKEN) {
+    if (!(await tokenMatches(presented, env.BROWSER_RUN_TOKEN))) {
       return json({ error: "unauthorized" }, 401)
     }
     let body

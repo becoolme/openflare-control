@@ -451,6 +451,11 @@ export class GitRunnerService {
     let provider = null
     /** @type {import('./providers/index.mjs').GitCloneCredential | null} */
     let credential = null
+    // Every secret this job registers on the shared redactor. Installation
+    // tokens are minted per job, so they are removed in `finally`; the
+    // long-lived redactor must hold only the runner's static secrets.
+    /** @type {Set<string>} */
+    const jobSecrets = new Set()
     let deployStarted = false
     /** @type {{ versionId: string, artifactDigest: string, planeRevision: number, metadata?: Record<string, unknown>, verification?: unknown } | null} */
     let deployed = null
@@ -465,7 +470,10 @@ export class GitRunnerService {
 
       provider = this.providers.forJob(job)
       credential = await provider.createCloneCredential(job)
-      for (const secret of credential.secrets) this.redactor.add(secret)
+      for (const secret of credential.secrets) {
+        jobSecrets.add(secret)
+        this.redactor.add(secret)
+      }
 
       /**
        * Transition responses carry the same lease/cancellation fields as
@@ -491,6 +499,11 @@ export class GitRunnerService {
       const previewFetchRef = previewOfJob(
         /** @type {{ ref?: unknown, metadata?: unknown }} */ (job)
       )?.fetchRef
+      const cloneSource = provider.cloneSource(job, credential)
+      for (const secret of cloneSource.secrets) {
+        jobSecrets.add(secret)
+        this.redactor.add(secret)
+      }
       await this.cloner.cloneExactCommit({
         owner: job.repositoryOwner,
         repo: job.repositoryName,
@@ -499,7 +512,7 @@ export class GitRunnerService {
         destination: workspace.repoDir,
         homeDir: workspace.homeDir,
         installationToken: credential.token,
-        source: provider.cloneSource(job, credential),
+        source: cloneSource,
         ...(previewFetchRef ? { fetchRef: previewFetchRef } : {}),
         signal: abortController.signal,
       })
@@ -684,6 +697,7 @@ export class GitRunnerService {
           this.logger.error(`workspace cleanup failed: ${this.formatErrorForLog(error)}`)
         }
       }
+      for (const secret of jobSecrets) this.redactor.remove(secret)
     }
   }
 

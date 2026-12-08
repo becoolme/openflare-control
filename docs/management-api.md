@@ -347,6 +347,10 @@ keys hold no team memberships, so a key broad enough to pass its
 
 `GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
+### Release advisories
+
+`GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
+
 ### Cells
 
 | Method | Path                                   | Purpose                                                                                               |
@@ -947,6 +951,43 @@ that no ACTIVE declaration owns returns `404`. Instance ids are the engine
 class-dir file stems — stable for the instance lifetime but not
 machine-minted resource ids.
 
+### User-defined metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
+bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+`container_mem`, `cell_silent`). A rule tests a metric — or the ratio
+`metric / denominatorMetric` — against `comparison`/`threshold` sustained for
+`forMs`. Rules are evaluated on every metrics maintenance round
+(`PLANE_METRICS_MAINTAIN_MS`, default 300000 ms) with the same one-minute slot
+semantics as the built-ins: every one-minute slot in the window must breach. `match` pins series labels, `groupBy` fans the evaluation out into
+one independently-firing subject per label combination, and `rate: true`
+tests the per-second difference of a counter instead of its level (counter
+resets carry no rate and never produce negative spikes).
+
+Scoping: platform-global rules (`teamId: null`) need the master admin token.
+Team rules are written by team deployers, are limited to the `container` and
+`tenant` buckets, and have the team label forced into `match` server-side so
+a member can neither escape to another team nor evaluate cell-wide. Members
+read their own teams' rules, the admin token reads all of them, and API keys
+are refused like the rest of the metrics surface. Rule identity —
+`bucket`/`metric`/`denominatorMetric` — is immutable after creation (`400`);
+delete and recreate the rule to change what it measures. Invisible rules
+answer `404` so their existence does not leak across teams.
+
+Firing and resolution emit the `alert.firing` / `alert.resolved`
+notification events; disabling or deleting a rule resolves its open alerts
+on the next evaluation round.
+
+Limits: a team holds at most 50 rules (platform-global rules count as one
+scope); creating one more answers `409 OF_ALERT_RULE_LIMIT`. One rule yields
+at most 200 subjects per round, and one round evaluates at most 5000 subjects
+across all rules within a 5-second budget, starting at a rotating rule so the
+same rules are not always the ones skipped. A rule that throws, is truncated
+at its subject cap or is skipped for budget is logged and keeps its previous
+alert state for that round instead of resolving; the built-in alerts are
+evaluated regardless.
+
 ### Workers Cache purge
 
 `POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache
@@ -1121,6 +1162,14 @@ transfer-cap enforcement, retention pruning and capability gating all apply.
 Because SQL generation expands input data, a CSV below the input cap can still
 produce an over-cap artifact; that typed failure (`OF_D1_CSV_SQL_TOO_LARGE`)
 means chunk the input rather than bypassing the cap.
+
+### Mediated standalone-container exec
+
+`POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec` starts a mediated read-only exec operation; `GET .../exec` lists the 50 most recent operations without their output and `GET .../exec/{execId}` returns one operation's status and output. The request body is a fixed command template (`{"type":"readFile","path":"/..."}`, `{"type":"listDirectory","path":"/..."}` or `{"type":"postgresDump","database":"...","user":"..."}`), optional `replica` (0–7) and optional `timeoutMs` (1–120 seconds). There is intentionally no shell string or arbitrary argv. Cells opt in with `[standalone] exec = true`; cell-init rendering is a runtime-pin follow-up because old runners reject unknown config keys.
+
+The plane authorizes the normal containers resource (`containers:write` for creation, read scopes for status; team deployers only when member container deploys are enabled), requires the cell `containerExec` capability, enforces per-container/per-cell active-operation limits, writes a generic `CONTAINER_EXEC` cell op, and audits `container.exec`. Results are plane-mediated only: stdout/stderr are base64, capped at 512 KiB/64 KiB, and carry exact byte counts plus truncation flags. A non-zero `exitCode` is still `DONE` because it is truthful command output; mediation/transport failures are `FAILED`, and undelivered operations become `EXPIRED` at the op deadline.
+
+Paths are absolute normalized paths and reject traversal, shell metacharacters, `/proc`, `/sys`, `/dev` and `/run/secrets`. Output can contain sensitive application data (including database contents for `postgresDump`), just like container logs; scope API keys accordingly. Starting an operation and reading its output are the `containers.exec` step-up action. An operation row, including its output, is deleted together with its cell op when op retention prunes it.
 
 ### Operations
 
@@ -1315,10 +1364,13 @@ failed publication never leaves a half-applied binding edit.
   omits result bodies; fetch the op itself for the bounded whitelisted result.
 
 The runner token is stored encrypted in `plane_secrets`, never as a plaintext
-Worker var. Tokens necessarily exist in the PENDING op payload because the
-loopback cell executor must pass them to tenant ingress, but the control plane
-removes `payload.token` when the cell acknowledges the terminal op. Op API
-responses do not expose op payloads at all.
+Worker var. The token necessarily exists in the PENDING op payload because the
+loopback cell executor must pass it to tenant ingress, so the stored field is
+sealed with the same secrets key. The plane decrypts it only in the
+authenticated cell-op pull response, removes `payload.token` when the cell
+acknowledges the terminal op, and scrubs it from an expired unacknowledged op
+on the next retention pass. Caller-selected `expiresAt` values are capped at
+five minutes. Op API responses do not expose op payloads at all.
 
 Browser Run quick actions are navigation-capable code execution against a
 tenant browser session and can reach anything the cell network can reach. They
