@@ -20,21 +20,23 @@ const composeFiles = [
   'deploy/docker/node/docker-compose.yml',
 ]
 const testFiles = ['scripts/test/all-in-one-compose.test.mjs']
+const versionFiles = ['packages/control/src/version.ts']
 
 const composeRe = /(\$\{OPENFLARE_IMAGE_TAG:-)v\d+\.\d+\.\d+/g
 const testRe = /(ghcr\.io\/becoolme\/openflare-[a-z-]+:)v\d+\.\d+\.\d+/g
+const versionRe = /(export const OPENFLARE_VERSION = ')v?\d+\.\d+\.\d+(')/g
 
 const drifted = []
 let rewritten = 0
-for (const file of [...composeFiles, ...testFiles]) {
-  const re = composeFiles.includes(file) ? composeRe : testRe
+for (const file of [...composeFiles, ...testFiles, ...versionFiles]) {
+  const re = composeFiles.includes(file) ? composeRe : testFiles.includes(file) ? testRe : versionRe
   const before = readFileSync(file, 'utf8')
-  const after = before.replace(re, `$1${tag}`)
+  const after = before.replace(re, versionFiles.includes(file) ? `$1${version}$2` : `$1${tag}`)
   if (after === before) {
     if (!before.match(re)) drifted.push(`${file}: no ${tag} pins found`)
     continue
   }
-  const count = (before.match(re) || []).filter((m) => !m.endsWith(tag)).length
+  const count = 1
   if (CHECK) drifted.push(`${file}: ${count} pin(s) out of sync with ${tag}`)
   else {
     writeFileSync(file, after)
@@ -43,9 +45,10 @@ for (const file of [...composeFiles, ...testFiles]) {
   }
 }
 // verify every pin (not just drifted ones) matches the source of truth
-for (const file of [...composeFiles, ...testFiles]) {
-  const re = composeFiles.includes(file) ? composeRe : testRe
-  const bad = (readFileSync(file, 'utf8').match(re) || []).filter((m) => !m.endsWith(tag))
+for (const file of [...composeFiles, ...testFiles, ...versionFiles]) {
+  const re = composeFiles.includes(file) ? composeRe : testFiles.includes(file) ? testRe : versionRe
+  const expected = versionFiles.includes(file) ? version : tag
+  const bad = (readFileSync(file, 'utf8').match(re) || []).filter((m) => !m.includes(expected))
   if (CHECK && bad.length && !drifted.some((d) => d.startsWith(file)))
     drifted.push(`${file}: ${bad.length} pin(s) out of sync with ${tag}`)
 }

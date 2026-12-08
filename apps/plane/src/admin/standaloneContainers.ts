@@ -60,12 +60,13 @@ import {
 } from '../containerSpec.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
-  CONTAINER_TEMPLATES,
   assertTemplateImage,
   createFromTemplateInput,
   expandTemplate,
   templateCatalogEntry,
   templateConnection,
+  templateRetirement,
+  visibleContainerTemplates,
   type ExpandedTemplate,
 } from '../containerTemplates.js'
 import { loadRegistryCredential } from './registryCredentials.js'
@@ -336,6 +337,8 @@ function mapContainer(
 ) {
   const mappedPorts = publicPorts.map((p) => mapPublicPort(p, pool, runtime))
   const spec = r.spec ? (r.spec as ContainerSpec) : null
+  const migration =
+    r.template_id == null ? null : templateRetirement(s(r.template_id), s(r.template_major))
   return {
     containerId: s(r.container_id),
     name: s(r.name),
@@ -354,6 +357,7 @@ function mapContainer(
         : {
             id: s(r.template_id),
             major: s(r.template_major),
+            ...(migration ? { migration } : {}),
             connection: spec
               ? templateConnectionOf(s(r.template_id), s(r.name), spec, mappedPorts)
               : null,
@@ -624,7 +628,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const tcp = caps?.containerTcpPorts === true && caps.standaloneContainers === true
     return c.json({
       data: {
-        templates: CONTAINER_TEMPLATES.map((t) => ({
+        templates: visibleContainerTemplates().map((t) => ({
           ...templateCatalogEntry(t),
           available: tcp,
           ...(tcp ? {} : { unavailableReason: 'container_tcp_ports_unsupported' }),
