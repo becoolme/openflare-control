@@ -10,7 +10,7 @@
  */
 import type { Context, Hono } from 'hono'
 import { recordAudit } from '../audit.js'
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
@@ -69,6 +69,16 @@ import {
   templateConnection,
   type ExpandedTemplate,
 } from '../containerTemplates.js'
+import {
+  CONTAINER_EXEC_DEFAULT_TIMEOUT_MS,
+  CONTAINER_EXEC_MAX_ACTIVE_PER_CELL,
+  CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER,
+  CONTAINER_EXEC_OP_KIND,
+  CONTAINER_EXEC_OP_SLACK_MS,
+  containerExecInput,
+  expireContainerExecs,
+  validateContainerExecCommand,
+} from '../containerExec.js'
 import { loadRegistryCredential } from './registryCredentials.js'
 import { containerRuntimeOf, type ContainerRuntimeView } from '../containerStatus.js'
 import {
@@ -395,6 +405,42 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
   spec: publicSpec(r.spec as ContainerSpec),
   preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
 })
+
+const newExecId = () => 'cex_' + randomBytes(10).toString('hex')
+
+/** Exec operation without its output: the list response never carries
+ * `result`, which can be about 768 KiB of base64 per row. */
+function mapContainerExecSummary(r: Row) {
+  return {
+    execId: s(r.id),
+    opId: s(r.op_id),
+    containerId: s(r.container_id),
+    containerName: s(r.container_name),
+    command: r.command,
+    replica: r.replica == null ? null : Number(r.replica),
+    timeoutMs: Number(r.timeout_ms),
+    status: s(r.status),
+    error: r.error == null ? null : s(r.error),
+    createdBy: r.created_by == null ? null : s(r.created_by),
+    createdAt: iso(r.created_at),
+    startedAt: iso(r.started_at),
+    finishedAt: iso(r.finished_at),
+  }
+}
+
+function mapContainerExec(r: Row) {
+  return { ...mapContainerExecSummary(r), result: r.result ?? null }
+}
+
+async function loadContainerExec(db: Db, containerId: string, execId: string): Promise<Row> {
+  const [row] = await rows(
+    db,
+    'select * from plane_container_execs where container_id=$1 and id=$2',
+    [containerId, execId]
+  )
+  if (!row) throw new OfControlError(404, 'Exec operation not found', 'OF_CONTAINER_EXEC_NOT_FOUND')
+  return row
+}
 
 async function viewOf(db: Db, team: string, cell: string, name: string) {
   const row = await loadContainer(db, team, cell, name)
@@ -1052,6 +1098,142 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const q = parse(logQuery, c.req.query())
     const row = await loadContainer(deps, team, cell, name)
     return c.json({ data: await listLogs(deps, cell, `ctr:${s(row.container_id)}`, q) })
+  })
+
+  // ------------------------------------------------------------ exec ops
+  // Mediated read-only exec. The command is a fixed template, never a shell
+  // string; output returns through the plane only after the cell-op ack is
+  // verified against the strict bounded result shape.
+  app.post(`${base}/:name/exec`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const body = parse(containerExecInput, await readJson(c))
+    try {
+      validateContainerExecCommand(body.command)
+    } catch (error) {
+      throw new OfControlError(400, error instanceof Error ? error.message : 'Invalid exec command')
+    }
+    await requireTeam(deps, team)
+    const container = await loadContainer(deps, team, cell, name)
+    if ((await cellCapabilities(deps, cell))?.containerExec !== true)
+      throw new OfControlError(
+        409,
+        'Cell lacks capability: containerExec',
+        'OF_CONTAINER_EXEC_UNSUPPORTED'
+      )
+    const containerId = s(container.container_id)
+    const timeoutMs = body.timeoutMs ?? CONTAINER_EXEC_DEFAULT_TIMEOUT_MS
+    const execId = newExecId()
+    const opId = randomUUID()
+    const command = body.command
+    const payload = {
+      execId,
+      tenant: team,
+      containerId,
+      ...(body.replica === undefined ? {} : { replica: body.replica }),
+      command,
+      timeoutMs,
+    }
+    const client = await deps.pool.connect()
+    let created: Row
+    try {
+      await client.query('begin')
+      await containerLock(team, cell, name)(client)
+      await expireContainerExecs(client)
+      const [active] = await rows(
+        client,
+        `select count(*) filter (where container_id=$1)::int as per_container,
+                count(*)::int as per_cell
+           from plane_container_execs
+          where cluster_id=$2 and status in ('PENDING','RUNNING')`,
+        [containerId, cell]
+      )
+      if (Number(active?.per_container ?? 0) >= CONTAINER_EXEC_MAX_ACTIVE_PER_CONTAINER)
+        throw new OfControlError(
+          409,
+          'Too many exec operations are already active for this container',
+          'OF_CONTAINER_EXEC_BUSY'
+        )
+      if (Number(active?.per_cell ?? 0) >= CONTAINER_EXEC_MAX_ACTIVE_PER_CELL)
+        throw new OfControlError(
+          409,
+          'Too many exec operations are already active on this cell',
+          'OF_CONTAINER_EXEC_BUSY'
+        )
+      await client.query(
+        `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
+         values ($1,$2,null,$3,$4,$5,now() + make_interval(secs => $6::double precision / 1000))`,
+        [
+          opId,
+          cell,
+          containerId,
+          CONTAINER_EXEC_OP_KIND,
+          payload,
+          timeoutMs + CONTAINER_EXEC_OP_SLACK_MS,
+        ]
+      )
+      const inserted = await rows(
+        client,
+        `insert into plane_container_execs
+           (id, op_id, team_id, cluster_id, container_id, container_name, command, replica, timeout_ms, created_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,
+        [
+          execId,
+          opId,
+          team,
+          cell,
+          containerId,
+          name,
+          JSON.stringify(command),
+          body.replica ?? null,
+          timeoutMs,
+          actorOf(c),
+        ]
+      )
+      created = inserted[0]!
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.exec',
+        targetKind: 'container',
+        targetId: containerId,
+        detail: {
+          execId,
+          opId,
+          command,
+          replica: body.replica ?? null,
+          timeoutMs,
+        },
+      })
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    return c.json({ data: { exec: mapContainerExec(created!) } }, 202)
+  })
+
+  app.get(`${base}/:name/exec`, async (c) => {
+    const { cellId: cell, teamId: team, name } = c.req.param()
+    const container = await loadContainer(deps, team, cell, name)
+    await expireContainerExecs(deps.pool)
+    const list = await rows(
+      deps,
+      `select id, op_id, container_id, container_name, command, replica, timeout_ms, status,
+              error, created_by, created_at, started_at, finished_at
+         from plane_container_execs where container_id=$1
+        order by created_at desc, id desc limit 50`,
+      [s(container.container_id)]
+    )
+    return c.json({ data: { execs: list.map(mapContainerExecSummary) } })
+  })
+
+  app.get(`${base}/:name/exec/:execId`, async (c) => {
+    const { cellId: cell, teamId: team, name, execId } = c.req.param()
+    const container = await loadContainer(deps, team, cell, name)
+    await expireContainerExecs(deps.pool)
+    const row = await loadContainerExec(deps, s(container.container_id), execId)
+    return c.json({ data: { exec: mapContainerExec(row) } })
   })
 
   // ------------------------------------------------------------------ vars

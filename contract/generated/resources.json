@@ -985,6 +985,16 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec/{execId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
           "schema": null,
           "typed": false
@@ -1043,6 +1053,11 @@
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
@@ -1140,6 +1155,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "container-exec",
+          "source": "contract/definitions/container-exec.v1.json"
+        },
         {
           "repo": "control",
           "id": "container-pre-deploy-backups",

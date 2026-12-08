@@ -111,6 +111,7 @@ export const STEP_UP_SENSITIVE_READS: readonly string[] = [
   'GET /api/v1/backups/:id/download',
   'GET /api/v1/backups/volumes/:volumeId/history',
   'GET /api/v1/audit-events',
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/exec/:execId',
 ]
 
 const RECOMMENDED_CATEGORIES: ReadonlySet<StepUpCategory> = new Set([
@@ -434,6 +435,15 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       ['GET /api/v1/backups/volumes/:volumeId/history'],
     ],
     ['audit.read', 'high', 'Read or export the audit log', ['GET /api/v1/audit-events']],
+    [
+      // The POST only reads (fixed read-only templates, no shell), but its
+      // output can be a whole database dump, so starting an operation and
+      // reading its output are one sensitive read, like a backup download.
+      'containers.exec',
+      'critical',
+      'Read container files or dump its database (mediated exec) and read the output',
+      [`POST ${CONTAINER}/exec`, `GET ${CONTAINER}/exec/:execId`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],
