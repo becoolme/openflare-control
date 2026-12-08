@@ -415,6 +415,16 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
         )
       await client.query('begin')
       try {
+        // Soft-deleted containers are retention/backup state, not live project
+        // resources. Keep their rows (and volume/deployment history) but end
+        // their membership in environments that are about to disappear; live
+        // resources were rejected above and still rely on the FK as a guard.
+        await client.query(
+          `update plane_containers set environment_id=null
+            where deleted_at is not null and environment_id in
+              (select environment_id from plane_project_environments where project_id=$1)`,
+          [row.project_id]
+        )
         await client.query('delete from plane_projects where project_id=$1', [row.project_id])
         await projectAudit.write(
           client,
@@ -570,6 +580,14 @@ export function registerProjects(app: Hono, deps: AdminDeps): void {
         )
       await client.query('begin')
       try {
+        // Same lifecycle split as project deletion: tombstoned containers may
+        // outlive their network environment for tombstone/volume-backup
+        // retention, while live resources were rejected by the count above.
+        await client.query(
+          `update plane_containers set environment_id=null
+            where environment_id=$1 and deleted_at is not null`,
+          [found.environmentId]
+        )
         await client.query('delete from plane_project_environments where environment_id=$1', [
           found.environmentId,
         ])
