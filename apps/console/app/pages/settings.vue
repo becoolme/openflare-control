@@ -391,6 +391,7 @@ const progress = computed(() => {
 })
 
 let pollTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
 function stopPolling() {
   if (pollTimer) clearTimeout(pollTimer)
   pollTimer = null
@@ -458,8 +459,12 @@ async function submitUpdate() {
 async function pollJob(jobId: string) {
   stopPolling()
   const tick = async () => {
+    if (disposed) return
     try {
       const found = await apiUpdateJob(jobId)
+      // A request in flight at unmount must not touch page state or schedule
+      // the next tick: that is how polling used to outlive the page.
+      if (disposed) return
       pollError.value = null
       job.value = found.job
       if (found.job.status === 'SUCCEEDED') {
@@ -487,10 +492,12 @@ async function pollJob(jobId: string) {
         return
       }
     } catch (error) {
+      if (disposed) return
       // The console container itself is recreated during a real upgrade. Keep
       // polling through that window instead of declaring the job lost.
       pollError.value = error instanceof Error ? error.message : String(error)
     }
+    if (disposed) return
     pollTimer = setTimeout(tick, 1500)
   }
   void tick()
@@ -553,7 +560,10 @@ onMounted(async () => {
   const activeRunning = active?.status === 'QUEUED' || active?.status === 'RUNNING'
   if (status.value?.support.supported && !activeRunning) void checkUpdates(true)
 })
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  disposed = true
+  stopPolling()
+})
 </script>
 
 <template>
