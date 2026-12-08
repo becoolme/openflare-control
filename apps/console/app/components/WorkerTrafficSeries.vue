@@ -20,6 +20,7 @@ interface Point {
   errors: number
   responseBytes: number
   cronInvocations: number
+  subrequests: Record<string, number>
 }
 interface LatencyPoint {
   startMs: number
@@ -52,6 +53,12 @@ const bound = (value: number | null, p: LatencyPoint) =>
     : p.count && p.largestBoundMs !== null
       ? '> ' + duration(p.largestBoundMs)
       : '—'
+const subrequests = (p: Point) => {
+  const parts = Object.entries(p.subrequests ?? {})
+    .filter(([, n]) => n > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+  return parts.length ? parts.map(([kind, n]) => kind + ' ' + formatCount(n)).join(' · ') : '—'
+}
 const logs = (since: number, until: number) => ({
   path: '/workers/' + encodeURIComponent(props.worker) + '/logs',
   query: { team: props.team, since, until },
@@ -119,8 +126,8 @@ const logs = (since: number, until: number) => ({
         ><caption>Reported intervals · {{ data.stepMs / 60000 }} minutes · UTC</caption>
         <thead
           ><tr
-            ><th>Start</th><th>Requests</th><th>Errors</th><th>Egress</th><th>Cron</th
-            ><th>Logs</th></tr
+            ><th>Start</th><th>Requests</th><th>Errors</th><th>Egress</th><th>Subrequests</th
+            ><th>Cron</th><th>Logs</th></tr
           ></thead
         >
         <tbody
@@ -130,7 +137,7 @@ const logs = (since: number, until: number) => ({
               ><meter :value="p.requests" :max="max" aria-label="Requests"></meter>
               <UiNum :value="p.requests" /></td
             ><td><UiNum :value="p.errors" /></td
-            ><td><UiNum :value="p.responseBytes" kind="bytes" /></td
+            ><td><UiNum :value="p.responseBytes" kind="bytes" /></td><td>{{ subrequests(p) }}</td
             ><td><UiNum :value="p.cronInvocations" /></td
             ><td
               ><NuxtLink :to="logs(p.startMs, p.startMs + data.stepMs - 1)">View logs</NuxtLink></td
