@@ -170,6 +170,18 @@ async function triggerBackup() {
 function downloadUrl(job: BackupJob) {
   return `/api/v1/backups/${encodeURIComponent(job.id)}/download`
 }
+
+// Downloading a backup is a step-up action: a plain download link cannot
+// carry the confirmation, so it goes through stepUpDownload.
+async function download(job: BackupJob) {
+  triggerError.value = null
+  try {
+    const name = job.artifactFile?.split('/').pop() || `backup-${job.id}`
+    await stepUpDownload(downloadUrl(job), name)
+  } catch (e) {
+    triggerError.value = e instanceof Error ? e.message : String(e)
+  }
+}
 </script>
 
 <template>
@@ -407,8 +419,7 @@ function downloadUrl(job: BackupJob) {
               <UiButton
                 v-if="job.status === 'done' && job.artifactFile"
                 size="sm"
-                :href="downloadUrl(job)"
-                download
+                @click="download(job)"
                 ><UiIcon name="download" :size="12" />Download</UiButton
               >
               <span v-else class="muted" style="font-size: 12.5px">—</span>

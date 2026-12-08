@@ -139,9 +139,10 @@ linux/amd64 …` first, then compose uses the local images) or build for
   — which needs the sibling openflare checkout (`OPENFLARE_DIR`) and the
   pinned workerd binary (`node scripts/of-fetch-workerd.mjs --arch linux-x64`).
   CI exercises that path on every PR so it cannot rot.
-- The **plane-only** compose (`docker-compose.yml`) is a control-plane
-  smoke test without a cell — snapshots are signed but nothing executes
-  them. Prefer the all-in-one for evaluation.
+- The **plane-only** compose (`docker-compose.yml`) is a development and
+  smoke-test stack without a cell — snapshots are signed but nothing executes
+  them. It requires `POSTGRES_PASSWORD` and ships no database credential.
+  Prefer the all-in-one for evaluation.
 
 ## Deploy on Kubernetes
 

@@ -10,7 +10,12 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
  */
 import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
-import { OfControlError } from 'openflare-control'
+import {
+  OfControlError,
+  routeChangedFiles,
+  type ChangedFilesRoute,
+  type ChangedFilesServiceRoute,
+} from 'openflare-control'
 import { enqueueNotification } from './notifications/outbox.js'
 
 export const GIT_DEPLOYMENT_STATUSES = [
@@ -24,6 +29,7 @@ export const GIT_DEPLOYMENT_STATUSES = [
   'FAILED',
   'SUPERSEDED',
   'CANCELED',
+  'SKIPPED',
 ] as const
 export type GitDeploymentStatus = (typeof GIT_DEPLOYMENT_STATUSES)[number]
 
@@ -41,6 +47,7 @@ export const TERMINAL_GIT_DEPLOYMENT_STATUSES = [
   'FAILED',
   'SUPERSEDED',
   'CANCELED',
+  'SKIPPED',
 ] as const
 
 /** Default lease covers the runner's default ten-minute build with headroom. */
@@ -90,6 +97,7 @@ const TRANSITIONS: Record<GitDeploymentStatus, readonly GitDeploymentStatus[]> =
   FAILED: [],
   SUPERSEDED: [],
   CANCELED: [],
+  SKIPPED: [],
 }
 
 export function canTransitionGitDeployment(
@@ -135,6 +143,7 @@ export interface GitRepositoryBindingDto {
   repository: string
   branch: string
   rootDirectory: string
+  watchPaths: string[]
   installCommand: string | null
   buildCommand: string | null
   status: string
@@ -245,6 +254,7 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
     repository: `${owner}/${name}`,
     branch: text(row.branch),
     rootDirectory: text(row.root_directory),
+    watchPaths: Array.isArray(row.watch_paths) ? row.watch_paths.map(String) : [],
     installCommand: nullableText(row.install_command),
     buildCommand: nullableText(row.build_command),
     status: text(row.status),
@@ -860,6 +870,7 @@ export async function lockGitDeploymentForArtifactAccess(
 export const GIT_WEBHOOK_OUTCOMES = [
   'ENQUEUED',
   'DEDUPLICATED',
+  'SKIPPED',
   'IGNORED_EVENT',
   'IGNORED_REF',
   'IGNORED_DELETION',
@@ -1062,16 +1073,30 @@ export async function processGitWebhook(
 
     const jobs: PushJob[] = []
     let ignored: 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH' = 'IGNORED_REPOSITORY'
+    const route = routeChangedFiles(
+      candidates.map((row) => ({
+        id: text(row.binding_id),
+        rootDirectory: text(row.root_directory),
+        watchPaths: Array.isArray(row.watch_paths) ? row.watch_paths.map(String) : [],
+      })),
+      input.changedFiles ? input.changedFiles.files : null,
+      { forceAll: input.redeployAll === true }
+    )
     // The query orders all worker locks consistently across competing pushes.
     for (const row of candidates) {
-      const result = await enqueueBoundPush(client, row, input, metadata)
+      const result = await enqueueBoundPush(client, row, input, metadata, route)
       if (typeof result === 'string') ignored = result
       else jobs.push(result)
     }
     const first = jobs[0]
     if (!first) return finish(ignored)
+    const outcome: GitWebhookOutcome = jobs.some((j) => j.outcome === 'ENQUEUED')
+      ? 'ENQUEUED'
+      : jobs.some((j) => j.outcome === 'SKIPPED')
+        ? 'SKIPPED'
+        : 'DEDUPLICATED'
     return finish(
-      jobs.some((j) => j.outcome === 'ENQUEUED') ? 'ENQUEUED' : 'DEDUPLICATED',
+      outcome,
       first.bindingId,
       first.deploymentId,
       jobs.flatMap((j) => j.supersededIds),
@@ -1154,17 +1179,135 @@ export async function queueWorkerImport(
 }
 
 export interface PushJob {
-  outcome: 'ENQUEUED' | 'DEDUPLICATED'
+  outcome: 'ENQUEUED' | 'DEDUPLICATED' | 'SKIPPED'
   bindingId: string
   deploymentId: string
   supersededIds: string[]
+}
+
+/** Audit metadata copied onto the deployment row for changed-file routing. */
+function routingMetadata(
+  binding: SqlRow,
+  route: ChangedFilesRoute,
+  service: ChangedFilesServiceRoute
+): JsonObject {
+  return {
+    decision: route.decision,
+    reason: route.reason,
+    rule: service.rule,
+    rootDirectory: text(binding.root_directory),
+    watchPaths: Array.isArray(binding.watch_paths) ? binding.watch_paths.map(String) : [],
+    ...(service.matchedFile ? { matchedFile: service.matchedFile } : {}),
+    ...(route.matchedRootInput ? { matchedRootInput: route.matchedRootInput } : {}),
+  }
+}
+
+/**
+ * Record a skipped service in deploy history without queueing runner work. The
+ * row is terminal from the start and carries the routing decision so an
+ * operator can audit why a push did not rebuild this service.
+ */
+async function recordSkippedDeployment(
+  client: PoolClient,
+  binding: SqlRow,
+  input: GitWebhookEvent,
+  metadata: JsonObject,
+  route: ChangedFilesRoute,
+  service: ChangedFilesServiceRoute
+): Promise<PushJob> {
+  const bindingId = text(binding.binding_id)
+  const workerId = text(binding.worker_id)
+  const existing = await client.query(
+    `select deployment_id
+       from plane_git_deployments
+      where worker_id=$1 and commit_sha=$2
+      order by created_at asc, deployment_id asc
+      limit 1`,
+    [workerId, text(input.commitSha)]
+  )
+  const existingId = (existing.rows[0] as SqlRow | undefined)?.deployment_id
+  if (existingId !== undefined) {
+    return {
+      outcome: 'DEDUPLICATED',
+      bindingId,
+      deploymentId: text(existingId),
+      supersededIds: [],
+    }
+  }
+
+  const deploymentId = newResourceId('gd')
+  const skippedMetadata = assertJsonMetadata({
+    ...metadata,
+    routing: routingMetadata(binding, route, service),
+  })
+  await client.query(
+    `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id,
+          team_id, cell_id, worker_id, worker_name,
+          repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
+          root_directory, install_command, build_command,
+          status, metadata, build_environment, provider, connection_id)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'SKIPPED',$19::jsonb,$20,$21,$22)
+       returning deployment_id`,
+    [
+      deploymentId,
+      binding.binding_id,
+      input.deliveryId,
+      binding.installation_id,
+      binding.team_id,
+      binding.cell_id,
+      workerId,
+      text(binding.worker_name),
+      binding.repo_owner,
+      binding.repo_name,
+      text(binding.branch),
+      text(input.ref),
+      text(input.commitSha),
+      input.beforeCommitSha ?? null,
+      input.actorLogin ?? null,
+      binding.root_directory,
+      binding.install_command,
+      binding.build_command,
+      JSON.stringify(skippedMetadata),
+      null,
+      providerValue(binding.provider),
+      binding.connection_id ?? null,
+    ]
+  )
+  await insertDeploymentEvent(client, deploymentId, {
+    state: 'SKIPPED',
+    step: 'route',
+    message: 'skipped: no relevant changes',
+    metadata: { routing: routingMetadata(binding, route, service) },
+  })
+  return { outcome: 'SKIPPED', bindingId, deploymentId, supersededIds: [] }
+}
+
+/** Route one binding from its own locked root and watch paths. */
+function routeOneService(
+  binding: SqlRow,
+  input: GitWebhookEvent
+): ChangedFilesServiceRoute | undefined {
+  const route = routeChangedFiles(
+    [
+      {
+        id: text(binding.binding_id),
+        rootDirectory: text(binding.root_directory),
+        watchPaths: Array.isArray(binding.watch_paths) ? binding.watch_paths.map(String) : [],
+      },
+    ],
+    input.changedFiles ? input.changedFiles.files : null,
+    { forceAll: input.redeployAll === true }
+  )
+  return route.deploy[0] ?? route.skip[0]
 }
 
 async function enqueueBoundPush(
   client: PoolClient,
   candidate: SqlRow,
   input: GitWebhookEvent,
-  metadata: JsonObject
+  metadata: JsonObject,
+  route?: ChangedFilesRoute
 ): Promise<PushJob | 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH'> {
   // Serialize queue mutation per worker before touching job rows. The
   // advisory predicate lock also protects lease recovery, which must reason
@@ -1200,6 +1343,27 @@ async function enqueueBoundPush(
   }
   if (text(lockedBinding.branch) !== input.branch) {
     return 'IGNORED_BRANCH'
+  }
+  if (route) {
+    const service = routeOneService(lockedBinding, input)
+    if (!service) return 'IGNORED_REPOSITORY'
+    if (!service.deploy) {
+      return recordSkippedDeployment(client, lockedBinding, input, metadata, route, service)
+    }
+    return enqueueWorkerDeployment(client, {
+      binding: lockedBinding,
+      workerId: text(lockedBinding.worker_id),
+      workerName: text(lockedBinding.worker_name),
+      branch: text(lockedBinding.branch),
+      deliveryId: input.deliveryId,
+      ref: text(input.ref),
+      commitSha: text(input.commitSha),
+      beforeCommitSha: input.beforeCommitSha ?? null,
+      actorLogin: input.actorLogin ?? null,
+      metadata: { ...metadata, routing: routingMetadata(lockedBinding, route, service) },
+      buildEnvironment: nullableText(lockedBinding.build_environment),
+      queueLocked: true,
+    })
   }
   return enqueueWorkerDeployment(client, {
     binding: lockedBinding,

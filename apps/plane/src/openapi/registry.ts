@@ -9,6 +9,7 @@ import {
   secondFactorInput,
   totpConfirmInput,
   totpEnrollInput,
+  verifyInput,
   verifyOptionsInput,
 } from '../admin/mfa.js'
 import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
@@ -1286,6 +1287,13 @@ export const contracts: Record<string, OperationContract> = {
             '`POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out` until verified.'
         ),
       secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe(
+          'True when the step-up policy (`require_enrollment`) requires this principal to enroll ' +
+            'a second factor first: until it does, the session only reaches the session, ' +
+            'second-factor enrollment and sign-out routes (403 OF_ENROLLMENT_REQUIRED otherwise).'
+        ),
     }),
   },
   'POST /api/v1/auth/sign-out': {
@@ -1305,6 +1313,9 @@ export const contracts: Record<string, OperationContract> = {
         .boolean()
         .describe('True while this session still needs `POST /api/v1/auth/verify`.'),
       secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe('True while the policy confines this session to second-factor enrollment.'),
     }),
   },
   'GET /api/v1/auth/sessions': {
@@ -1324,11 +1335,15 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get a passkey challenge',
     description:
       'Console session only. `purpose: "sign_in"` is for a pending session (409 ' +
-      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session, ' +
-      'to prove a passkey for removing a factor or regenerating recovery codes. Returns WebAuthn ' +
+      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session: ' +
+      'with `action` and `resource` (both from an OF_STEP_UP_REQUIRED answer) to confirm that ' +
+      'protected action, without them to prove a passkey inline for removing a factor or ' +
+      'regenerating recovery codes. `action` and `resource` apply to `step_up` only, come ' +
+      'together and must name a cataloged action and a path one of its routes serves (400 ' +
+      'OF_STEP_UP_ACTION_INVALID). Returns WebAuthn ' +
       "request options (user verification required) for the caller's passkeys and stores the " +
-      'challenge server-side, bound to this session and purpose, for 5 minutes; asking again ' +
-      'replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
+      'challenge server-side, bound to this session, purpose, action and resource, for 5 ' +
+      'minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
       '404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.',
     body: verifyOptionsInput,
     response: z.looseObject({
@@ -1337,9 +1352,10 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   'POST /api/v1/auth/verify': {
-    summary: 'Verify the second factor of a pending session',
+    summary: 'Verify a second factor (sign-in or step-up)',
     description:
-      'Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. ' +
+      'Session credential only. Without `purpose` (or `purpose: "sign_in"`), for a session whose ' +
+      'sign-in returned `secondFactorRequired: true`. ' +
       'Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), ' +
       'an unused recovery code, or a passkey assertion (`{method: "passkey", response}`) answering ' +
       'the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed ' +
@@ -1352,19 +1368,48 @@ export const contracts: Record<string, OperationContract> = {
       'day, audited as `auth.second_factor.locked` and notified); past either, 429 ' +
       'OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as ' +
       '`auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key ' +
-      'material); codes are never recorded.',
-    body: secondFactorInput,
-    response: z.looseObject({
-      token: z.string(),
-      principal: SessionPrincipal,
-      aal: z.literal(2),
-      session: ConsoleSession,
-      recoveryCodesRemaining: z
-        .number()
-        .int()
-        .optional()
-        .describe('Present when a recovery code was used.'),
-    }),
+      'material); codes are never recorded. ' +
+      'With `purpose: "step_up"`, `action` and `resource` (from an OF_STEP_UP_REQUIRED answer), ' +
+      'a verified session confirms one protected action: a passkey must answer the challenge ' +
+      'issued for that same action and resource. The session keeps its token; its step-up time ' +
+      'is renewed in place (opening the policy grace window), and for an action in `always` ' +
+      'mode a single-use `stepUpToken` is returned, valid for two minutes for this session, ' +
+      'action and resource only, to send as `x-openflare-step-up` when retrying the request. ' +
+      '409 OF_SECOND_FACTOR_NOT_ENROLLED for a principal without a factor. Audited as ' +
+      '`auth.step_up.succeeded` / `.failed`; repeated failures are rate limited as above and ' +
+      'notified (`auth.second_factor.repeated_failures`).',
+    body: verifyInput,
+    response: z.union([
+      z.looseObject({
+        token: z.string(),
+        principal: SessionPrincipal,
+        aal: z.literal(2),
+        session: ConsoleSession,
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+      z.looseObject({
+        purpose: z.literal('step_up'),
+        aal: z.number().int(),
+        action: z.string().nullable(),
+        resource: z.string().nullable(),
+        stepUpAt: timestamp,
+        stepUpToken: z
+          .string()
+          .regex(/^ofsu_[0-9a-f]{64}$/)
+          .optional()
+          .describe('Present for an action in `always` mode; shown once.'),
+        stepUpTokenExpiresAt: timestamp.optional(),
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+    ]),
   },
   'GET /api/v1/auth/mfa': {
     summary: "Describe the caller's second factors",

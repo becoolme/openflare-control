@@ -350,6 +350,11 @@ export type Error = {
   error: {
     code: string
     message: string
+    action?: string
+    label?: string
+    methods?: Array<'passkey' | 'totp' | 'recovery'>
+    mode?: 'grace' | 'always'
+    resource?: string
   }
 }
 

@@ -605,6 +605,7 @@ export class PlaneOpenApiClient {
       session: ConsoleSession | null
       secondFactorRequired: boolean
       secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+      enrollmentRequired: boolean
     }
   }> {
     return this.request<{
@@ -617,6 +618,7 @@ export class PlaneOpenApiClient {
         session: ConsoleSession | null
         secondFactorRequired: boolean
         secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+        enrollmentRequired: boolean
       }
     }>('GET', `/api/v1/auth/session`, {}, undefined)
   }
@@ -674,6 +676,7 @@ export class PlaneOpenApiClient {
       session: ConsoleSession
       secondFactorRequired: boolean
       secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+      enrollmentRequired: boolean
     }
   }> {
     return this.request<{
@@ -686,6 +689,7 @@ export class PlaneOpenApiClient {
         session: ConsoleSession
         secondFactorRequired: boolean
         secondFactorMethods: Array<'passkey' | 'totp' | 'recovery'>
+        enrollmentRequired: boolean
       }
     }>('POST', `/api/v1/auth/sign-in`, {}, args.body)
   }
@@ -778,6 +782,9 @@ export class PlaneOpenApiClient {
       | {
           method: 'totp' | 'recovery'
           code: string
+          purpose?: 'sign_in' | 'step_up'
+          action?: string
+          resource?: string
         }
       | {
           method: 'passkey'
@@ -794,36 +801,63 @@ export class PlaneOpenApiClient {
             authenticatorAttachment?: 'platform' | 'cross-platform'
             clientExtensionResults?: Record<string, unknown>
           }
+          purpose?: 'sign_in' | 'step_up'
+          action?: string
+          resource?: string
         }
   }): Promise<{
-    data: {
-      token: string
-      principal: {
-        kind: 'admin' | 'member'
-        login: string
-      }
-      aal: 2
-      session: ConsoleSession
-      recoveryCodesRemaining?: number
-    }
+    data:
+      | {
+          token: string
+          principal: {
+            kind: 'admin' | 'member'
+            login: string
+          }
+          aal: 2
+          session: ConsoleSession
+          recoveryCodesRemaining?: number
+        }
+      | {
+          purpose: 'step_up'
+          aal: number
+          action: string | null
+          resource: string | null
+          stepUpAt: string | null
+          stepUpToken?: string
+          stepUpTokenExpiresAt?: string | null
+          recoveryCodesRemaining?: number
+        }
   }> {
     return this.request<{
-      data: {
-        token: string
-        principal: {
-          kind: 'admin' | 'member'
-          login: string
-        }
-        aal: 2
-        session: ConsoleSession
-        recoveryCodesRemaining?: number
-      }
+      data:
+        | {
+            token: string
+            principal: {
+              kind: 'admin' | 'member'
+              login: string
+            }
+            aal: 2
+            session: ConsoleSession
+            recoveryCodesRemaining?: number
+          }
+        | {
+            purpose: 'step_up'
+            aal: number
+            action: string | null
+            resource: string | null
+            stepUpAt: string | null
+            stepUpToken?: string
+            stepUpTokenExpiresAt?: string | null
+            recoveryCodesRemaining?: number
+          }
     }>('POST', `/api/v1/auth/verify`, {}, args.body)
   }
 
   async postAuthVerifyOptions(args: {
     body: {
       purpose: 'sign_in' | 'step_up'
+      action?: string
+      resource?: string
     }
   }): Promise<{
     data: {

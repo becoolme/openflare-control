@@ -205,9 +205,17 @@ maybe('member credential with a second factor', () => {
       },
     })
     await ok('POST', '/api/v1/teams', { teamId: team, name: team })
+    // These cases exercise the member credential itself; its MCP consent is a
+    // step-up-protected action, which a member credential may only perform
+    // when the policy allows member credentials (stepUp.e2e covers the refusal).
+    await pool.query(
+      `insert into plane_step_up_policy (id, member_bearer_allowed) values (1, true)
+       on conflict (id) do update set member_bearer_allowed = true`
+    )
   })
 
   afterAll(async () => {
+    await pool?.query('delete from plane_step_up_policy where id = 1')
     await pool?.end()
   })
 
