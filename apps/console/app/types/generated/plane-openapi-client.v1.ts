@@ -135,6 +135,8 @@ export class PlaneOpenApiClient {
         | 'browser-run:write'
         | 'notifications:read'
         | 'notifications:write'
+        | 'observability:read'
+        | 'observability:write'
       >
       expiresAt?: string
     }
@@ -214,6 +216,8 @@ export class PlaneOpenApiClient {
         | 'browser-run:write'
         | 'notifications:read'
         | 'notifications:write'
+        | 'observability:read'
+        | 'observability:write'
       >
       expiresAt?: string | null
     }
@@ -5543,6 +5547,270 @@ export class PlaneOpenApiClient {
     }>('GET', `/api/v1/notifications/event-types`, {}, undefined)
   }
 
+  async getObservabilityFields(args: {
+    query?: {
+      team?: string | Array<string>
+      workers?: string | Array<string>
+      hours?: number
+    }
+  }): Promise<{
+    data: {
+      fields: Array<string>
+      hours: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        fields: Array<string>
+        hours: number
+      }
+    }>(
+      'GET',
+      `/api/v1/observability/fields`,
+      {
+        team: args.query?.['team'],
+        workers: args.query?.['workers'],
+        hours: args.query?.['hours'],
+      },
+      undefined
+    )
+  }
+
+  async getObservabilityInvocations(args: {
+    query?: {
+      team?: string | Array<string>
+      workers?: string | Array<string>
+      apps?: string | Array<string>
+      level?: string
+      kind?: string
+      status?: string
+      trigger?: string
+      version?: string
+      country?: string
+      clientIp?: string
+      q?: string
+      since?: unknown
+      until?: unknown
+      before?: string
+      after?: string
+      limit?: number
+      where?: string | Array<string>
+      cursor?: string
+    }
+  }): Promise<{
+    data: {
+      invocations: Array<Record<string, unknown>>
+      hasMore: boolean
+      nextCursor: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        invocations: Array<Record<string, unknown>>
+        hasMore: boolean
+        nextCursor: string | null
+      }
+    }>(
+      'GET',
+      `/api/v1/observability/invocations`,
+      {
+        team: args.query?.['team'],
+        workers: args.query?.['workers'],
+        apps: args.query?.['apps'],
+        level: args.query?.['level'],
+        kind: args.query?.['kind'],
+        status: args.query?.['status'],
+        trigger: args.query?.['trigger'],
+        version: args.query?.['version'],
+        country: args.query?.['country'],
+        clientIp: args.query?.['clientIp'],
+        q: args.query?.['q'],
+        since: args.query?.['since'],
+        until: args.query?.['until'],
+        before: args.query?.['before'],
+        after: args.query?.['after'],
+        limit: args.query?.['limit'],
+        where: args.query?.['where'],
+        cursor: args.query?.['cursor'],
+      },
+      undefined
+    )
+  }
+
+  async getObservabilityInvocationsById(args: {
+    path: {
+      id: string
+    }
+    query?: {
+      team?: string
+      workers?: string
+    }
+  }): Promise<{
+    data: {
+      invocationId: string
+      logs: Array<Record<string, unknown>>
+    }
+  }> {
+    return this.request<{
+      data: {
+        invocationId: string
+        logs: Array<Record<string, unknown>>
+      }
+    }>(
+      'GET',
+      `/api/v1/observability/invocations/${encodeURIComponent(args.path['id'])}`,
+      { team: args.query?.['team'], workers: args.query?.['workers'] },
+      undefined
+    )
+  }
+
+  async getObservabilityLogs(args: {
+    query?: {
+      team?: string | Array<string>
+      workers?: string | Array<string>
+      apps?: string | Array<string>
+      level?: string
+      kind?: string
+      status?: string
+      trigger?: string
+      version?: string
+      country?: string
+      clientIp?: string
+      q?: string
+      since?: unknown
+      until?: unknown
+      before?: string
+      after?: string
+      limit?: number
+      where?: string | Array<string>
+    }
+  }): Promise<{
+    data: {
+      logs: Array<Record<string, unknown>>
+      hasMore: boolean
+      nextCursor: string | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        logs: Array<Record<string, unknown>>
+        hasMore: boolean
+        nextCursor: string | null
+      }
+    }>(
+      'GET',
+      `/api/v1/observability/logs`,
+      {
+        team: args.query?.['team'],
+        workers: args.query?.['workers'],
+        apps: args.query?.['apps'],
+        level: args.query?.['level'],
+        kind: args.query?.['kind'],
+        status: args.query?.['status'],
+        trigger: args.query?.['trigger'],
+        version: args.query?.['version'],
+        country: args.query?.['country'],
+        clientIp: args.query?.['clientIp'],
+        q: args.query?.['q'],
+        since: args.query?.['since'],
+        until: args.query?.['until'],
+        before: args.query?.['before'],
+        after: args.query?.['after'],
+        limit: args.query?.['limit'],
+        where: args.query?.['where'],
+      },
+      undefined
+    )
+  }
+
+  async getObservabilityLogsStats(args: {
+    query?: {
+      team?: string | Array<string>
+      workers?: string | Array<string>
+      apps?: string | Array<string>
+      level?: string
+      kind?: string
+      status?: string
+      trigger?: string
+      version?: string
+      country?: string
+      clientIp?: string
+      q?: string
+      since?: unknown
+      until?: unknown
+      before?: string
+      after?: string
+      limit?: number
+      where?: string | Array<string>
+      groupBy?: string
+      interval?: number
+    }
+  }): Promise<{
+    data: {
+      intervalMs: number
+      groupBy: string
+      buckets: Array<Record<string, unknown>>
+    }
+  }> {
+    return this.request<{
+      data: {
+        intervalMs: number
+        groupBy: string
+        buckets: Array<Record<string, unknown>>
+      }
+    }>(
+      'GET',
+      `/api/v1/observability/logs/stats`,
+      {
+        team: args.query?.['team'],
+        workers: args.query?.['workers'],
+        apps: args.query?.['apps'],
+        level: args.query?.['level'],
+        kind: args.query?.['kind'],
+        status: args.query?.['status'],
+        trigger: args.query?.['trigger'],
+        version: args.query?.['version'],
+        country: args.query?.['country'],
+        clientIp: args.query?.['clientIp'],
+        q: args.query?.['q'],
+        since: args.query?.['since'],
+        until: args.query?.['until'],
+        before: args.query?.['before'],
+        after: args.query?.['after'],
+        limit: args.query?.['limit'],
+        where: args.query?.['where'],
+        groupBy: args.query?.['groupBy'],
+        interval: args.query?.['interval'],
+      },
+      undefined
+    )
+  }
+
+  async getObservabilityTail(args: {
+    query?: {
+      team?: string | Array<string>
+      workers?: string | Array<string>
+      level?: string
+      q?: string
+    }
+  }): Promise<{
+    data: Record<string, unknown>
+  }> {
+    return this.request<{
+      data: Record<string, unknown>
+    }>(
+      'GET',
+      `/api/v1/observability/tail`,
+      {
+        team: args.query?.['team'],
+        workers: args.query?.['workers'],
+        level: args.query?.['level'],
+        q: args.query?.['q'],
+      },
+      undefined
+    )
+  }
+
   async getOpenapiJson(_args: Record<string, never>): Promise<unknown> {
     return this.request<unknown>('GET', `/api/v1/openapi.json`, {}, undefined)
   }
@@ -6290,4 +6558,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 322 as const
+export const generatedOpenApiOperationCount = 328 as const
