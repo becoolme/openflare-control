@@ -560,7 +560,10 @@ maybe('console backend e2e (real plane + real console server)', () => {
     }
     try {
       const owner = await signIn(consolePort)
-      const started = await post('/api/v1/auth/mfa/totp', owner, {})
+      // Enrolling asks for the password again.
+      const noPassword = await post('/api/v1/auth/mfa/totp', owner, {})
+      expect(noPassword.status).toBe(400)
+      const started = await post('/api/v1/auth/mfa/totp', owner, { password: PASSWORD })
       expect(started.status).toBe(201)
       const { secret, otpauthUri } = (await started.json()).data
       expect(otpauthUri).toMatch(/^otpauth:\/\/totp\//)
@@ -568,7 +571,28 @@ maybe('console backend e2e (real plane + real console server)', () => {
         code: await code(secret),
       })
       expect(confirmed.status).toBe(200)
-      expect((await confirmed.json()).data.recoveryCodes).toHaveLength(10)
+      // Confirming rotates the session: a new cookie, the token never in the body.
+      const [enrolledCookie] = confirmed.headers.getSetCookie()
+      expect(enrolledCookie).toMatch(
+        /^of_session=ofs_[0-9a-f]{64}; Path=\/; Max-Age=\d+; HttpOnly; SameSite=Strict$/
+      )
+      const enrolledSession = enrolledCookie!.split(';')[0]!
+      expect(enrolledSession).not.toBe(owner)
+      const confirmedText = await confirmed.text()
+      expect(confirmedText).not.toMatch(/ofs_[0-9a-f]{64}/)
+      const confirmedBody = JSON.parse(confirmedText).data
+      expect(confirmedBody.recoveryCodes).toHaveLength(10)
+      expect(confirmedBody).toMatchObject({ enrolled: true, aal: 2, session: { aal: 2 } })
+      expect((await nav('/api/v1/cells', { cookie: owner })).status).toBe(401)
+      expect((await nav('/api/v1/cells', { cookie: enrolledSession })).status).toBe(200)
+      // A token-bearing confirm answer never reaches a page through the proxy.
+      for (const spelling of [
+        '/api/v1/auth/mfa/totp/confirm/',
+        '/api/v1//auth/mfa/totp/confir%6D',
+      ]) {
+        const res = await post(spelling, enrolledSession, { code: '000000' })
+        expect(await res.text()).not.toMatch(/ofs_[0-9a-f]{64}/)
+      }
 
       // The password alone now opens a pending session.
       const signedIn = await post('/api/v1/auth/sign-in', '', {

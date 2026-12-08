@@ -92,21 +92,29 @@ edge.
 Settings → Two-factor authentication (Workspace for members) adds an
 authenticator app:
 
-1. **Set up authenticator app** shows a QR code and the key as text. The
+1. **Set up authenticator app** asks for your current password (members:
+   your member credential), then shows a QR code and the key as text. The
    setup expires after 10 minutes.
 2. Enter the 6-digit code from the app and select **Turn on**. The console
-   shows 10 recovery codes once, with **Copy** and **Download**. The plane
-   keeps only their hashes; Settings shows how many are left.
+   shows 10 recovery codes once, with **Copy** and **Download**, and replaces
+   the session cookie with a new one. The plane keeps only their hashes;
+   Settings shows how many are left.
 3. **Regenerate recovery codes** and **Remove** each ask for a current code
-   from the app or a recovery code.
+   from the app or a recovery code. **Remove** also signs out your other
+   sessions.
 
 With a factor enrolled, sign-in has a second step: after the password, enter
 the code from the app, or select **Use a recovery code**. Each recovery code
 works once. Until that step succeeds the session can only finish or cancel
 the sign-in: pages redirect back to `/sign-in` and API calls get
 `403 OF_SECOND_FACTOR_REQUIRED`. A successful verification replaces the
-session cookie with a new one. Failed codes are limited like failed
-passwords (`429` with `Retry-After`).
+session cookie with a new one. Failed codes are limited per client address
+and per account (`429` with `Retry-After`), so failures from somewhere else do
+not lock you out.
+
+The second factor protects console sign-in only. Member credentials used as
+API Bearer tokens, API keys and the MCP OAuth authorize page are not asked for
+a code.
 
 The administrator can reset a member who lost the app
 (`DELETE /api/v1/members/{login}/mfa`), which also ends that member's

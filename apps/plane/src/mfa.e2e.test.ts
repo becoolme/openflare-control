@@ -106,8 +106,13 @@ maybe('TOTP second factor e2e', () => {
     return hotp(base32Decode(secret), totpStep(Date.now()))
   }
 
-  async function enroll(token: string) {
-    const started = await call('POST', '/api/v1/auth/mfa/totp', session(token, true))
+  /** Enroll from `token`'s session (`password` is the sign-in password or
+   * member credential). Confirming rotates the session: use the returned
+   * `token` afterwards. */
+  async function enroll(token: string, password: string) {
+    const started = await call('POST', '/api/v1/auth/mfa/totp', session(token, true), {
+      password,
+    })
     expect(started.status, started.text).toBe(201)
     const secret = started.body.data.secret as string
     const code = hotp(base32Decode(secret), totpStep(Date.now()))
@@ -115,7 +120,23 @@ maybe('TOTP second factor e2e', () => {
       code,
     })
     expect(confirmed.status, confirmed.text).toBe(200)
-    return { secret, recoveryCodes: confirmed.body.data.recoveryCodes as string[] }
+    return {
+      secret,
+      recoveryCodes: confirmed.body.data.recoveryCodes as string[],
+      token: confirmed.body.data.token as string,
+    }
+  }
+
+  /** Sign in as if relayed by the console for client address `ip`. */
+  async function signInFrom(login: string, password: string, ip: string) {
+    const res = await call(
+      'POST',
+      '/api/v1/auth/sign-in',
+      { ...admin, 'x-openflare-client-ip': ip },
+      { login, password }
+    )
+    expect(res.status, res.text).toBe(201)
+    return res.body.data as { token: string; secondFactorRequired: boolean }
   }
 
   async function audit(action: string, since: Date, outcome = 'success'): Promise<any[]> {
@@ -160,10 +181,13 @@ maybe('TOTP second factor e2e', () => {
     )
     await pool.query(
       `insert into plane_notification_subscriptions (channel_id, event_type)
-       select $1, unnest(array['auth.mfa.removed','auth.recovery_code.used','auth.mfa.break_glass'])`,
+       select $1, unnest(array['auth.mfa.enrolled','auth.mfa.removed','auth.recovery_code.used',
+                               'auth.mfa.break_glass'])`,
       [channel]
     )
     await clearSecondFactors(pool, 'admin', 'admin')
+    // Attempt counters persist; start the admin (a fixed login) clean.
+    await pool.query("delete from plane_mfa_attempts where principal_kind='admin'")
   })
 
   afterAll(async () => {
@@ -184,9 +208,33 @@ maybe('TOTP second factor e2e', () => {
       recoveryCodes: { remaining: 0 },
     })
     // A mutation from a session needs the console request header.
-    expect((await call('POST', '/api/v1/auth/mfa/totp', session(token))).status).toBe(403)
+    expect(
+      (await call('POST', '/api/v1/auth/mfa/totp', session(token), { password: credential })).status
+    ).toBe(403)
 
-    const started = await call('POST', '/api/v1/auth/mfa/totp', session(token, true))
+    // Starting needs the sign-in credential again: a session token alone
+    // cannot bind an authenticator app.
+    expect((await call('POST', '/api/v1/auth/mfa/totp', session(token, true))).status).toBe(400)
+    const other = await newMember('enroll-other')
+    for (const password of ['wrong-password', other.credential]) {
+      const refused = await call('POST', '/api/v1/auth/mfa/totp', session(token, true), {
+        password,
+      })
+      expect(refused.status).toBe(401)
+      expect(refused.body.error.code).toBe('OF_REAUTH_FAILED')
+    }
+    const reauthFailed = (await audit('auth.reauth.failed', since, 'failed')).filter(
+      (e) => e.actor_id === login
+    )
+    expect(reauthFailed.map((e) => e.details)).toEqual([
+      { method: 'password', purpose: 'enroll' },
+      { method: 'password', purpose: 'enroll' },
+    ])
+    expect(JSON.stringify(reauthFailed)).not.toContain(other.credential)
+
+    const started = await call('POST', '/api/v1/auth/mfa/totp', session(token, true), {
+      password: credential,
+    })
     expect(started.status, started.text).toBe(201)
     const { secret, otpauthUri, expiresAt } = started.body.data
     expect(secret).toMatch(/^[A-Z2-7]{32}$/)
@@ -220,6 +268,23 @@ maybe('TOTP second factor e2e', () => {
     expect(confirmed.status, confirmed.text).toBe(200)
     const codes: string[] = confirmed.body.data.recoveryCodes
     expect(confirmed.body.data).toMatchObject({ enrolled: true, aal: 2 })
+    // Confirming rotates the session like the verify step does.
+    const enrolled: string = confirmed.body.data.token
+    expect(enrolled).toMatch(/^ofs_[0-9a-f]{64}$/)
+    expect(enrolled).not.toBe(token)
+    expect(confirmed.body.data.session).toMatchObject({ current: true, aal: 2 })
+    expect(confirmed.body.data.session.id).toBe(sha256(enrolled).slice(0, 16))
+    expect((await call('GET', '/api/v1/auth/session', session(token))).status).toBe(401)
+    const { rows: rotatedRows } = await pool.query(
+      `select id_hash, aal, expires_at, revoked_at from plane_console_sessions
+        where id_hash = any($1)`,
+      [[sha256(token), sha256(enrolled)]]
+    )
+    const oldRow = rotatedRows.find((r) => r.id_hash === sha256(token))
+    const newRow = rotatedRows.find((r) => r.id_hash === sha256(enrolled))
+    expect(oldRow.revoked_at).not.toBeNull()
+    expect(newRow).toMatchObject({ aal: 2, revoked_at: null })
+    expect(newRow.expires_at).toEqual(oldRow.expires_at)
     expect(codes).toHaveLength(10)
     expect(new Set(codes).size).toBe(10)
     codes.forEach((c) => expect(c).toMatch(/^[a-z2-7]{5}-[a-z2-7]{5}$/))
@@ -236,19 +301,21 @@ maybe('TOTP second factor e2e', () => {
       expect(dump).not.toContain(c.replace('-', ''))
     }
 
-    // The enrolling session proved the factor and stays usable.
-    const who = await call('GET', '/api/v1/auth/session', session(token))
+    // The rotated session proved the factor and has full access.
+    const who = await call('GET', '/api/v1/auth/session', session(enrolled))
     expect(who.body.data).toMatchObject({ aal: 2, secondFactorRequired: false })
-    expect((await call('GET', '/api/v1/identity', session(token))).status).toBe(200)
-    const after = await call('GET', '/api/v1/auth/mfa', session(token))
+    expect((await call('GET', '/api/v1/identity', session(enrolled))).status).toBe(200)
+    const after = await call('GET', '/api/v1/auth/mfa', session(enrolled))
     expect(after.body.data.totp.enrolled).toBe(true)
     expect(after.body.data.recoveryCodes.remaining).toBe(10)
 
     // One factor per principal; confirming again finds nothing pending.
-    const again = await call('POST', '/api/v1/auth/mfa/totp', session(token, true))
+    const again = await call('POST', '/api/v1/auth/mfa/totp', session(enrolled, true), {
+      password: credential,
+    })
     expect(again.status).toBe(409)
     expect(again.body.error.code).toBe('OF_MFA_ALREADY_ENROLLED')
-    const reconfirm = await call('POST', '/api/v1/auth/mfa/totp/confirm', session(token, true), {
+    const reconfirm = await call('POST', '/api/v1/auth/mfa/totp/confirm', session(enrolled, true), {
       code,
     })
     expect(reconfirm.status).toBe(409)
@@ -258,9 +325,22 @@ maybe('TOTP second factor e2e', () => {
       ...(await audit('auth.mfa.enrolled', since)),
     ].filter((e) => e.actor_id === login)
     expect(trail.map((e) => e.action)).toEqual(['auth.mfa.enrollment_started', 'auth.mfa.enrolled'])
+    expect(trail[1].details).toMatchObject({
+      method: 'totp',
+      recoveryCodes: 10,
+      session: sha256(enrolled).slice(0, 16),
+      replaced: sha256(token).slice(0, 16),
+    })
     const text = JSON.stringify(trail)
     expect(text).not.toContain(secret)
     expect(text).not.toContain(code)
+    expect(text).not.toContain(credential)
+    const sent = (await deliveries('auth.mfa.enrolled', since)).filter(
+      (p) => p.data.login === login
+    )
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ severity: 'warning', teamId: null, data: { method: 'totp' } })
+    expect(JSON.stringify(sent)).not.toContain(secret)
     const failed = (await audit('auth.second_factor.failed', since, 'failed')).filter(
       (e) => e.actor_id === login
     )
@@ -270,7 +350,9 @@ maybe('TOTP second factor e2e', () => {
   it('an expired pending enrollment cannot be confirmed', async () => {
     const { login, credential } = await newMember('expired')
     const { token } = await signIn(login, credential)
-    const started = await call('POST', '/api/v1/auth/mfa/totp', session(token, true))
+    const started = await call('POST', '/api/v1/auth/mfa/totp', session(token, true), {
+      password: credential,
+    })
     await pool.query(
       `update plane_mfa_totp set created_at=now() - interval '11 minutes'
         where principal_kind='member' and login=$1`,
@@ -291,7 +373,7 @@ maybe('TOTP second factor e2e', () => {
   it('a password sign-in is restricted until verified; verify rotates the session', async () => {
     const since = new Date(Date.now() - 1000)
     const { login, credential } = await newMember('verify')
-    const { secret } = await enroll((await signIn(login, credential)).token)
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
 
     const first = await signIn(login, credential)
     expect(first.secondFactorRequired).toBe(true)
@@ -367,7 +449,7 @@ maybe('TOTP second factor e2e', () => {
 
   it('refuses a replayed TOTP code and a code outside the ±1 step window', async () => {
     const { login, credential } = await newMember('replay')
-    const { secret } = await enroll((await signIn(login, credential)).token)
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
     const code = await freshCode('member', login, secret)
     const a = await signIn(login, credential)
     const b = await signIn(login, credential)
@@ -396,7 +478,7 @@ maybe('TOTP second factor e2e', () => {
   it('a recovery code verifies once, is audited and notifies', async () => {
     const since = new Date(Date.now() - 1000)
     const { login, credential } = await newMember('recovery')
-    const { recoveryCodes } = await enroll((await signIn(login, credential)).token)
+    const { recoveryCodes } = await enroll((await signIn(login, credential)).token, credential)
     const pending = await signIn(login, credential)
     // Spaces, hyphens and case do not matter.
     const typed = ` ${recoveryCodes[3]!.toUpperCase().replace('-', ' ')} `
@@ -441,7 +523,7 @@ maybe('TOTP second factor e2e', () => {
 
   it('locks second-factor attempts after five failures', async () => {
     const { login, credential } = await newMember('limit')
-    const { secret } = await enroll((await signIn(login, credential)).token)
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
     const pending = await signIn(login, credential)
     const statuses: number[] = []
     for (let i = 0; i < 5; i++) {
@@ -456,19 +538,147 @@ maybe('TOTP second factor e2e', () => {
       }
     }
     expect(statuses).toEqual([401, 401, 401, 401, 429])
-    // Locked even for the right code, and across sessions of that principal.
+    // Locked even for the right code, and for other sessions from that address.
     const right = await call('POST', '/api/v1/auth/verify', session(pending.token, true), {
       method: 'totp',
       code: await freshCode('member', login, secret),
     })
     expect(right.status).toBe(429)
+    const sibling = await signIn(login, credential)
+    const fromSibling = await call('POST', '/api/v1/auth/verify', session(sibling.token, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(fromSibling.status).toBe(429)
+  })
+
+  it('counts concurrent attempts before evaluating them', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('burst')
+    await enroll((await signIn(login, credential)).token, credential)
+    const pending = await signIn(login, credential)
+    const results = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        call('POST', '/api/v1/auth/verify', session(pending.token, true), {
+          method: 'recovery',
+          code: `aaaaa-aaa${String(i).padStart(2, 'a')}`,
+        })
+      )
+    )
+    const statuses = results.map((r) => r.status)
+    expect(statuses.every((st) => st === 401 || st === 429)).toBe(true)
+    expect(statuses.filter((st) => st === 429).length).toBeGreaterThanOrEqual(7)
+    // Each evaluated wrong code writes one failure row: at most the limit.
+    const failed = (await audit('auth.second_factor.failed', since, 'failed')).filter(
+      (e) => e.actor_id === login
+    )
+    expect(failed.length).toBeGreaterThanOrEqual(1)
+    expect(failed.length).toBeLessThanOrEqual(5)
+    expect(statuses.filter((st) => st === 401).length).toBeLessThanOrEqual(failed.length)
+  })
+
+  it('locks attempts per client address, under a per-principal ceiling', async () => {
+    const { login, credential } = await newMember('address')
+    const { secret } = await enroll((await signIn(login, credential)).token, credential)
+    // Someone holding only the password, signing in from elsewhere, burns
+    // through the attempts for their own address.
+    const other = await signInFrom(login, credential, '198.51.100.7')
+    expect(other.secondFactorRequired).toBe(true)
+    const statuses: number[] = []
+    for (let i = 0; i < 6; i++) {
+      const res = await call('POST', '/api/v1/auth/verify', session(other.token, true), {
+        method: 'totp',
+        code: '000000',
+      })
+      statuses.push(res.status)
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 429, 429])
+    // The owner, from another address, is not locked out.
+    const owner = await signInFrom(login, credential, '203.0.113.9')
+    const verified = await call('POST', '/api/v1/auth/verify', session(owner.token, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(verified.status, verified.text).toBe(200)
+    // An IPv6 neighbour in the same /64 shares the locked bucket.
+    const v6a = await signInFrom(login, credential, '2001:db8:1:2::a')
+    for (let i = 0; i < 5; i++)
+      await call('POST', '/api/v1/auth/verify', session(v6a.token, true), {
+        method: 'totp',
+        code: '000000',
+      })
+    const v6b = await signInFrom(login, credential, '2001:db8:1:2::b')
+    expect(
+      (
+        await call('POST', '/api/v1/auth/verify', session(v6b.token, true), {
+          method: 'totp',
+          code: await freshCode('member', login, secret),
+        })
+      ).status
+    ).toBe(429)
+
+    // Past the per-principal ceiling every address waits.
+    await pool.query(
+      `insert into plane_mfa_attempts (principal_kind, login, bucket, failures)
+       values ('member', $1, '*', 50)
+       on conflict (principal_kind, login, bucket) do update set failures=50, locked_until=null,
+         window_started_at=now()`,
+      [login]
+    )
+    const fresh = await signInFrom(login, credential, '192.0.2.44')
+    const ceiling = await call('POST', '/api/v1/auth/verify', session(fresh.token, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(ceiling.status).toBe(429)
+    expect(Number(ceiling.headers.get('retry-after'))).toBeGreaterThan(0)
+    // A refused attempt is not counted against the address.
+    const { rows } = await pool.query(
+      `select bucket, failures from plane_mfa_attempts
+        where principal_kind='member' and login=$1 and bucket='addr:192.0.2.44'`,
+      [login]
+    )
+    expect(rows.map((r) => r.failures)).toEqual([0])
+  })
+
+  it('removing the factor ends the principal’s other sessions', async () => {
+    const since = new Date(Date.now() - 1000)
+    const { login, credential } = await newMember('remove-others')
+    const { token: a, secret } = await enroll((await signIn(login, credential)).token, credential)
+    // B: a password-only session still owing the second factor.
+    const b = await signIn(login, credential)
+    expect(b.secondFactorRequired).toBe(true)
+    // C: another fully verified session.
+    const c0 = await signIn(login, credential)
+    const c = (
+      await call('POST', '/api/v1/auth/verify', session(c0.token, true), {
+        method: 'totp',
+        code: await freshCode('member', login, secret),
+      })
+    ).body.data.token as string
+
+    const removed = await call('DELETE', '/api/v1/auth/mfa/totp', session(a, true), {
+      method: 'totp',
+      code: await freshCode('member', login, secret),
+    })
+    expect(removed.status, removed.text).toBe(200)
+    expect(removed.body.data).toMatchObject({ removed: true, sessionsRevoked: 2 })
+    // B is not raised to full access by the factor going away: it is gone.
+    expect((await call('GET', '/api/v1/auth/session', session(b.token))).status).toBe(401)
+    expect((await call('GET', '/api/v1/identity', session(b.token))).status).toBe(401)
+    expect((await call('GET', '/api/v1/identity', session(c))).status).toBe(401)
+    expect((await call('GET', '/api/v1/identity', session(a))).status).toBe(200)
+    const rows = (await audit('auth.mfa.removed', since)).filter((e) => e.actor_id === login)
+    expect(rows[0].details).toMatchObject({ sessionsRevoked: 2 })
   })
 
   it('regenerating and removing need a code; removal notifies', async () => {
     const since = new Date(Date.now() - 1000)
     const { login, credential } = await newMember('manage')
-    const { token } = await signIn(login, credential)
-    const { secret, recoveryCodes } = await enroll(token)
+    const { secret, recoveryCodes, token } = await enroll(
+      (await signIn(login, credential)).token,
+      credential
+    )
 
     const missing = await call('POST', '/api/v1/auth/mfa/recovery-codes', session(token, true), {})
     expect(missing.status).toBe(400)
@@ -507,7 +717,11 @@ maybe('TOTP second factor e2e', () => {
       code: fresh[0],
     })
     expect(removed.status, removed.text).toBe(200)
-    expect(removed.body.data).toEqual({ removed: true, recoveryCodesDeleted: 9 })
+    expect(removed.body.data).toEqual({
+      removed: true,
+      recoveryCodesDeleted: 9,
+      sessionsRevoked: 0,
+    })
     expect((await call('GET', '/api/v1/auth/mfa', session(token))).body.data.totp.enrolled).toBe(
       false
     )
@@ -519,7 +733,11 @@ maybe('TOTP second factor e2e', () => {
     expect(gone.status).toBe(404)
     const rows = (await audit('auth.mfa.removed', since)).filter((e) => e.actor_id === login)
     expect(rows).toHaveLength(1)
-    expect(rows[0].details).toMatchObject({ method: 'totp', verifiedWith: 'recovery' })
+    expect(rows[0].details).toMatchObject({
+      method: 'totp',
+      verifiedWith: 'recovery',
+      sessionsRevoked: 0,
+    })
     const sent = (await deliveries('auth.mfa.removed', since)).filter((p) => p.data.login === login)
     expect(sent).toHaveLength(1)
     expect(sent[0].data.reason).toBe('removed_by_owner')
@@ -543,7 +761,7 @@ maybe('TOTP second factor e2e', () => {
       authorization: `Basic ${Buffer.from(`${login}:${credential}`).toString('base64')}`,
     }
     expect((await call('GET', '/api/v1/identity', basic)).status).toBe(200)
-    await enroll((await signIn(login, credential)).token)
+    await enroll((await signIn(login, credential)).token, credential)
     const refused = await call('GET', '/api/v1/identity', basic)
     expect(refused.status).toBe(401)
     expect(refused.body.error.code).toBe('OF_BASIC_AUTH_DISABLED')
@@ -556,8 +774,7 @@ maybe('TOTP second factor e2e', () => {
   it('the master can reset a member’s factor; it ends that member’s sessions', async () => {
     const since = new Date(Date.now() - 1000)
     const { login, credential } = await newMember('reset')
-    const { token } = await signIn(login, credential)
-    await enroll(token)
+    const { token } = await enroll((await signIn(login, credential)).token, credential)
     const other = await newMember('other')
     const { token: otherToken } = await signIn(other.login, other.credential)
 
@@ -603,7 +820,7 @@ maybe('TOTP second factor e2e', () => {
     const legacy = { ...admin, 'x-openflare-legacy-basic': 'admin' }
     expect((await call('GET', '/api/v1/teams', legacy)).status).toBe(200)
     const first = await signIn('admin', PASSWORD)
-    const { secret } = await enroll(first.token)
+    const { secret } = await enroll(first.token, PASSWORD)
 
     // The console proxy marks requests it authorized with Basic credentials.
     const refused = await call('GET', '/api/v1/teams', legacy)

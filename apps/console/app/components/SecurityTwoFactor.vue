@@ -23,6 +23,9 @@ const status = ref<MfaStatus | null>(null)
 const enrollment = ref<Enrollment | null>(null)
 const issued = ref<string[]>([])
 const confirmCode = ref('')
+/** Setting up asks for the sign-in password again first. */
+const reauth = ref(false)
+const password = ref('')
 /** Which code-gated action is open: regenerate the codes or remove the factor. */
 const gated = ref<'regenerate' | 'remove' | null>(null)
 const method = ref<CodeMethod>('totp')
@@ -61,11 +64,31 @@ onMounted(async () => {
   if (!legacyBasicAuth.value) await run(reload)
 })
 
+function openReauth() {
+  reauth.value = true
+  password.value = ''
+  gated.value = null
+  error.value = ''
+  note.value = ''
+}
+function cancelReauth() {
+  reauth.value = false
+  password.value = ''
+  error.value = ''
+}
 function startEnrollment() {
   return run(async () => {
     issued.value = []
     confirmCode.value = ''
-    enrollment.value = await consoleApi<Enrollment>('/api/v1/auth/mfa/totp', { method: 'POST' })
+    try {
+      enrollment.value = await consoleApi<Enrollment>('/api/v1/auth/mfa/totp', {
+        method: 'POST',
+        body: { password: password.value },
+      })
+      reauth.value = false
+    } finally {
+      password.value = ''
+    }
   })
 }
 function cancelEnrollment() {
@@ -75,6 +98,7 @@ function cancelEnrollment() {
 }
 function confirmEnrollment() {
   return run(async () => {
+    // The console swaps the session cookie for the verified one it gets back.
     const result = await consoleApi<{ recoveryCodes: string[] }>('/api/v1/auth/mfa/totp/confirm', {
       method: 'POST',
       body: { code: confirmCode.value.replace(/\s+/g, '') },
@@ -88,6 +112,8 @@ function confirmEnrollment() {
 }
 
 function openGated(action: 'regenerate' | 'remove') {
+  reauth.value = false
+  password.value = ''
   gated.value = action
   method.value = 'totp'
   code.value = ''
@@ -138,7 +164,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
     <header class="pnl-h"
       ><h3 class="pnl-t">Two-factor authentication</h3
       ><span class="pnl-sub">A code from an authenticator app after your password</span
-      ><div v-if="status && !enrollment" class="pnl-acts"
+      ><div v-if="status && !enrollment && !reauth" class="pnl-acts"
         ><template v-if="status.totp.enrolled"
           ><UiButton
             size="sm"
@@ -160,7 +186,7 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
           variant="primary"
           data-test="mfa-enroll"
           :disabled="busy"
-          @click="startEnrollment"
+          @click="openReauth"
           >Set up authenticator app</UiButton
         ></div
       ></header
@@ -168,6 +194,27 @@ const since = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : 'â
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
     <UiSkeleton v-if="!status && !error" :lines="2" />
+
+    <form
+      v-if="reauth && !enrollment && status && !status.totp.enrolled"
+      class="pnl-form control-row"
+      data-test="mfa-reauth"
+      @submit.prevent="startEnrollment"
+    >
+      <label class="control-field"
+        >Current password<input
+          v-model="password"
+          name="mfa-password"
+          type="password"
+          class="inp"
+          autocomplete="current-password"
+          maxlength="256"
+          required
+      /></label>
+      <UiButton variant="primary" type="submit" data-test="mfa-reauth-submit" :disabled="busy"
+        >Continue</UiButton
+      ><UiButton type="button" :disabled="busy" @click="cancelReauth">Cancel</UiButton>
+    </form>
 
     <div v-if="enrollment" class="mfa-enroll" data-test="mfa-enrollment">
       <img

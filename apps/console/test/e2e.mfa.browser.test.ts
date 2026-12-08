@@ -66,6 +66,12 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
         .poll(() => panel.locator('[data-test="mfa-status"]').textContent())
         .toContain('Off')
       await panel.getByRole('button', { name: 'Set up authenticator app' }).click()
+      // Setting up asks for the sign-in password again.
+      await panel.getByLabel('Current password').fill(PASSWORD + '-wrong')
+      await panel.getByRole('button', { name: 'Continue' }).click()
+      await expect.poll(() => panel.getByRole('alert').textContent()).toContain('incorrect')
+      await panel.getByLabel('Current password').fill(PASSWORD)
+      await panel.getByRole('button', { name: 'Continue' }).click()
       const qr = panel.getByRole('img', { name: 'QR code for your authenticator app' })
       await qr.waitFor()
       expect(await qr.getAttribute('src')).toMatch(/^data:image\/svg\+xml/)
@@ -80,11 +86,16 @@ describe.skipIf(!run)('console two-factor sign-in browser e2e', { timeout: 60_00
       await panel.getByLabel('Code from the app').fill(right === '000000' ? '111111' : '000000')
       await panel.getByRole('button', { name: 'Turn on' }).click()
       await expect.poll(() => panel.getByRole('alert').textContent()).toContain('Invalid')
+      const cookieBefore = (await ctx.cookies()).find((c) => c.name.endsWith('of_session'))?.value
       await panel.getByLabel('Code from the app').fill(await currentCode(secret))
       await panel.getByRole('button', { name: 'Turn on' }).click()
 
       const shown = panel.locator('[data-test="mfa-recovery-codes"] li')
       await expect.poll(() => shown.count()).toBe(10)
+      // Confirming swapped the session cookie for a new, verified one.
+      const cookieAfter = (await ctx.cookies()).find((c) => c.name.endsWith('of_session'))?.value
+      expect(cookieAfter).toMatch(/^ofs_[0-9a-f]{64}$/)
+      expect(cookieAfter).not.toBe(cookieBefore)
       const codes = await shown.allTextContents()
       expect(new Set(codes).size).toBe(10)
       // Download hands over exactly the codes on screen.

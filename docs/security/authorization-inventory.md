@@ -75,11 +75,16 @@ A principal (the admin or a member) may enroll one TOTP authenticator app
 (RFC 6238: SHA-1, 6 digits, 30-second steps, one step of drift either way).
 
 - Enrollment runs in a console session only (`403 OF_CONSOLE_SESSION_REQUIRED`
-  for Bearer callers): `POST /api/v1/auth/mfa/totp` returns the secret and an
-  `otpauth://` URI once, pending for 10 minutes;
-  `POST /api/v1/auth/mfa/totp/confirm {code}` confirms it, issues 10 recovery
-  codes (returned once) and raises the calling session to `aal=2`. A
-  confirmed factor is never replaced: remove it first
+  for Bearer callers) and needs the current password in the body
+  (`POST /api/v1/auth/mfa/totp {password}`; for a member, its `ofm_`
+  credential). A wrong one is `401 OF_REAUTH_FAILED`, audited as
+  `auth.reauth.failed`, and counts against the attempt limits below. The
+  start returns the secret and an `otpauth://` URI once, pending for 10
+  minutes; `POST /api/v1/auth/mfa/totp/confirm {code}` confirms it, issues 10
+  recovery codes (returned once), revokes the calling session and returns a
+  new `ofs_` token for an `aal=2` session with the same absolute expiry (the
+  console swaps its cookie and never shows the token), and emits
+  `auth.mfa.enrolled`. A confirmed factor is never replaced: remove it first
   (`409 OF_MFA_ALREADY_ENROLLED`).
 - The secret is sealed with `PLANE_SECRETS_KEY` in `plane_mfa_totp`, which
   also keeps `last_step`: a code for a step at or before it is refused, so a
@@ -97,13 +102,25 @@ A principal (the admin or a member) may enroll one TOTP authenticator app
   the same absolute expiry, so a token seen before verification is
   worthless. A session that is not pending gets
   `409 OF_SECOND_FACTOR_NOT_PENDING`; a wrong code `401
-OF_SECOND_FACTOR_INVALID`. Failures are limited per principal (five in five
-  minutes, then a lockout from one minute doubling to one hour, `429
-OF_SECOND_FACTOR_RATE_LIMITED` with `Retry-After`), shared by verify,
-  confirm, remove and regenerate.
+OF_SECOND_FACTOR_INVALID`.
+- **Attempt limits.** Code checks (verify, confirm, remove, regenerate) and
+  the enrollment password check share limits kept in Postgres
+  (`plane_mfa_attempts`), so they hold across concurrent requests, restarts
+  and plane instances. Each attempt is counted by one atomic upsert _before_
+  it is evaluated; a locked or full bucket refuses it with `429
+OF_SECOND_FACTOR_RATE_LIMITED` and `Retry-After`. Buckets: per (principal,
+  client address the session signed in from, IPv6 grouped by /64), five
+  attempts in five minutes, then a lockout from one minute doubling to one
+  hour; and per principal across all addresses, 50 in an hour, then 15
+  minutes doubling to one hour. Someone holding only the password, signing
+  in from another address, cannot lock the owner's address out. A right code
+  clears the address bucket.
 - Removing the factor (`DELETE /api/v1/auth/mfa/totp`) and regenerating
   recovery codes (`POST /api/v1/auth/mfa/recovery-codes`) need a current TOTP
-  or recovery code in the body, on top of the step-up policy.
+  or recovery code in the body, on top of the step-up policy. Removing the
+  factor also revokes every other session of the principal, in the same
+  transaction, so a pending session is never left behind to become a full
+  one once the factor is gone; the response reports `sessionsRevoked`.
 - `DELETE /api/v1/members/:login/mfa` is master-only: it clears the member's
   factor and recovery codes and revokes every session of that member. The
   admin's own factor is cleared only by the break-glass command inside the
@@ -113,13 +130,20 @@ OF_SECOND_FACTOR_RATE_LIMITED` with `Retry-After`), shared by verify,
   Basic credential is refused directly, and requests the console forwards
   with the admin token for a Basic-authenticated browser carry
   `x-openflare-legacy-basic: admin`, which the plane refuses once the admin
-  has a factor. The console checks this before serving any page. Member
-  `ofm_` Bearer credentials and the admin Bearer token used by automation are
-  unaffected.
+  has a factor. The console checks this before serving any page.
+- **Not covered by the second factor.** The factor gates console sessions
+  only. Member `ofm_` credentials used as a Bearer token, the admin Bearer
+  token used by automation, operator API keys, and the MCP OAuth
+  `/oauth/authorize` flow (which accepts a pasted management credential such
+  as an `ofm_` credential) are **not** asked for a second factor. Holding a
+  member's `ofm_` credential is therefore enough to use the API as that
+  member, with or without an enrolled factor; treat the credential as a
+  secret on par with an API key.
 
 Pinned by `mfa.unit.test.ts` (RFC 6238 vectors, step window, replay, recovery
-code format) and `mfa.e2e.test.ts` (enrollment, pending gating, verify
-rotation, replay, rate limits, legacy Basic, member reset, break-glass).
+code format) and `mfa.e2e.test.ts` (enrollment password, confirm and verify
+rotation, pending gating, replay, concurrent and per-address attempt limits,
+removal revoking other sessions, legacy Basic, member reset, break-glass).
 
 ## Tenancy boundary
 

@@ -354,7 +354,11 @@ export class PlaneOpenApiClient {
     }>('POST', `/api/v1/auth/mfa/recovery-codes`, {}, args.body)
   }
 
-  async postAuthMfaTotp(_args: Record<string, never>): Promise<{
+  async postAuthMfaTotp(args: {
+    body: {
+      password: string
+    }
+  }): Promise<{
     data: {
       secret: string
       otpauthUri: string
@@ -367,7 +371,7 @@ export class PlaneOpenApiClient {
         otpauthUri: string
         expiresAt: string | null
       }
-    }>('POST', `/api/v1/auth/mfa/totp`, {}, undefined)
+    }>('POST', `/api/v1/auth/mfa/totp`, {}, args.body)
   }
 
   async deleteAuthMfaTotp(args: {
@@ -379,12 +383,14 @@ export class PlaneOpenApiClient {
     data: {
       removed: true
       recoveryCodesDeleted: number
+      sessionsRevoked: number
     }
   }> {
     return this.request<{
       data: {
         removed: true
         recoveryCodesDeleted: number
+        sessionsRevoked: number
       }
     }>('DELETE', `/api/v1/auth/mfa/totp`, {}, args.body)
   }
@@ -398,6 +404,8 @@ export class PlaneOpenApiClient {
       enrolled: true
       aal: 2
       recoveryCodes: Array<string>
+      token: string
+      session: ConsoleSession
     }
   }> {
     return this.request<{
@@ -405,6 +413,8 @@ export class PlaneOpenApiClient {
         enrolled: true
         aal: 2
         recoveryCodes: Array<string>
+        token: string
+        session: ConsoleSession
       }
     }>('POST', `/api/v1/auth/mfa/totp/confirm`, {}, args.body)
   }

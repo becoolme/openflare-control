@@ -31,6 +31,7 @@ import { readBoundedResponseJson } from './httpResponse.mjs'
 import {
   AUTH_STATE_PATH,
   CLIENT_IP_HEADER,
+  CONFIRM_PATH,
   LEGACY_BASIC_HEADER,
   SESSION_PATH,
   SIGN_IN_PATH,
@@ -424,10 +425,11 @@ async function signIn(req, res) {
   )
 }
 
-/** POST /api/v1/auth/verify: the second sign-in step. The plane checks the
- *  code and replaces the password-only session with a new one; the console
- *  swaps the cookie, and the new token never reaches the page. */
-async function verify(req, res) {
+/** POST /api/v1/auth/verify (the second sign-in step) and POST
+ *  /api/v1/auth/mfa/totp/confirm (enrolling an authenticator app). The plane
+ *  checks the code and replaces the session with a new one; the console swaps
+ *  the cookie, and the new token never reaches the page. */
+async function rotateSession(req, res, path) {
   if (!hasConsoleRequestHeader(req)) return sendCsrfRequired(res)
   const mode = cookieMode(req, trustProxy)
   const token = mode ? readSessionToken(req.headers.cookie, mode) : null
@@ -441,7 +443,7 @@ async function verify(req, res) {
   }
   let upstream
   try {
-    upstream = await fetch(planeUrl + VERIFY_PATH, {
+    upstream = await fetch(planeUrl + path, {
       method: 'POST',
       headers: {
         authorization: `Session ${token}`,
@@ -478,19 +480,12 @@ async function verify(req, res) {
       }
     )
   }
-  const { token: rotated, principal, session, aal, recoveryCodesRemaining } = result.data
-  const maxAge = (Date.parse(session?.expiresAt ?? '') - Date.now()) / 1000
+  const { token: rotated, ...data } = result.data
+  const maxAge = (Date.parse(data.session?.expiresAt ?? '') - Date.now()) / 1000
   sendJson(
     res,
     200,
-    {
-      data: {
-        principal,
-        session,
-        aal,
-        ...(recoveryCodesRemaining !== undefined ? { recoveryCodesRemaining } : {}),
-      },
-    },
+    { data },
     { 'set-cookie': [sessionCookie(mode, rotated, Number.isFinite(maxAge) ? maxAge : 0)] }
   )
 }
@@ -531,7 +526,12 @@ async function handleSessionRequest(req, res, url) {
       error: { code: 'OF_BAD_PATH', message: 'malformed request path' },
     })
   }
-  if (canonical === SIGN_IN_PATH || canonical === SIGN_OUT_PATH || canonical === VERIFY_PATH) {
+  if (
+    canonical === SIGN_IN_PATH ||
+    canonical === SIGN_OUT_PATH ||
+    canonical === VERIFY_PATH ||
+    canonical === CONFIRM_PATH
+  ) {
     if (method !== 'POST') {
       return sendJson(
         res,
@@ -540,7 +540,8 @@ async function handleSessionRequest(req, res, url) {
         { allow: 'POST' }
       )
     }
-    if (canonical === VERIFY_PATH) return verify(req, res)
+    if (canonical === VERIFY_PATH || canonical === CONFIRM_PATH)
+      return rotateSession(req, res, canonical)
     return canonical === SIGN_IN_PATH ? signIn(req, res) : signOut(req, res)
   }
   const mode = cookieMode(req, trustProxy)
@@ -640,7 +641,7 @@ const server = createServer(async (req, res) => {
     // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
-    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, VERIFY_PATH].includes(
+    const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, VERIFY_PATH, CONFIRM_PATH].includes(
       canonicalPath(new URL(url, 'http://console.local').pathname)
     )
     const bearerTarget =

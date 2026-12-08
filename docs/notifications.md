@@ -39,6 +39,7 @@ the management API described below.
 | `cell.offline`            | global | error         | The `cell_silent` metrics alert fires (a cell stopped reporting).                                                                      |
 | `cell.recovered`          | global | info          | The `cell_silent` alert resolves.                                                                                                      |
 | `quota.threshold`         | team   | warning/error | Periodic check: monthly `requests` or `cpuMs` usage crosses 80% (warning) or 100% (error) of the team quota.                           |
+| `auth.mfa.enrolled`       | global | warning       | A console principal enrolls an authenticator app (`POST /api/v1/auth/mfa/totp/confirm`).                                               |
 | `auth.mfa.removed`        | global | warning       | A console principal removes its authenticator app, or the admin resets a member's second factor (`DELETE /api/v1/members/:login/mfa`). |
 | `auth.recovery_code.used` | global | warning       | A second-factor recovery code is used (sign-in, factor removal or code regeneration). The code itself is never included.               |
 | `auth.mfa.break_glass`    | global | error         | The admin's second factor is cleared with `node dist/mfaBreakGlass.js` inside the plane container.                                     |

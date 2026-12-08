@@ -110,6 +110,18 @@
       "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
     },
     {
+      "operation": "auth.mfa.totp.start",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "io": "body",
+      "fields": ["password"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers the missing, wrong and foreign-credential password cases and the reauth audit rows."
+    },
+    {
       "operation": "auth.mfa.totp.confirm",
       "method": "POST",
       "path": "/api/v1/auth/mfa/totp/confirm",
@@ -204,7 +216,21 @@
       "operation": "auth.mfa.totp.confirm",
       "method": "POST",
       "path": "/api/v1/auth/mfa/totp/confirm",
-      "fields": ["aal", "enrolled", "recoveryCodes[]"],
+      "fields": [
+        "aal",
+        "enrolled",
+        "recoveryCodes[]",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent",
+        "token"
+      ],
       "owner": "mfa",
       "basis": {
         "kind": "status-quo"
@@ -215,7 +241,7 @@
       "operation": "auth.mfa.totp.remove",
       "method": "DELETE",
       "path": "/api/v1/auth/mfa/totp",
-      "fields": ["recoveryCodesDeleted", "removed"],
+      "fields": ["recoveryCodesDeleted", "removed", "sessionsRevoked"],
       "owner": "mfa",
       "basis": {
         "kind": "status-quo"

@@ -63,6 +63,12 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description: 'Team usage crossed 80% or 100% of a monthly quota.',
   },
+  'auth.mfa.enrolled': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description: 'A console principal enrolled an authenticator app as its second factor.',
+  },
   'auth.mfa.removed': {
     scope: 'global',
     severity: 'warning',

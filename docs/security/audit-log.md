@@ -53,9 +53,11 @@ console (**Audit log** in the side navigation) or through
   `auth.sign_out` and `auth.session.revoked` (one session, or
   `revoke-others` with the count). The recorded address is the browser's, as
   relayed by the console. `auth.sign_in` carries `secondFactorRequired`.
-- **Second factor**: `auth.mfa.enrollment_started` and `auth.mfa.enrolled`
-  (with the number of recovery codes issued), `auth.mfa.removed`
-  (`details.verifiedWith`), `auth.recovery_codes.regenerated`,
+- **Second factor**: `auth.mfa.enrollment_started`, `auth.reauth.failed`
+  (a wrong current password when starting enrollment; `details.purpose`
+  `enroll`), `auth.mfa.enrolled` (with the number of recovery codes issued,
+  the new session's public id and the one it `replaced`), `auth.mfa.removed`
+  (`details.verifiedWith` and `sessionsRevoked`, the other sessions ended), `auth.recovery_codes.regenerated`,
   `auth.recovery_code.used`, `auth.second_factor.succeeded` (method, the new
   session's public id and the one it `replaced`) and
   `auth.second_factor.failed` (`details.method`, `details.purpose`:

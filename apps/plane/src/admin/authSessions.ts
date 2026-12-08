@@ -70,6 +70,8 @@ export interface ConsoleSession extends SessionPrincipal {
   aal: number
   /** aal=1 while the principal holds a second factor: verify first. */
   pending: boolean
+  /** Client address recorded when the session was opened (sign-in). */
+  ip: string | null
 }
 
 declare module 'hono' {
@@ -179,7 +181,7 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   const idHash = sha256(token)
   const [session] = await rows(
     deps,
-    `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at,
+    `select s.id_hash, s.principal_kind, s.login, s.aal, s.last_seen_at, s.ip,
             s.credential_fingerprint, m.credential_hash,
             exists(select 1 from plane_mfa_totp t
                     where t.principal_kind = s.principal_kind and t.login = s.login
@@ -222,7 +224,8 @@ export async function authorizeSession(c: Context, deps: AdminDeps, token: strin
   // the verify step (and sign-out / session introspection) until it is
   // raised. Checked before any principal permissions are attached.
   const pending = aal < 2 && session.has_factor === true
-  c.set('consoleSession', { idHash, kind, login, aal, pending })
+  const ip = session.ip == null ? null : String(session.ip)
+  c.set('consoleSession', { idHash, kind, login, aal, pending, ip })
   if (pending) {
     c.set('auditActor', kind === 'admin' ? { kind: 'admin', id: 'master' } : { kind, id: login })
     const path = new URL(c.req.url).pathname
@@ -461,7 +464,7 @@ function passwordMatches(given: string, expected: string): boolean {
 
 /** The principal a login + password names, with the fingerprint of the
  * credential that proved it (stored on the session row). */
-async function verifyCredentials(
+export async function verifyCredentials(
   deps: AdminDeps,
   login: string,
   password: string

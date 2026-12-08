@@ -189,6 +189,22 @@ create table if not exists plane_mfa_recovery_codes (
   created_at timestamptz not null default now(),
   primary key (principal_kind, login, code_hash)
 );
+-- Second-factor attempt counters (apps/plane/src/mfa/attempts.ts). Every
+-- code check is counted here before it is evaluated, so concurrent requests
+-- and other plane instances share one budget. `bucket` is 'addr:<client
+-- address>' (the fast lock, per principal and address) or '*' (a higher
+-- ceiling per principal). A success clears the address bucket.
+create table if not exists plane_mfa_attempts (
+  principal_kind text not null check (principal_kind in ('admin','member')),
+  login text not null,
+  bucket text not null,
+  failures integer not null default 0,
+  window_started_at timestamptz not null default now(),
+  strikes integer not null default 0,
+  locked_until timestamptz,
+  last_failure_at timestamptz not null default now(),
+  primary key (principal_kind, login, bucket)
+);
 create table if not exists plane_team_members (
   team_id text not null references plane_teams(team_id) on delete cascade,
   login text not null references plane_members(login),

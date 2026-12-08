@@ -974,7 +974,7 @@
       "delete": {
         "operationId": "delete_auth_mfa_totp",
         "summary": "Remove the authenticator app",
-        "description": "Console session only; needs a current TOTP or recovery code in the body. Deletes the factor and every recovery code. Audited as `auth.mfa.removed` and notified.",
+        "description": "Console session only; needs a current TOTP or recovery code in the body. Deletes the factor and every recovery code and ends every other console session of the caller. Audited as `auth.mfa.removed` and notified.",
         "tags": [
           "management"
         ],
@@ -1026,11 +1026,17 @@
                           "type": "integer",
                           "minimum": -9007199254740991,
                           "maximum": 9007199254740991
+                        },
+                        "sessionsRevoked": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
                         }
                       },
                       "required": [
                         "removed",
-                        "recoveryCodesDeleted"
+                        "recoveryCodesDeleted",
+                        "sessionsRevoked"
                       ]
                     }
                   },
@@ -1058,10 +1064,31 @@
       "post": {
         "operationId": "post_auth_mfa_totp",
         "summary": "Start enrolling an authenticator app",
-        "description": "Console session only. Issues a new secret, valid for 10 minutes until confirmed; calling again replaces a pending secret. One factor per principal: 409 OF_MFA_ALREADY_ENROLLED once one is confirmed. The secret is returned here only and stored sealed.",
+        "description": "Console session only. Needs the current sign-in password (the console password for the admin, the member credential for a member): 401 OF_REAUTH_FAILED otherwise, counted like a second-factor attempt and audited as `auth.reauth.failed`. Issues a new secret, valid for 10 minutes until confirmed; calling again replaces a pending secret. One factor per principal: 409 OF_MFA_ALREADY_ENROLLED once one is confirmed. The secret is returned here only and stored sealed.",
         "tags": [
           "management"
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "password"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "Success",
@@ -1119,7 +1146,7 @@
       "post": {
         "operationId": "post_auth_mfa_totp_confirm",
         "summary": "Confirm an authenticator app enrollment",
-        "description": "Console session only. Checks a code against the pending secret, then enables the factor, raises the calling session to aal 2 and returns ten recovery codes, once. Audited as `auth.mfa.enrolled`.",
+        "description": "Console session only. Checks a code against the pending secret, then enables the factor, replaces the calling session with a new aal 2 session (new token, same absolute expiry; the old token stops working) and returns ten recovery codes, once. Audited as `auth.mfa.enrolled` and notified.",
         "tags": [
           "management"
         ],
@@ -1168,12 +1195,20 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "token": {
+                          "type": "string"
+                        },
+                        "session": {
+                          "$ref": "#/components/schemas/ConsoleSession"
                         }
                       },
                       "required": [
                         "enrolled",
                         "aal",
-                        "recoveryCodes"
+                        "recoveryCodes",
+                        "token",
+                        "session"
                       ]
                     }
                   },
@@ -1831,7 +1866,7 @@
       "post": {
         "operationId": "post_auth_verify",
         "summary": "Verify the second factor of a pending session",
-        "description": "Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once) or an unused recovery code. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Failures share a per-principal limit (429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After). Audited as `auth.second_factor.succeeded` / `.failed`; codes are never recorded.",
+        "description": "Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once) or an unused recovery code. On success the pending session is revoked and a new aal 2 session with the same absolute expiry is returned with a new token, once. Every attempt is counted before it is checked, per principal and client address (five in five minutes) and per principal (fifty an hour); past either, 429 OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as `auth.second_factor.succeeded` / `.failed`; codes are never recorded.",
         "tags": [
           "management"
         ],
@@ -20376,7 +20411,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20412,7 +20447,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20448,7 +20483,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20484,7 +20519,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20520,7 +20555,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20556,7 +20591,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20592,7 +20627,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20628,7 +20663,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20664,7 +20699,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -20705,7 +20740,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -21021,7 +21056,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 12,
+                    "maxItems": 13,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -21994,7 +22029,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22030,7 +22065,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22066,7 +22101,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22102,7 +22137,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22138,7 +22173,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22174,7 +22209,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22210,7 +22245,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22246,7 +22281,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22282,7 +22317,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22323,7 +22358,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 12,
+                        "maxItems": 13,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -22663,7 +22698,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 12,
+                    "maxItems": 13,
                     "type": "array",
                     "items": {
                       "type": "string",
