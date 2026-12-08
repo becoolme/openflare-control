@@ -632,6 +632,19 @@
       "runtimeSchemas": []
     },
     {
+      "id": "step-up",
+      "owner": "step-up",
+      "api": [
+        "GET /api/v1/auth/step-up/actions",
+        "GET /api/v1/auth/step-up/policy",
+        "PUT /api/v1/auth/step-up/policy"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "tail-workers",
       "owner": "tail-workers",
       "api": [],
@@ -822,7 +835,8 @@
       "queue-response": ["queues"],
       "container-public-tcp-typed": ["containers"],
       "d1-csv-import-asset": ["d1"],
-      "volume-backups": ["backups"]
+      "volume-backups": ["backups"],
+      "step-up": ["step-up"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

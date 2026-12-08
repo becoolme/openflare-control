@@ -2036,3 +2036,18 @@ create unique index if not exists plane_volume_backups_op
 create unique index if not exists plane_volume_backups_one_active
   on plane_volume_backups (volume_id)
   where status in ('PENDING','RUNNING','UPLOADING');
+
+-- Step-up policy (2FA step-up design, #374). One row; absent means the
+-- Recommended preset. `actions` maps catalog action ids to modes; ids missing
+-- from it take their Recommended mode, unknown ids are ignored.
+create table if not exists plane_step_up_policy (
+  id smallint primary key default 1 check (id = 1),
+  require_enrollment text not null default 'off'
+    check (require_enrollment in ('off','admin','everyone')),
+  sign_in_required boolean not null default true,
+  grace_minutes integer not null default 5 check (grace_minutes between 1 and 60),
+  member_bearer_allowed boolean not null default false,
+  actions jsonb not null default '{}'::jsonb check (jsonb_typeof(actions) = 'object'),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);

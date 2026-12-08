@@ -414,6 +414,29 @@ export type R2Bucket = {
   created_at: string
 }
 
+export type StepUpAction = {
+  id: string
+  label: string
+  risk: 'low' | 'medium' | 'high' | 'critical'
+  recommended: 'off' | 'grace' | 'always'
+  alwaysProtected: boolean
+  mutation: boolean
+  reserved: boolean
+}
+
+export type StepUpPolicy = {
+  preset: 'recommended' | 'strict' | 'off' | 'custom'
+  requireEnrollment: 'off' | 'admin' | 'everyone'
+  signInRequired: boolean
+  graceMinutes: number
+  memberBearerAllowed: boolean
+  actions: {
+    [key: string]: 'off' | 'grace' | 'always'
+  }
+  updatedAt: string | null
+  updatedBy: string | null
+}
+
 export type Team = {
   teamId: string
   name: string
