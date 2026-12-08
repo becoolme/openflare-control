@@ -1010,6 +1010,16 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1125,6 +1135,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "compose-import-typed",
+          "source": "contract/definitions/compose-import-typed.v1.json"
+        },
         {
           "repo": "control",
           "id": "container-public-tcp-typed",
@@ -1245,6 +1260,44 @@
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.null",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.omit",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.missing-image",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.missing-template",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.mixed-branches",

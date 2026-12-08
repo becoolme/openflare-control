@@ -2812,6 +2812,146 @@ export class PlaneOpenApiClient {
     )
   }
 
+  async postCellsByCellidTeamsByTeamidComposeDeploy(args: {
+    path: {
+      cellId: string
+      teamId: string
+    }
+    body: {
+      compose: string
+      project?: string
+      environment?: string
+      revision: string
+      confirm: true
+    }
+  }): Promise<{
+    data: {
+      revision: string
+      compose: {
+        name: string | null
+        project: string
+        environment: string
+      }
+      services: Array<{
+        name: string
+        composeName: string
+        container: Container
+        deployment: ContainerDeployment
+        revision: number | null
+      }>
+      skippedServices: Array<string>
+      issues: Array<{
+        severity: 'error' | 'warning'
+        code: string
+      }>
+    }
+  }> {
+    return this.request<{
+      data: {
+        revision: string
+        compose: {
+          name: string | null
+          project: string
+          environment: string
+        }
+        services: Array<{
+          name: string
+          composeName: string
+          container: Container
+          deployment: ContainerDeployment
+          revision: number | null
+        }>
+        skippedServices: Array<string>
+        issues: Array<{
+          severity: 'error' | 'warning'
+          code: string
+        }>
+      }
+    }>(
+      'POST',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/compose/deploy`,
+      {},
+      args.body
+    )
+  }
+
+  async postCellsByCellidTeamsByTeamidComposeImport(args: {
+    path: {
+      cellId: string
+      teamId: string
+    }
+    body: {
+      compose: string
+      project?: string
+      environment?: string
+    }
+  }): Promise<{
+    data: {
+      revision: string
+      compose: {
+        name: string | null
+        project: string
+        environment: string
+      }
+      services: Array<{
+        name: string
+        composeName: string
+        action: 'create' | 'conflict'
+        changes: Array<{
+          field: string
+          from: unknown
+          to: unknown
+        }>
+        service: Record<string, unknown>
+      }>
+      skippedServices: Array<string>
+      issues: Array<{
+        severity: 'error' | 'warning'
+        code: string
+        service?: string
+        path: string
+        message: string
+      }>
+      canDeploy: boolean
+    }
+  }> {
+    return this.request<{
+      data: {
+        revision: string
+        compose: {
+          name: string | null
+          project: string
+          environment: string
+        }
+        services: Array<{
+          name: string
+          composeName: string
+          action: 'create' | 'conflict'
+          changes: Array<{
+            field: string
+            from: unknown
+            to: unknown
+          }>
+          service: Record<string, unknown>
+        }>
+        skippedServices: Array<string>
+        issues: Array<{
+          severity: 'error' | 'warning'
+          code: string
+          service?: string
+          path: string
+          message: string
+        }>
+        canDeploy: boolean
+      }
+    }>(
+      'POST',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/compose/import`,
+      {},
+      args.body
+    )
+  }
+
   async getCellsByCellidTeamsByTeamidContainerTemplates(args: {
     path: {
       cellId: string
@@ -6503,4 +6643,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 327 as const
+export const generatedOpenApiOperationCount = 329 as const

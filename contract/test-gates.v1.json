@@ -441,6 +441,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/composeImport.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because compose import deployment uses container rows, environment creation and publications; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/stats.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
