@@ -586,6 +586,7 @@ if (tlsProbeSettings.intervalMs > 0) {
     probe: probeHostnameTls,
     probeConfig: tlsProbeSettings.probeConfig,
     pendingWindowMs: tlsProbeSettings.pendingWindowMs,
+    intervalMs: tlsProbeSettings.intervalMs,
   }
   const sweep = () =>
     runPlaneJob('tls-verification-sweep', async () => {
@@ -597,6 +598,8 @@ if (tlsProbeSettings.intervalMs > 0) {
             active: report.active,
             pending: report.pending,
             failed: report.failed,
+            unknown: report.unknown,
+            skipped: report.skipped,
           },
         })
       }

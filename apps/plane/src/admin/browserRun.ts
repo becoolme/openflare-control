@@ -3,6 +3,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { buildRuntimeBundle, bundleKeyFor, OfControlError } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
+import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
   BROWSER_RUN_RUNNER_NAME,
   BROWSER_RUN_TOKEN_VAR,
@@ -377,6 +378,11 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         ),
       },
       async (client, tx) => {
+        await lockTeamWorkerQuota(client, team)
+        const existingPlacement = await client.query('select 1 from plane_workers where id=$1', [
+          id,
+        ])
+        if ((existingPlacement.rowCount ?? 0) === 0) await assertTeamWorkerQuota(client, team)
         await client.query(
           `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
            values ($1,$2,$3,$4,$5,$6)

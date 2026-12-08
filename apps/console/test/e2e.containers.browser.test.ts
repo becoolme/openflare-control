@@ -369,8 +369,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.reload({ waitUntil: 'domcontentloaded' })
     const chooser = page.locator('[data-source-chooser]')
     await chooser.waitFor(T)
-    // Only sources that exist today get a card.
-    expect(await chooser.locator('[data-source]').count()).toBe(1)
+    // Sources that exist today get a card.
+    expect(await chooser.locator('[data-source]').count()).toBe(2)
+    await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
     await chooser.locator('[data-source="image"]').click()
     await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
     // The form opens on the template catalog; a custom image is one click away.

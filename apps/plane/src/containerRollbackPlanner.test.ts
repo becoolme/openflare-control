@@ -1,0 +1,61 @@
+import { describe, expect, it } from 'vitest'
+import { planContainerRollback } from './containerRollbackPlanner.js'
+
+const DIGEST = `sha256:${'a'.repeat(64)}`
+const target = { frozen: true, imageDigest: DIGEST }
+const facts = { containerPresent: false, imageCached: false, registryDigestAvailable: false }
+
+describe('container rollback planner', () => {
+  it('prefers in-place restart when the deployment container is still present', () => {
+    const plan = planContainerRollback(target, {
+      containerPresent: true,
+      imageCached: true,
+      registryDigestAvailable: true,
+    })
+    expect(plan).toMatchObject({ rollbackable: true, mode: 'in-place', reason: null })
+  })
+
+  it('redeploys the pinned digest when the image is still cached locally', () => {
+    const plan = planContainerRollback(target, {
+      ...facts,
+      imageCached: true,
+      registryDigestAvailable: true,
+    })
+    expect(plan).toMatchObject({ rollbackable: true, mode: 'redeploy-pinned' })
+  })
+
+  it('re-pulls the same digest when the local cache lost it', () => {
+    const plan = planContainerRollback(target, {
+      ...facts,
+      registryDigestAvailable: true,
+    })
+    expect(plan).toMatchObject({ rollbackable: true, mode: 're-pull-digest' })
+  })
+
+  it('rebuilds a git-sourced image from its frozen commit as the last fallback', () => {
+    const plan = planContainerRollback(
+      { ...target, sourceCommit: '0123456789abcdef0123456789abcdef01234567' },
+      facts
+    )
+    expect(plan).toMatchObject({ rollbackable: true, mode: 'rebuild-from-commit' })
+    expect(plan.explanation).toContain('0123456789ab')
+  })
+
+  it('reports an impossible rollback when no mode can restore the image', () => {
+    const plan = planContainerRollback(target, facts)
+    expect(plan).toMatchObject({ rollbackable: false, mode: null, reason: 'image-unavailable' })
+  })
+
+  it('refuses legacy rows whose digest and resolved config were not frozen', () => {
+    const plan = planContainerRollback(
+      { frozen: false, imageDigest: null },
+      { containerPresent: true, imageCached: true, registryDigestAvailable: true }
+    )
+    expect(plan).toMatchObject({ rollbackable: false, reason: 'legacy-deployment' })
+  })
+
+  it('reports a frozen row with no usable digest', () => {
+    const plan = planContainerRollback({ frozen: true, imageDigest: null }, facts)
+    expect(plan).toMatchObject({ rollbackable: false, reason: 'missing-image-digest' })
+  })
+})

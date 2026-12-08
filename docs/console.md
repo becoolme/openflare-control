@@ -32,6 +32,26 @@ browser ──▶ console:8788
 - Static output is `apps/console/.output/public`; the Docker image copies it to
   `/app/public`.
 
+## API type contract
+
+`app/composables/useConsoleApi.ts` is the Console's only runtime API layer; it
+declares the request and response shapes pages consume. The Plane publishes
+`docs/openapi.json`, and `scripts/generate-console-openapi-types.mjs` generates
+`app/types/generated/plane-openapi.v1.ts` from it.
+
+The generated schema is the source of truth for resources that have a
+published component. `app/types/console-openapi-contract.ts` asserts the
+assignment between each generated schema and its Console type, and `nuxi
+typecheck` checks those assertions. `test/openapi-generated-contract.test.ts`
+requires every exported Console API type to be either schema-backed in that
+file or listed there as console-only. Add a contract entry when a published
+schema gains a Console consumer; keep console-only shapes explicit with the
+reason they have no schema.
+
+There is no generated operation client: the Console server proxies calls and
+`useConsoleApi.ts` owns the request paths and bodies, so
+`pnpm contract:console-types` regenerates only the schema types.
+
 ## Sign-in and sessions
 
 Browsers sign in on `/sign-in`:

@@ -305,8 +305,11 @@ create table if not exists plane_team_quotas (
   team_id text primary key references plane_teams(team_id) on delete cascade,
   requests_month bigint not null default 100000000 check (requests_month >= 0),
   cpu_ms_month bigint not null default 3600000000 check (cpu_ms_month >= 0),
-  workers_max integer not null default 100 check (workers_max >= 0)
+  -- NULL means unlimited. A missing row still falls back to the default cap.
+  workers_max integer default 100 check (workers_max >= 0)
 );
+
+alter table plane_team_quotas alter column workers_max drop not null;
 
 create table if not exists plane_hyperdrives (
   hyperdrive_id text primary key,
@@ -482,6 +485,11 @@ alter table plane_hostnames add column if not exists tls_error text;
 alter table plane_hostnames add column if not exists tls_error_kind text;
 alter table plane_hostnames add column if not exists tls_checked_at timestamptz;
 alter table plane_hostnames add column if not exists cert_expires_at timestamptz;
+-- Operator remediation metadata derived from the persisted verdict. A probe
+-- whose outcome is unknown never rewrites these fields; only a completed
+-- handshake classification may set or clear them.
+alter table plane_hostnames add column if not exists tls_action_required boolean not null default false;
+alter table plane_hostnames add column if not exists tls_next_retry_at timestamptz;
 
 -- Certificates imported from an operator's existing Traefik acme.json store.
 -- The private key is sealed with PLANE_SECRETS_KEY exactly like worker
@@ -1721,6 +1729,7 @@ create table if not exists plane_containers (
   name text not null,
   active_deployment_id text,
   status text not null default 'ACTIVE',
+  rollback_retention integer not null default 10,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
@@ -1745,16 +1754,60 @@ begin
   end if;
 end
 $$;
+-- Deployment rows written before freeze metadata existed are deliberately
+-- marked `legacy`: they may have a digest-looking image string, but the plane
+-- cannot prove that the complete resolved input and environment were frozen.
+-- New rows explicitly write `frozen`, the bare image digest, sorted env keys
+-- and a reference to one sealed environment snapshot.
+create table if not exists plane_container_env_snapshots (
+  snapshot_id text primary key,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  ciphertext text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_container_env_snapshots_container
+  on plane_container_env_snapshots(container_id, created_at desc);
 create table if not exists plane_container_deployments (
   deployment_id text primary key,
   container_id text not null references plane_containers(container_id) on delete cascade,
   spec jsonb not null,
   cause text not null,
   created_by text,
+  image_digest text,
+  freeze_state text not null default 'legacy',
+  env_snapshot_id text,
+  env_keys jsonb not null default '[]'::jsonb,
+  source_commit text,
   created_at timestamptz not null default now()
 );
 create index if not exists plane_container_deployments_container
   on plane_container_deployments(container_id, created_at desc);
+-- Post-deploy TLS audit summary. The audit is asynchronous best-effort
+-- evidence about custom hostnames attached to the container; NULL means the
+-- audit has not completed (or there was no verified custom hostname to audit).
+alter table plane_container_deployments add column if not exists tls_audit jsonb;
+alter table plane_containers add column if not exists rollback_retention integer not null default 10;
+alter table plane_container_deployments add column if not exists image_digest text;
+alter table plane_container_deployments add column if not exists freeze_state text not null default 'legacy';
+alter table plane_container_deployments add column if not exists env_snapshot_id text;
+alter table plane_container_deployments add column if not exists env_keys jsonb not null default '[]'::jsonb;
+alter table plane_container_deployments add column if not exists source_commit text;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'plane_containers_rollback_retention' and connamespace = current_schema()::regnamespace) then
+    alter table plane_containers add constraint plane_containers_rollback_retention
+      check (rollback_retention between 1 and 100);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'plane_container_deployments_freeze_state' and connamespace = current_schema()::regnamespace) then
+    alter table plane_container_deployments add constraint plane_container_deployments_freeze_state
+      check (freeze_state in ('legacy', 'frozen'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'plane_container_deployments_env_snapshot' and connamespace = current_schema()::regnamespace) then
+    alter table plane_container_deployments add constraint plane_container_deployments_env_snapshot
+      foreign key (env_snapshot_id) references plane_container_env_snapshots(snapshot_id) on delete set null;
+  end if;
+end
+$$;
 -- Pre-deploy backups that gated this deployment (issue #363): a list of
 -- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
 -- had no pre-deploy policy (or whose image-major condition did not match).

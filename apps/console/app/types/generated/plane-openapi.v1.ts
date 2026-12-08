@@ -126,6 +126,7 @@ export type Container = {
   environmentId: string
   status: string
   activeDeploymentId: string | null
+  rollbackRetention: number
   spec: Record<string, unknown> | null
   hostnames: Array<{
     hostname: string
@@ -137,6 +138,14 @@ export type Container = {
       value: string
       expiresAt: string | null
     }
+    tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+    tlsError?: string | null
+    tlsErrorKind?: string | null
+    tlsCheckedAt?: string | null
+    certExpiresAt?: string | null
+    tlsActionRequired?: boolean
+    tlsNextRetryAt?: string | null
+    tlsStale?: boolean
   }>
   publicPorts: Array<ContainerPublicPort>
   template: {
@@ -160,7 +169,25 @@ export type ContainerDeployment = {
   createdBy: string | null
   createdAt: string | null
   active: boolean
+  freezeState: 'legacy' | 'frozen'
+  imageDigest: string | null
+  envKeys: Array<string>
+  sourceCommit: string | null
   spec: Record<string, unknown>
+  tlsAudit: {
+    version: number
+    status: 'ok' | 'failed' | 'unknown'
+    error: string | null
+    checkedAt: string
+    hostnames: Array<{
+      hostname: string
+      status: string
+      error: string | null
+      errorKind: string | null
+      certExpiresAt: string | null
+      actionRequired: boolean
+    }>
+  } | null
   preDeployBackups: Array<{
     backupId: string
     volumeId: string
@@ -335,6 +362,21 @@ export type ContainerPublicPort = {
   createdBy: string | null
   createdAt: string | null
   updatedAt: string | null
+}
+
+export type ContainerRollbackEnvDiff = {
+  frozenWins: Array<string>
+  removedSince: Array<string>
+  addedSince: Array<string>
+}
+
+export type ContainerRollbackPlan = {
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: 'in-place' | 'redeploy-pinned' | 're-pull-digest' | 'rebuild-from-commit' | null
+  reason: string | null
+  explanation: string
 }
 
 export type D1Database = {
