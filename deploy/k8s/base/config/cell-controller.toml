@@ -128,3 +128,13 @@ maxResultBytes = 1048576
 id = "pod-0"
 dir = "/run/of/pod-delivery"
 readyz = "http://127.0.0.1:9091"
+
+# Provider binding-subrequest counters (of_worker_subrequests_total) live
+# only on of-provider's own loopback metrics listener, never on the of-host
+# pod exposition. of-provider is a sidecar in THIS pod, so the loopback
+# origin reaches it; the meter shipper scrapes it with the same
+# delta/commit-on-push discipline as pod counters and the control plane
+# merges both batch streams into one per-worker usage ledger.
+[[meter_sources]]
+id = "provider-0"
+base = "http://127.0.0.1:9493"
