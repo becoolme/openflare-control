@@ -130,6 +130,8 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * both cell-controller and of-container-runner support it; the plane
    * refuses to mint a volume backup op onto a cell without it. */
   'containerVolumeBackup',
+  /** `CONTAINER_EXEC` mediated read-only fixed-template ops execute on this cell. */
+  'containerExec',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

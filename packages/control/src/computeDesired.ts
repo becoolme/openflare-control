@@ -48,7 +48,8 @@ import {
   assertSecretsStoreBindings,
   OF_MAX_CRONS_PER_WORKER,
   OF_MAX_IDENTIFIER_LEN,
-  OF_MAX_JSON_BINDING_BYTES,
+  checkOfJsonBindingValue,
+  OF_RUNTIME_JSON_BINDING_DEPTH,
   OF_MAX_OUTBOUND_CONNECTIONS,
   OF_MAX_REF_LEN,
   OF_MAX_ROUTES_PER_WORKER,
@@ -1300,12 +1301,13 @@ export function buildComputeDesiredPayload(input: {
         for (const [name, raw] of Object.entries(worker.jsonVars ?? {})) {
           if (bindingNames.has(name)) throw invalid('vars')
           if (!validOfBindingName(name)) throw invalid('vars')
-          const value = JSON.stringify(raw)
-          if (value === undefined || Buffer.byteLength(value, 'utf8') > OF_MAX_JSON_BINDING_BYTES) {
-            throw invalid('vars')
-          }
+          // A stored value the runtime parser would refuse excludes this
+          // worker instead of failing the cell's snapshot. Depth uses the
+          // parser's own bound (intake is stricter) so older rows keep serving.
+          const checked = checkOfJsonBindingValue(raw, OF_RUNTIME_JSON_BINDING_DEPTH)
+          if (!checked.ok) throw invalid('vars')
           bindingNames.add(name)
-          bindings.push({ type: 'json', name, value })
+          bindings.push({ type: 'json', name, value: checked.encoded })
         }
 
         if (worker.hostnames.length > OF_MAX_ROUTES_PER_WORKER) throw invalid('routes capacity')

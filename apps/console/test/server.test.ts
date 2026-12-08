@@ -25,6 +25,13 @@ describe('console proxy surface', () => {
     expect(proxySource).toContain("duplex = 'half'")
   })
 
+  it('serves static files through the stream-error-safe helper', () => {
+    // A read error after the stat checks used to be an unhandled `error`
+    // event; the helper owns that path (see test/static-files.test.ts).
+    expect(source).toContain("from './staticFiles.mjs'")
+    expect(source).toContain('createStaticFiles(publicDir)')
+  })
+
   it('proxies update control only through the internal updater with a server-side token', () => {
     expect(source).toContain("from './updatePath.mjs'")
     expect(source).toContain('OPENFLARE_UPDATER_TOKEN')

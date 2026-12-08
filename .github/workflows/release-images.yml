@@ -354,6 +354,20 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$DIGEST_RECORD" > dist/release-assets/image-digests.txt
+      - name: Freeze the previous-release upgrade fixture
+        if: steps.gate.outputs.digests == 'true'
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          # The upgrade e2e replays this release later. Freeze the compose
+          # model, configuration manifest, digest evidence and env template
+          # from the exact tagged checkout so a replay never depends on
+          # rebuilding or reinterpreting an old branch.
+          node scripts/upgrade/fixture.mjs \
+            --tag "$TAG" \
+            --checkout . \
+            --digests dist/release-assets/image-digests.txt \
+            --out dist/release-assets/upgrade-fixture.json
       - name: Install the pinned cosign binary
         if: steps.gate.outputs.digests == 'true'
         run: bash scripts/release/install-cosign.sh /tmp/cosign
@@ -372,6 +386,9 @@ jobs:
           /tmp/cosign sign-blob --yes \
             --bundle image-digests.txt.sigstore.json \
             image-digests.txt
+          /tmp/cosign sign-blob --yes \
+            --bundle upgrade-fixture.json.sigstore.json \
+            upgrade-fixture.json
           if [ "$STABLE" = 'true' ]; then
             /tmp/cosign sign-blob --yes \
               --bundle install.sh.sigstore.json \
@@ -399,11 +416,12 @@ jobs:
               echo '  ```'
               echo ''
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the release-train images recorded from this build'"'"'s own metadata, keyless-signed by the same workflow identity. The installer and updater verify the signature, then fail closed if pulled release images do not match this record.'
+              echo '- `upgrade-fixture.json` / `upgrade-fixture.json.sigstore.json` — frozen compose model, configuration manifest, image digests and env template for the previous-release upgrade e2e, keyless-signed by the same workflow identity.'
             } > /tmp/release-notes.md
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md
           fi
           cd dist/release-assets
-          gh release upload "$TAG" install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json --clobber
+          gh release upload "$TAG" install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json --clobber
       - name: Publish the rc digest asset
         if: steps.gate.outputs.stable != 'true' && steps.gate.outputs.digests == 'true'
         env:
@@ -416,12 +434,14 @@ jobs:
               echo ''
               echo '- `image-digests.txt` / `image-digests.txt.sigstore.json` — digests of the rc release-train images recorded from this build'"'"'s own metadata, keyless-signed by this release workflow'"'"'s GitHub Actions OIDC identity. The updater verifies the signature, then fails closed if pulled rc images do not match this record.'
               echo ''
+              echo '- `upgrade-fixture.json` / `upgrade-fixture.json.sigstore.json` — frozen release inputs for the previous-release upgrade e2e, signed by the same workflow identity.'
+              echo ''
               echo 'This is a release candidate. Self-contained installer assets are published only for strict stable tags.'
             } > /tmp/release-notes.md
             gh release create "$TAG" --title "$TAG" --notes-file /tmp/release-notes.md --prerelease
           fi
           cd dist/release-assets
-          gh release upload "$TAG" image-digests.txt image-digests.txt.sigstore.json --clobber
+          gh release upload "$TAG" image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json --clobber
       - name: Assert the asset contract is published
         if: steps.gate.outputs.digests == 'true'
         env:
@@ -430,9 +450,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
-          required='image-digests.txt image-digests.txt.sigstore.json'
+          required='image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json'
           if [ "$STABLE" = 'true' ]; then
-            required='install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json'
+            required='install.sh install.sh.sha256 install.sh.sigstore.json image-digests.txt image-digests.txt.sigstore.json upgrade-fixture.json upgrade-fixture.json.sigstore.json'
           fi
           for asset in $required; do
             if ! grep -qx "$asset" <<< "$assets"; then
