@@ -1,6 +1,9 @@
 /**
  * Standalone container templates (containers-templates-design).
  *
+ * Templates are data files under `templates/<id>/template.yaml`. The catalog
+ * below is generated from them and validated in CI; see `templates/README.md`.
+ *
  * A template is expanded ONCE, server-side, into a plain create body; the
  * resulting container is an ordinary standalone container (same deploy,
  * rollback, logs and metering paths). Only `template_id` / `template_major`
@@ -12,123 +15,182 @@
  * drifts. `latest` is never used.
  */
 import { randomInt } from 'node:crypto'
-import { OfControlError } from 'openflare-control'
+import { OPENFLARE_VERSION, OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import { containerName, type CreateContainerInput, type ContainerSpec } from './containerSpec.js'
+import {
+  GENERATED_CONTAINER_TEMPLATE_IDS,
+  GENERATED_CONTAINER_TEMPLATES,
+  type GeneratedContainerTemplateId,
+} from './containerTemplates.generated.js'
 
-export type ContainerTemplateId = 'postgres' | 'redis' | 'mysql' | 'mariadb' | 'mongodb'
+export type ContainerTemplateId = GeneratedContainerTemplateId
+
+export type TemplateInputKind = 'version' | 'database' | 'volume' | 'password' | 'persistence'
+export type TemplateOutputKind = 'host' | 'port' | 'value' | 'password' | 'url' | 'command'
+
+export interface TemplateInput {
+  readonly kind: TemplateInputKind
+  readonly description?: string
+  readonly required?: boolean
+  readonly default?: string | number | boolean
+  readonly min?: number
+  readonly max?: number
+  readonly pattern?: string
+  readonly env?: string
+  readonly bits?: number
+  readonly supported?: boolean
+}
+
+export interface TemplateOutput {
+  readonly kind: TemplateOutputKind
+  readonly value?: string
+  readonly env?: string
+  readonly internal?: string
+  readonly public?: string
+}
+
+export interface TemplateOutputs {
+  readonly host: TemplateOutput
+  readonly port: TemplateOutput
+  readonly user?: TemplateOutput
+  readonly password: TemplateOutput
+  readonly url: TemplateOutput
+  readonly cli: TemplateOutput
+  readonly environment?: Readonly<Record<string, string>>
+}
+
+export interface TemplateHealth {
+  readonly intervalSecs: number
+  readonly timeoutSecs: number
+  readonly retries: number
+  readonly startPeriodSecs: number
+}
 
 export interface ContainerTemplateVersion {
   readonly major: string
   readonly image: string
   readonly default?: boolean
   readonly note?: string
+  /** Retired lines stay documented for existing deployments; new installs follow `replacement`. */
+  readonly retired?: {
+    readonly replacement: string
+    readonly notice: string
+  }
 }
 
 export interface ContainerTemplate {
+  readonly apiVersion: string
   readonly id: ContainerTemplateId
+  readonly order: number
   readonly name: string
   readonly description: string
   readonly license: string
+  readonly engine: string
   /** Repository the image must stay on (Docker Hub official image). */
   readonly repository: string
-  readonly versions: readonly ContainerTemplateVersion[]
+  /** Minimum platform version that may show or install the template. */
+  readonly minEngine: string
   readonly port: { readonly name: string; readonly containerPort: number }
   readonly defaultVolumeGb: number
   readonly defaultInstance: string
+  readonly password: { readonly env: string; readonly bits?: number }
   /** Env var holding the generated password. */
   readonly passwordSecret: string
+  readonly health: TemplateHealth
+  readonly inputs: Partial<
+    Record<'version' | 'database' | 'volumeGb' | 'password' | 'persistence', TemplateInput>
+  > &
+    Record<'version' | 'volumeGb' | 'password', TemplateInput>
+  readonly outputs: TemplateOutputs
+  readonly env?: readonly {
+    readonly name: string
+    readonly value?: string
+    readonly input?: 'database'
+  }[]
+  readonly volume?: { readonly name: string; readonly mountPath: string }
+  readonly command?: {
+    readonly persistent?: readonly string[]
+    readonly ephemeral?: readonly string[]
+  }
+  readonly smoke: {
+    readonly health: string
+    readonly check: string
+    readonly timeoutSecs?: number
+  }
+  readonly versions: readonly ContainerTemplateVersion[]
 }
 
-export const CONTAINER_TEMPLATES: readonly ContainerTemplate[] = [
-  {
-    id: 'postgres',
-    name: 'PostgreSQL',
-    description: 'PostgreSQL relational database (official image).',
-    license: 'PostgreSQL License',
-    repository: 'postgres',
-    versions: [
-      { major: '18', image: 'postgres:18', default: true },
-      {
-        major: '19',
-        image: 'postgres:19',
-        note: 'New major: some extensions (pgvector, PostGIS) may still lag.',
-      },
-    ],
-    port: { name: 'pg', containerPort: 5432 },
-    defaultVolumeGb: 10,
-    defaultInstance: 'basic',
-    passwordSecret: 'POSTGRES_PASSWORD',
-  },
-  {
-    id: 'redis',
-    name: 'Redis',
-    description: 'Redis in-memory data store with AOF persistence (official image).',
-    license: 'AGPLv3 / RSALv2 / SSPLv1',
-    repository: 'redis',
-    versions: [{ major: '8', image: 'redis:8', default: true }],
-    port: { name: 'redis', containerPort: 6379 },
-    defaultVolumeGb: 5,
-    defaultInstance: 'basic',
-    passwordSecret: 'REDIS_PASSWORD',
-  },
-  {
-    id: 'mysql',
-    name: 'MySQL',
-    description:
-      'MySQL relational database (official image). The generated password belongs to root, reachable from inside the cell network.',
-    license: 'GPLv2',
-    repository: 'mysql',
-    versions: [
-      { major: '8.4', image: 'mysql:8.4', default: true, note: 'LTS line.' },
-      { major: '9', image: 'mysql:9', note: 'Innovation line: short support window.' },
-    ],
-    port: { name: 'mysql', containerPort: 3306 },
-    defaultVolumeGb: 10,
-    defaultInstance: 'basic',
-    passwordSecret: 'MYSQL_ROOT_PASSWORD',
-  },
-  {
-    id: 'mariadb',
-    name: 'MariaDB',
-    description:
-      'MariaDB relational database (official image). The generated password belongs to root, reachable from inside the cell network.',
-    license: 'GPLv2',
-    repository: 'mariadb',
-    versions: [
-      {
-        major: '11.8',
-        image: 'mariadb:11.8',
-        default: true,
-        note: 'LTS line (supported until 2033).',
-      },
-      { major: '11.4', image: 'mariadb:11.4', note: 'LTS line (supported until 2029).' },
-    ],
-    port: { name: 'mysql', containerPort: 3306 },
-    defaultVolumeGb: 10,
-    defaultInstance: 'basic',
-    passwordSecret: 'MARIADB_ROOT_PASSWORD',
-  },
-  {
-    id: 'mongodb',
-    name: 'MongoDB',
-    description:
-      'MongoDB document database (official image, standalone node). The generated password belongs to the root user.',
-    license: 'SSPLv1',
-    repository: 'mongo',
-    versions: [
-      { major: '8', image: 'mongo:8', default: true },
-      { major: '7', image: 'mongo:7', note: 'Previous major line.' },
-    ],
-    port: { name: 'mongo', containerPort: 27017 },
-    defaultVolumeGb: 10,
-    defaultInstance: 'basic',
-    passwordSecret: 'MONGO_INITDB_ROOT_PASSWORD',
-  },
-]
+function materialize(template: (typeof GENERATED_CONTAINER_TEMPLATES)[number]): ContainerTemplate {
+  return { ...template, passwordSecret: template.password.env }
+}
+
+export const CONTAINER_TEMPLATES: readonly ContainerTemplate[] =
+  GENERATED_CONTAINER_TEMPLATES.map(materialize)
 
 export function containerTemplate(id: string): ContainerTemplate | undefined {
   return CONTAINER_TEMPLATES.find((t) => t.id === id)
+}
+
+/** Release version of the running plane, used for `minEngine` gating. */
+export function platformVersion(): string {
+  return (process.env.OPENFLARE_PLATFORM_VERSION ?? OPENFLARE_VERSION).replace(/^v/, '')
+}
+
+function parseVersion(value: string): [number, number, number] | null {
+  const match = /^v?([0-9]+)\.([0-9]+)\.([0-9]+)$/.exec(value)
+  if (!match) return null
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+/** Compare two `major.minor.patch` engine versions; invalid values sort last. */
+export function compareEngineVersions(a: string, b: string): number {
+  const left = parseVersion(a)
+  const right = parseVersion(b)
+  if (!left || !right) return left ? -1 : right ? 1 : 0
+  for (let i = 0; i < 3; i++) if (left[i] !== right[i]) return left[i]! < right[i]! ? -1 : 1
+  return 0
+}
+
+export function templateSupportsEngine(
+  template: ContainerTemplate,
+  engineVersion: string = platformVersion()
+): boolean {
+  return compareEngineVersions(template.minEngine, engineVersion) <= 0
+}
+
+/** Catalog entries visible on this plane; older planes hide newer templates. */
+export function visibleContainerTemplates(
+  engineVersion: string = platformVersion()
+): readonly ContainerTemplate[] {
+  return CONTAINER_TEMPLATES.filter((template) => templateSupportsEngine(template, engineVersion))
+}
+
+/**
+ * Resolve a requested version line, following retirement replacements. A
+ * retired line is never used for a new install.
+ */
+export function resolveTemplateVersion(
+  template: ContainerTemplate,
+  major: string
+): ContainerTemplateVersion | undefined {
+  let version = template.versions.find((entry) => entry.major === major)
+  const seen = new Set<string>()
+  while (version?.retired) {
+    if (seen.has(version.major)) return undefined
+    seen.add(version.major)
+    version = template.versions.find((entry) => entry.major === version!.retired!.replacement)
+  }
+  return version
+}
+
+/** Retirement notice for a deployment already running a retired line. */
+export function templateRetirement(
+  templateId: string | ContainerTemplate,
+  major: string
+): ContainerTemplateVersion['retired'] | null {
+  const template = typeof templateId === 'string' ? containerTemplate(templateId) : templateId
+  return template?.versions.find((version) => version.major === major)?.retired ?? null
 }
 
 const projectSlug = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
@@ -141,7 +203,7 @@ export const createFromTemplateInput = z
     environment: projectSlug.optional(),
     template: z
       .object({
-        id: z.enum(['postgres', 'redis', 'mysql', 'mariadb', 'mongodb']),
+        id: z.enum(GENERATED_CONTAINER_TEMPLATE_IDS),
         major: z.string().regex(/^[0-9]{1,3}(\.[0-9]{1,3})?$/),
         /** Exact tag within the major (`18.7`, `18.7-bookworm`); default: the major tag. */
         tag: z
@@ -192,10 +254,16 @@ export interface ExpandedTemplate {
 /** Expand a template request into a plain create body plus the generated password. */
 export function expandTemplate(
   input: CreateFromTemplateInput,
-  password: string = generateTemplatePassword()
+  password: string = generateTemplatePassword(),
+  engineVersion: string = platformVersion()
 ): ExpandedTemplate {
   const t = containerTemplate(input.template.id)!
-  const version = t.versions.find((v) => v.major === input.template.major)
+  if (!templateSupportsEngine(t, engineVersion))
+    throw new OfControlError(
+      400,
+      `Invalid request: ${t.name} requires OpenFlare ${t.minEngine} or newer`
+    )
+  const version = resolveTemplateVersion(t, input.template.major)
   if (!version)
     throw new OfControlError(
       400,
@@ -210,24 +278,40 @@ export function expandTemplate(
       `Invalid request: tag '${tag}' is not in the ${t.name} ${version.major} line`
     )
   const opts = input.templateInput ?? {}
-  if (t.id === 'redis' && opts.database !== undefined)
-    throw new OfControlError(400, 'Invalid request: templateInput.database does not apply to Redis')
-  if (t.id !== 'redis' && opts.persistence === false)
+  const databaseInput = t.inputs.database
+  if (!databaseInput && opts.database !== undefined)
+    throw new OfControlError(
+      400,
+      `Invalid request: templateInput.database does not apply to ${t.name}`
+    )
+  const persistenceInput = t.inputs.persistence
+  if (opts.persistence !== undefined && persistenceInput?.supported !== true)
     throw new OfControlError(400, `Invalid request: ${t.name} always keeps its data volume`)
-  const persistent = opts.persistence !== false
+  const persistent = persistenceInput?.supported === true ? opts.persistence !== false : true
   const volumeGb = opts.volumeGb ?? t.defaultVolumeGb
+  const database = opts.database ?? String(databaseInput?.default ?? 'app')
   const port = { ...t.port, protocol: 'tcp' as const }
   const healthCheck = {
     kind: 'tcp' as const,
     portName: t.port.name,
-    intervalSecs: 10,
-    timeoutSecs: 5,
-    retries: 3,
-    // MySQL/MariaDB/PostgreSQL initialise a cluster on first boot, which
-    // takes a while on small instances; MongoDB and Redis are fast.
-    startPeriodSecs: t.id === 'postgres' || t.id === 'mysql' || t.id === 'mariadb' ? 30 : 10,
+    intervalSecs: t.health.intervalSecs,
+    timeoutSecs: t.health.timeoutSecs,
+    retries: t.health.retries,
+    startPeriodSecs: t.health.startPeriodSecs,
   }
-  const common = {
+  const env = (t.env ?? []).map((entry) => ({
+    name: entry.name,
+    value: entry.value ?? (entry.input === 'database' ? database : ''),
+  }))
+  const command = t.command
+    ? [...((persistent ? t.command.persistent : t.command.ephemeral) ?? [])]
+    : undefined
+  const volumes = t.volume
+    ? persistent
+      ? [{ name: t.volume.name, mountPath: t.volume.mountPath, sizeGb: volumeGb }]
+      : []
+    : undefined
+  const body: CreateContainerInput = {
     name: input.name,
     ...(input.project ? { project: input.project } : {}),
     ...(input.environment ? { environment: input.environment } : {}),
@@ -238,65 +322,9 @@ export function expandTemplate(
     healthCheck,
     restartPolicy: 'always' as const,
     secrets: [{ name: t.passwordSecret, value: password }],
-  }
-  const database = opts.database ?? 'app'
-  let body: CreateContainerInput
-  switch (t.id) {
-    case 'postgres':
-      body = {
-        ...common,
-        env: [
-          { name: 'POSTGRES_USER', value: 'postgres' },
-          { name: 'POSTGRES_DB', value: database },
-        ],
-        // PG 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker;
-        // mounting the parent keeps majors apart on the same volume.
-        volumes: [{ name: 'data', mountPath: '/var/lib/postgresql', sizeGb: volumeGb }],
-      }
-      break
-    case 'redis':
-      body = {
-        ...common,
-        // The official image does not read a password from env; `exec`
-        // keeps redis-server as PID 1 so it receives signals.
-        command: [
-          'sh',
-          '-c',
-          persistent
-            ? 'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"'
-            : 'exec redis-server --save "" --appendonly no --requirepass "$REDIS_PASSWORD"',
-        ],
-        volumes: persistent ? [{ name: 'data', mountPath: '/data', sizeGb: volumeGb }] : [],
-      }
-      break
-    case 'mysql':
-    case 'mariadb': {
-      // Both images accept the MYSQL_* names; MariaDB additionally documents
-      // MARIADB_* aliases, which are the spelling that will outlive the
-      // compatibility ones. Root stays reachable because the database is a
-      // network service inside the cell; exposure beyond the environment is
-      // governed by the network policy, not by localhost binding.
-      const prefix = t.id === 'mysql' ? 'MYSQL' : 'MARIADB'
-      body = {
-        ...common,
-        env: [
-          { name: `${prefix}_DATABASE`, value: database },
-          { name: `${prefix}_ROOT_HOST`, value: '%' },
-        ],
-        volumes: [{ name: 'data', mountPath: '/var/lib/mysql', sizeGb: volumeGb }],
-      }
-      break
-    }
-    case 'mongodb':
-      body = {
-        ...common,
-        env: [
-          { name: 'MONGO_INITDB_ROOT_USERNAME', value: 'root' },
-          { name: 'MONGO_INITDB_DATABASE', value: database },
-        ],
-        volumes: [{ name: 'data', mountPath: '/data/db', sizeGb: volumeGb }],
-      }
-      break
+    ...(env.length ? { env } : {}),
+    ...(volumes ? { volumes } : {}),
+    ...(command ? { command } : {}),
   }
   return {
     body,
@@ -356,69 +384,59 @@ export function templateConnection(
   const port = spec.ports.find((p) => p.name === t.port.name)?.containerPort ?? t.port.containerPort
   const host = `${name}.internal`
   const hostOf = (address: string) => (address.includes(':') ? `[${address}]` : address)
-  const target = publicEndpoint
-    ? { h: hostOf(publicEndpoint.address), p: publicEndpoint.hostPort }
-    : { h: host, p: port }
-  if (t.id === 'postgres') {
-    const db = spec.env.find((e) => e.name === 'POSTGRES_DB')?.value ?? 'postgres'
-    const user = spec.env.find((e) => e.name === 'POSTGRES_USER')?.value ?? 'postgres'
-    const internal = `postgres://${user}:${password}@${host}:${port}/${db}`
-    const pub = publicEndpoint
-      ? `postgres://${user}:${password}@${hostOf(publicEndpoint.address)}:${publicEndpoint.hostPort}/${db}?sslmode=prefer`
-      : null
-    return { internal, public: pub, cli: `psql "${pub ?? internal}"` }
+  const databaseInput = t.inputs.database
+  const database = databaseInput?.env
+    ? (spec.env.find((entry) => entry.name === databaseInput.env)?.value ??
+      String(databaseInput.default ?? 'app'))
+    : undefined
+  const vars: Record<string, string> = {
+    host,
+    port: String(port),
+    user: t.outputs.user?.value ?? '',
+    password,
+    database: database ?? '',
   }
-  if (t.id === 'mysql' || t.id === 'mariadb') {
-    const prefix = t.id === 'mysql' ? 'MYSQL' : 'MARIADB'
-    const db = spec.env.find((e) => e.name === `${prefix}_DATABASE`)?.value ?? 'app'
-    const internal = `mysql://root:${password}@${host}:${port}/${db}`
-    const pub = publicEndpoint
-      ? `mysql://root:${password}@${hostOf(publicEndpoint.address)}:${publicEndpoint.hostPort}/${db}`
-      : null
-    const client = t.id === 'mysql' ? 'mysql' : 'mariadb'
-    return {
-      internal,
-      public: pub,
-      cli: `${client} -h ${target.h} -P ${target.p} -u root -p'${password}' ${db}`,
-    }
+  if (publicEndpoint) {
+    vars.publicHost = hostOf(publicEndpoint.address)
+    vars.publicPort = String(publicEndpoint.hostPort)
   }
-  if (t.id === 'mongodb') {
-    const db = spec.env.find((e) => e.name === 'MONGO_INITDB_DATABASE')?.value ?? 'app'
-    const internal = `mongodb://root:${password}@${host}:${port}/${db}?authSource=admin&directConnection=true`
-    const pub = publicEndpoint
-      ? `mongodb://root:${password}@${hostOf(publicEndpoint.address)}:${publicEndpoint.hostPort}/${db}?authSource=admin&directConnection=true`
-      : null
-    return { internal, public: pub, cli: `mongosh "${pub ?? internal}"` }
-  }
-  const internal = `redis://:${password}@${host}:${port}`
-  const pub = publicEndpoint
-    ? `redis://:${password}@${hostOf(publicEndpoint.address)}:${publicEndpoint.hostPort}`
-    : null
-  return {
-    internal,
-    public: pub,
-    cli: `redis-cli -h ${target.h} -p ${target.p} -a '${password}'`,
-  }
+  const render = (template: string) =>
+    template.replaceAll(/\$\{([A-Za-z]+)\}/g, (_, key: string) => vars[key] ?? '')
+  const internal = render(t.outputs.url.internal ?? '')
+  const publicUrl = publicEndpoint ? render(t.outputs.url.public ?? '') : null
+  vars.internalUrl = internal
+  if (publicUrl) vars.publicUrl = publicUrl
+  const cli = render(
+    (publicEndpoint ? t.outputs.cli.public : t.outputs.cli.internal) ?? t.outputs.cli.internal ?? ''
+  )
+  return { internal, public: publicUrl, cli }
 }
 
 /** Public catalog entry (GET container-templates). */
 export function templateCatalogEntry(t: ContainerTemplate) {
+  const databaseInput = t.inputs.database
+  const persistenceInput = t.inputs.persistence
   return {
     id: t.id,
     name: t.name,
     description: t.description,
     license: t.license,
+    minEngine: t.minEngine,
     versions: t.versions.map((v) => ({
       major: v.major,
       image: v.image,
       default: v.default === true,
       ...(v.note ? { note: v.note } : {}),
+      ...(v.retired ? { retired: { ...v.retired } } : {}),
     })),
     defaults: {
       volumeGb: t.defaultVolumeGb,
       instance: t.defaultInstance,
-      ...(t.id === 'redis' ? { persistence: true } : { database: 'app' }),
+      ...(databaseInput ? { database: databaseInput.default } : {}),
+      ...(persistenceInput?.supported ? { persistence: persistenceInput.default ?? true } : {}),
     },
     port: { ...t.port, protocol: 'tcp' as const },
+    inputs: t.inputs,
+    outputs: t.outputs,
   }
 }
