@@ -86,6 +86,17 @@ create table if not exists plane_cli_auth_codes (
   expires_at timestamptz not null,
   used_at timestamptz
 );
+-- Concurrency-safe single approval: two requests for the same PKCE challenge
+-- must not both insert a code under READ COMMITTED. Older deployments relied
+-- on a `where not exists` guard, which a concurrent uncommitted row defeats,
+-- so deduplicate any rows it already produced before enforcing the constraint.
+-- Keep the newest-expiring row per challenge, breaking ties by code hash so
+-- repeated boots pick the same survivor.
+delete from plane_cli_auth_codes older
+  using plane_cli_auth_codes newer
+ where older.challenge = newer.challenge
+   and (older.expires_at, older.code_hash) < (newer.expires_at, newer.code_hash);
+create unique index if not exists plane_cli_auth_codes_challenge on plane_cli_auth_codes(challenge);
 
 create table if not exists plane_backup_destinations (
   id text primary key,
