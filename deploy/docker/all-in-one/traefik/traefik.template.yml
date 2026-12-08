@@ -12,7 +12,7 @@
 #   static configuration. Do not duplicate these settings with CLI flags.
 # - Bind-mount OPENFLARE_TRAEFIK_DYNAMIC_DIR at /dynamic read-only. That
 #   directory must contain rendered routing files only, never this source
-#   directory or the legacy tenant-ingress.yml example.
+#   directory; mount only rendered files.
 # - Write rendered files atomically (same-directory temporary file, fsync,
 #   then rename) because the file provider watches /dynamic.
 #

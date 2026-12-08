@@ -39,6 +39,9 @@ export function validString(field) {
   if (pattern === '^[a-z0-9][a-z0-9-]{0,62}$') return 'valid-name'
   if (pattern === '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$') return 'valid.name'
   if (pattern === '^vol_[0-9a-z]{1,64}$') return 'vol_contract'
+  if (pattern === STEP_UP_ACTION_PATTERN) return 'workers.delete'
+  if (pattern === '^\\/[\\x21\\x22\\x24-\\x3e\\x40-\\x7e]*$')
+    return '/api/v1/cells/c1/teams/t1/workers/app'
   if (c.minLength && c.minLength > 1) return 'a'.repeat(c.minLength)
   return 'valid'
 }
@@ -76,7 +79,16 @@ function semanticValidValue(field) {
   return validValue(field)
 }
 
+/** Step-up action ids: dotted lowercase segments (`workers.delete`). */
+const STEP_UP_ACTION_PATTERN = '^[a-z0-9_]+(\\.[a-z0-9_]+)+$'
+
 function boundedLengthValue(field, length) {
+  if (String(field.constraints?.pattern ?? '') === STEP_UP_ACTION_PATTERN) {
+    if (length === 0) return ''
+    // The shortest id is `a.a`.
+    if (length < 3) return null
+    return `${'a'.repeat(length - 2)}.a`
+  }
   const bucketPattern = '^[a-z]{2}(?:-[a-z0-9]+)+-\\d+$'
   if (String(field.constraints?.pattern ?? '') === bucketPattern) {
     if (length < 6) return null
@@ -93,7 +105,7 @@ function boundedLengthValue(field, length) {
     return `/${'a'.repeat(length - 2)}/`
   }
   const pattern = String(field.constraints?.pattern ?? '')
-  if (pattern.startsWith('^\\/')) return `/${'a'.repeat(Math.max(0, length - 1))}`
+  if (pattern.startsWith('^\\/')) return length === 0 ? '' : `/${'a'.repeat(length - 1)}`
   return 'a'.repeat(length)
 }
 

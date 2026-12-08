@@ -613,6 +613,37 @@ installer_repair_updater_or_die() {
   log_info "updater repaired as $image in container $container; use the normal updater release train for the rest of the upgrade"
 }
 
+# Import certificates from the operator's existing Traefik acme.json after the
+# plane is healthy. The file is streamed on stdin: it never enters the release
+# checkout, the image, or host argv. The CLI uses the plane's own database and
+# at-rest key, so the result is identical to the management API.
+installer_import_acme_json_or_die() {
+  local path=${OPENFLARE_IMPORT_ACME_JSON:-}
+  [[ -n $path ]] || return 0
+  local -a args=(exec -T plane node /app/dist/importAcmeJson.js -)
+  if [[ -n ${OPENFLARE_CONSOLE_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_CONSOLE_HOST"); fi
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_API_HOST"); fi
+  if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_GITHUB_WEBHOOK_HOST"); fi
+  if [[ -n ${OPENFLARE_BASE_DOMAIN:-} ]]; then args+=(--hostname "$OPENFLARE_BASE_DOMAIN"); fi
+  if [[ -n ${OPENFLARE_WORKER_BASE_DOMAIN:-} ]]; then args+=(--hostname "$OPENFLARE_WORKER_BASE_DOMAIN"); fi
+  if [[ ${OPENFLARE_IMPORT_ACME_JSON_DRY_RUN:-0} == 1 ]]; then
+    args+=(--dry-run)
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would stream $path into the plane and import matching certificates"
+    return 0
+  fi
+  local out="$INSTALLER_TMPDIR/acme-import.out"
+  local err="$INSTALLER_TMPDIR/acme-import.err"
+  if ! compose_command "${args[@]}" <"$path" >"$out" 2>"$err"; then
+    print_file_tail_sanitized "$err" 60 >&2 || true
+    die_unavailable 'E_ACME_IMPORT' \
+      'acme.json certificate import failed; the installation is otherwise complete — inspect the plane log and rerun with --import-acme-json'
+  fi
+  print_file_tail_sanitized "$out" 120 || true
+  log_info 'acme.json certificate import complete'
+}
+
 installer_run_install() {
   installer_init_core
   installer_init_defaults
@@ -700,6 +731,7 @@ installer_run_install() {
   cloudflare_apply_wildcard_plan_or_die
   dns_validation_hook
   compose_start_install_or_die
+  installer_import_acme_json_or_die
   print_install_summary
 }
 

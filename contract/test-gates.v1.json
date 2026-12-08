@@ -75,6 +75,12 @@
       "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     },
     {
+      "file": "apps/console/test/e2e.stepup.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
+    },
+    {
       "file": "apps/console/test/e2e.ui-lint.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
@@ -195,6 +201,18 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/cellsDelete.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/certificates.e2e.test.ts",
+      "owner": "domains-tls",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because certificate import sealing, replacement and route isolation are SQL/constraint behavior; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/cliAuth.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -255,6 +273,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/d1OpSerialization.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because row locking and concurrent transaction semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/d1TimeTravel.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -295,6 +319,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/gitCommitStatuses.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to exercise the commit-status outbox claim, backoff and coalescing semantics; the unit-only lane must not pretend this ran"
     },
     {
       "file": "apps/plane/src/gitConnections.e2e.test.ts",
@@ -460,6 +490,12 @@
     },
     {
       "file": "apps/plane/src/stepUp.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/stepUpEnforce.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"

@@ -189,6 +189,8 @@ set_valid_inputs() {
   OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory
   OPENFLARE_ACME_CA_CERTIFICATES=''
   OPENFLARE_ACME_CA_SERVER_NAME=''
+  OPENFLARE_IMPORT_ACME_JSON=''
+  OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=0
   TRAEFIK_LOG_LEVEL=WARN
   INSTALLER_ACME_CA_CERTIFICATES=()
   INSTALLER_ACME_CA_HOST_CERTIFICATES=()
@@ -6300,9 +6302,40 @@ main() {
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_upgrade_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
+  test_acme_json_import_inputs
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
   ((TESTS_FAILED == 0))
+}
+
+test_acme_json_import_inputs() {
+  test_begin 'acme.json import flags parse and validate read-only input'
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  local source="$TEST_TMP/acme.json"
+  printf '{"le":{"Certificates":[]}}\n' >"$source"
+  installer_init_defaults
+  installer_parse_args --import-acme-json "$source" --import-acme-json-dry-run
+  assert_eq "$source" "$OPENFLARE_IMPORT_ACME_JSON" 'acme.json path parsing' || return 1
+  assert_eq 1 "$OPENFLARE_IMPORT_ACME_JSON_DRY_RUN" 'acme.json dry-run parsing' || return 1
+  validate_acme_import_input_or_die
+
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  OPENFLARE_IMPORT_ACME_JSON="$TEST_TMP/missing.json"
+  expect_failure_with 'E_ACME_IMPORT' validate_acme_import_input_or_die || return 1
+
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  ln -s "$source" "$TEST_TMP/acme-link.json"
+  OPENFLARE_IMPORT_ACME_JSON="$TEST_TMP/acme-link.json"
+  expect_failure_with 'must not be a symlink' validate_acme_import_input_or_die || return 1
+
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  : >"$TEST_TMP/empty-acme.json"
+  OPENFLARE_IMPORT_ACME_JSON="$TEST_TMP/empty-acme.json"
+  expect_failure_with 'must not be empty' validate_acme_import_input_or_die || return 1
 }
 
 main "$@"

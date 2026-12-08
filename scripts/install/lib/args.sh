@@ -85,6 +85,11 @@ Advanced options:
   --acme-ca-certificates LIST   comma-separated host PEM paths copied into the
                                 installation for a private/test CA
   --acme-ca-server-name HOST    TLS server name override for a private/test CA
+  --import-acme-json PATH       import certificates from an existing Traefik
+                                acme.json after a successful install; the file
+                                is read-only input and is never modified
+  --import-acme-json-dry-run    report what --import-acme-json would import
+                                without storing certificates
   --traefik-log-level LEVEL     DEBUG, INFO, WARN, or ERROR (default WARN)
   --reserved-worker-labels LIST
   --backup-age-recipients LIST  comma-separated age public keys (age1... or
@@ -212,6 +217,8 @@ installer_init_defaults() {
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
   OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}
+  OPENFLARE_IMPORT_ACME_JSON=${OPENFLARE_IMPORT_ACME_JSON:-}
+  OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=${OPENFLARE_IMPORT_ACME_JSON_DRY_RUN:-0}
   TRAEFIK_LOG_LEVEL=${TRAEFIK_LOG_LEVEL:-WARN}
   OPENFLARE_BACKUP_AGE_RECIPIENTS=${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
   PLANE_RESERVED_WORKER_LABELS=${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
@@ -670,6 +677,20 @@ installer_parse_args() {
         ;;
       --acme-ca-server-name=*)
         OPENFLARE_ACME_CA_SERVER_NAME=${arg#*=}
+        ;;
+      --import-acme-json)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_IMPORT_ACME_JSON=$1
+        ;;
+      --import-acme-json=*)
+        OPENFLARE_IMPORT_ACME_JSON=${arg#*=}
+        ;;
+      --import-acme-json-dry-run)
+        OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=1
+        ;;
+      --no-import-acme-json-dry-run)
+        OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=0
         ;;
       --traefik-log-level)
         shift

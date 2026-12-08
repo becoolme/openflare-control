@@ -1,0 +1,744 @@
+<script setup lang="ts">
+/** Quick row inserts for one D1 table: a generated single-row form and a
+ *  multi-row grid with CSV/JSON paste. Writes are parameterized statements
+ *  through the same audited query path as the SQL console; client validation
+ *  and SQLite errors stay inline so the entered values survive a failure. */
+import { opFailure, runD1Query } from '../utils/d1'
+import {
+  buildInsertStatements,
+  clearInsertValues,
+  copyRowsAsSql,
+  fieldsFromPastedRows,
+  hasDefault,
+  initialInsertFields,
+  inputKind,
+  insertGuardReason,
+  isAutoKey,
+  parsePastedRows,
+  validateInsertRow,
+  type D1Column,
+  type FieldMode,
+  type InsertField,
+} from '../utils/d1Insert'
+
+interface ForeignKey {
+  table: string
+  from: string
+  to: string | null
+}
+
+const props = defineProps<{
+  cell: string
+  database: string
+  table: string
+  columns: D1Column[]
+  foreignKeys: ForeignKey[]
+  createSql: string | null
+  tableType: string | null
+  readOnly?: boolean
+  snapshot?: boolean
+  canWrite?: boolean
+}>()
+const emit = defineEmits<{ inserted: [rows: number]; viewRows: [] }>()
+
+const guard = computed(() =>
+  insertGuardReason({
+    tableType: props.tableType,
+    createSql: props.createSql,
+    readOnly: props.readOnly,
+    snapshot: props.snapshot,
+    canWrite: props.canWrite,
+  })
+)
+
+const mode = ref<'single' | 'multiple'>('single')
+const single = ref<InsertField[]>(initialInsertFields(props.columns))
+const grid = ref<InsertField[][]>([])
+const fieldErrors = ref<Record<string, string>>({})
+const gridErrors = ref<Record<string, string>>({})
+/** Rows the user edited, even if the edit left every value empty. */
+const gridTouched = ref<Record<number, boolean>>({})
+const formError = ref<string | null>(null)
+const success = ref<string | null>(null)
+const busy = ref(false)
+const expanded = ref<Record<string, boolean>>({})
+
+const GRID_ROWS = 3
+const makeGrid = () => Array.from({ length: GRID_ROWS }, () => initialInsertFields(props.columns))
+function resetForms() {
+  single.value = initialInsertFields(props.columns)
+  grid.value = makeGrid()
+  fieldErrors.value = {}
+  gridErrors.value = {}
+  gridTouched.value = {}
+  formError.value = null
+  success.value = null
+  expanded.value = {}
+}
+watch(() => props.table, resetForms, { immediate: true })
+
+const columnFor = (name: string) => props.columns.find((c) => c.name === name)
+const foreignKeyFor = (name: string) => props.foreignKeys.find((fk) => fk.from === name)
+const fieldFor = (name: string) =>
+  single.value.find((f) => f.column === name) ??
+  ({ column: name, mode: 'default', value: '' } satisfies InsertField)
+const gridField = (row: number, name: string) =>
+  grid.value[row]?.find((f) => f.column === name) ??
+  ({ column: name, mode: 'default', value: '' } satisfies InsertField)
+
+function setMode(field: InsertField, next: FieldMode) {
+  field.mode = next
+  formError.value = null
+  success.value = null
+  if (next !== 'value') {
+    delete fieldErrors.value[field.column]
+  }
+}
+
+const isNumeric = (column: D1Column) =>
+  inputKind(column) === 'integer' || inputKind(column) === 'number'
+const inputType = (column: D1Column) => (isNumeric(column) ? 'number' : 'text')
+const inputStep = (column: D1Column) => (inputKind(column) === 'integer' ? '1' : 'any')
+const inputPlaceholder = (column: D1Column) => {
+  const kind = inputKind(column)
+  if (kind === 'blob') return '0x… hex or base64'
+  if (kind === 'integer') return 'integer'
+  if (kind === 'number') return 'number'
+  return ''
+}
+const defaultHint = (column: D1Column) => {
+  if (isAutoKey(column)) return 'auto'
+  return column.dflt_value === null || column.dflt_value === undefined
+    ? ''
+    : String(column.dflt_value)
+}
+const fkHint = (name: string) => {
+  const fk = foreignKeyFor(name)
+  if (!fk) return ''
+  return `${fk.table}${fk.to ? `.${fk.to}` : ''}`
+}
+const canNull = (column: D1Column) => !column.notnull || isAutoKey(column)
+
+function toggleExpanded(column: D1Column) {
+  expanded.value = { ...expanded.value, [column.name]: !expanded.value[column.name] }
+}
+
+/* ---------- validation ---------- */
+function validateSingle() {
+  fieldErrors.value = validateInsertRow(props.columns, single.value)
+  return Object.keys(fieldErrors.value).length === 0
+}
+/** Rows the user actually touched. Fresh empty grid rows are ignored so three
+ *  blank rows do not turn a one-row insert into a NOT NULL failure. */
+const gridRowTouched = (row: InsertField[], index: number) =>
+  gridTouched.value[index] === true ||
+  row.some((f) => {
+    if (f.mode === 'null') return true
+    if (f.mode !== 'value') return false
+    const column = columnFor(f.column)
+    if (!column) return false
+    return f.value !== ''
+  })
+const activeGridRows = () => grid.value.filter((row, index) => gridRowTouched(row, index))
+const activeCount = computed(
+  () => grid.value.filter((row, index) => gridRowTouched(row, index)).length
+)
+function touchGridRow(index: number) {
+  if (gridTouched.value[index]) return
+  gridTouched.value = { ...gridTouched.value, [index]: true }
+  success.value = null
+}
+
+function validateGrid() {
+  const errors: Record<string, string> = {}
+  grid.value.forEach((row, i) => {
+    if (!gridRowTouched(row, i)) return
+    for (const [column, message] of Object.entries(validateInsertRow(props.columns, row))) {
+      errors[`${i}:${column}`] = message
+    }
+  })
+  gridErrors.value = errors
+  return Object.keys(errors).length === 0
+}
+
+/* ---------- submit ---------- */
+async function insertRows(rows: InsertField[][]) {
+  formError.value = null
+  success.value = null
+  busy.value = true
+  let committed = 0
+  try {
+    const statements = buildInsertStatements(props.table, props.columns, rows)
+    for (const statement of statements) {
+      const op = await runD1Query(props.cell, props.database, statement.sql, {
+        params: statement.params,
+      })
+      if (op.status !== 'DONE') {
+        formError.value = `${opFailure(op)}${
+          committed
+            ? ` ${committed} row${committed === 1 ? '' : 's'} were committed before the failure; the remaining rows were not inserted.`
+            : ' No rows were committed.'
+        }`
+        if (committed) emit('inserted', committed)
+        return
+      }
+      committed += statement.rows
+    }
+    success.value = `${committed} row${committed === 1 ? '' : 's'} inserted`
+    emit('inserted', committed)
+    single.value = clearInsertValues(single.value)
+    grid.value = grid.value.map(clearInsertValues)
+    gridTouched.value = {}
+    fieldErrors.value = {}
+    gridErrors.value = {}
+  } catch (e) {
+    formError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
+
+function submitSingle() {
+  if (busy.value || !validateSingle()) return
+  void insertRows([single.value])
+}
+
+function submitGrid() {
+  if (busy.value || !validateGrid()) return
+  const rows = activeGridRows()
+  if (rows.length === 0) {
+    formError.value = 'Enter at least one non-default row.'
+    return
+  }
+  void insertRows(rows)
+}
+
+function addGridRow() {
+  grid.value = [...grid.value, initialInsertFields(props.columns)]
+}
+function removeGridRow(index: number) {
+  if (grid.value.length <= 1) return
+  grid.value = grid.value.filter((_, i) => i !== index)
+  gridTouched.value = {}
+  gridErrors.value = {}
+}
+
+/* ---------- copy as SQL ---------- */
+const clipboardError = () =>
+  'copy failed — clipboard unavailable (select the SQL manually if it is shown)'
+async function copySql() {
+  formError.value = null
+  const rows = mode.value === 'single' ? [single.value] : activeGridRows()
+  if (rows.length === 0) {
+    formError.value = 'Enter at least one non-default row.'
+    return
+  }
+  const valid = mode.value === 'single' ? validateSingle() : validateGrid()
+  if (!valid) return
+  try {
+    const sql = copyRowsAsSql(props.table, props.columns, rows)
+    await navigator.clipboard.writeText(sql)
+    useToasts().ok('SQL copied')
+  } catch (e) {
+    formError.value =
+      e instanceof Error && /clipboard|denied|not allowed/i.test(e.message)
+        ? clipboardError()
+        : e instanceof Error
+          ? e.message
+          : String(e)
+  }
+}
+
+/* ---------- paste CSV / JSON ---------- */
+const pasteOpen = ref(false)
+const pasteText = ref('')
+const pasteError = ref('')
+const pasteRows = ref<InsertField[][] | null>(null)
+function openPaste() {
+  pasteOpen.value = true
+  pasteText.value = ''
+  pasteError.value = ''
+  pasteRows.value = null
+}
+function readPaste() {
+  pasteError.value = ''
+  pasteRows.value = null
+  if (!pasteText.value.trim()) return
+  try {
+    const parsed = parsePastedRows(pasteText.value)
+    if (parsed.rows.length === 0) throw new Error('the paste contains a header but no rows')
+    pasteRows.value = fieldsFromPastedRows(props.columns, parsed)
+  } catch (e) {
+    pasteError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+watch(pasteText, readPaste)
+function applyPaste() {
+  if (!pasteRows.value || pasteRows.value.length === 0) return
+  grid.value = pasteRows.value
+  gridTouched.value = Object.fromEntries(pasteRows.value.map((_, i) => [i, true]))
+  mode.value = 'multiple'
+  formError.value = null
+  success.value = null
+  pasteOpen.value = false
+}
+const pasteCell = (row: InsertField[], column: D1Column) => {
+  const field = row.find((f) => f.column === column.name)
+  if (!field || field.mode === 'default') return ''
+  if (field.mode === 'null') return 'NULL'
+  return field.value
+}
+</script>
+
+<template>
+  <div v-if="guard" class="d1i-guard" role="note">{{ guard }}</div>
+  <div v-else class="d1i">
+    <div class="d1i-bar">
+      <UiSegmented aria-label="Insert mode">
+        <UiSegment :pressed="mode === 'single'" @click="mode = 'single'">Single row</UiSegment>
+        <UiSegment :pressed="mode === 'multiple'" @click="mode = 'multiple'"
+          >Multiple rows</UiSegment
+        >
+      </UiSegmented>
+      <div style="flex: 1"></div>
+      <UiButton variant="secondary" size="sm" @click="openPaste">Paste CSV / JSON</UiButton>
+      <UiButton variant="secondary" size="sm" @click="copySql">Copy as SQL</UiButton>
+    </div>
+
+    <div v-if="success" class="d1i-ok" role="status">
+      {{ success }}
+      <a class="lnk" href="#" @click.prevent="emit('viewRows')">View rows</a>
+    </div>
+    <div v-if="formError" class="d1i-err" role="alert">{{ formError }}</div>
+
+    <!-- single row -->
+    <form v-if="mode === 'single'" class="d1i-form" @submit.prevent="submitSingle">
+      <div v-if="columns.length === 0" class="muted d1i-empty">
+        This table reports no insertable columns. Use the SQL console for a manual statement.
+      </div>
+      <div
+        v-for="column in columns"
+        :key="column.cid"
+        class="d1i-field"
+        :class="{ 'is-bad': fieldErrors[column.name] }"
+      >
+        <div class="d1i-field-h">
+          <label class="mono d1i-label" :for="`d1i-${column.cid}`">{{ column.name }}</label>
+          <span class="d1i-chips">
+            <span class="d1i-chip mono">{{ column.type || 'no type' }}</span>
+            <span v-if="column.notnull" class="d1i-chip">NOT NULL</span>
+            <span v-if="column.pk" class="d1i-chip">PK</span>
+            <span v-if="hasDefault(column)" class="d1i-chip"
+              >DEFAULT {{ defaultHint(column) }}</span
+            >
+            <span v-if="fkHint(column.name)" class="d1i-chip mono"
+              >→ {{ fkHint(column.name) }}</span
+            >
+          </span>
+        </div>
+        <div class="d1i-field-c">
+          <template v-if="fieldFor(column.name).mode === 'value'">
+            <textarea
+              v-if="inputKind(column) === 'text' && expanded[column.name]"
+              :id="`d1i-${column.cid}`"
+              v-model="fieldFor(column.name).value"
+              class="inp mono d1i-input"
+              rows="3"
+              :placeholder="inputPlaceholder(column)"
+            ></textarea>
+            <input
+              v-else
+              :id="`d1i-${column.cid}`"
+              v-model="fieldFor(column.name).value"
+              class="inp mono d1i-input"
+              :type="inputType(column)"
+              :step="inputStep(column)"
+              :inputmode="isNumeric(column) ? 'numeric' : undefined"
+              :placeholder="inputPlaceholder(column)"
+            />
+            <UiIconButton
+              v-if="inputKind(column) === 'text'"
+              icon="chev"
+              :size="12"
+              :label="`${column.name} ${expanded[column.name] ? 'collapse' : 'expand'} to textarea`"
+              class="d1i-expand"
+              @click="toggleExpanded(column)"
+            />
+          </template>
+          <span v-else class="muted d1i-state">{{
+            fieldFor(column.name).mode === 'null' ? 'NULL' : 'default value from schema'
+          }}</span>
+          <div class="d1i-modes" role="group" :aria-label="`${column.name} input state`">
+            <button
+              type="button"
+              class="d1i-mode"
+              :class="{ on: fieldFor(column.name).mode === 'value' }"
+              :aria-pressed="fieldFor(column.name).mode === 'value'"
+              :aria-label="`${column.name} value`"
+              @click="setMode(fieldFor(column.name), 'value')"
+              >Value</button
+            >
+            <button
+              type="button"
+              class="d1i-mode"
+              :class="{ on: fieldFor(column.name).mode === 'null' }"
+              :aria-pressed="fieldFor(column.name).mode === 'null'"
+              :disabled="!canNull(column)"
+              :title="canNull(column) ? 'Insert NULL' : 'This column is NOT NULL'"
+              :aria-label="`${column.name} NULL`"
+              @click="setMode(fieldFor(column.name), 'null')"
+              >NULL</button
+            >
+            <button
+              type="button"
+              class="d1i-mode"
+              :class="{ on: fieldFor(column.name).mode === 'default' }"
+              :aria-pressed="fieldFor(column.name).mode === 'default'"
+              :aria-label="`${column.name} default`"
+              @click="setMode(fieldFor(column.name), 'default')"
+              >Default</button
+            >
+          </div>
+        </div>
+        <div v-if="fieldErrors[column.name]" class="d1i-field-err" role="alert">
+          {{ fieldErrors[column.name] }}
+        </div>
+      </div>
+      <div class="d1i-acts">
+        <UiButton variant="primary" size="sm" type="submit" :disabled="busy">Insert</UiButton>
+        <UiButton variant="secondary" size="sm" :disabled="busy" @click="submitSingle"
+          >Insert &amp; add another</UiButton
+        >
+        <span class="muted d1i-note"
+          >Values are bound as query parameters; omitted columns use their DEFAULT.</span
+        >
+      </div>
+    </form>
+
+    <!-- multiple rows -->
+    <div v-else class="d1i-multi">
+      <div class="d1i-scroll">
+        <table class="tbl d1i-grid">
+          <thead>
+            <tr>
+              <th class="d1i-rownum">#</th>
+              <th v-for="column in columns" :key="column.cid" class="mono">
+                {{ column.name }}
+                <span v-if="column.notnull" class="d1i-req" title="NOT NULL">*</span>
+              </th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(row, ri) in grid" :key="ri">
+              <td class="dim d1i-rownum">{{ ri + 1 }}</td>
+              <td v-for="column in columns" :key="column.cid" class="d1i-gcell">
+                <div class="d1i-gc">
+                  <select
+                    v-model="gridField(ri, column.name).mode"
+                    class="d1i-gmode"
+                    :aria-label="`row ${ri + 1} ${column.name} state`"
+                    @change="touchGridRow(ri)"
+                  >
+                    <option value="value">value</option>
+                    <option value="null" :disabled="!canNull(column)">NULL</option>
+                    <option value="default">default</option>
+                  </select>
+                  <input
+                    v-if="gridField(ri, column.name).mode === 'value'"
+                    v-model="gridField(ri, column.name).value"
+                    class="inp mono d1i-ginput"
+                    :type="inputType(column)"
+                    :step="inputStep(column)"
+                    :inputmode="isNumeric(column) ? 'numeric' : undefined"
+                    :placeholder="inputPlaceholder(column)"
+                    :aria-label="`row ${ri + 1} ${column.name} value`"
+                    @input="touchGridRow(ri)"
+                  />
+                  <span v-else class="muted d1i-gstate">{{
+                    gridField(ri, column.name).mode === 'null' ? 'NULL' : 'default'
+                  }}</span>
+                </div>
+                <div v-if="gridErrors[`${ri}:${column.name}`]" class="d1i-field-err" role="alert">
+                  {{ gridErrors[`${ri}:${column.name}`] }}
+                </div>
+              </td>
+              <td>
+                <UiIconButton
+                  icon="trash"
+                  :size="12"
+                  :label="`Remove row ${ri + 1}`"
+                  :disabled="grid.length <= 1"
+                  @click="removeGridRow(ri)"
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="d1i-acts">
+        <UiButton variant="secondary" size="sm" @click="addGridRow">Add row</UiButton>
+        <UiButton
+          variant="primary"
+          size="sm"
+          :disabled="busy || activeCount === 0"
+          @click="submitGrid"
+          >Insert {{ activeCount }} row{{ activeCount === 1 ? '' : 's' }}</UiButton
+        >
+        <span class="muted d1i-note"
+          >Each request is atomic; a failure leaves earlier rows committed and says how many.</span
+        >
+      </div>
+    </div>
+
+    <UiDialog :open="pasteOpen" label="Paste rows" width="640px" @close="pasteOpen = false">
+      <template #title>Paste CSV or JSON</template>
+      <div class="dlg-body">
+        <p class="muted d1i-paste-h">
+          CSV needs a header row. JSON must be an array of objects. Columns map by header or key; a
+          missing key uses the column default.
+        </p>
+        <textarea
+          v-model="pasteText"
+          class="inp mono"
+          rows="8"
+          spellcheck="false"
+          aria-label="CSV or JSON rows"
+          placeholder="name,email&#10;ada,ada@example.com"
+        ></textarea>
+        <div v-if="pasteError" class="d1i-err" role="alert">{{ pasteError }}</div>
+        <div v-if="pasteRows" class="d1i-preview" aria-label="Paste preview">
+          <div class="d1i-preview-h">
+            Preview — {{ pasteRows.length }} row{{ pasteRows.length === 1 ? '' : 's' }}
+          </div>
+          <div class="d1i-scroll">
+            <table class="tbl">
+              <thead>
+                <tr>
+                  <th v-for="column in columns" :key="column.cid" class="mono">{{
+                    column.name
+                  }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, ri) in pasteRows.slice(0, 5)" :key="ri">
+                  <td v-for="column in columns" :key="column.cid" class="mono sm">
+                    {{ pasteCell(row, column) }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-if="pasteRows.length > 5" class="muted d1i-note">
+            Showing the first 5 rows; {{ pasteRows.length - 5 }} more will be added.
+          </div>
+        </div>
+        <div class="dlg-acts">
+          <UiButton variant="secondary" @click="pasteOpen = false">Cancel</UiButton>
+          <UiButton variant="primary" :disabled="!pasteRows" @click="applyPaste"
+            >Use {{ pasteRows?.length ?? 0 }} row{{ pasteRows?.length === 1 ? '' : 's' }}</UiButton
+          >
+        </div>
+      </div>
+    </UiDialog>
+  </div>
+</template>
+
+<style scoped>
+.d1i {
+  padding: 14px;
+  min-width: 0;
+}
+.d1i-guard {
+  padding: 14px;
+  font-size: 12.5px;
+  color: var(--t2);
+}
+.d1i-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--b1);
+}
+.d1i-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+}
+.d1i-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--b1);
+}
+.d1i-field:last-of-type {
+  border-bottom: 0;
+}
+.d1i-field.is-bad .d1i-input {
+  border-color: var(--err);
+}
+.d1i-field-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.d1i-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.d1i-chips {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.d1i-chip {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--b1);
+  color: var(--t3);
+  font-size: 10.5px;
+  line-height: 16px;
+}
+.d1i-field-c {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.d1i-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.d1i-expand {
+  flex: none;
+}
+.d1i-state {
+  flex: 1 1 auto;
+  font-size: 12.5px;
+  padding: 7px 0;
+}
+.d1i-modes {
+  display: inline-flex;
+  flex: none;
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.d1i-mode {
+  padding: 4px 7px;
+  border: 0;
+  border-left: 1px solid var(--b1);
+  background: none;
+  color: var(--t3);
+  font-size: 11px;
+  cursor: pointer;
+}
+.d1i-mode:first-child {
+  border-left: 0;
+}
+.d1i-mode:hover:not(:disabled) {
+  background: var(--s2);
+  color: var(--t1);
+}
+.d1i-mode.on {
+  background: var(--s3);
+  color: var(--t1);
+}
+.d1i-mode:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.d1i-field-err {
+  font-size: 11.5px;
+  color: var(--err);
+}
+.d1i-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+}
+.d1i-note {
+  font-size: 11.5px;
+}
+.d1i-err {
+  color: var(--err);
+  font-size: 12.5px;
+  padding: 8px 0;
+  white-space: pre-wrap;
+}
+.d1i-ok {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  font-size: 12.5px;
+  color: var(--ok, var(--t1));
+}
+.d1i-empty {
+  font-size: 13px;
+}
+.d1i-scroll {
+  overflow-x: auto;
+}
+.d1i-grid {
+  min-width: 100%;
+}
+.d1i-grid th,
+.d1i-grid td {
+  vertical-align: top;
+}
+.d1i-rownum {
+  width: 28px;
+  text-align: right;
+}
+.d1i-req {
+  color: var(--err);
+}
+.d1i-gcell {
+  min-width: 150px;
+}
+.d1i-gc {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.d1i-gmode {
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--b1);
+  border-radius: 4px;
+  background: var(--s1);
+  color: var(--t2);
+  font-size: 10.5px;
+}
+.d1i-ginput {
+  height: 26px;
+  font-size: 11.5px;
+}
+.d1i-gstate {
+  font-size: 11.5px;
+  padding: 6px 0;
+}
+.d1i-paste-h {
+  margin: 0;
+  font-size: 12px;
+}
+.d1i-preview {
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.d1i-preview-h {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--b1);
+  font-size: 12px;
+  color: var(--t2);
+}
+</style>

@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'vitest'
-import { orderedMethods, passkeyErrorMessage, passkeySupport } from '../app/utils/passkeys'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  orderedMethods,
+  passkeyErrorMessage,
+  passkeyProof,
+  passkeySupport,
+} from '../app/utils/passkeys'
+
+vi.mock('@simplewebauthn/browser', async (original) => ({
+  ...(await original<typeof import('@simplewebauthn/browser')>()),
+  startAuthentication: vi.fn(async () => ({ id: 'cred' })),
+}))
 
 const secure = { isSecureContext: true, origin: 'https://console.example.com', webauthn: true }
 const configured = { available: true, origin: 'https://console.example.com' }
@@ -84,5 +94,42 @@ describe('passkeyErrorMessage', () => {
   it('keeps any other message', () => {
     expect(passkeyErrorMessage(new Error('boom'))).toBe('boom')
     expect(passkeyErrorMessage(null)).toBe('The passkey prompt failed.')
+  })
+})
+
+describe('passkeyProof', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+  const options = () =>
+    new Response(JSON.stringify({ data: { options: { challenge: 'c' } } }), {
+      headers: { 'content-type': 'application/json' },
+    })
+
+  it('asks for a sign-in challenge without a binding', async () => {
+    const fetchMock = vi.fn(async () => options())
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(passkeyProof('sign_in')).resolves.toEqual({
+      method: 'passkey',
+      response: { id: 'cred' },
+    })
+    expect(
+      JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
+    ).toEqual({
+      purpose: 'sign_in',
+    })
+  })
+
+  it('binds a step-up challenge to the action and resource', async () => {
+    const fetchMock = vi.fn(async () => options())
+    vi.stubGlobal('fetch', fetchMock)
+    await passkeyProof('step_up', { action: 'workers.delete', resource: '/api/v1/x' })
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/v1/auth/verify/options')
+    expect(JSON.parse(init.body as string)).toEqual({
+      purpose: 'step_up',
+      action: 'workers.delete',
+      resource: '/api/v1/x',
+    })
   })
 })
