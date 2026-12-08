@@ -1,0 +1,214 @@
+{
+  "schemaVersion": 1,
+  "id": "metrics-alert-rules",
+  "version": 1,
+  "owner": "metrics",
+  "operations": [
+    {
+      "id": "metrics.alert-rules.list",
+      "method": "GET",
+      "path": "/api/v1/metrics/alert-rules",
+      "source": "admin/metrics.ts#registerMetricsRoutes",
+      "input": [],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/metricAlerts.e2e.test.ts",
+        "apps/plane/src/metrics/userRules.unit.test.ts"
+      ],
+      "description": "User-defined metric alert rules (threshold or ratio over a metric bucket, team-scoped or global). Request bodies are the production strict zod schemas alertRuleInput and alertRulePatch in metrics/userRules.ts that the OpenAPI registry imports; src/metricAlerts.e2e.test.ts drives real HTTP requests through createApp against Postgres (admin token and admin console session, member grants, validation, the per-team rule cap, evaluation into alert state); src/metrics/userRules.unit.test.ts covers schema semantics, evaluation, failure isolation and the per-rule and per-round limits."
+    },
+    {
+      "id": "metrics.alert-rules.create",
+      "method": "POST",
+      "path": "/api/v1/metrics/alert-rules",
+      "source": "admin/metrics.ts#registerMetricsRoutes",
+      "input": [],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/metricAlerts.e2e.test.ts",
+        "apps/plane/src/metrics/userRules.unit.test.ts"
+      ],
+      "description": "User-defined metric alert rules (threshold or ratio over a metric bucket, team-scoped or global). Request bodies are the production strict zod schemas alertRuleInput and alertRulePatch in metrics/userRules.ts that the OpenAPI registry imports; src/metricAlerts.e2e.test.ts drives real HTTP requests through createApp against Postgres (admin token and admin console session, member grants, validation, the per-team rule cap, evaluation into alert state); src/metrics/userRules.unit.test.ts covers schema semantics, evaluation, failure isolation and the per-rule and per-round limits."
+    },
+    {
+      "id": "metrics.alert-rules.update",
+      "method": "PATCH",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}",
+      "source": "admin/metrics.ts#registerMetricsRoutes",
+      "input": [],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/metricAlerts.e2e.test.ts",
+        "apps/plane/src/metrics/userRules.unit.test.ts"
+      ],
+      "description": "User-defined metric alert rules (threshold or ratio over a metric bucket, team-scoped or global). Request bodies are the production strict zod schemas alertRuleInput and alertRulePatch in metrics/userRules.ts that the OpenAPI registry imports; src/metricAlerts.e2e.test.ts drives real HTTP requests through createApp against Postgres (admin token and admin console session, member grants, validation, the per-team rule cap, evaluation into alert state); src/metrics/userRules.unit.test.ts covers schema semantics, evaluation, failure isolation and the per-rule and per-round limits."
+    },
+    {
+      "id": "metrics.alert-rules.delete",
+      "method": "DELETE",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}",
+      "source": "admin/metrics.ts#registerMetricsRoutes",
+      "input": [],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/metricAlerts.e2e.test.ts",
+        "apps/plane/src/metrics/userRules.unit.test.ts"
+      ],
+      "description": "User-defined metric alert rules (threshold or ratio over a metric bucket, team-scoped or global). Request bodies are the production strict zod schemas alertRuleInput and alertRulePatch in metrics/userRules.ts that the OpenAPI registry imports; src/metricAlerts.e2e.test.ts drives real HTTP requests through createApp against Postgres (admin token and admin console session, member grants, validation, the per-team rule cap, evaluation into alert state); src/metrics/userRules.unit.test.ts covers schema semantics, evaluation, failure isolation and the per-rule and per-round limits."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "metrics.alert-rules.create",
+      "method": "POST",
+      "path": "/api/v1/metrics/alert-rules",
+      "io": "body",
+      "fields": [
+        "bucket",
+        "comparison",
+        "denominatorMetric",
+        "enabled",
+        "forMs",
+        "groupBy[]",
+        "match.*",
+        "metric",
+        "name",
+        "rate",
+        "teamId",
+        "threshold"
+      ],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema alertRuleInput in metrics/userRules.ts (registered in the OpenAPI registry); src/metricAlerts.e2e.test.ts covers creation, host and worker team rules, foreign team pins, equal denominators, bad metric names, window bounds, unknown keys, unknown teams and the per-team cap; src/metrics/userRules.unit.test.ts covers the schema semantics."
+    },
+    {
+      "operation": "metrics.alert-rules.update",
+      "method": "PATCH",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}",
+      "io": "body",
+      "fields": [
+        "comparison",
+        "enabled",
+        "forMs",
+        "groupBy[]",
+        "match.*",
+        "name",
+        "rate",
+        "threshold"
+      ],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema alertRulePatch in metrics/userRules.ts (registered in the OpenAPI registry); src/metricAlerts.e2e.test.ts covers threshold and enabled patches, the refused identity-field patch, member write grants and the 404 for missing or invisible rules."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "metrics.alert-rules.list",
+      "method": "GET",
+      "path": "/api/v1/metrics/alert-rules",
+      "fields": [
+        "rules[].bucket",
+        "rules[].comparison",
+        "rules[].createdAt",
+        "rules[].denominatorMetric",
+        "rules[].enabled",
+        "rules[].forMs",
+        "rules[].groupBy[]",
+        "rules[].match.*",
+        "rules[].metric",
+        "rules[].name",
+        "rules[].rate",
+        "rules[].ruleId",
+        "rules[].teamId",
+        "rules[].threshold",
+        "rules[].updatedAt"
+      ],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/metricAlerts.e2e.test.ts asserts the listed rules for the admin token, the admin console session and member grants."
+    },
+    {
+      "operation": "metrics.alert-rules.create",
+      "method": "POST",
+      "path": "/api/v1/metrics/alert-rules",
+      "fields": [
+        "rule.bucket",
+        "rule.comparison",
+        "rule.createdAt",
+        "rule.denominatorMetric",
+        "rule.enabled",
+        "rule.forMs",
+        "rule.groupBy[]",
+        "rule.match.*",
+        "rule.metric",
+        "rule.name",
+        "rule.rate",
+        "rule.ruleId",
+        "rule.teamId",
+        "rule.threshold",
+        "rule.updatedAt"
+      ],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/metricAlerts.e2e.test.ts asserts the created rule envelope (forced team match, enabled default)."
+    },
+    {
+      "operation": "metrics.alert-rules.update",
+      "method": "PATCH",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}",
+      "fields": [
+        "rule.bucket",
+        "rule.comparison",
+        "rule.createdAt",
+        "rule.denominatorMetric",
+        "rule.enabled",
+        "rule.forMs",
+        "rule.groupBy[]",
+        "rule.match.*",
+        "rule.metric",
+        "rule.name",
+        "rule.rate",
+        "rule.ruleId",
+        "rule.teamId",
+        "rule.threshold",
+        "rule.updatedAt"
+      ],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/metricAlerts.e2e.test.ts asserts the patched rule envelope."
+    },
+    {
+      "operation": "metrics.alert-rules.delete",
+      "method": "DELETE",
+      "path": "/api/v1/metrics/alert-rules/{ruleId}",
+      "fields": ["deleted"],
+      "owner": "metrics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/metricAlerts.e2e.test.ts asserts the deletion and the 404 that follows."
+    }
+  ]
+}
