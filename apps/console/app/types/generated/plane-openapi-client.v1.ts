@@ -11,6 +11,8 @@ import type {
   ContainerInput,
   ContainerPatch,
   ContainerPublicPort,
+  ContainerRollbackEnvDiff,
+  ContainerRollbackPlan,
   D1Database,
   D1Insight,
   Environment,
@@ -3292,10 +3294,88 @@ export class PlaneOpenApiClient {
       teamId: string
       name: string
     }
-  }): Promise<unknown> {
-    return this.request<unknown>(
+    body: {
+      deploymentId: string
+      confirmation: {
+        activeDeploymentId: string
+        mode: 'in-place' | 'redeploy-pinned' | 're-pull-digest' | 'rebuild-from-commit'
+        envDiff: {
+          frozenWins: Array<string>
+          removedSince: Array<string>
+          addedSince: Array<string>
+        }
+      }
+    }
+  }): Promise<{
+    data: {
+      container: Container
+      deployment: ContainerDeployment
+      revision: number | null
+    }
+  }> {
+    return this.request<{
+      data: {
+        container: Container
+        deployment: ContainerDeployment
+        revision: number | null
+      }
+    }>(
       'POST',
       `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/rollback`,
+      {},
+      args.body
+    )
+  }
+
+  async putCellsByCellidTeamsByTeamidContainersByNameRollbackSettings(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+    }
+    body: {
+      retention: number
+    }
+  }): Promise<{
+    data: {
+      rollbackRetention: number
+      prunedDeployments: number
+    }
+  }> {
+    return this.request<{
+      data: {
+        rollbackRetention: number
+        prunedDeployments: number
+      }
+    }>(
+      'PUT',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/rollback-settings`,
+      {},
+      args.body
+    )
+  }
+
+  async getCellsByCellidTeamsByTeamidContainersByNameRollbackByDeploymentidPlan(args: {
+    path: {
+      cellId: string
+      teamId: string
+      name: string
+      deploymentId: string
+    }
+  }): Promise<{
+    data: {
+      plan: ContainerRollbackPlan
+      envDiff: ContainerRollbackEnvDiff
+    }
+  }> {
+    return this.request<{
+      data: {
+        plan: ContainerRollbackPlan
+        envDiff: ContainerRollbackEnvDiff
+      }
+    }>(
+      'GET',
+      `/api/v1/cells/${encodeURIComponent(args.path['cellId'])}/teams/${encodeURIComponent(args.path['teamId'])}/containers/${encodeURIComponent(args.path['name'])}/rollback/${encodeURIComponent(args.path['deploymentId'])}/plan`,
       {},
       undefined
     )
@@ -6503,4 +6583,4 @@ export class PlaneOpenApiClient {
   }
 }
 
-export const generatedOpenApiOperationCount = 327 as const
+export const generatedOpenApiOperationCount = 329 as const

@@ -17,6 +17,7 @@ import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
@@ -508,6 +509,7 @@ export const Container = named(
     environmentId: z.string(),
     status: z.string(),
     activeDeploymentId: z.string().nullable(),
+    rollbackRetention: z.number().int(),
     spec: z.looseObject({}).nullable(),
     hostnames: z.array(ContainerHostname),
     publicPorts: z.array(ContainerPublicPort),
@@ -537,7 +539,35 @@ export const ContainerDeployment = named(
     createdBy: z.string().nullable(),
     createdAt: timestamp,
     active: z.boolean(),
+    freezeState: z.enum(['legacy', 'frozen']),
+    imageDigest: z.string().nullable(),
+    envKeys: z.array(z.string()),
+    sourceCommit: z.string().nullable(),
     spec: z.looseObject({}),
+  })
+)
+
+export const ContainerRollbackEnvDiff = named(
+  'ContainerRollbackEnvDiff',
+  z.looseObject({
+    frozenWins: z.array(z.string()),
+    removedSince: z.array(z.string()),
+    addedSince: z.array(z.string()),
+  }),
+  'Environment keys affected by rollback. Values are never exposed.'
+)
+
+export const ContainerRollbackPlan = named(
+  'ContainerRollbackPlan',
+  z.looseObject({
+    activeDeploymentId: z.string().nullable(),
+    targetDeploymentId: z.string(),
+    rollbackable: z.boolean(),
+    mode: z
+      .enum(['in-place', 'redeploy-pinned', 're-pull-digest', 'rebuild-from-commit'])
+      .nullable(),
+    reason: z.string().nullable(),
+    explanation: z.string(),
   })
 )
 
@@ -1692,6 +1722,30 @@ export const contracts: Record<string, OperationContract> = {
       container: Container,
       deployment: ContainerDeployment,
       revision,
+    }),
+  },
+  [`GET ${C}/:name/rollback/:deploymentId/plan`]: {
+    summary: 'Plan a container rollback and show the key-only environment diff',
+    response: z.looseObject({
+      plan: ContainerRollbackPlan,
+      envDiff: ContainerRollbackEnvDiff,
+    }),
+  },
+  [`POST ${C}/:name/rollback`]: {
+    summary: 'Roll back a container after confirming the exact plan and key-only diff',
+    body: rollbackContainerInput,
+    response: z.looseObject({
+      container: Container,
+      deployment: ContainerDeployment,
+      revision,
+    }),
+  },
+  [`PUT ${C}/:name/rollback-settings`]: {
+    summary: 'Set bounded rollback deployment retention',
+    body: rollbackRetentionInput,
+    response: z.looseObject({
+      rollbackRetention: z.number().int(),
+      prunedDeployments: z.number().int(),
     }),
   },
 }

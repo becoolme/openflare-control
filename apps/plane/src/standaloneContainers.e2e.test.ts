@@ -54,6 +54,21 @@ maybe('standalone containers e2e', () => {
     return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
   }
 
+  async function rollbackWithConfirmation(path: string, deploymentId: string) {
+    const planned = await call('GET', `${path}/rollback/${deploymentId}/plan`)
+    expect(planned.status).toBe(200)
+    const plan = planned.body.data.plan
+    expect(plan.rollbackable).toBe(true)
+    return call('POST', `${path}/rollback`, {
+      deploymentId,
+      confirmation: {
+        activeDeploymentId: plan.activeDeploymentId,
+        mode: plan.mode,
+        envDiff: planned.body.data.envDiff,
+      },
+    })
+  }
+
   async function desired(): Promise<any> {
     const res = await app.request(`/api/internal/clusters/${cell}/of/desired`, {
       headers: { authorization: `Bearer ${TOKEN}` },
@@ -241,28 +256,76 @@ maybe('standalone containers e2e', () => {
       'TOKEN',
     ])
     expect((await call('DELETE', `${base}/shop/secrets/TOKEN`)).status).toBe(200)
-    expect((await call('DELETE', `${base}/shop/vars/LEVEL`)).status).toBe(200)
 
     const restarted = await call('POST', `${base}/shop/restart`)
     expect(restarted.status).toBe(200)
     expect(restarted.body.data.deployment.cause).toBe('RESTART')
 
-    const rolled = await call('POST', `${base}/shop/rollback`, { deploymentId: first })
+    // Dirty the live environment after the frozen target: one changed key,
+    // one key added since, and one secret removed since. The plan exposes key
+    // names only and the exact confirmation is required before rollback.
+    expect((await call('PUT', `${base}/shop/vars/MODE`, { value: 'blue' })).status).toBe(200)
+    expect((await call('DELETE', `${base}/shop/secrets/DB_PASSWORD`)).status).toBe(200)
+    const planned = await call('GET', `${base}/shop/rollback/${first}/plan`)
+    expect(planned.status).toBe(200)
+    expect(planned.body.data.plan).toMatchObject({ rollbackable: true, mode: 're-pull-digest' })
+    expect(planned.body.data.envDiff).toEqual({
+      frozenWins: ['MODE'],
+      removedSince: ['DB_PASSWORD'],
+      addedSince: ['LEVEL'],
+    })
+    expect(JSON.stringify(planned.body)).not.toContain('hunter2')
+    expect(JSON.stringify(planned.body)).not.toContain('blue')
+    expect((await call('POST', `${base}/shop/rollback`, { deploymentId: first })).status).toBe(400)
+    const rolled = await rollbackWithConfirmation(`${base}/shop`, first)
     expect(rolled.status).toBe(200)
     expect(rolled.body.data.container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
-    const list = await call('GET', `${base}/shop/deployments`)
-    expect(list.body.data.deployments.map((d: any) => d.cause)).toEqual([
-      'ROLLBACK',
-      'RESTART',
-      'CONFIG',
-      'SECRETS',
-      'SECRETS',
-      'CONFIG',
-      'UPDATE',
-      'CREATE',
+    expect((await call('GET', `${base}/shop/vars`)).body.data.vars).toEqual([
+      { key: 'MODE', value: 'prod' },
     ])
+    expect((await call('GET', `${base}/shop/secrets`)).body.data.keys).toEqual(['DB_PASSWORD'])
+    const list = await call('GET', `${base}/shop/deployments`)
+    expect(list.body.data.deployments[0]).toMatchObject({
+      cause: 'ROLLBACK',
+      freezeState: 'frozen',
+      imageDigest: DIGEST,
+    })
+    expect(list.body.data.deployments.every((d: any) => d.freezeState === 'frozen')).toBe(true)
+    // The plain delete endpoint still works after the rollback restored state.
+    expect((await call('DELETE', `${base}/shop/vars/MODE`)).status).toBe(200)
+    expect((await call('PUT', `${base}/shop/vars/MODE`, { value: 'prod' })).status).toBe(200)
+
+    // Rows created before freeze metadata existed use the schema defaults:
+    // legacy state, unknown digest metadata and no environment snapshot. The
+    // planner refuses them instead of guessing that a digest-looking string is
+    // sufficient evidence.
+    const shopRowId = (await call('GET', `${base}/shop`)).body.data.container.containerId
+    const shopSpec = (await call('GET', `${base}/shop`)).body.data.container.spec
+    const legacyId = `legacy-${suffix}`
+    await pool.query(
+      `insert into plane_container_deployments (deployment_id, container_id, spec, cause, created_by)
+       values ($1,$2,$3,'UPDATE','test')`,
+      [legacyId, shopRowId, JSON.stringify(shopSpec)]
+    )
+    const legacyPlan = await call('GET', `${base}/shop/rollback/${legacyId}/plan`)
+    expect(legacyPlan.status).toBe(200)
+    expect(legacyPlan.body.data.plan).toMatchObject({
+      rollbackable: false,
+      mode: null,
+      reason: 'legacy-deployment',
+    })
+
+    for (const invalid of [{ retention: 0 }, { retention: null }, {}]) {
+      expect((await call('PUT', `${base}/shop/rollback-settings`, invalid)).status).toBe(400)
+    }
+    const retained = await call('PUT', `${base}/shop/rollback-settings`, { retention: 2 })
+    expect(retained.status).toBe(200)
+    expect(retained.body.data.rollbackRetention).toBe(2)
+    const bounded = await call('GET', `${base}/shop/deployments`)
+    expect(bounded.body.data.deployments).toHaveLength(2)
+    expect(bounded.body.data.deployments.some((d: any) => d.active)).toBe(true)
     expect((await call('POST', `${base}/shop/rollback`, { deploymentId: 'dep_x' })).status).toBe(
-      404
+      400
     )
     // A routed port cannot disappear.
     expect(

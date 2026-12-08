@@ -111,6 +111,7 @@ export interface StandaloneContainer {
   runtime?: StandaloneRuntime | null
   secrets?: string[]
   activeDeploymentId?: string | null
+  rollbackRetention?: number
   /** True when the image's configured user is root (uid 0); null = unknown. */
   runsAsRoot?: boolean | null
   /** False when the cell cannot enforce disk quotas for this container. */
@@ -150,11 +151,29 @@ export interface StandaloneDeployment {
   createdBy?: string | null
   active?: boolean
   createdAt: string
+  freezeState?: 'frozen' | 'legacy'
+  imageDigest?: string | null
+  envKeys?: string[]
   spec?: { image?: string; imageDigest?: string | null } | null
   /** Older mocked shape. */
   status?: string
   image?: string
   reason?: string | null
+}
+
+export interface ContainerRollbackEnvDiff {
+  frozenWins: string[]
+  removedSince: string[]
+  addedSince: string[]
+}
+
+export interface ContainerRollbackPlan {
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: 'in-place' | 'redeploy-pinned' | 're-pull-digest' | 'rebuild-from-commit' | null
+  reason: string | null
+  explanation: string
 }
 
 export interface StandaloneDomain {

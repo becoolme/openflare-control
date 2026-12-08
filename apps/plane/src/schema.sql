@@ -1586,6 +1586,7 @@ create table if not exists plane_containers (
   name text not null,
   active_deployment_id text,
   status text not null default 'ACTIVE',
+  rollback_retention integer not null default 10,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   deleted_at timestamptz
@@ -1610,16 +1611,56 @@ begin
   end if;
 end
 $$;
+-- Deployment rows written before freeze metadata existed are deliberately
+-- marked `legacy`: they may have a digest-looking image string, but the plane
+-- cannot prove that the complete resolved input and environment were frozen.
+-- New rows explicitly write `frozen`, the bare image digest, sorted env keys
+-- and a reference to one sealed environment snapshot.
+create table if not exists plane_container_env_snapshots (
+  snapshot_id text primary key,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  ciphertext text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_container_env_snapshots_container
+  on plane_container_env_snapshots(container_id, created_at desc);
 create table if not exists plane_container_deployments (
   deployment_id text primary key,
   container_id text not null references plane_containers(container_id) on delete cascade,
   spec jsonb not null,
   cause text not null,
   created_by text,
+  image_digest text,
+  freeze_state text not null default 'legacy',
+  env_snapshot_id text,
+  env_keys jsonb not null default '[]'::jsonb,
+  source_commit text,
   created_at timestamptz not null default now()
 );
 create index if not exists plane_container_deployments_container
   on plane_container_deployments(container_id, created_at desc);
+alter table plane_containers add column if not exists rollback_retention integer not null default 10;
+alter table plane_container_deployments add column if not exists image_digest text;
+alter table plane_container_deployments add column if not exists freeze_state text not null default 'legacy';
+alter table plane_container_deployments add column if not exists env_snapshot_id text;
+alter table plane_container_deployments add column if not exists env_keys jsonb not null default '[]'::jsonb;
+alter table plane_container_deployments add column if not exists source_commit text;
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'plane_containers_rollback_retention' and connamespace = current_schema()::regnamespace) then
+    alter table plane_containers add constraint plane_containers_rollback_retention
+      check (rollback_retention between 1 and 100);
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'plane_container_deployments_freeze_state' and connamespace = current_schema()::regnamespace) then
+    alter table plane_container_deployments add constraint plane_container_deployments_freeze_state
+      check (freeze_state in ('legacy', 'frozen'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'plane_container_deployments_env_snapshot' and connamespace = current_schema()::regnamespace) then
+    alter table plane_container_deployments add constraint plane_container_deployments_env_snapshot
+      foreign key (env_snapshot_id) references plane_container_env_snapshots(snapshot_id) on delete set null;
+  end if;
+end
+$$;
 -- Container secrets live apart from the worker-keyed plane_secrets (whose
 -- primary key and cascade are on worker_id). Values are SecretsCipher
 -- ciphertext; render-inputs exposes them as `ctrsec:<containerId>:<NAME>`.

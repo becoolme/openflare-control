@@ -201,24 +201,38 @@ describe('standalone container overview', () => {
 })
 
 describe('standalone container deployments', () => {
-  it('lists causes and digests and rolls back', async () => {
-    api.mockResolvedValue({
-      deployments: [
-        {
-          deploymentId: 'dep_1',
-          cause: 'CREATE',
-          createdBy: 'admin',
-          createdAt: '2026-12-06T00:00:00Z',
-          spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:aaaaaaaaaaaaaaaa' },
-        },
-        {
-          deploymentId: 'dep_2',
-          cause: 'CONFIG',
-          createdAt: '2026-12-07T00:00:00Z',
-          active: true,
-          spec: { image: 'postgres:18' },
-        },
-      ],
+  it('lists causes and digests, previews a key-only diff and confirms rollback', async () => {
+    const plan = {
+      activeDeploymentId: 'dep_2',
+      targetDeploymentId: 'dep_1',
+      rollbackable: true,
+      mode: 're-pull-digest',
+      reason: null,
+      explanation: 'The frozen image digest is available from the registry.',
+    }
+    const envDiff = { frozenWins: ['MODE'], removedSince: ['DB_PASSWORD'], addedSince: ['DEBUG'] }
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            {
+              deploymentId: 'dep_1',
+              cause: 'CREATE',
+              createdBy: 'admin',
+              createdAt: '2026-12-06T00:00:00Z',
+              spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:aaaaaaaaaaaaaaaa' },
+            },
+            {
+              deploymentId: 'dep_2',
+              cause: 'CONFIG',
+              createdAt: '2026-12-07T00:00:00Z',
+              active: true,
+              spec: { image: 'postgres:18' },
+            },
+          ],
+        }
+      if (path === `${PATH}/rollback/dep_1/plan`) return { plan, envDiff }
+      return {}
     })
     const w = mountPage(DeploymentsPage)
     await flushPromises()
@@ -233,7 +247,11 @@ describe('standalone container deployments', () => {
       .findAll('button')
       .find((b) => b.text() === 'Roll back')!
       .trigger('click')
-    api.mockResolvedValue({})
+    await flushPromises()
+    expect(w.text()).toContain('MODE')
+    expect(w.text()).toContain('DB_PASSWORD')
+    expect(w.text()).toContain('DEBUG')
+    expect(w.text()).not.toContain('secret-value')
     const confirm = w
       .findAll('button')
       .filter((b) => b.text() === 'Roll back')
@@ -242,7 +260,14 @@ describe('standalone container deployments', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`${PATH}/rollback`, {
       method: 'POST',
-      body: { deploymentId: 'dep_1' },
+      body: {
+        deploymentId: 'dep_1',
+        confirmation: {
+          activeDeploymentId: 'dep_2',
+          mode: 're-pull-digest',
+          envDiff,
+        },
+      },
     })
     expect(refresh).toHaveBeenCalled()
   })

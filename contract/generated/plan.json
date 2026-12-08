@@ -786,6 +786,236 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-rollback",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "containers.rollback.post",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+          "io": "body",
+          "fields": [
+            "confirmation.activeDeploymentId",
+            "confirmation.envDiff.addedSince[]",
+            "confirmation.envDiff.frozenWins[]",
+            "confirmation.envDiff.removedSince[]",
+            "confirmation.mode",
+            "deploymentId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema rollbackContainerInput in src/containerRollbackPlanner.ts, imported by both the route and OpenAPI registry; standaloneContainers.e2e.test.ts covers a missing confirmation, wrong target and confirmed rollback."
+        },
+        {
+          "operation": "containers.rollbackSettings.put",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+          "io": "body",
+          "fields": [
+            "retention"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema rollbackRetentionInput in src/containerRollbackPlanner.ts; standaloneContainers.e2e.test.ts covers rejection of zero, null and omitted retention plus bounded pruning."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "containers.rollback.plan.get",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback/{deploymentId}/plan",
+          "fields": [
+            "envDiff.addedSince[]",
+            "envDiff.frozenWins[]",
+            "envDiff.removedSince[]",
+            "plan.activeDeploymentId",
+            "plan.explanation",
+            "plan.mode",
+            "plan.reason",
+            "plan.rollbackable",
+            "plan.targetDeploymentId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts the exact key-only diff and verifies that variable and secret values do not appear in the response."
+        },
+        {
+          "operation": "containers.rollback.post",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+          "fields": [
+            "container.activeDeploymentId",
+            "container.cellId",
+            "container.containerId",
+            "container.createdAt",
+            "container.environmentId",
+            "container.environmentName",
+            "container.hostnames[].hostname",
+            "container.hostnames[].kind",
+            "container.hostnames[].portName",
+            "container.hostnames[].status",
+            "container.hostnames[].verification.expiresAt",
+            "container.hostnames[].verification.name",
+            "container.hostnames[].verification.value",
+            "container.name",
+            "container.projectName",
+            "container.publicPorts[].address",
+            "container.publicPorts[].allowCidrs[]",
+            "container.publicPorts[].createdAt",
+            "container.publicPorts[].createdBy",
+            "container.publicPorts[].hostPort",
+            "container.publicPorts[].listener.error",
+            "container.publicPorts[].listener.state",
+            "container.publicPorts[].openToInternet",
+            "container.publicPorts[].portName",
+            "container.publicPorts[].status",
+            "container.publicPorts[].updatedAt",
+            "container.rollbackRetention",
+            "container.secrets[]",
+            "container.status",
+            "container.teamId",
+            "container.template.connection.cli",
+            "container.template.connection.internal",
+            "container.template.connection.public",
+            "container.template.id",
+            "container.template.major",
+            "container.updatedAt",
+            "deployment.active",
+            "deployment.cause",
+            "deployment.createdAt",
+            "deployment.createdBy",
+            "deployment.deploymentId",
+            "deployment.envKeys[]",
+            "deployment.freezeState",
+            "deployment.imageDigest",
+            "deployment.sourceCommit",
+            "revision"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen rollback metadata and restored environment state."
+        },
+        {
+          "operation": "containers.rollbackSettings.put",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+          "fields": [
+            "prunedDeployments",
+            "rollbackRetention"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts retention persistence and immediate bounded pruning."
+        },
+        {
+          "operation": "containers.deployments.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "fields": [
+            "deployments[].envKeys[]",
+            "deployments[].freezeState",
+            "deployments[].imageDigest",
+            "deployments[].sourceCommit"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen state and digest metadata in deployment history."
+        },
+        {
+          "operation": "containers.deployments.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "fields": [
+            "containers[].rollbackRetention"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+        },
+        {
+          "operation": "containers.deployments.list",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "fields": [
+            "container.rollbackRetention"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+        },
+        {
+          "operation": "containers.deployments.list",
+          "method": "PATCH",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "fields": [
+            "container.rollbackRetention",
+            "deployment.envKeys[]",
+            "deployment.freezeState",
+            "deployment.imageDigest",
+            "deployment.sourceCommit"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+        },
+        {
+          "operation": "containers.deployments.list",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+          "fields": [
+            "container.rollbackRetention",
+            "deployment.envKeys[]",
+            "deployment.freezeState",
+            "deployment.imageDigest",
+            "deployment.sourceCommit"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+        },
+        {
+          "operation": "containers.deployments.list",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "fields": [
+            "container.rollbackRetention",
+            "deployment.envKeys[]",
+            "deployment.freezeState",
+            "deployment.imageDigest",
+            "deployment.sourceCommit"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+        }
+      ],
+      "file": "container-rollback.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "d1-csv-import-asset",
       "version": 1,
       "owner": "d1",
@@ -4644,7 +4874,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2596,
+    "generatedCases": 2633,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -91473,6 +91703,1686 @@
         ],
         "confirmOpenToInternet": true,
         "portName": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.activeDeploymentId",
+      "derivedField": {
+        "path": "confirmation.activeDeploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.activeDeploymentId",
+      "derivedField": {
+        "path": "confirmation.activeDeploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.activeDeploymentId",
+      "derivedField": {
+        "path": "confirmation.activeDeploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.activeDeploymentId",
+      "derivedField": {
+        "path": "confirmation.activeDeploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.activeDeploymentId",
+      "derivedField": {
+        "path": "confirmation.activeDeploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.activeDeploymentId",
+      "derivedField": {
+        "path": "confirmation.activeDeploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.activeDeploymentId",
+      "derivedField": {
+        "path": "confirmation.activeDeploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.addedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.addedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.addedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.addedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.addedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.addedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.addedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.addedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.frozenWins[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.frozenWins[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.frozenWins[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.frozenWins[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.frozenWins[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.frozenWins[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.frozenWins[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.frozenWins[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.removedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.removedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.removedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.removedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.removedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.removedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.envDiff.removedSince[]",
+      "derivedField": {
+        "path": "confirmation.envDiff.removedSince[]",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.mode",
+      "derivedField": {
+        "path": "confirmation.mode",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "in-place",
+            "redeploy-pinned",
+            "re-pull-digest",
+            "rebuild-from-commit"
+          ]
+        },
+        "values": [
+          "in-place",
+          "redeploy-pinned",
+          "re-pull-digest",
+          "rebuild-from-commit"
+        ]
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.mode",
+      "derivedField": {
+        "path": "confirmation.mode",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "in-place",
+            "redeploy-pinned",
+            "re-pull-digest",
+            "rebuild-from-commit"
+          ]
+        },
+        "values": [
+          "in-place",
+          "redeploy-pinned",
+          "re-pull-digest",
+          "rebuild-from-commit"
+        ]
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.mode",
+      "derivedField": {
+        "path": "confirmation.mode",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "in-place",
+            "redeploy-pinned",
+            "re-pull-digest",
+            "rebuild-from-commit"
+          ]
+        },
+        "values": [
+          "in-place",
+          "redeploy-pinned",
+          "re-pull-digest",
+          "rebuild-from-commit"
+        ]
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "confirmation.mode",
+      "derivedField": {
+        "path": "confirmation.mode",
+        "type": "enum",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "in-place",
+            "redeploy-pinned",
+            "re-pull-digest",
+            "rebuild-from-commit"
+          ]
+        },
+        "values": [
+          "in-place",
+          "redeploy-pinned",
+          "re-pull-digest",
+          "rebuild-from-commit"
+        ]
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "operationPart": "body",
+      "path": "deploymentId",
+      "derivedField": {
+        "path": "deploymentId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "confirmation": {
+          "activeDeploymentId": "valid",
+          "envDiff": {
+            "addedSince": [
+              "valid"
+            ],
+            "frozenWins": [
+              "valid"
+            ],
+            "removedSince": [
+              "valid"
+            ]
+          },
+          "mode": "in-place"
+        },
+        "deploymentId": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -208661,6 +210571,313 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "operationPart": "body",
+      "path": "retention",
+      "derivedField": {
+        "path": "retention",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retention": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 101,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "operationPart": "body",
+      "path": "retention",
+      "derivedField": {
+        "path": "retention",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retention": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "operationPart": "body",
+      "path": "retention",
+      "derivedField": {
+        "path": "retention",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retention": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 100
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 100
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "operationPart": "body",
+      "path": "retention",
+      "derivedField": {
+        "path": "retention",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retention": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "operationPart": "body",
+      "path": "retention",
+      "derivedField": {
+        "path": "retention",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retention": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "operationPart": "body",
+      "path": "retention",
+      "derivedField": {
+        "path": "retention",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retention": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "operationPart": "body",
+      "path": "retention",
+      "derivedField": {
+        "path": "retention",
+        "type": "number",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "retention": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_workers_name_default_hostname.body.enabled.null",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -214085,6 +216302,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "c03856e72307154933c0aa9f38d8d702a160947188f2cbece6b897de05c35e6b",
-  "planDigest": "055e16e7c53c5104c329e51ab2b483c9526369b2ae41fff5a570d36807232128"
+  "definitionsDigest": "c0c70e496ba1d53f7d76fea3a81dff97bf383e130b0eec3ff92eca1f8bee27d7",
+  "planDigest": "2b573a7c94b87f6e1188dd7198a6b4f248b56bc0760875ca3f25849fd3d6dc03"
 }

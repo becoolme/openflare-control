@@ -1,0 +1,220 @@
+{
+  "schemaVersion": 1,
+  "id": "container-rollback",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "containers.rollback.post",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "io": "body",
+      "fields": [
+        "confirmation.activeDeploymentId",
+        "confirmation.envDiff.addedSince[]",
+        "confirmation.envDiff.frozenWins[]",
+        "confirmation.envDiff.removedSince[]",
+        "confirmation.mode",
+        "deploymentId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema rollbackContainerInput in src/containerRollbackPlanner.ts, imported by both the route and OpenAPI registry; standaloneContainers.e2e.test.ts covers a missing confirmation, wrong target and confirmed rollback."
+    },
+    {
+      "operation": "containers.rollbackSettings.put",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "io": "body",
+      "fields": ["retention"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod schema rollbackRetentionInput in src/containerRollbackPlanner.ts; standaloneContainers.e2e.test.ts covers rejection of zero, null and omitted retention plus bounded pruning."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "containers.rollback.plan.get",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback/{deploymentId}/plan",
+      "fields": [
+        "envDiff.addedSince[]",
+        "envDiff.frozenWins[]",
+        "envDiff.removedSince[]",
+        "plan.activeDeploymentId",
+        "plan.explanation",
+        "plan.mode",
+        "plan.reason",
+        "plan.rollbackable",
+        "plan.targetDeploymentId"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts the exact key-only diff and verifies that variable and secret values do not appear in the response."
+    },
+    {
+      "operation": "containers.rollback.post",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+      "fields": [
+        "container.activeDeploymentId",
+        "container.cellId",
+        "container.containerId",
+        "container.createdAt",
+        "container.environmentId",
+        "container.environmentName",
+        "container.hostnames[].hostname",
+        "container.hostnames[].kind",
+        "container.hostnames[].portName",
+        "container.hostnames[].status",
+        "container.hostnames[].verification.expiresAt",
+        "container.hostnames[].verification.name",
+        "container.hostnames[].verification.value",
+        "container.name",
+        "container.projectName",
+        "container.publicPorts[].address",
+        "container.publicPorts[].allowCidrs[]",
+        "container.publicPorts[].createdAt",
+        "container.publicPorts[].createdBy",
+        "container.publicPorts[].hostPort",
+        "container.publicPorts[].listener.error",
+        "container.publicPorts[].listener.state",
+        "container.publicPorts[].openToInternet",
+        "container.publicPorts[].portName",
+        "container.publicPorts[].status",
+        "container.publicPorts[].updatedAt",
+        "container.rollbackRetention",
+        "container.secrets[]",
+        "container.status",
+        "container.teamId",
+        "container.template.connection.cli",
+        "container.template.connection.internal",
+        "container.template.connection.public",
+        "container.template.id",
+        "container.template.major",
+        "container.updatedAt",
+        "deployment.active",
+        "deployment.cause",
+        "deployment.createdAt",
+        "deployment.createdBy",
+        "deployment.deploymentId",
+        "deployment.envKeys[]",
+        "deployment.freezeState",
+        "deployment.imageDigest",
+        "deployment.sourceCommit",
+        "revision"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen rollback metadata and restored environment state."
+    },
+    {
+      "operation": "containers.rollbackSettings.put",
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+      "fields": ["prunedDeployments", "rollbackRetention"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts retention persistence and immediate bounded pruning."
+    },
+    {
+      "operation": "containers.deployments.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "deployments[].envKeys[]",
+        "deployments[].freezeState",
+        "deployments[].imageDigest",
+        "deployments[].sourceCommit"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen state and digest metadata in deployment history."
+    },
+    {
+      "operation": "containers.deployments.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": ["containers[].rollbackRetention"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+    },
+    {
+      "operation": "containers.deployments.list",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": ["container.rollbackRetention"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+    },
+    {
+      "operation": "containers.deployments.list",
+      "method": "PATCH",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "fields": [
+        "container.rollbackRetention",
+        "deployment.envKeys[]",
+        "deployment.freezeState",
+        "deployment.imageDigest",
+        "deployment.sourceCommit"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+    },
+    {
+      "operation": "containers.deployments.list",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "container.rollbackRetention",
+        "deployment.envKeys[]",
+        "deployment.freezeState",
+        "deployment.imageDigest",
+        "deployment.sourceCommit"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+    },
+    {
+      "operation": "containers.deployments.list",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "fields": [
+        "container.rollbackRetention",
+        "deployment.envKeys[]",
+        "deployment.freezeState",
+        "deployment.imageDigest",
+        "deployment.sourceCommit"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+    }
+  ]
+}
