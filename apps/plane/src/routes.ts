@@ -3,7 +3,7 @@ import { storeCellReport } from './resourceHistory.js'
 import type { MetricsStore } from './metrics/store.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   OfControlError,
   bundleKeyFor,
@@ -58,6 +58,7 @@ import {
   BACKUP_LEGACY_LEASE_MS,
   expireStaleBackupJobs,
 } from './backupLeases.js'
+import { enqueueBackupJob } from './backupEnqueue.js'
 import { mapBackupSettings } from './admin/volumeBackups.js'
 import { VOLUME_BACKUP_OP_KIND } from './volumeBackups.js'
 import {
@@ -410,21 +411,13 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/backup/jobs', async (c) => {
     const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
     if (!body.success) throw new OfControlError(400, 'Invalid backup job request')
-    // A dead runner's job must not hold the serialization slot forever.
-    await expireStaleBackupJobs(deps.pool)
-    const busy = await deps.pool.query(
-      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
-    )
-    if (busy.rows.length > 0) {
-      throw new OfControlError(409, 'A backup job is already active', 'OF_BACKUP_BUSY')
-    }
-    const id = randomBytes(13).toString('hex')
-    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
-      id,
-      body.data.kind ?? 'scheduled',
-      'pending',
-    ])
-    return c.json({ data: { id } }, 201)
+    // The insert is the single-flight check: race with the operator surface is
+    // decided by the one-active unique index, not by a separate read.
+    const job = await enqueueBackupJob(deps.pool, {
+      kind: body.data.kind ?? 'scheduled',
+      busyMessage: 'A backup job is already active',
+    })
+    return c.json({ data: { id: job.id } }, 201)
   })
 
   app.post('/api/internal/backup/jobs/claim', async (c) => {
