@@ -1,0 +1,214 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import YAML from 'yaml'
+import {
+  GENERATED_CATALOG_PATH,
+  GENERATED_TS_PATH,
+  loadTemplates,
+  renderArtifacts,
+} from '../templates/lib.mjs'
+import {
+  checkManifests,
+  parseImageReference,
+  templateImages,
+  updatedLock,
+} from '../templates/check-manifests.mjs'
+import {
+  dockerRunArgs,
+  runSmoke,
+  smokePlan,
+  verifyArchitecture,
+} from '../templates/smoke-install.mjs'
+
+const byId = (templates, id) => templates.find((template) => template.id === id)
+
+test('loads and orders the five migrated templates', () => {
+  const templates = loadTemplates()
+  assert.deepEqual(
+    templates.map((template) => template.id),
+    ['postgres', 'redis', 'mysql', 'mariadb', 'mongodb']
+  )
+  for (const template of templates) {
+    assert.equal(template.versions.filter((version) => version.default).length, 1)
+    assert.equal(template.inputs.password.env, template.password.env)
+    assert.ok(template.outputs.environment)
+  }
+  assert.deepEqual(
+    byId(templates, 'postgres').versions.map((version) => version.major),
+    ['18', '19']
+  )
+})
+
+test('generated artifacts are in sync with the template files', () => {
+  const artifacts = renderArtifacts(loadTemplates())
+  assert.equal(readFileSync(GENERATED_TS_PATH, 'utf8'), artifacts[GENERATED_TS_PATH])
+  assert.equal(readFileSync(GENERATED_CATALOG_PATH, 'utf8'), artifacts[GENERATED_CATALOG_PATH])
+})
+
+test('rejects a retirement cycle', () => {
+  const root = mkdtempSync(join(tmpdir(), 'of-template-test-'))
+  try {
+    const template = structuredClone(byId(loadTemplates(), 'postgres'))
+    template.id = 'broken'
+    template.order = 99
+    template.versions = [
+      {
+        major: '18',
+        image: 'postgres:18',
+        retired: { replacement: '19', notice: 'old' },
+      },
+      {
+        major: '19',
+        image: 'postgres:19',
+        retired: { replacement: '18', notice: 'old' },
+      },
+      { major: '20', image: 'postgres:20', default: true },
+    ]
+    mkdirSync(join(root, 'broken'))
+    writeFileSync(join(root, 'broken', 'template.yaml'), YAML.stringify(template))
+    assert.throws(() => loadTemplates({ templatesDir: root }), /retirement cycle/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('parses Docker Hub and registry image references', () => {
+  assert.deepEqual(parseImageReference('postgres:18'), {
+    registry: 'registry-1.docker.io',
+    repository: 'library/postgres',
+    tag: '18',
+    digest: null,
+  })
+  assert.deepEqual(parseImageReference('ghcr.io/becoolme/example:v1'), {
+    registry: 'ghcr.io',
+    repository: 'becoolme/example',
+    tag: 'v1',
+    digest: null,
+  })
+  assert.equal(
+    parseImageReference(`postgres@sha256:${'a'.repeat(64)}`).digest,
+    `sha256:${'a'.repeat(64)}`
+  )
+  assert.equal(templateImages(loadTemplates()).length, 9)
+})
+
+function response({ status = 200, digest, json, body = '{}' }) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: (name) => (name.toLowerCase() === 'docker-content-digest' ? digest : null) },
+    json: async () => json,
+    arrayBuffer: async () => Uint8Array.from(Buffer.from(body)).buffer,
+  }
+}
+
+test('manifest check detects unchanged, changed, new and missing images', async () => {
+  const templates = loadTemplates().filter((template) => template.id === 'postgres')
+  const images = templateImages(templates)
+  const lock = { version: 1, images: { [images[0]]: 'sha256:old', [images[1]]: 'sha256:gone' } }
+  const digestByName = {
+    [images[0]]: 'sha256:new',
+    [images[1]]: 'sha256:new',
+  }
+  const fetchImpl = async (url) => {
+    const tag = url.split('/').pop()
+    const digest = tag === '18' ? digestByName[images[0]] : digestByName[images[1]]
+    return response({ digest })
+  }
+  const report = await checkManifests({ templates, lock, fetchImpl })
+  assert.equal(report.ok, false)
+  assert.deepEqual(report.entries.map((entry) => entry.status).sort(), ['changed', 'changed'])
+
+  const second = await checkManifests({
+    templates,
+    lock: { version: 1, images: {} },
+    fetchImpl: async () => response({ digest: 'sha256:fresh' }),
+  })
+  assert.deepEqual(
+    second.entries.map((entry) => entry.status),
+    ['new', 'new']
+  )
+
+  const missing = await checkManifests({
+    templates,
+    lock: { version: 1, images: {} },
+    fetchImpl: async () => response({ status: 404 }),
+  })
+  assert.deepEqual(
+    missing.entries.map((entry) => entry.status),
+    ['missing', 'missing']
+  )
+  assert.equal(updatedLock(lock, report.entries).images[images[0]], 'sha256:new')
+})
+
+test('manifest check uses a bearer token after a 401', async () => {
+  const calls = []
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url, authorization: options.headers?.Authorization })
+    if (url.includes('/token?')) return response({ json: { token: 't' } })
+    if (calls.length === 1) return response({ status: 401 })
+    return response({ digest: 'sha256:ok' })
+  }
+  const report = await checkManifests({
+    templates: loadTemplates().filter((template) => template.id === 'redis'),
+    lock: { version: 1, images: {} },
+    fetchImpl,
+  })
+  assert.equal(report.entries[0].status, 'new')
+  assert.equal(calls[1].authorization, undefined)
+  assert.equal(calls[2].authorization, 'Bearer t')
+})
+
+test('smoke plan renders template env and Docker health/check commands', () => {
+  const templates = loadTemplates()
+  const postgres = byId(templates, 'postgres')
+  const plan = smokePlan(postgres, postgres.versions[0], { suffix: 'abc', password: 'pw' })
+  assert.equal(plan.name, 'of-template-smoke-postgres-abc')
+  assert.equal(plan.env.POSTGRES_PASSWORD, 'pw')
+  assert.equal(plan.env.POSTGRES_DB, 'app')
+  assert.equal(plan.health, 'pg_isready -U postgres -d app')
+  assert.equal(plan.check, 'psql -U postgres -d app -c "SELECT 1"')
+  const args = dockerRunArgs(plan)
+  assert.ok(args.includes('postgres:18'))
+  assert.ok(args.includes('POSTGRES_PASSWORD=pw'))
+  assert.ok(args.includes('127.0.0.1::5432'))
+  assert.equal(plan.command, undefined)
+
+  const redis = byId(templates, 'redis')
+  const redisPlan = smokePlan(redis, redis.versions[0], { suffix: 'cache', password: 'pw' })
+  assert.deepEqual(redisPlan.command, [
+    'sh',
+    '-c',
+    'exec redis-server --appendonly yes --requirepass "$REDIS_PASSWORD"',
+  ])
+  assert.ok(dockerRunArgs(redisPlan).some((arg) => arg.includes('--requirepass "$REDIS_PASSWORD"')))
+})
+
+test('runSmoke starts, waits for health, checks and always removes the container', async () => {
+  const postgres = byId(loadTemplates(), 'postgres')
+  const plan = smokePlan(postgres, postgres.versions[0], { suffix: 'test', password: 'pw' })
+  const calls = []
+  const exec = (_command, args) => {
+    calls.push(args)
+    if (args[0] === 'inspect') return 'healthy\n'
+    if (args[0] === 'exec') return '1\n'
+    return ''
+  }
+  const result = await runSmoke(plan, { exec, waitMs: 0, log: () => {} })
+  assert.equal(result.ok, true)
+  assert.deepEqual(
+    calls.map((args) => args[0]),
+    ['run', 'inspect', 'exec', 'rm']
+  )
+})
+
+test('verifyArchitecture accepts Docker aliases and rejects a mismatch', () => {
+  assert.equal(
+    verifyArchitecture('amd64', () => 'x86_64\n'),
+    'x86_64'
+  )
+  assert.throws(() => verifyArchitecture('arm64', () => 'x86_64\n'), /expected arm64/)
+})

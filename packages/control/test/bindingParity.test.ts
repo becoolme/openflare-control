@@ -188,6 +188,35 @@ describe('version-scoped worker fields', () => {
     })
   })
 
+  it('excludes only the worker whose typed variable the runtime parser would refuse', () => {
+    const nest = (levels: number): unknown => {
+      let value: unknown = 1
+      for (let i = 0; i < levels; i++) value = [value]
+      return value
+    }
+    const run = (jsonVars: Record<string, unknown>) =>
+      buildComputeDesiredPayload({
+        cellId: 'cell-01',
+        revision: 7,
+        workers: [worker({ jsonVars }), worker({ workerId: 'w-2', name: 'other' })],
+      })
+    for (const jsonVars of [
+      { BAD: ['\ud800'] },
+      { BAD: { '\udc00': 1 } },
+      { BAD: nest(128) },
+      { BAD: ['x'.repeat(16 * 1024)] },
+    ]) {
+      const built = run(jsonVars)
+      expect(built.excluded).toEqual([{ workerId: 'w-1', reason: expect.stringContaining('vars') }])
+      expect(built.payload.tenants[0]!.workers.map((w) => w.workerId)).toEqual(['w-2'])
+    }
+    // Rows stored before the intake depth bound still publish up to the
+    // parser's own limit.
+    const deep = run({ DEEP: nest(127) })
+    expect(deep.excluded).toEqual([])
+    expect(deep.payload.tenants[0]!.workers).toHaveLength(2)
+  })
+
   it('checks the UTF-8 wire bound on version metadata tags', () => {
     const allowed = build(worker({ versionMetadata: 'META', tag: '雪'.repeat(42) }))
     expect(allowed.excluded).toHaveLength(0)

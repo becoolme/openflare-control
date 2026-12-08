@@ -25,6 +25,7 @@
     "@simplewebauthn/server": "14.1.0",
     "hono": "^4.6.0",
     "nodemailer": "^10.6.0",
+    "openflare-advisory-feed": "workspace:*",
     "openflare-control": "workspace:*",
     "pg": "^8.13.0",
     "quickjs-emscripten": "0.32.0",
