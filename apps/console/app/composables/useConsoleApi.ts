@@ -59,6 +59,7 @@ export type GitDeploymentStatus =
   | 'FAILED'
   | 'SUPERSEDED'
   | 'CANCELED'
+  | 'SKIPPED'
 
 export type GitInstallationStatus = 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
 export type GitInstallationAccountType = 'User' | 'Organization'
@@ -112,6 +113,8 @@ export interface GitRepositoryBindingInfo {
   repository: string
   branch: string
   rootDirectory: string
+  /** Repository-relative globs whose match deploys this service. */
+  watchPaths?: string[]
   installCommand: string | null
   buildCommand: string | null
   status: 'ACTIVE' | 'DISABLED'
@@ -918,6 +921,7 @@ export interface GitBindingInput {
   repository: string
   branch: string
   rootDirectory: string
+  watchPaths?: string[]
   installCommand?: string | null
   buildCommand?: string | null
   status?: 'ACTIVE' | 'DISABLED'
