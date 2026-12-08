@@ -13,7 +13,7 @@ it must fail if any boundary below is widened.
 | Scoped API key   | `ofk_` + 48 hex                                                                                                               | `authorizeApiKey` in `admin/apiKeys.ts`           | Routes whose **template** names an API-key resource, at `read` (GET/HEAD) or `write` (other methods). `*` covers every resource route but never a master-only one.                                                                                                                                                                                                                                    |
 | MCP OAuth client | OAuth access token → delegated API key                                                                                        | `mcp/`                                            | The same model as its API key; `execute` replays requests through the admin app with that key.                                                                                                                                                                                                                                                                                                        |
 | Team member      | `ofm_` + 64 hex (Bearer, or Basic `login:token` from the console)                                                             | `authorizeMember` in `admin/members.ts`           | Identity routes; team project routes (any grant reads, deployers write); per-worker read routes (`metrics`, `usage/series`, `deployment-state`, `limits`, single-worker `logs`) and deployer actions (`deploy-source`, `cron/run`, `versions/:v/source`), all checked against a `plane_team_members` row for the worker's team. Basic auth on non-GET also requires `x-openflare-console-request: 1`. |
-| Worker token     | `ofw_` + 64 hex                                                                                                               | `authorizeWorkerToken` in `admin/workerTokens.ts` | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name.                                                                                                                                                                                                                  |
+| Worker token     | `ofw_` + 64 hex                                                                                                               | `authorizeWorkerToken` in `admin/workerTokens.ts` | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                                              |
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                          | `routes.ts` internal routes                       | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                 |
 | Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback) | `gitRunnerAuth.ts`                                | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                         |
 
@@ -57,6 +57,19 @@ permissions, backups, and log redaction are part of the isolation boundary.
    - `audit-events`: the platform audit log (who did what, from where). The
      route also carries its own master-token gate (`admin/audit.ts`), so no
      key, member or worker token reads it even if the matrix changes.
+   - `token`, `tokens`, `api-tokens`: every credential-issuing route — the
+     cell pull token (`POST /cells/:c/token`, the sole credential for the
+     internal render-inputs and r2-mounts pulls), edge-router tokens
+     (`/edge/tokens*`) and per-worker `ofw_` tokens
+     (`/cells/:c/teams/:t/workers/:n/api-tokens*`, list/mint/revoke). Each
+     handler also calls `requireMasterToken` (`admin/context.ts`), so the
+     invariant that a key can never mint a credential holds even if the
+     matrix changes.
+
+   Master-only segments are checked before any special-case classification
+   (containers, ops, registry credentials), so no nested route can reopen
+   them.
+
 4. Otherwise the last resource segment in the template decides the scope.
    Earlier ones (`cells`, `teams`) are containment.
 5. Templates with no resource segment (API key management, config ops) are
@@ -64,12 +77,13 @@ permissions, backups, and log redaction are part of the isolation boundary.
 
 ## Holes closed by this inventory
 
-| #   | Hole                                                                                                                                                                                                     | Fix                                                                               |
-| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account. | Scope is derived from the matched route template; parameter positions are opaque. |
-| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                   | `members` is a master-only segment.                                               |
-| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                         |
-| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below). |
+| #   | Hole                                                                                                                                                                                                     | Fix                                                                                                                             |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `pathScope` matched resource names in user-chosen path params. A `kv:write` key could `DELETE /cells/c/teams/t/workers/kv`, set its secrets, or `POST /members/kv/rotate` to take over a member account. | Scope is derived from the matched route template; parameter positions are opaque.                                               |
+| 2   | A `teams:write` key could `PUT /teams/:t/members/:login` to change a member's role (privilege escalation through a non-key principal).                                                                   | `members` is a master-only segment.                                                                                             |
+| 3   | A `cells:read` key could read `GET /cells/:c/render-inputs`, which returns decrypted secrets for every worker in the cell.                                                                               | `render-inputs` is a master-only segment.                                                                                       |
+| 4   | The cell meter batch endpoint trusted `workerId` in each entry, so one cell could inflate or deflate usage for a worker in another cell.                                                                 | Entries are checked against the append-only worker placement history (see below).                                               |
+| 5   | A `cells:write` (or `*`) key could issue the cell pull token, and a `workers:write` (or `*`) key could list, mint and revoke `ofw_` worker tokens with any expiry; `edge:write` could mint edge tokens.  | `token`, `tokens`, `api-tokens` are master-only segments, re-checked in each handler; worker token expiry is capped at 90 days. |
 
 ## Cell meter ownership
 
