@@ -48,7 +48,10 @@ for (const lane of minimums.lanes) {
     exitCode = error.status ?? 1
     output = `${error.stdout ?? ''}${error.stderr ?? ''}`
   }
-  const passed = output.match(new RegExp(lane.passPattern, 'm'))?.[1] ?? null
+  // Runners such as vitest colorize their summary on CI (GitHub Actions forces
+  // color), which would hide the count from the plain-text pass pattern.
+  const plain = output.replace(/\x1b\[[0-9;]*m/g, '')
+  const passed = plain.match(new RegExp(lane.passPattern, 'm'))?.[1] ?? null
   const passedCount = passed === null ? null : Number(passed)
   const ok = exitCode === 0 && passedCount !== null && passedCount >= lane.minimumPassed
   if (!ok)
@@ -60,7 +63,7 @@ for (const lane of minimums.lanes) {
     passed: passedCount,
     exitCode,
     durationMs: Date.now() - started,
-    outputTail: output.split('\n').slice(-12).join('\n'),
+    outputTail: plain.split('\n').slice(-12).join('\n'),
     ok,
   })
 }
