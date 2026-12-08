@@ -704,6 +704,30 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/observability/fields"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/invocations"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/invocations/{id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/logs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/logs/stats"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/observability/tail"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/openapi.json"
     },
     {
@@ -8043,6 +8067,772 @@
       ]
     },
     {
+      "key": "GET /api/v1/observability/fields",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "hours",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 24,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 168,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "fields[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "hours",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/invocations",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "after",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "apps",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "clientIp",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "country",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "cursor",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "since",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "trigger",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "until",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "version",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "where",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "hasMore",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "nextCursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/invocations/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "team",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "invocationId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/logs",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "after",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "apps",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "clientIp",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "country",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "since",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "trigger",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "until",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "version",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "where",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "hasMore",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "nextCursor",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/logs/stats",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "after",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "apps",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "before",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "clientIp",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "country",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "groupBy",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": "level",
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "interval",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 60000,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1000,
+            "minimumInclusive": true,
+            "maximum": 86400000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "kind",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "limit",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": true,
+          "defaultValue": 100,
+          "constraints": {
+            "coerce": true,
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 1000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "since",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 8
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "trigger",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "until",
+          "type": "pipe",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:custom": true
+          }
+        },
+        {
+          "path": "version",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        {
+          "path": "where",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "groupBy",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "intervalMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/observability/tail",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "level",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        {
+          "path": "q",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "team",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "workers",
+          "type": "union",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": []
+    },
+    {
       "key": "GET /api/v1/teams",
       "typed": true,
       "bodyFields": [],
@@ -8987,7 +9777,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -9029,7 +9821,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         },
         {
@@ -9078,7 +9872,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -9120,7 +9916,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         }
       ],
@@ -11179,7 +11977,9 @@
               "browser-run:read",
               "browser-run:write",
               "notifications:read",
-              "notifications:write"
+              "notifications:write",
+              "observability:read",
+              "observability:write"
             ]
           },
           "values": [
@@ -11221,7 +12021,9 @@
             "browser-run:read",
             "browser-run:write",
             "notifications:read",
-            "notifications:write"
+            "notifications:write",
+            "observability:read",
+            "observability:write"
           ]
         }
       ],

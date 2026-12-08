@@ -52,6 +52,7 @@ export function validValue(field) {
 }
 
 function semanticValidValue(field) {
+  if ((field.path === 'since' || field.path === 'until') && field.type === 'pipe') return 1
   if (field.path === 'template.tag') return '18.7'
   if (field.path === 'allowCidrs') return ['198.51.100.0/24']
   if (field.path === 'assetsBasePath') return '/assets/'
@@ -96,6 +97,7 @@ function boundedLengthValue(field, length) {
 }
 
 export function wrongTypeValue(field) {
+  if (field.type === 'pipe') return {}
   if (field.type === 'number') return field.constraints?.coerce ? 'not-a-number' : '1'
   if (field.type === 'boolean') return 1
   return 1

@@ -1707,6 +1707,29 @@
           "coveredBy": "metrics.worker.errors-and-bytes"
         }
       ]
+    },
+    {
+      "key": "GET /api/v1/observability/logs/stats",
+      "source": "apps/plane/src/admin/observability.ts",
+      "expands": [],
+      "fields": [
+        {
+          "path": "groupBy",
+          "status": "covered-observation",
+          "owner": "observability",
+          "reason": "observation proof: apps/plane/src/adminRoutes.test.ts reads a real stats aggregation from the management endpoint",
+          "sourceAnchor": "observability.ts",
+          "coveredBy": "metrics.observability.logs-stats"
+        },
+        {
+          "path": "intervalMs",
+          "status": "covered-observation",
+          "owner": "observability",
+          "reason": "observation proof: apps/plane/src/adminRoutes.test.ts reads a real stats aggregation from the management endpoint",
+          "sourceAnchor": "observability.ts",
+          "coveredBy": "metrics.observability.logs-stats"
+        }
+      ]
     }
   ]
 }

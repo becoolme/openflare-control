@@ -91,6 +91,7 @@ services:
       # derived, high-churn telemetry (backup-runner mounts only bundles and
       # assets), and it rebuilds from fresh cell reports after a restore.
       PLANE_METRICS_DIR: /var/lib/openflare/plane-metrics
+      PLANE_LOGS_DIR: /var/lib/openflare/plane-logs
       # Plane's own host sampling (node=plane). Off by default.
       PLANE_HOST_METRICS: ${PLANE_HOST_METRICS:-off}
       PLANE_ADMIN_TOKEN_FILE: /run/secrets/plane_admin_token
@@ -142,6 +143,7 @@ services:
       - 'plane-assets:/data/assets'
       - 'plane-browser-artifacts:/data/browser-artifacts'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
+      - 'plane-logs:/var/lib/openflare/plane-logs'
       # Backup artifacts are written by backup-runner; the plane only streams
       # them for GET /api/v1/backups/:id/download, so it reads the same volume
       # at PLANE_BACKUP_DIR, read-only. Without this mount every download is a
@@ -1024,6 +1026,7 @@ volumes:
   plane-assets:
   plane-browser-artifacts:
   plane-metrics:
+  plane-logs:
   cell-run:
   cell-config:
   cell-data:

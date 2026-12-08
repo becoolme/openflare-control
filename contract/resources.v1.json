@@ -509,6 +509,22 @@
       "runtimeSchemas": []
     },
     {
+      "id": "observability",
+      "owner": "observability",
+      "api": [
+        "GET /api/v1/observability/fields",
+        "GET /api/v1/observability/invocations",
+        "GET /api/v1/observability/invocations/{id}",
+        "GET /api/v1/observability/logs",
+        "GET /api/v1/observability/logs/stats",
+        "GET /api/v1/observability/tail"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "openapi",
       "owner": "openapi",
       "api": ["GET /api/v1/openapi.json"],
@@ -871,7 +887,8 @@
       "volume-backups": ["backups"],
       "auth-sessions": ["auth-sessions"],
       "step-up": ["step-up"],
-      "mfa": ["mfa"]
+      "mfa": ["mfa"],
+      "observability-api": ["observability"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

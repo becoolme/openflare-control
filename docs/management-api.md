@@ -906,6 +906,49 @@ that no ACTIVE declaration owns returns `404`. Instance ids are the engine
 class-dir file stems — stable for the instance lifetime but not
 machine-minted resource ids.
 
+### Observability logs
+
+Worker log batches are stored in the plane-local SQLite observability store,
+not in the control-plane PostgreSQL database. The store writes one database
+per UTC day under `PLANE_LOGS_DIR` (default
+`/var/lib/openflare/plane-logs`), uses write-ahead logging, and is deliberately
+outside the system backup set like the metrics store. Rows are idempotent on
+`(cell, worker, boot, seq)` and carry the owning `team_id` resolved at ingest.
+`PLANE_LOG_RETENTION_DAYS` (default 7, maximum 365) deletes expired day files;
+`PLANE_LOGS_MAX_BYTES` (default 1 GiB, `0` disables the cap) deletes the
+oldest day files when the store exceeds the cap. `PLANE_LOGS_MAINTAIN_MS`
+(default 300000) controls the maintenance cadence. Client IP handling is
+controlled by `PLANE_LOGS_CLIENT_IP=full|truncate|off` (default `full`);
+`truncate` writes IPv4 `/24` and IPv6 `/48` prefixes. IP and country fields
+are present only when the cell ingress forwards them.
+
+The stable query surface is under `/api/v1/observability`:
+
+| Endpoint                                     | Purpose                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/observability/logs`             | Cross-worker log search. Filters include `team`, `workers`, `apps`, `level`, `kind`, `status` (`200` or a class such as `5xx`), `trigger`, `version`, `country`, `clientIp`, `q`, `since`/`until` in milliseconds and cursor pagination.                                                   |
+| `GET /api/v1/observability/invocations`      | Invocation summaries with trigger, method, URL, status/outcome, CPU/wall time, client IP/geo and log counts.                                                                                                                                                                               |
+| `GET /api/v1/observability/invocations/{id}` | Every stored record for one invocation in chronological order.                                                                                                                                                                                                                             |
+| `GET /api/v1/observability/logs/stats`       | Time-bucketed counts with `groupBy` (including `fields.<path>`) and `interval`; the top 20 groups are retained and the rest fold into `_other`.                                                                                                                                            |
+| `GET /api/v1/observability/fields`           | Structured-field keys observed in the last `hours` (maximum 7 days), sampled from at most 10,000 rows.                                                                                                                                                                                     |
+| `GET /api/v1/observability/tail`             | Server-sent event live tail with server-side `workers`, `level` and `q` filters. Events are `log` and `dropped`; the per-connection limit is 200 records/second, each team may hold at most 5 connections, and `Last-Event-ID` resumes after the referenced row when it is still retained. |
+
+Structured filters use repeated or comma-separated `where` values in the form
+`<key> <op> [value]`, where `op` is `=`, `!=`, `>`, `<`, `contains` or
+`exists`. Keys are exported column names (for example `workerId`, `status`,
+`cpuMs`, `scriptVersion`, `clientIp`) or `fields.<path>`. Every comparison is
+parameterized; raw SQL fragments are rejected. Request URL query-string
+values in log metadata are redacted before storage, and request headers are
+limited to a fixed allowlist.
+
+Tenant isolation is enforced in the query layer rather than by trusting
+`workerId`: member credentials are restricted to their team grants, worker
+`ofw_` tokens are restricted to their own worker, and master-token callers
+may pass `team=`. The routes use the `observability:read` API-key scope.
+The legacy `GET /api/v1/cells/{cell}/logs` response shape is unchanged, but
+it reads the same store. New log batches are no longer written to the legacy
+PostgreSQL `plane_logs` table; the table remains for this release.
+
 ### Workers Cache purge
 
 `POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache
@@ -1140,7 +1183,9 @@ lsn?, writerAddr?, cause?}`) — the cell's automatic-failover report; applies
   the monotonic writer CAS and republishes the signed desired document;
 - `GET /api/internal/clusters/{cell}/of/cell-ops` / `POST .../cell-ops/ack`;
 - `POST /api/internal/clusters/{cell}/of/logs` dedupes by
-  `(workerId,bootId,seq)` and stores the batch for the management log query.
+  `(cell,workerId,bootId,seq)`, validates optional `invocationId`, `meta` and
+  structured `fields`, stores the batch in the plane-local observability
+  store, and may return `fastDrain` worker ids for cells to drain quickly.
 
 Ops are returned `PENDING` + unexpired in SERIAL order. A cell may re-pull
 in-flight ops; dedup is the cell's id/seq contract, unchanged from the runtime

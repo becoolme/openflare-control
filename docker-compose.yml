@@ -37,6 +37,7 @@ services:
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
       PLANE_METRICS_DIR: /var/lib/openflare/plane-metrics
+      PLANE_LOGS_DIR: /var/lib/openflare/plane-logs
       PLANE_LOG_RETENTION_DAYS: ${PLANE_LOG_RETENTION_DAYS:-7}
       PLANE_OPS_RETENTION_DAYS: ${PLANE_OPS_RETENTION_DAYS:-30}
       PLANE_ASSET_RETENTION_DAYS: ${PLANE_ASSET_RETENTION_DAYS:-7}
@@ -49,6 +50,7 @@ services:
       - 'plane-assets:/data/assets'
       - 'plane-browser-artifacts:/data/browser-artifacts'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
+      - 'plane-logs:/var/lib/openflare/plane-logs'
 
   console:
     build: { context: ., dockerfile: apps/console/Dockerfile }
@@ -74,3 +76,4 @@ volumes:
   plane-assets:
   plane-browser-artifacts:
   plane-metrics:
+  plane-logs:
