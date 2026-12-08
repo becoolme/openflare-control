@@ -165,8 +165,8 @@ describe.skipIf(!run)('console passkey sign-in browser e2e', { timeout: 90_000 }
       await poll(() => panel.getByRole('status').textContent()).toContain(
         'Two-factor authentication is off'
       )
-      // The note appears only once the factor list has been reloaded.
-      expect(await panel.locator('[data-test="passkey-item"]').count()).toBe(0)
+      // The status message can render before the refreshed list does.
+      await poll(() => panel.locator('[data-test="passkey-item"]').count()).toBe(0)
       await poll(() => panel.locator('[data-test="mfa-status"]').textContent()).toContain('Off')
 
       // --- password alone signs in again
