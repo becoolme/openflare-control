@@ -1,11 +1,14 @@
 #!/bin/sh
-# Opt in to the new source-built meter wiring without changing installed config.
+# The source-built contract cell must scrape of-provider's own metrics
+# listener so binding subrequest counts reach the meter pipeline. The
+# all-in-one config template now wires that meter_sources entry itself, in
+# which case this fixture is a plain pass-through; the append path remains
+# for older rendered configs that predate the template wiring.
 set -eu
 umask 077
 fixture_config=/data/contract-controller.toml
 if grep -q '^\[\[meter_sources\]\]' /etc/of/cell-controller.toml; then
-  echo 'contract fixture requires no existing extra meter sources' >&2
-  exit 2
+  exec /usr/local/bin/cell-controller /etc/of/cell-controller.toml
 fi
 cp /etc/of/cell-controller.toml "$fixture_config"
 printf '\n[[meter_sources]]\nid = "provider-0"\nbase = "http://127.0.0.1:9493"\n' >> "$fixture_config"

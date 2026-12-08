@@ -24,14 +24,16 @@ import { request } from 'node:http'
  *    honestly reports cpuMs:null with an explanatory note, and the closest
  *    real surface is the per-team monthly cpu ledger. CPU assertions here
  *    are therefore bounded-range (never exact) and tenant-scoped.
- *  - binding subrequest counts have NO end-to-end pipeline today: the
- *    series is incremented inside of-provider's own exposition
- *    (of_worker_subrequests_total) but the cell's report/meter scrapers
- *    only read of-host's exposition, so plane usage entries always carry
- *    subrequests:{} — confirmed against a live cell with KV traffic.
- *    Nothing is asserted on subrequest counts; the traffic mix still
- *    includes subrequest-heavy invocations (KV put+get per request) so the
- *    exactness proof covers invocations that perform binding subrequests.
+ *  - binding subrequest counts ride the METER pipeline only: the series is
+ *    incremented inside of-provider's own exposition
+ *    (of_worker_subrequests_total{worker_id,binding_type}), which the cell's
+ *    meter shipper scrapes as a loopback meter_sources target
+ *    (deploy configs wire provider-0 = http://127.0.0.1:9493). Each KV put
+ *    or get is exactly one provider dispatch, so one /kv invocation is
+ *    exactly 2 kv subrequests — asserted exactly below, per worker, with
+ *    the same two-read difference discipline as every other metered counter
+ *    (the seed phase primes the series, so no counted-traffic series can be
+ *    first-seen inside the counted window).
  *
  * EXACTNESS design — why the exact assertions are legitimate:
  *
@@ -146,6 +148,8 @@ const REPORT_ZERO = {
   responseBytes: 0,
   durationCount: 0,
 }
+
+const num = (v) => (v === null || v === undefined ? 0 : Number(v))
 
 export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell, team, name }) {
   const root = '/api/v1/cells/' + cell
@@ -298,13 +302,20 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
       root + '/usage?teamId=' + encodeURIComponent(teamId) + '&windowMs=86400000'
     )
     const entry = (d.workers ?? []).find((w) => w.workerId === teamId + ':' + workerName)
-    return {
-      requests: entry?.requests ?? 0,
-      errors: entry?.errors ?? 0,
-      requestBytes: entry?.requestBytes ?? 0,
-      responseBytes: entry?.responseBytes ?? 0,
-      cronInvocations: entry?.cronInvocations ?? 0,
+    const out = {
+      requests: num(entry?.requests),
+      errors: num(entry?.errors),
+      requestBytes: num(entry?.requestBytes),
+      responseBytes: num(entry?.responseBytes),
+      cronInvocations: num(entry?.cronInvocations),
     }
+    // Subrequest counts are a per-kind map; flattening into scalar keys lets
+    // the same diff/exact/overshoot machinery prove both the expected kv
+    // count and the absence of any unexpected binding kind.
+    for (const [kind, count] of Object.entries(entry?.subrequests ?? {})) {
+      out['subrequests.' + kind] = num(count)
+    }
+    return out
   }
   const readTeamCpu = async (teamId) => {
     const d = await data('GET', '/api/v1/teams/' + teamId + '/usage')
@@ -359,12 +370,17 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
     responseBytes: ledger.responseBytes,
     durationCount: ledger.requests,
   }
+  // One /kv invocation is exactly one KV put plus one KV get, and each
+  // binding operation is exactly one provider dispatch — so the counted mix
+  // must produce exactly 2 kv subrequests per /kv hit and nothing else.
+  const kvHits = MIX.filter((x) => x.path === '/kv').length
   const expectedMeter = {
     requests: ledger.requests,
     errors: ledger.exceptions,
     requestBytes: ledger.uploads,
     responseBytes: ledger.responseBytes,
     cronInvocations: 0,
+    'subrequests.kv': kvHits * 2,
   }
   const overshoots = []
   const checkOvershoot = (label, actual, expected) => {
@@ -385,6 +401,13 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
         const mb = diff(await readMeterTotals(teamB, workerB), meter0.b)
         checkOvershoot('reportA', ra, expectedReport)
         checkOvershoot('meterA', ma, expectedMeter)
+        // Any binding kind the ledger does not expect (worker A only ever
+        // touches KV) is noise folded into the worker — fail fast.
+        for (const [k, v] of Object.entries(ma)) {
+          if (k.startsWith('subrequests.') && !(k in expectedMeter) && v > 0) {
+            overshoots.push(`meterA.${k}=${v} > 0 (unexpected binding kind)`)
+          }
+        }
         // Attribution: worker B received ZERO counted traffic — any positive
         // diff at all is traffic folded across workers or double counting.
         for (const [k, v] of Object.entries(rb)) {
@@ -537,6 +560,28 @@ export async function verifyInvocationMetrics({ api, waitFor, ingressBase, cell,
   assert.ok(
     trafficPoints.every((p) => p.requests > 0),
     'sparse traffic series must never contain fabricated zero slots'
+  )
+  // Binding subrequests are bucketed into the same traffic points: the
+  // per-kind sums across points must reproduce the usage totals exactly
+  // (same ledger read a second way), and kv must be present — the counted
+  // mix drove 6 kv subrequests on top of the seeded ones.
+  const seriesSub = {}
+  for (const point of trafficPoints) {
+    for (const [kind, count] of Object.entries(point.subrequests ?? {})) {
+      seriesSub[kind] = (seriesSub[kind] ?? 0) + count
+    }
+  }
+  const usageSub = Object.fromEntries(
+    Object.entries(entryA.subrequests ?? {}).map(([kind, count]) => [kind, Number(count)])
+  )
+  assert.deepEqual(
+    seriesSub,
+    usageSub,
+    'traffic series subrequests must sum per binding kind to the usage totals'
+  )
+  assert.ok(
+    (seriesSub.kv ?? 0) >= kvHits * 2,
+    'kv subrequests must be visible in the traffic series'
   )
 
   // CPU time, tenant-scoped and bounded — exactness is impossible here by
