@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "operation": "GET /api/v1/cells/{cellId}/workers",
   "source": "real Plane through real Console authenticated proxy",
-  "recordedAt": "2026-12-08T04:06:39.833Z",
+  "recordedAt": "2026-12-08T05:42:45.262Z",
   "redaction": "test fixture identifiers are synthetic e2e values; secrets are absent by contract",
   "response": {
     "status": 200,
@@ -10,17 +10,17 @@
       "data": {
         "workers": [
           {
-            "workerId": "ce2e-team-4f30f9:e2e-worker",
-            "teamId": "ce2e-team-4f30f9",
-            "clusterId": "ce2e-4f30f9",
+            "workerId": "ce2e-team-4e90b8:e2e-worker",
+            "teamId": "ce2e-team-4e90b8",
+            "clusterId": "ce2e-4e90b8",
             "name": "e2e-worker",
             "runtime": "OF",
             "status": "ACTIVE",
-            "activeVersionId": "v-mxe6ggt7-c62af1",
+            "activeVersionId": "v-mxe9w0wf-951c9a",
             "entrypoint": "src/index.ts",
             "compatibilityDate": "2025-01-01",
             "statusReason": null,
-            "deployedAt": "2026-12-08T04:06:39.000Z"
+            "deployedAt": "2026-12-08T05:42:44.000Z"
           }
         ]
       }
