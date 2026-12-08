@@ -1,4 +1,4 @@
-import { readBoundedResponseJson } from './httpResponse.mjs'
+import { readBoundedResponseJson, readBoundedResponseText } from './httpResponse.mjs'
 // Minimal Cloudflare API client for the edge-mode switch. Only the three
 // operations the switch needs: zone resolution by progressive suffix, exact
 // wildcard A-record lookup, and proxied-state mutation. Plus the published
@@ -101,6 +101,7 @@ export async function setRecordProxied(fetchImpl, token, zoneId, record, proxied
 const IPV4_CIDR =
   /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\/(?:3[0-2]|[12]?\d)$/
 const IPV6_CIDR = /^[0-9a-fA-F:]{2,39}\/(?:12[0-8]|1[01]\d|[1-9]?\d)$/
+const EDGE_RANGES_MAX_BYTES = 1024 * 1024
 
 /** True for a bare IPv4/IPv6 CIDR with nothing else on the line. */
 export function isPlainCidr(value) {
@@ -120,7 +121,19 @@ export async function fetchCloudflareEdgeCidrs(fetchImpl) {
       fail('E_CLOUDFLARE_UNAVAILABLE', `unable to fetch ${path}: ${error.message}`)
     }
     if (!response.ok) fail('E_CLOUDFLARE_UNAVAILABLE', `${path} returned HTTP ${response.status}`)
-    const text = await response.text()
+    let text
+    try {
+      text = await readBoundedResponseText(
+        response,
+        EDGE_RANGES_MAX_BYTES,
+        `${path} edge range list`
+      )
+    } catch (error) {
+      fail(
+        'E_CLOUDFLARE_UNAVAILABLE',
+        `${path} response rejected: ${error instanceof Error ? error.message : String(error)}`
+      )
+    }
     for (const line of text.split('\n')) {
       const cidr = line.trim()
       if (!cidr) continue

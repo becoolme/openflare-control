@@ -27,6 +27,7 @@ import { createLastCheckWriter, readLastCheckFile } from './lib/lastCheck.mjs'
 import { performUpdate } from './lib/update.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
+import { AdvisoryFeedStore, advisoryConfigFromEnv } from './lib/securityAdvisories.mjs'
 
 const secret = (name) => {
   const file = process.env[`${name}_FILE`]
@@ -72,6 +73,11 @@ if (sigstore.allowUnsignedReleaseAssets) {
 const store = new JobStore(stateDir)
 await mkdir(stateDir, { recursive: true, mode: 0o700 })
 await store.init()
+const advisoryFeed = new AdvisoryFeedStore(
+  join(stateDir, 'advisory-feed.json'),
+  advisoryConfigFromEnv()
+)
+advisoryFeed.start()
 const lastCheckFile = join(stateDir, 'last-check.json')
 const readLastCheck = () => readLastCheckFile(lastCheckFile)
 const writeLastCheck = createLastCheckWriter(lastCheckFile)
@@ -259,10 +265,19 @@ async function statusPayload() {
       updateAvailable = false
     }
   }
+  const advisoryState = await advisoryFeed.current({
+    version: versionInfo.valid ? versionInfo.version : null,
+  })
   return {
     enabled: true,
     mode: 'git-checkout-compose',
     edgeMode: await edgeModePayload(),
+    advisoryFeed: {
+      status: advisoryState.status,
+      error: advisoryState.error,
+      feed: advisoryState.feed,
+    },
+    advisories: advisoryState.advisories,
     scaleZero: await scaleZeroPayload(),
     updateChannel: channelState,
     registry,
@@ -293,7 +308,19 @@ async function checkPayload() {
     currentVersion: versionInfo.valid ? versionInfo.version : null,
     targetVersion: result.latestVersion,
   })
-  return writeLastCheck({ ...result, releaseNotes })
+  const advisoryState = await advisoryFeed.current({
+    version: versionInfo.valid ? versionInfo.version : null,
+  })
+  return writeLastCheck({
+    ...result,
+    releaseNotes,
+    advisories: advisoryState.advisories,
+    advisoryFeed: {
+      status: advisoryState.status,
+      error: advisoryState.error,
+      feed: advisoryState.feed,
+    },
+  })
 }
 
 let starting = false

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-/** One D1 table: paginated rows (with total count) and its schema
- *  (PRAGMA table_info / index_list / foreign_key_list + the CREATE statement).
- *  Each view loads through a single multi-statement query op. */
+/** One D1 table: paginated rows (with total count), its schema
+ *  (PRAGMA table_info / index_list / foreign_key_list + the CREATE statement),
+ *  and a generated insert form. Data and schema load in one multi-statement
+ *  op each so the Add data tab can be gated before it is opened. */
 import {
   cellText,
   columnsOf,
@@ -12,12 +13,25 @@ import {
   unwrapD1Statements,
   type D1Row,
 } from '../utils/d1'
+import { insertGuardReason, type D1Column } from '../utils/d1Insert'
 
-const props = defineProps<{ cell: string; database: string; table: string }>()
+const props = defineProps<{
+  cell: string
+  database: string
+  table: string
+  /** The connection is read-only (a future replica/snapshot connection). */
+  readOnly?: boolean
+  /** The table is being browsed at a time-travel snapshot. */
+  snapshot?: boolean
+  /** False when the signed-in user may read but not write this database. */
+  canWrite?: boolean
+}>()
 const emit = defineEmits<{ query: [sql: string]; inspect: [title: string, value: unknown] }>()
 
 const PAGE = 50
-const view = ref<'data' | 'schema'>('data')
+const view = ref<'data' | 'schema' | 'insert'>('data')
+/** An insert happened while this view was hidden: reload on the next visit. */
+const dataDirty = ref(false)
 
 /* ---------- data ---------- */
 const page = ref(0)
@@ -70,14 +84,6 @@ function go(delta: number) {
 }
 
 /* ---------- schema ---------- */
-interface ColumnInfo {
-  cid: number
-  name: string
-  type: string
-  notnull: number
-  dflt_value: unknown
-  pk: number
-}
 interface IndexInfo {
   name: string
   unique: number
@@ -92,10 +98,11 @@ interface ForeignKey {
   on_delete: string
 }
 const schema = ref<{
-  columns: ColumnInfo[]
+  columns: D1Column[]
   indexes: IndexInfo[]
   foreignKeys: ForeignKey[]
   createSql: string | null
+  tableType: string | null
 } | null>(null)
 const schemaError = ref<string | null>(null)
 const schemaLoading = ref(false)
@@ -108,7 +115,7 @@ async function loadSchema() {
   const op = await runD1Query(
     props.cell,
     props.database,
-    `PRAGMA table_info(${t}); PRAGMA index_list(${t}); PRAGMA foreign_key_list(${t}); SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ${quoteText(props.table)};`
+    `PRAGMA table_info(${t}); PRAGMA index_list(${t}); PRAGMA foreign_key_list(${t}); SELECT type, sql FROM sqlite_master WHERE type IN ('table', 'view') AND name = ${quoteText(props.table)};`
   )
   if (seq !== schemaSeq) return
   schemaLoading.value = false
@@ -119,14 +126,27 @@ async function loadSchema() {
   }
   const [c, i, f, s] = unwrapD1Statements(op.result)
   schema.value = {
-    columns: (c?.rows ?? []) as unknown as ColumnInfo[],
+    columns: (c?.rows ?? []) as unknown as D1Column[],
     indexes: (i?.rows ?? []) as unknown as IndexInfo[],
     foreignKeys: (f?.rows ?? []) as unknown as ForeignKey[],
     createSql: (s?.rows[0]?.sql as string | undefined) ?? null,
+    tableType: (s?.rows[0]?.type as string | undefined) ?? null,
   }
 }
 const indexOrigin = (o: string) =>
   o === 'pk' ? 'primary key' : o === 'u' ? 'unique constraint' : 'CREATE INDEX'
+
+/** Why the Add data tab cannot be used, or null when it can. Schema-derived
+ *  reasons (views, virtual tables) appear once the schema has loaded. */
+const addGuardReason = computed(() =>
+  insertGuardReason({
+    tableType: schema.value?.tableType ?? null,
+    createSql: schema.value?.createSql ?? null,
+    readOnly: props.readOnly,
+    snapshot: props.snapshot,
+    canWrite: props.canWrite,
+  })
+)
 
 function reload() {
   if (view.value === 'data') void loadData()
@@ -139,14 +159,37 @@ watch(
     total.value = null
     rows.value = null
     schema.value = null
-    reload()
+    dataDirty.value = false
+    // The schema decides whether Add data is available, so load it alongside
+    // the rows instead of waiting for the Schema tab to be opened.
+    void loadSchema()
+    if (view.value === 'data') void loadData()
   },
   { immediate: true }
 )
 watch(view, (v) => {
-  if (v === 'schema' && !schema.value) void loadSchema()
-  if (v === 'data' && !rows.value) void loadData()
+  if ((v === 'schema' || v === 'insert') && !schema.value) void loadSchema()
+  if (v === 'data' && (!rows.value || dataDirty.value)) {
+    dataDirty.value = false
+    void loadData()
+  }
 })
+watch(addGuardReason, (reason) => {
+  // The table changed under an open form (or the connection became read-only):
+  // never leave an unusable form on screen without switching the tab.
+  if (reason && view.value === 'insert') view.value = 'data'
+})
+
+function inserted() {
+  dataDirty.value = true
+  total.value = null
+}
+function showInsertedRows() {
+  dataDirty.value = false
+  page.value = 0
+  view.value = 'data'
+  void loadData()
+}
 </script>
 
 <template>
@@ -156,6 +199,14 @@ watch(view, (v) => {
       <UiSegmented aria-label="Table view">
         <UiSegment :pressed="view === 'data'" @click="view = 'data'">Data</UiSegment>
         <UiSegment :pressed="view === 'schema'" @click="view = 'schema'">Schema</UiSegment>
+        <UiSegment
+          :pressed="view === 'insert'"
+          :disabled="Boolean(addGuardReason)"
+          :title="addGuardReason ?? undefined"
+          :aria-label="addGuardReason ? `Add data unavailable: ${addGuardReason}` : 'Add data'"
+          @click="view = 'insert'"
+          >Add data</UiSegment
+        >
       </UiSegmented>
       <div style="flex: 1"></div>
       <UiButton variant="secondary" size="sm" @click="emit('query', pageSql)"
@@ -168,6 +219,10 @@ watch(view, (v) => {
         style="width: 26px; height: 26px"
         @click="reload"
       />
+    </div>
+
+    <div v-if="addGuardReason" class="d1x-guard">
+      Add data is unavailable: {{ addGuardReason }}
     </div>
 
     <!-- data -->
@@ -219,7 +274,7 @@ watch(view, (v) => {
     </template>
 
     <!-- schema -->
-    <template v-else>
+    <template v-else-if="view === 'schema'">
       <div v-if="schemaError" class="d1x-err">{{ schemaError }}</div>
       <UiSkeletonRows v-else-if="!schema" :rows="4" :cols="5" />
       <div v-else class="d1x-schema">
@@ -299,6 +354,27 @@ watch(view, (v) => {
         </div>
       </div>
     </template>
+
+    <!-- add data -->
+    <template v-else>
+      <div v-if="schemaError" class="d1x-err">{{ schemaError }}</div>
+      <UiSkeletonRows v-else-if="!schema" :rows="4" :cols="4" />
+      <D1InsertPanel
+        v-else
+        :cell="cell"
+        :database="database"
+        :table="table"
+        :columns="schema.columns"
+        :foreign-keys="schema.foreignKeys"
+        :create-sql="schema.createSql"
+        :table-type="schema.tableType"
+        :read-only="readOnly"
+        :snapshot="snapshot"
+        :can-write="canWrite"
+        @inserted="inserted"
+        @view-rows="showInsertedRows"
+      />
+    </template>
   </section>
 </template>
 
@@ -340,6 +416,13 @@ watch(view, (v) => {
   color: var(--err);
   font-size: 12.5px;
   padding: 14px;
+}
+.d1x-guard {
+  padding: 8px 14px;
+  font-size: 12px;
+  color: var(--t2);
+  border-bottom: 1px solid var(--b1);
+  background: color-mix(in srgb, var(--warn, #d97706) 8%, transparent);
 }
 .d1x-empty {
   font-size: 13px;
