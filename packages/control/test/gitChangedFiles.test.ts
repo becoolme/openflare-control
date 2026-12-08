@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   findRootBuildInput,
-  globToRegExp,
+  compileGlob,
   hasRedeployAllTag,
   isValidChangedFilesWatchPath,
   normalizeChangedFilePath,
@@ -248,13 +248,31 @@ describe('glob matching', () => {
     ['src/[ab].ts', 'src/a.ts', true],
     ['src/[!ab].ts', 'src/c.ts', true],
     ['src/[!ab].ts', 'src/a.ts', false],
+    ['src/[a-c].ts', 'src/b.ts', true],
+    ['src/[a-c].ts', 'src/d.ts', false],
+    ['src/[z-a].ts', 'src/a.ts', false],
+    ['**/package.json', 'package.json', true],
+    ['**/package.json', 'a/b/package.json', true],
+    ['apps/**/src/*.ts', 'apps/src/a.ts', true],
+    ['apps/**/src/*.ts', 'apps/x/y/src/a.ts', true],
+    ['apps/**/src/*.ts', 'apps//src/a.ts', false],
+    ['a.b', 'axb', false],
+    ['[ab', '[ab', true],
   ]
 
   for (const [glob, file, expected] of cases) {
     it(`${glob} ${expected ? 'matches' : 'does not match'} ${file}`, () => {
-      expect(globToRegExp(glob).test(file)).toBe(expected)
+      expect(compileGlob(glob).test(file)).toBe(expected)
     })
   }
+
+  it('stays linear on patterns that backtrack in a regular expression', () => {
+    const glob = Array.from({ length: 40 }, () => '**a').join('') + 'b'
+    const file = 'a'.repeat(4096)
+    const started = Date.now()
+    expect(compileGlob(glob).test(file)).toBe(false)
+    expect(Date.now() - started).toBeLessThan(2000)
+  })
 })
 
 describe('path and tag validation', () => {

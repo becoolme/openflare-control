@@ -8,7 +8,16 @@
  * deploys every service, never skips one.
  */
 import { createPrivateKey, createSign } from 'node:crypto'
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { request as httpsRequest } from 'node:https'
+import { isIP } from 'node:net'
 import { readBoundedResponseJson } from '../httpResponse.js'
+import {
+  addressGuardFor,
+  createPinnedLookup,
+  unbracketIpLiteral,
+  type OutboundDnsLookup,
+} from '../outboundUrl.js'
 
 export type CompareFetch = typeof fetch
 
@@ -104,6 +113,74 @@ async function requestJson(
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * A fetch for self-hosted forge compare calls whose DNS answer is checked at
+ * connect time. Forge base URLs are tenant-supplied and validated only by
+ * hostname, so a name that resolves (or rebinds) to loopback, link-local or a
+ * metadata address must not receive the stored access token. The
+ * `private-network` policy matches the base URL validator: self-hosted forges
+ * on RFC 1918 networks stay reachable. Redirects are refused.
+ */
+export function createPinnedForgeFetch(
+  resolve: OutboundDnsLookup = dnsLookup as unknown as OutboundDnsLookup,
+  maxBytes = DEFAULT_MAX_BYTES
+): CompareFetch {
+  const guard = addressGuardFor('private-network')
+  const lookup = createPinnedLookup(resolve, 'git compare', guard)
+  return (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url)
+    if (url.protocol !== 'https:') throw new Error('git compare requires https')
+    // Node skips the custom lookup for IP literals, so check them here.
+    const literal = unbracketIpLiteral(url.hostname)
+    if (isIP(literal) && !guard(literal)) throw new Error('git compare IP literal is not allowed')
+    const headers = Object.fromEntries(new Headers(init?.headers).entries())
+    return await new Promise<Response>((resolveResponse, reject) => {
+      const request = httpsRequest(
+        url,
+        {
+          method: init?.method ?? 'GET',
+          agent: false,
+          lookup,
+          headers,
+          ...(init?.signal ? { signal: init.signal } : {}),
+        },
+        (response) => {
+          const status = response.statusCode ?? 0
+          if (status < 200 || status >= 300) {
+            response.resume()
+            resolveResponse(
+              new Response(null, { status: status >= 200 && status <= 599 ? status : 502 })
+            )
+            return
+          }
+          const chunks: Buffer[] = []
+          let total = 0
+          response.on('data', (chunk: Buffer) => {
+            total += chunk.byteLength
+            if (total > maxBytes) {
+              response.destroy(new Error('git compare response too large'))
+              return
+            }
+            chunks.push(chunk)
+          })
+          response.on('end', () =>
+            resolveResponse(
+              new Response(Buffer.concat(chunks), {
+                status,
+                headers: { 'content-type': String(response.headers['content-type'] ?? '') },
+              })
+            )
+          )
+          response.on('error', reject)
+        }
+      )
+      request.on('error', reject)
+      if (typeof init?.body === 'string') request.write(init.body)
+      request.end()
+    })
+  }) as CompareFetch
 }
 
 /** A compare-API object member, or null. */

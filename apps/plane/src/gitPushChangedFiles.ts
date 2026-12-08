@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs'
 import type { Pool } from 'pg'
 import {
+  createPinnedForgeFetch,
   fetchGiteaCompare,
   fetchGitHubCompare,
   fetchGitLabCompare,
@@ -118,7 +119,12 @@ async function comparePushFiles(
     return null
   }
   const input = { baseUrl: text(row.base_url), token, owner, name, base, head }
-  return provider === 'gitlab' ? fetchGitLabCompare(input, deps) : fetchGiteaCompare(input, deps)
+  // Self-hosted forge hosts are tenant-supplied: pin their DNS answer at
+  // connect time unless a test injects its own fetch.
+  const forgeDeps = { ...deps, fetchImpl: deps.fetchImpl ?? createPinnedForgeFetch() }
+  return provider === 'gitlab'
+    ? fetchGitLabCompare(input, forgeDeps)
+    : fetchGiteaCompare(input, forgeDeps)
 }
 
 /**

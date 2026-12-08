@@ -157,75 +157,166 @@ export function normalizeChangedFilePath(value: string): string | null {
 }
 
 /** Escape one character for a regular expression literal. */
-function escapeRegExp(value: string): string {
-  return value.replace(/[|\\{}()[\]^$+*?.-]/g, '\\$&')
+type GlobToken =
+  | { kind: 'literal'; char: string }
+  | { kind: 'one' }
+  | { kind: 'segment' }
+  | { kind: 'any' }
+  | { kind: 'dirs' }
+  | { kind: 'class'; test: (char: string) => boolean }
+
+/** A compiled glob. `test` is anchored at both ends. */
+export interface GlobMatcher {
+  test(file: string): boolean
 }
 
-/**
- * Convert a bounded glob to an anchored regular expression.
- *
- * - `**` matches across directory separators.
- * - `**\/` matches zero or more complete directories.
- * - `*` and `?` never cross a separator.
- * - `[...]` is a simple character class; `[!...]` negates it.
- */
-export function globToRegExp(glob: string): RegExp {
-  let source = ''
+function classPredicate(body: string): (char: string) => boolean {
+  let negate = false
+  if (body.startsWith('!') || body.startsWith('^')) {
+    negate = true
+    body = body.slice(1)
+  }
+  const ranges: [number, number][] = []
+  for (let index = 0; index < body.length; index += 1) {
+    const low = body.charCodeAt(index)
+    if (body[index + 1] === '-' && index + 2 < body.length) {
+      ranges.push([low, body.charCodeAt(index + 2)])
+      index += 2
+    } else {
+      ranges.push([low, low])
+    }
+  }
+  return (char) => {
+    const code = char.charCodeAt(0)
+    const hit = ranges.some(([low, high]) => code >= low && code <= high)
+    return negate ? !hit : hit
+  }
+}
+
+function tokenizeGlob(glob: string): GlobToken[] {
+  const tokens: GlobToken[] = []
   let index = 0
   while (index < glob.length) {
     const char = glob[index] as string
     if (char === '*') {
       if (glob[index + 1] === '*') {
         if (glob[index + 2] === '/') {
-          source += '(?:[^/]+/)*'
+          tokens.push({ kind: 'dirs' })
           index += 3
         } else {
-          source += '.*'
+          tokens.push({ kind: 'any' })
           index += 2
         }
       } else {
-        source += '[^/]*'
+        tokens.push({ kind: 'segment' })
         index += 1
       }
       continue
     }
     if (char === '?') {
-      source += '[^/]'
+      tokens.push({ kind: 'one' })
       index += 1
       continue
     }
     if (char === '[') {
       const end = glob.indexOf(']', index + 1)
-      if (end === -1) {
-        source += '\\['
-        index += 1
+      if (end !== -1) {
+        tokens.push({ kind: 'class', test: classPredicate(glob.slice(index + 1, end)) })
+        index = end + 1
         continue
       }
-      let body = glob.slice(index + 1, end)
-      let negate = false
-      if (body.startsWith('!') || body.startsWith('^')) {
-        negate = true
-        body = body.slice(1)
-      }
-      const escaped = body.replace(/[\\\]^]/g, '\\$&')
-      source += `[${negate ? '^' : ''}${escaped}]`
-      index = end + 1
-      continue
     }
-    source += escapeRegExp(char)
+    tokens.push({ kind: 'literal', char })
     index += 1
   }
-  return new RegExp(`^${source}$`)
+  return tokens
+}
+
+/**
+ * Compile a bounded glob into an anchored matcher.
+ *
+ * - `**` matches across directory separators.
+ * - `**\/` matches zero or more complete directories.
+ * - `*` and `?` never cross a separator.
+ * - `[...]` is a simple character class with ranges; `[!...]` negates it.
+ *
+ * Watch paths are tenant input evaluated in the shared plane, so matching
+ * simulates the glob's automaton over a state set instead of compiling a
+ * backtracking regular expression: cost is linear in the path length times
+ * the glob length, whatever the pattern.
+ */
+export function compileGlob(glob: string): GlobMatcher {
+  const tokens = tokenizeGlob(glob)
+  const count = tokens.length
+  // State `2 * i` sits before token i; state `2 * i + 1` is inside a `**\/`
+  // directory name at token i (at least one non-separator character seen).
+  const close = (states: Set<number>): Set<number> => {
+    const stack = [...states]
+    while (stack.length > 0) {
+      const state = stack.pop() as number
+      if (state % 2 === 1) continue
+      const index = state / 2
+      const token = tokens[index]
+      if (!token || (token.kind !== 'segment' && token.kind !== 'any' && token.kind !== 'dirs'))
+        continue
+      const next = 2 * (index + 1)
+      if (!states.has(next)) {
+        states.add(next)
+        stack.push(next)
+      }
+    }
+    return states
+  }
+  return {
+    test(file: string): boolean {
+      let current = close(new Set([0]))
+      for (const char of file) {
+        const next = new Set<number>()
+        for (const state of current) {
+          const index = Math.floor(state / 2)
+          const token = tokens[index]
+          if (!token) continue
+          if (state % 2 === 1) {
+            next.add(char === '/' ? 2 * index : state)
+            continue
+          }
+          switch (token.kind) {
+            case 'literal':
+              if (char === token.char) next.add(2 * (index + 1))
+              break
+            case 'one':
+              if (char !== '/') next.add(2 * (index + 1))
+              break
+            case 'class':
+              if (token.test(char)) next.add(2 * (index + 1))
+              break
+            case 'segment':
+              if (char !== '/') next.add(state)
+              break
+            case 'any':
+              next.add(state)
+              break
+            case 'dirs':
+              if (char !== '/') next.add(state + 1)
+              break
+          }
+        }
+        if (next.size === 0) return false
+        current = close(next)
+      }
+      return current.has(2 * count)
+    },
+  }
 }
 
 function matchesGlob(glob: string, file: string): boolean {
-  return globToRegExp(glob).test(file)
+  return compileGlob(glob).test(file)
 }
 
 function rootInputMatchers(extra: readonly string[]): ((file: string) => boolean)[] {
   const globs = [...ROOT_BUILD_INPUT_GLOBS, ...extra]
   const matchers = globs.map((glob) => {
-    const expression = globToRegExp(glob)
+    const expression = compileGlob(glob)
     return (file: string) => expression.test(file)
   })
   return [(file) => !file.includes('/') && ROOT_BUILD_INPUT_FILES.has(file), ...matchers]

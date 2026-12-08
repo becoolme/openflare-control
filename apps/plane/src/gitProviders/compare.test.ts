@@ -2,6 +2,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   createGitHubAppJwt,
+  createPinnedForgeFetch,
   fetchGiteaCompare,
   fetchGitHubCompare,
   fetchGitLabCompare,
@@ -257,5 +258,26 @@ describe('Gitea compare fallback', () => {
         { fetchImpl: fetch }
       )
     ).resolves.toBeNull()
+  })
+})
+
+describe('createPinnedForgeFetch', () => {
+  it('refuses a forge host that resolves to loopback before sending the token', async () => {
+    const fetchImpl = createPinnedForgeFetch(async () => [{ address: '127.0.0.1', family: 4 }])
+    await expect(
+      fetchImpl('https://forge.example.test/api/v4/projects', {
+        headers: { authorization: 'Bearer secret' },
+      })
+    ).rejects.toThrow()
+  })
+
+  it('refuses a metadata IP literal', async () => {
+    const fetchImpl = createPinnedForgeFetch(async () => [])
+    await expect(fetchImpl('https://169.254.169.254/latest')).rejects.toThrow(/not allowed/)
+  })
+
+  it('refuses plain http', async () => {
+    const fetchImpl = createPinnedForgeFetch(async () => [{ address: '10.0.0.5', family: 4 }])
+    await expect(fetchImpl('http://forge.internal/api')).rejects.toThrow(/https/)
   })
 })
