@@ -191,6 +191,9 @@ export interface AppDeps {
   backupDir?: string
   /** age recipients container volume archives are sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** How long a deploy waits for its pre-deploy volume backups before
+      failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
+  preDeployBackupTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore

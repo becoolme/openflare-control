@@ -427,6 +427,9 @@ const app = createApp({
   backupToken: backupToken || undefined,
   backupDir,
   backupAgeRecipients,
+  preDeployBackupTimeoutMs: process.env.PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS
+    ? Number(process.env.PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS)
+    : undefined,
   trustProxy: process.env.PLANE_TRUST_PROXY === '1' || process.env.PLANE_MCP_TRUST_PROXY === '1',
   tlsVerification: {
     probe: probeHostnameTls,

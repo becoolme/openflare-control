@@ -199,7 +199,8 @@ async function download(job: BackupJob) {
           </template>
           <template v-else>
             Application data: container volumes archived on their cell, encrypted with age and
-            uploaded to an S3 destination. Restore with
+            uploaded to an S3 destination. Restore is staged: prepare into a temporary volume, then
+            apply explicitly, with script
             <span class="mono" style="color: var(--t2)">scripts/restore-volume.sh</span>.
           </template>
         </p>

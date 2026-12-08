@@ -161,6 +161,13 @@ export type ContainerDeployment = {
   createdAt: string | null
   active: boolean
   spec: Record<string, unknown>
+  preDeployBackups: Array<{
+    backupId: string
+    volumeId: string
+    status: string
+    bytes: number | null
+    sha256: string | null
+  }>
 }
 
 export type ContainerExec = {
@@ -610,7 +617,7 @@ export type VolumeBackup = {
   volumeName: string
   containerName: string
   opId: string | null
-  kind: 'manual' | 'scheduled'
+  kind: 'manual' | 'scheduled' | 'pre-deploy'
   status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
   destinationId: string | null
   objectKey: string | null
@@ -623,6 +630,11 @@ export type VolumeBackup = {
   startedAt: string | null
   finishedAt: string | null
   deletedAt: string | null
+  protected: boolean
+  protectedAt: string | null
+  protectedBy: string | null
+  payloadKind: string
+  payloadFacts: Record<string, unknown>
 }
 
 export type VolumeBackupPolicy = {
@@ -630,6 +642,8 @@ export type VolumeBackupPolicy = {
   intervalHours: number | null
   dailyAtUtc: number | null
   stopContainer: boolean
+  beforeDeploy: boolean
+  beforeDeployMode: 'always' | 'image-major'
   retentionCount: number
   retentionDays: number
   destinationId: string | null
