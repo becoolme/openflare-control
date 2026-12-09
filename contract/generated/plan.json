@@ -1246,11 +1246,14 @@
             "container.template.major",
             "container.updatedAt",
             "deployment.active",
+            "deployment.buildId",
             "deployment.cause",
             "deployment.createdAt",
             "deployment.createdBy",
             "deployment.deploymentId",
             "deployment.envKeys[]",
+            "deployment.error.code",
+            "deployment.error.message",
             "deployment.freezeState",
             "deployment.imageDigest",
             "deployment.preDeployBackups[].backupId",
@@ -1258,14 +1261,17 @@
             "deployment.preDeployBackups[].sha256",
             "deployment.preDeployBackups[].status",
             "deployment.preDeployBackups[].volumeId",
+            "deployment.source",
             "deployment.sourceCommit",
+            "deployment.sourceRef",
+            "deployment.status",
             "revision"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen rollback metadata and restored environment state."
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen rollback metadata and restored environment state. Build deployment status/source metadata is covered by standaloneContainers.e2e.test.ts, including ACTIVE/image rows, a BUILDING upload row, and rollback refusal for non-ACTIVE targets."
         },
         {
           "operation": "containers.rollbackSettings.put",
@@ -1286,16 +1292,22 @@
           "method": "GET",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
           "fields": [
+            "deployments[].buildId",
             "deployments[].envKeys[]",
+            "deployments[].error.code",
+            "deployments[].error.message",
             "deployments[].freezeState",
             "deployments[].imageDigest",
-            "deployments[].sourceCommit"
+            "deployments[].source",
+            "deployments[].sourceCommit",
+            "deployments[].sourceRef",
+            "deployments[].status"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen state and digest metadata in deployment history."
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts asserts frozen state and digest metadata in deployment history. Build deployment status/source metadata is covered by standaloneContainers.e2e.test.ts, including ACTIVE/image rows, a BUILDING upload row, and rollback refusal for non-ACTIVE targets."
         },
         {
           "operation": "containers.deployments.list",
@@ -1329,16 +1341,22 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
           "fields": [
             "container.rollbackRetention",
+            "deployment.buildId",
             "deployment.envKeys[]",
+            "deployment.error.code",
+            "deployment.error.message",
             "deployment.freezeState",
             "deployment.imageDigest",
-            "deployment.sourceCommit"
+            "deployment.source",
+            "deployment.sourceCommit",
+            "deployment.sourceRef",
+            "deployment.status"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention. Build deployment status/source metadata is covered by standaloneContainers.e2e.test.ts, including ACTIVE/image rows, a BUILDING upload row, and rollback refusal for non-ACTIVE targets."
         },
         {
           "operation": "containers.deployments.list",
@@ -1346,16 +1364,22 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
           "fields": [
             "container.rollbackRetention",
+            "deployment.buildId",
             "deployment.envKeys[]",
+            "deployment.error.code",
+            "deployment.error.message",
             "deployment.freezeState",
             "deployment.imageDigest",
-            "deployment.sourceCommit"
+            "deployment.source",
+            "deployment.sourceCommit",
+            "deployment.sourceRef",
+            "deployment.status"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention. Build deployment status/source metadata is covered by standaloneContainers.e2e.test.ts, including ACTIVE/image rows, a BUILDING upload row, and rollback refusal for non-ACTIVE targets."
         },
         {
           "operation": "containers.deployments.list",
@@ -1363,16 +1387,22 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
           "fields": [
             "container.rollbackRetention",
+            "deployment.buildId",
             "deployment.envKeys[]",
+            "deployment.error.code",
+            "deployment.error.message",
             "deployment.freezeState",
             "deployment.imageDigest",
-            "deployment.sourceCommit"
+            "deployment.source",
+            "deployment.sourceCommit",
+            "deployment.sourceRef",
+            "deployment.status"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention."
+          "evidence": "Registered OpenAPI response schema in src/openapi/registry.ts; standaloneContainers.e2e.test.ts covers frozen deployment metadata and bounded retention. Build deployment status/source metadata is covered by standaloneContainers.e2e.test.ts, including ACTIVE/image rows, a BUILDING upload row, and rollback refusal for non-ACTIVE targets."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
@@ -1380,19 +1410,78 @@
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
           "fields": [
             "services[].container.rollbackRetention",
+            "services[].deployment.buildId",
             "services[].deployment.envKeys[]",
+            "services[].deployment.error.code",
+            "services[].deployment.error.message",
             "services[].deployment.freezeState",
             "services[].deployment.imageDigest",
-            "services[].deployment.sourceCommit"
+            "services[].deployment.source",
+            "services[].deployment.sourceCommit",
+            "services[].deployment.sourceRef",
+            "services[].deployment.status"
           ],
           "owner": "containers",
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Compose deploy returns each service's Container and ContainerDeployment schemas, which carry the rollback retention and frozen deployment fields."
+          "evidence": "Compose deploy returns each service's Container and ContainerDeployment schemas, which carry the rollback retention and frozen deployment fields. Build deployment status/source metadata is covered by standaloneContainers.e2e.test.ts, including ACTIVE/image rows, a BUILDING upload row, and rollback refusal for non-ACTIVE targets."
         }
       ],
       "file": "container-rollback.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "container-upload-detection-preview",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
+          "fields": [
+            "dockerfilePresent",
+            "portHint",
+            "portHintSource",
+            "plan.error.checked[]",
+            "plan.error.code",
+            "plan.error.message",
+            "plan.ok",
+            "plan.plan.detection.build",
+            "plan.plan.detection.confidence",
+            "plan.plan.detection.evidence[]",
+            "plan.plan.detection.framework",
+            "plan.plan.detection.hasPublicDir",
+            "plan.plan.detection.install",
+            "plan.plan.detection.lockfile",
+            "plan.plan.detection.manifestFiles[]",
+            "plan.plan.detection.outputDir",
+            "plan.plan.detection.outputMode",
+            "plan.plan.detection.packageManager",
+            "plan.plan.detection.packageManagerVersion",
+            "plan.plan.detection.port",
+            "plan.plan.detection.runtimeVersion",
+            "plan.plan.detection.start",
+            "plan.plan.detection.templateId",
+            "plan.plan.dockerfile",
+            "plan.plan.dockerfilePath",
+            "plan.plan.dockerignore",
+            "plan.plan.dockerignorePath",
+            "plan.plan.evidence[]",
+            "plan.plan.port",
+            "plan.plan.strategy",
+            "plan.plan.strategyVersion",
+            "plan.plan.templateId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema ContainerUploadDetectionPreview in openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts uploads gzip tar contexts and checks the generated plan and Dockerfile EXPOSE port hint through the route; apps/plane/src/containerUploadDetection.test.ts covers the bounded tar parser and malformed/oversized archives."
+        }
+      ],
+      "file": "container-upload-detection-preview.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -237577,6 +237666,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "dcc30a4f35525d35767b2d388ce497072e3b7e958226ece74f9a514de77ea0aa",
-  "planDigest": "898c0404a3f1102a1d2a6fca29f91a1b272619b36cb33975f597941dece0eb69"
+  "definitionsDigest": "1b2bcc3bd1d241fa3acea67207f1c49a8687a3e26a6e020b8dc58cfe1e81dad8",
+  "planDigest": "242b67767dc5e5375e71a4f89e2624c2fce201bc37124cf6aae5e3b9e51977d3"
 }

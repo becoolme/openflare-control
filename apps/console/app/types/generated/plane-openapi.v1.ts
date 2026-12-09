@@ -124,7 +124,7 @@ export type Container = {
   projectName: string
   environmentName: string
   environmentId: string
-  status: string
+  status: 'ACTIVE' | 'BUILDING' | 'ERROR'
   activeDeploymentId: string | null
   rollbackRetention: number
   spec: Record<string, unknown> | null
@@ -169,11 +169,19 @@ export type ContainerDeployment = {
   createdBy: string | null
   createdAt: string | null
   active: boolean
+  status: 'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+  source: 'image' | 'upload'
+  sourceRef: string | null
+  buildId: string | null
+  error: {
+    code: string | null
+    message: string | null
+  } | null
   freezeState: 'legacy' | 'frozen'
   imageDigest: string | null
   envKeys: Array<string>
   sourceCommit: string | null
-  spec: Record<string, unknown>
+  spec: Record<string, unknown> | null
   tlsAudit: {
     version: number
     status: 'ok' | 'failed' | 'unknown'
@@ -384,6 +392,65 @@ export type ContainerUpload = {
   sha256: string
   bytes: number
   expiresAt: string
+}
+
+export type ContainerUploadDetectionPreview = {
+  plan: {
+    ok: boolean
+    plan?: {
+      strategy: 'dockerfile' | 'generated'
+      strategyVersion: string
+      dockerfilePath: string
+      dockerfile: string | null
+      dockerignore: string | null
+      dockerignorePath: string
+      templateId: string | null
+      detection: {
+        framework:
+          | 'nuxt'
+          | 'next'
+          | 'sveltekit'
+          | 'astro'
+          | 'vite-spa'
+          | 'cra'
+          | 'angular'
+          | 'node'
+          | 'python'
+          | 'go'
+          | 'static'
+          | null
+        confidence: 'high' | 'low'
+        evidence: Array<string>
+        packageManager: 'npm' | 'pnpm' | 'yarn' | null
+        packageManagerVersion: string | null
+        runtimeVersion: string | null
+        install: string | null
+        build: string | null
+        start: string | null
+        outputDir: string | null
+        port: number | null
+        templateId: string | null
+        outputMode: 'standalone' | 'server' | 'node' | 'static' | null
+        lockfile: string | null
+        manifestFiles: Array<string>
+        hasPublicDir: boolean
+      } | null
+      evidence: Array<string>
+      port: number | null
+    }
+    error?: {
+      code:
+        | 'DOCKERFILE_MISSING'
+        | 'DOCKERFILE_PATH_INVALID'
+        | 'NO_FRAMEWORK_DETECTED'
+        | 'OVERRIDES_INVALID'
+      message: string
+      checked: Array<string>
+    }
+  }
+  dockerfilePresent: boolean
+  portHint: number | null
+  portHintSource: 'detection' | 'dockerfile' | null
 }
 
 export type D1Database = {

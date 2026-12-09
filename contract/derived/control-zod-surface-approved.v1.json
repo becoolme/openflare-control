@@ -516,6 +516,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars"
     },
     {
@@ -6553,10 +6557,14 @@
         },
         {
           "path": "containers[].status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "BUILDING", "ERROR"]
+          },
+          "values": ["ACTIVE", "BUILDING", "ERROR"]
         },
         {
           "path": "containers[].teamId",
@@ -6885,10 +6893,14 @@
         },
         {
           "path": "container.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "BUILDING", "ERROR"]
+          },
+          "values": ["ACTIVE", "BUILDING", "ERROR"]
         },
         {
           "path": "container.teamId",
@@ -6955,6 +6967,13 @@
           "defaulted": false
         },
         {
+          "path": "deployments[].buildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "deployments[].cause",
           "type": "string",
           "optional": false,
@@ -6987,6 +7006,20 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].error.code",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -7047,11 +7080,40 @@
           "defaulted": false
         },
         {
+          "path": "deployments[].source",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["image", "upload"]
+          },
+          "values": ["image", "upload"]
+        },
+        {
           "path": "deployments[].sourceCommit",
           "type": "string",
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployments[].sourceRef",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployments[].status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
+          },
+          "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
         },
         {
           "path": "deployments[].tlsAudit.checkedAt",
@@ -7585,6 +7647,312 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "dockerfilePresent",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.error.checked[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.error.code",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "DOCKERFILE_MISSING",
+              "DOCKERFILE_PATH_INVALID",
+              "NO_FRAMEWORK_DETECTED",
+              "OVERRIDES_INVALID"
+            ]
+          },
+          "values": [
+            "DOCKERFILE_MISSING",
+            "DOCKERFILE_PATH_INVALID",
+            "NO_FRAMEWORK_DETECTED",
+            "OVERRIDES_INVALID"
+          ]
+        },
+        {
+          "path": "plan.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.ok",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.build",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.confidence",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["high", "low"]
+          },
+          "values": ["high", "low"]
+        },
+        {
+          "path": "plan.plan.detection.evidence[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.framework",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "nuxt",
+              "next",
+              "sveltekit",
+              "astro",
+              "vite-spa",
+              "cra",
+              "angular",
+              "node",
+              "python",
+              "go",
+              "static"
+            ]
+          },
+          "values": [
+            "nuxt",
+            "next",
+            "sveltekit",
+            "astro",
+            "vite-spa",
+            "cra",
+            "angular",
+            "node",
+            "python",
+            "go",
+            "static"
+          ]
+        },
+        {
+          "path": "plan.plan.detection.hasPublicDir",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.install",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.lockfile",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.manifestFiles[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.outputDir",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.outputMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["standalone", "server", "node", "static"]
+          },
+          "values": ["standalone", "server", "node", "static"]
+        },
+        {
+          "path": "plan.plan.detection.packageManager",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["npm", "pnpm", "yarn"]
+          },
+          "values": ["npm", "pnpm", "yarn"]
+        },
+        {
+          "path": "plan.plan.detection.packageManagerVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.port",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "plan.plan.detection.runtimeVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.start",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.detection.templateId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerfile",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerfilePath",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerignore",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.dockerignorePath",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.evidence[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.port",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "plan.plan.strategy",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["dockerfile", "generated"]
+          },
+          "values": ["dockerfile", "generated"]
+        },
+        {
+          "path": "plan.plan.strategyVersion",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "plan.plan.templateId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "portHint",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "portHintSource",
+          "type": "enum",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "values": ["detection", "dockerfile"]
+          },
+          "values": ["detection", "dockerfile"]
         }
       ]
     },
@@ -12482,10 +12850,14 @@
         },
         {
           "path": "container.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "BUILDING", "ERROR"]
+          },
+          "values": ["ACTIVE", "BUILDING", "ERROR"]
         },
         {
           "path": "container.teamId",
@@ -12544,6 +12916,13 @@
           "defaulted": false
         },
         {
+          "path": "deployment.buildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "deployment.cause",
           "type": "string",
           "optional": false,
@@ -12576,6 +12955,20 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.code",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -12636,11 +13029,40 @@
           "defaulted": false
         },
         {
+          "path": "deployment.source",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["image", "upload"]
+          },
+          "values": ["image", "upload"]
+        },
+        {
           "path": "deployment.sourceCommit",
           "type": "string",
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployment.sourceRef",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
+          },
+          "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
         },
         {
           "path": "deployment.tlsAudit.checkedAt",
@@ -17329,10 +17751,14 @@
         },
         {
           "path": "services[].container.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "BUILDING", "ERROR"]
+          },
+          "values": ["ACTIVE", "BUILDING", "ERROR"]
         },
         {
           "path": "services[].container.teamId",
@@ -17391,6 +17817,13 @@
           "defaulted": false
         },
         {
+          "path": "services[].deployment.buildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "services[].deployment.cause",
           "type": "string",
           "optional": false,
@@ -17423,6 +17856,20 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.error.code",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -17483,11 +17930,40 @@
           "defaulted": false
         },
         {
+          "path": "services[].deployment.source",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["image", "upload"]
+          },
+          "values": ["image", "upload"]
+        },
+        {
           "path": "services[].deployment.sourceCommit",
           "type": "string",
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "services[].deployment.sourceRef",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "services[].deployment.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
+          },
+          "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
         },
         {
           "path": "services[].deployment.tlsAudit.checkedAt",
@@ -18573,10 +19049,14 @@
         },
         {
           "path": "container.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "BUILDING", "ERROR"]
+          },
+          "values": ["ACTIVE", "BUILDING", "ERROR"]
         },
         {
           "path": "container.teamId",
@@ -18635,6 +19115,13 @@
           "defaulted": false
         },
         {
+          "path": "deployment.buildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "deployment.cause",
           "type": "string",
           "optional": false,
@@ -18667,6 +19154,20 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.code",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -18727,11 +19228,40 @@
           "defaulted": false
         },
         {
+          "path": "deployment.source",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["image", "upload"]
+          },
+          "values": ["image", "upload"]
+        },
+        {
           "path": "deployment.sourceCommit",
           "type": "string",
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployment.sourceRef",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
+          },
+          "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
         },
         {
           "path": "deployment.tlsAudit.checkedAt",
@@ -19370,10 +19900,14 @@
         },
         {
           "path": "container.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "BUILDING", "ERROR"]
+          },
+          "values": ["ACTIVE", "BUILDING", "ERROR"]
         },
         {
           "path": "container.teamId",
@@ -19432,6 +19966,13 @@
           "defaulted": false
         },
         {
+          "path": "deployment.buildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "deployment.cause",
           "type": "string",
           "optional": false,
@@ -19464,6 +20005,20 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.code",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -19524,11 +20079,40 @@
           "defaulted": false
         },
         {
+          "path": "deployment.source",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["image", "upload"]
+          },
+          "values": ["image", "upload"]
+        },
+        {
           "path": "deployment.sourceCommit",
           "type": "string",
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployment.sourceRef",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
+          },
+          "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
         },
         {
           "path": "deployment.tlsAudit.checkedAt",
@@ -20397,10 +20981,14 @@
         },
         {
           "path": "container.status",
-          "type": "string",
+          "type": "enum",
           "optional": false,
           "nullable": false,
-          "defaulted": false
+          "defaulted": false,
+          "constraints": {
+            "values": ["ACTIVE", "BUILDING", "ERROR"]
+          },
+          "values": ["ACTIVE", "BUILDING", "ERROR"]
         },
         {
           "path": "container.teamId",
@@ -20459,6 +21047,13 @@
           "defaulted": false
         },
         {
+          "path": "deployment.buildId",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "deployment.cause",
           "type": "string",
           "optional": false,
@@ -20491,6 +21086,20 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.code",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.error.message",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -20551,11 +21160,40 @@
           "defaulted": false
         },
         {
+          "path": "deployment.source",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["image", "upload"]
+          },
+          "values": ["image", "upload"]
+        },
+        {
           "path": "deployment.sourceCommit",
           "type": "string",
           "optional": false,
           "nullable": true,
           "defaulted": false
+        },
+        {
+          "path": "deployment.sourceRef",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "deployment.status",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
+          },
+          "values": ["BUILDING", "ACTIVE", "FAILED", "CANCELED", "SUPERSEDED"]
         },
         {
           "path": "deployment.tlsAudit.checkedAt",

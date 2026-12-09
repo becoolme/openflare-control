@@ -200,7 +200,15 @@ maybe('standalone containers e2e', () => {
     expect(container.containerId).toMatch(/^ctr_/)
     expect(container.spec.imageDigest).toBe(`ghcr.io/acme/api@${DIGEST}`)
     expect(container.spec.image).toBe('ghcr.io/acme/api:1.2.3')
-    expect(deployment).toMatchObject({ cause: 'CREATE', active: true })
+    expect(deployment).toMatchObject({
+      cause: 'CREATE',
+      active: true,
+      status: 'ACTIVE',
+      source: 'image',
+      sourceRef: null,
+      buildId: null,
+      error: null,
+    })
     expect(typeof revision).toBe('number')
     const hosts = Object.fromEntries(container.hostnames.map((h: any) => [h.hostname, h]))
     expect(hosts['shop.apps.example.test']).toMatchObject({ status: 'VERIFIED', kind: 'MANAGED' })
@@ -233,6 +241,151 @@ maybe('standalone containers e2e', () => {
     expect(ctr.routes.map((r: any) => r.hostname)).toEqual(['shop.apps.example.test'])
     const inputs = await collectRenderInputs(pool, cell, cipher)
     expect(inputs.tenants[team]?.secrets[secretEnv.secretRef]).toBe('hunter2')
+  })
+
+  it('keeps non-active build deployments out of rollback and rendered desired state', async () => {
+    const [shopRow] = (
+      await pool.query(
+        `select c.environment_id, d.spec
+           from plane_containers c
+           join plane_container_deployments d on d.deployment_id=c.active_deployment_id
+          where c.team_id=$1 and c.cluster_id=$2 and c.name='shop'`,
+        [team, cell]
+      )
+    ).rows
+    const sourceRef = 'c'.repeat(64)
+    const buildId = `bld_${createHash('sha256').update(suffix).digest('hex').slice(0, 24)}`
+    const pendingContainerId = `ctr_pending_${suffix}`
+    const pendingDeploymentId = `dep_pending_${suffix}`
+    const failedContainerId = `ctr_failed_${suffix}`
+    const failedDeploymentId = `dep_failed_${suffix}`
+    try {
+      // BUILDING and ERROR are valid container states for a first upload build.
+      // The row is then forced ACTIVE with a non-ACTIVE active deployment to
+      // prove the renderer's defense-in-depth filter rather than the container
+      // status filter.
+      await pool.query(
+        `insert into plane_containers
+           (container_id, team_id, cluster_id, environment_id, name, status)
+         values ($1,$2,$3,$4,'build-pending','BUILDING')`,
+        [pendingContainerId, team, cell, shopRow.environment_id]
+      )
+      await pool.query('update plane_containers set status=$2 where container_id=$1', [
+        pendingContainerId,
+        'ERROR',
+      ])
+      await pool.query('update plane_containers set status=$2 where container_id=$1', [
+        pendingContainerId,
+        'ACTIVE',
+      ])
+      await pool.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
+         values ($1,$2,null,'CREATE','test','BUILDING','upload',$3)`,
+        [pendingDeploymentId, pendingContainerId, sourceRef]
+      )
+      await pool.query(
+        `insert into plane_image_builds
+           (build_id, team_id, cell_id, container_id, deployment_id, strategy, strategy_version,
+            dockerfile_path, source_kind, source_ref, source_bytes)
+         values ($1,$2,$3,$4,$5,'dockerfile','dockerfile-v1','Dockerfile','upload',$6,123)`,
+        [buildId, team, cell, pendingContainerId, pendingDeploymentId, sourceRef]
+      )
+      await pool.query(
+        'update plane_container_deployments set build_id=$2 where deployment_id=$1',
+        [pendingDeploymentId, buildId]
+      )
+      await pool.query(
+        `insert into plane_build_stage_logs (build_id, attempt, stage, stdout, stderr, truncated)
+         values ($1,1,'prepare','prepared','',false)`,
+        [buildId]
+      )
+      await pool.query(
+        'update plane_containers set active_deployment_id=$2 where container_id=$1',
+        [pendingContainerId, pendingDeploymentId]
+      )
+
+      await pool.query(
+        `insert into plane_containers
+           (container_id, team_id, cluster_id, environment_id, name, status)
+         values ($1,$2,$3,$4,'build-failed','ACTIVE')`,
+        [failedContainerId, team, cell, shopRow.environment_id]
+      )
+      await pool.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
+         values ($1,$2,$3,'CREATE','test','FAILED','upload',$4)`,
+        [failedDeploymentId, failedContainerId, JSON.stringify(shopRow.spec), sourceRef]
+      )
+      await pool.query(
+        'update plane_containers set active_deployment_id=$2 where container_id=$1',
+        [failedContainerId, failedDeploymentId]
+      )
+
+      const standalone = await store.runCellTransaction(cell, async (tx) =>
+        tx.standaloneState?.(new Date())
+      )
+      const rendered = new Set((standalone?.containers ?? []).map((entry: any) => entry.name))
+      expect(rendered.has('shop')).toBe(true)
+      expect(rendered.has('build-pending')).toBe(false)
+      expect(rendered.has('build-failed')).toBe(false)
+
+      const list = await call('GET', `${base}/build-pending/deployments`)
+      expect(list.status).toBe(200)
+      expect(list.body.data.deployments[0]).toMatchObject({
+        deploymentId: pendingDeploymentId,
+        status: 'BUILDING',
+        source: 'upload',
+        sourceRef,
+        buildId,
+        error: null,
+        spec: null,
+      })
+
+      const planned = await call(
+        'GET',
+        `${base}/build-pending/rollback/${pendingDeploymentId}/plan`
+      )
+      expect(planned.status).toBe(200)
+      expect(planned.body.data.plan).toMatchObject({
+        rollbackable: false,
+        mode: null,
+        reason: 'deployment-not-active',
+      })
+      const refused = await call('POST', `${base}/build-pending/rollback`, {
+        deploymentId: pendingDeploymentId,
+        confirmation: {
+          activeDeploymentId: planned.body.data.plan.activeDeploymentId,
+          mode: 're-pull-digest',
+          envDiff: planned.body.data.envDiff,
+        },
+      })
+      expect(refused.status).toBe(409)
+      expect(refused.body.error?.code ?? refused.body.code).toBe('OF_ROLLBACK_UNAVAILABLE')
+
+      const failedPlan = await call(
+        'GET',
+        `${base}/build-failed/rollback/${failedDeploymentId}/plan`
+      )
+      expect(failedPlan.status).toBe(200)
+      expect(failedPlan.body.data.plan).toMatchObject({
+        rollbackable: false,
+        reason: 'deployment-not-active',
+      })
+
+      await expect(
+        pool.query(
+          `insert into plane_container_deployments
+             (deployment_id, container_id, spec, cause, created_by, status, source)
+           values ($1,$2,null,'CREATE','test','FAILED','upload')`,
+          [`dep_invalid_${suffix}`, pendingContainerId]
+        )
+      ).rejects.toThrow('plane_container_deployments_spec_presence')
+    } finally {
+      await pool.query('delete from plane_containers where container_id = any($1::text[])', [
+        [pendingContainerId, failedContainerId],
+      ])
+    }
   })
 
   it('verifies a custom domain and routes it', async () => {
@@ -455,6 +608,11 @@ maybe('standalone containers e2e', () => {
     const list = await call('GET', `${base}/shop/deployments`)
     expect(list.body.data.deployments[0]).toMatchObject({
       cause: 'ROLLBACK',
+      status: 'ACTIVE',
+      source: 'image',
+      sourceRef: null,
+      buildId: null,
+      error: null,
       freezeState: 'frozen',
       imageDigest: DIGEST,
     })

@@ -31,7 +31,7 @@ import {
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
-import { gitDetectionPreviewResponse } from '../appBuildSchemas.js'
+import { gitDetectionPreviewResponse, uploadDetectionPreviewResponse } from '../appBuildSchemas.js'
 import {
   createNotificationChannelInput,
   patchNotificationChannelInput,
@@ -767,7 +767,7 @@ export const Container = named(
     projectName: z.string(),
     environmentName: z.string(),
     environmentId: z.string(),
-    status: z.string(),
+    status: z.enum(['ACTIVE', 'BUILDING', 'ERROR']),
     activeDeploymentId: z.string().nullable(),
     rollbackRetention: z.number().int(),
     spec: z.looseObject({}).nullable(),
@@ -810,11 +810,18 @@ export const ContainerDeployment = named(
     createdBy: z.string().nullable(),
     createdAt: timestamp,
     active: z.boolean(),
+    status: z.enum(['BUILDING', 'ACTIVE', 'FAILED', 'CANCELED', 'SUPERSEDED']),
+    source: z.enum(['image', 'upload']),
+    sourceRef: z.string().nullable(),
+    buildId: z.string().nullable(),
+    error: z
+      .looseObject({ code: z.string().nullable(), message: z.string().nullable() })
+      .nullable(),
     freezeState: z.enum(['legacy', 'frozen']),
     imageDigest: z.string().nullable(),
     envKeys: z.array(z.string()),
     sourceCommit: z.string().nullable(),
-    spec: z.looseObject({}),
+    spec: z.looseObject({}).nullable(),
     tlsAudit: z
       .looseObject({
         version: z.number().int(),
@@ -966,6 +973,12 @@ export const GitDetectionPreview = named(
   'GitDetectionPreview',
   gitDetectionPreviewResponse,
   'Clone-free build detection for one GitHub branch and root directory. The plan is advisory; build-time detection is authoritative.'
+)
+
+export const ContainerUploadDetectionPreview = named(
+  'ContainerUploadDetectionPreview',
+  uploadDetectionPreviewResponse,
+  'Build detection for an uploaded gzip tar context. The plan is advisory; build-time detection is authoritative.'
 )
 
 export const NotificationChannel = named(
@@ -2173,6 +2186,14 @@ export const contracts: Record<string, OperationContract> = {
     },
     status: 201,
     response: ContainerUpload,
+  },
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview': {
+    summary: 'Preview app build detection for an uploaded build context',
+    description:
+      'Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the ' +
+      'Dockerfile from the context root. No archive is extracted to disk, and no build job runs. ' +
+      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`.',
+    response: ContainerUploadDetectionPreview,
   },
   // ----------------------------------------------------------- containers
   [`GET ${C}`]: {

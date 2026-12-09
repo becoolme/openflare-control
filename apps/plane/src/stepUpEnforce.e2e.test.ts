@@ -192,6 +192,11 @@ maybe('step-up enforcement e2e', () => {
       ...binding,
     })
 
+  /** Lower bound for `audit()` lookups, from the database clock that stamps
+   * `occurred_at`. Suites run serially on one database, so a client-side
+   * `Date.now() - 1000` window can reach back into the previous file's events. */
+  const dbNow = async (): Promise<Date> => (await pool.query('select now() as t')).rows[0].t
+
   async function audit(action: string, since: Date, outcome = 'success'): Promise<any[]> {
     const { rows } = await pool.query(
       `select action, outcome, actor_kind, actor_id, resource_kind, resource_id, details
@@ -293,7 +298,7 @@ maybe('step-up enforcement e2e', () => {
   })
 
   it('Recommended: grace actions pass in the window, then ask; step-up renews it in place', async () => {
-    const since = new Date(Date.now() - 1000)
+    const since = await dbNow()
     const { secret, token } = await adminWithTotp()
     const createKey = () =>
       call('POST', '/api/v1/api-keys', session(token), { label: 'su', scopes: ['workers:read'] })
@@ -372,7 +377,7 @@ maybe('step-up enforcement e2e', () => {
   })
 
   it('enrolling a factor does not open or extend the grace window', async () => {
-    const since = new Date(Date.now() - 1000)
+    const since = await dbNow()
     const { login, credential } = await newDeployer('enroll-grace')
     // A factorless session has never stepped up; enrolling keeps it that way.
     const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
@@ -442,7 +447,7 @@ maybe('step-up enforcement e2e', () => {
 
   it('always: a single-use token bound to the session, the action and the resource', async () => {
     // The database clock: earlier cases' events stay out of the window.
-    const since: Date = (await pool.query('select now() as t')).rows[0].t
+    const since = await dbNow()
     const { secret, token } = await adminWithTotp()
     expect((await stepUp(token, 'admin', 'admin', secret)).status).toBe(200)
     await setPolicy({
@@ -535,7 +540,7 @@ maybe('step-up enforcement e2e', () => {
   })
 
   it('verify refuses step-up bindings it cannot honour', async () => {
-    const since = new Date(Date.now() - 1000)
+    const since = await dbNow()
     const { login, credential } = await newMember('binding')
     const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
     const target = `/api/v1/members/${login}`
@@ -612,7 +617,7 @@ maybe('step-up enforcement e2e', () => {
   })
 
   it('member credentials: refused with no methods unless the policy allows them', async () => {
-    const since = new Date(Date.now() - 1000)
+    const since = await dbNow()
     const { login, credential } = await newDeployer('bearer')
     const createKey = () => addRegistry(bearer(credential))
 
@@ -749,7 +754,7 @@ maybe('step-up enforcement e2e', () => {
     const signedIn = await signIn(login, credential)
     expect(signedIn.secondFactorRequired).toBe(false)
     expect((await call('GET', '/api/v1/identity', session(signedIn.token))).status).toBe(200)
-    const since = new Date(Date.now() - 1000)
+    const since = await dbNow()
     const refused = await addRegistry(session(signedIn.token))
     expect(refused.body.error).toMatchObject({
       code: 'OF_STEP_UP_REQUIRED',
@@ -767,7 +772,7 @@ maybe('step-up enforcement e2e', () => {
   })
 
   it('repeated failed step-up attempts lock the address and notify once', async () => {
-    const since = new Date(Date.now() - 1000)
+    const since = await dbNow()
     const { login, credential } = await newMember('failures')
     const { secret, token } = await enroll((await signIn(login, credential)).token, credential)
     const good = await freshCode('member', login, secret)
