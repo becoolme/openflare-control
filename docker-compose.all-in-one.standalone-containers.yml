@@ -28,11 +28,13 @@
 #                                   host kernel — never on a shared host.
 #   OF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
 #                                 Public TCP for standalone containers
-#                                 (containers-public-tcp-design). OFF while
-#                                 unset: no [standalone.public_tcp] table, no
-#                                 capability, and of-tcp-ingress stays idle
-#                                 with no listener. Set it to the address
-#                                 tenants dial (installer:
+#                                 (containers-public-tcp-design). The installer
+#                                 defaults it to the detected public IPv4 on a
+#                                 fresh Standalone install; `off` (or unset)
+#                                 keeps it off: no [standalone.public_tcp]
+#                                 table, no capability, and of-tcp-ingress
+#                                 stays idle with no listener. Set it to the
+#                                 address tenants dial (installer:
 #                                 --standalone-public-tcp-address).
 #   OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
 #                                 Host port pool (default; >= 1024, at most

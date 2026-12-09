@@ -62,6 +62,13 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'POST /api/v1/api-keys': authUnavailable,
   'PATCH /api/v1/api-keys/:id': authUnavailable,
   'DELETE /api/v1/api-keys/:id': authUnavailable,
+  'GET /api/v1/member-api-keys': authUnavailable,
+  'DELETE /api/v1/member-api-keys/:id': authUnavailable,
+  'GET /api/v1/member-api-keys/policy': authUnavailable,
+  'PUT /api/v1/member-api-keys/policy': authUnavailable,
+  'GET /api/v1/auth/member-api-keys': authUnavailable,
+  'POST /api/v1/auth/member-api-keys': authUnavailable,
+  'DELETE /api/v1/auth/member-api-keys/:id': authUnavailable,
   'POST /api/v1/cli-auth/approve': authUnavailable,
   'POST /api/v1/cli-auth/exchange': authUnavailable,
 

@@ -251,7 +251,7 @@ maybe('member credential with a second factor', () => {
       const res = await call('GET', path, bearer(credential))
       expect(res.status, path).toBe(403)
       expect(res.body.error.code).toBe('OF_MEMBER_CREDENTIAL_REQUIRES_SESSION')
-      expect(res.body.error.message).toContain('ask an administrator for the narrowest credential')
+      expect(res.body.error.message).toContain('create a member API key')
     }
     const write = await call(
       'POST',
@@ -295,7 +295,7 @@ maybe('member credential with a second factor', () => {
     const denied = await authorize(credential)
     expect(denied.response.status).toBe(403)
     const page = await denied.response.text()
-    expect(page).toContain('ask an administrator for the narrowest credential')
+    expect(page).toContain('create a member API key')
     expect(page).not.toContain(credential)
 
     // Every refusal is audited under the member, never with the credential.

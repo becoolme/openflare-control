@@ -178,6 +178,42 @@ create table if not exists plane_members (
   credential_hash text unique not null,
   revoked_at timestamptz
 );
+
+-- Member API keys (`ofp_`): personal credentials owned by one member. The
+-- plaintext is returned once at creation; only its SHA-256 and a display
+-- prefix are stored. `team_ids` is null for every team the member currently
+-- belongs to, or a JSON array restricting the key to that subset. Effective
+-- access is evaluated on every request from the member's current grants, so
+-- removing a team or revoking the member needs no key rewrite.
+create table if not exists plane_member_api_keys (
+  id text primary key,
+  login text not null references plane_members(login),
+  label text not null,
+  token_hash text not null unique,
+  token_prefix text not null,
+  scopes jsonb not null default '["*"]'::jsonb,
+  team_ids jsonb,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+create index if not exists plane_member_api_keys_login
+  on plane_member_api_keys(login, created_at desc);
+
+-- Operator policy for member API keys. `enabled=false` refuses both minting
+-- and use; expiry and count caps apply to new keys, while existing keys stay
+-- bounded by their own stored expiry.
+create table if not exists plane_member_api_key_policy (
+  id smallint primary key default 1 check (id = 1),
+  enabled boolean not null default true,
+  max_expiry_days integer not null default 90 check (max_expiry_days between 1 and 3650),
+  max_keys_per_member integer not null default 10 check (max_keys_per_member between 1 and 100),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+insert into plane_member_api_key_policy (id) values (1) on conflict (id) do nothing;
+
 -- Console sign-in sessions (docs/security/authorization-inventory.md). The
 -- browser holds a random 32-byte token in an HttpOnly cookie; only its
 -- SHA-256 is stored, so a database read cannot replay a session. `aal` is
@@ -1912,7 +1948,7 @@ begin
   end if;
   if not exists (select 1 from pg_constraint where conname = 'plane_audit_events_actor_kind') then
     alter table plane_audit_events add constraint plane_audit_events_actor_kind
-      check (actor_kind in ('admin', 'api_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
+      check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
   end if;
 end
 $$;
@@ -1921,6 +1957,20 @@ create index if not exists plane_audit_events_time on plane_audit_events(occurre
 create index if not exists plane_audit_events_team_time on plane_audit_events(team_id, occurred_at desc);
 create index if not exists plane_audit_events_action_time on plane_audit_events(action, occurred_at desc);
 create index if not exists plane_audit_events_actor on plane_audit_events(actor_kind, actor_id, id desc);
+
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_audit_events_actor_kind'
+       and pg_get_constraintdef(oid) not like '%member_key%'
+  ) then
+    alter table plane_audit_events drop constraint plane_audit_events_actor_kind;
+    alter table plane_audit_events add constraint plane_audit_events_actor_kind
+      check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
+  end if;
+end
+$$;
 
 -- Append-only: rows are never updated; deletes are allowed only to the
 -- retention sweep, which sets `openflare.audit_prune` locally.
