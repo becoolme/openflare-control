@@ -30,6 +30,7 @@ const copy = vi.fn()
 let hasStandalone = true
 let caps: Record<string, unknown> = {}
 let templateCatalog: unknown = null
+let buildSettings: unknown = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
 // `/apps/new` opens the image form only once a source is chosen.
 let routeQuery: Record<string, string> = {}
 
@@ -52,6 +53,7 @@ beforeEach(() => {
   hasStandalone = true
   caps = {}
   templateCatalog = null
+  buildSettings = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
   routeQuery = { team: 'team-1', source: 'image' }
   for (const [name, value] of Object.entries({
     computed,
@@ -74,7 +76,13 @@ beforeEach(() => {
       refresh: vi.fn(),
     }),
     useLazyAsyncData: (key: () => string) => ({
-      data: ref(key().startsWith('container-templates') ? templateCatalog : []),
+      data: ref(
+        key().startsWith('container-templates')
+          ? templateCatalog
+          : key().startsWith('image-build-settings')
+            ? buildSettings
+            : []
+      ),
       pending: ref(false),
       error: ref(null),
       refresh: vi.fn(),
@@ -127,7 +135,7 @@ function mountPage(page: Component) {
 }
 
 describe('new app source chooser', () => {
-  it('asks for a source first and offers image and compose import', async () => {
+  it('asks for a source first and offers image, compose import and CLI upload', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
@@ -144,6 +152,30 @@ describe('new app source chooser', () => {
       path: '/apps/new',
       query: { team: 'team-1', source: 'compose' },
     })
+  })
+
+  it('shows the CLI upload card with the selected cell and team', async () => {
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const card = w.get('[data-upload-card]')
+    expect(card.attributes('data-builds')).toBe('enabled')
+    expect(card.text()).toContain('Upload from the CLI')
+    expect(card.get('[data-upload-command]').text()).toBe(
+      'of apps deploy --cell cell-1 --team team-1 .'
+    )
+    expect(card.text()).toContain('team-1')
+  })
+
+  it('shows the disabled build state when the plane has image builds off', async () => {
+    buildSettings = { enabled: false, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+    routeQuery = { team: 'team-1' }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const card = w.get('[data-upload-card]')
+    expect(card.attributes('data-builds')).toBe('disabled')
+    expect(card.get('[data-upload-disabled]').text()).toContain('OF_IMAGE_BUILDS_DISABLED')
+    expect(card.get('[data-upload-command]').text()).toContain('of apps deploy')
   })
 
   it('opens the compose review screen for ?source=compose', async () => {

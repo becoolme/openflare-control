@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  IMAGE_BUILD_SETTINGS_PATH,
+  appUploadCommand,
   cidrError,
   composeDiffValue,
   composeImportApiPath,
@@ -25,6 +27,22 @@ import {
   type StandaloneContainer,
 } from '~/utils/standaloneContainers'
 import { readSecretList } from '~/composables/useStandaloneContainer'
+
+describe('image build upload helpers', () => {
+  it('targets the selected cell and team in the CLI command', () => {
+    expect(appUploadCommand('cell-1', 'team-1')).toBe(
+      'of apps deploy --cell cell-1 --team team-1 .'
+    )
+    expect(appUploadCommand('cell-1', 'team-1', './api')).toBe(
+      'of apps deploy --cell cell-1 --team team-1 ./api'
+    )
+    expect(appUploadCommand('', '')).toBe('of apps deploy .')
+  })
+
+  it('reads the plane-wide build settings endpoint', () => {
+    expect(IMAGE_BUILD_SETTINGS_PATH).toBe('/api/v1/image-builds/settings')
+  })
+})
 
 describe('compose import helpers', () => {
   it('builds import and deploy paths under the team', () => {

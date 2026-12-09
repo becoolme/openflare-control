@@ -19,6 +19,7 @@ import {
   GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
+  GIT_TARGET_TYPES,
   TERMINAL_GIT_DEPLOYMENT_STATUSES,
   assertJsonMetadata,
   canTransitionGitDeployment,
@@ -28,6 +29,7 @@ import {
   isValidGitHubRepositoryName,
   isValidRootDirectory,
   isValidSecretReference,
+  gitTargetTypeValue,
   mapGitDeployment,
   mapGitDeploymentEvent,
   mapGitInstallation,
@@ -42,6 +44,8 @@ import {
   type SqlRow,
   type GitDeploymentDto,
   type GitDeploymentEventDto,
+  type GitTargetDto,
+  type GitTargetType,
   type GitDeploymentProgressStatus,
   type GitDeploymentStatus,
   type GitInstallationDto,
@@ -54,6 +58,7 @@ export {
   GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
+  GIT_TARGET_TYPES,
   TERMINAL_GIT_DEPLOYMENT_STATUSES,
   assertJsonMetadata,
   canTransitionGitDeployment,
@@ -63,6 +68,7 @@ export {
   isValidGitHubRepositoryName,
   isValidRootDirectory,
   isValidSecretReference,
+  gitTargetTypeValue,
   mapGitDeployment,
   mapGitDeploymentEvent,
   mapGitInstallation,
@@ -72,6 +78,8 @@ export {
   normalizeRootDirectory,
   type GitDeploymentDto,
   type GitDeploymentEventDto,
+  type GitTargetDto,
+  type GitTargetType,
   type GitDeploymentProgressStatus,
   type GitDeploymentStatus,
   type GitInstallationDto,
@@ -298,6 +306,7 @@ export async function processGitWebhook(
           and lower(b.repo_name)=lower($3)
           and b.provider=$4
           and b.status='ACTIVE'
+          and b.target_type='worker'
           and coalesce(i.status, gc.status)='ACTIVE'
         order by b.worker_id asc`,
       [input.installationId, repositoryOwner, repositoryName, input.provider, input.connectionId]
@@ -376,8 +385,8 @@ export async function queueWorkerImport(
     throw new OfControlError(409, 'GitHub installation is not active')
   const binding = await client.query(
     `insert into plane_git_repositories
-       (binding_id,installation_id,team_id,cell_id,worker_id,worker_name,repo_owner,repo_name,branch,root_directory,install_command,build_command,status,build_environment)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'ACTIVE',$13)
+       (binding_id,installation_id,team_id,cell_id,target_type,worker_id,worker_name,repo_owner,repo_name,branch,root_directory,install_command,build_command,status,build_environment)
+     values ($1,$2,$3,$4,'worker',$5,$6,$7,$8,$9,$10,$11,$12,'ACTIVE',$13)
      on conflict do nothing returning binding_id,worker_id`,
     [
       newResourceId('gb'),
@@ -563,6 +572,7 @@ async function enqueueBoundPush(
          left join plane_git_connections gc on gc.connection_id=b.connection_id
         where b.binding_id=$1
           and b.status='ACTIVE'
+          and b.target_type='worker'
           and coalesce(i.status, gc.status)='ACTIVE'
         for update of b`,
     [candidate.binding_id]

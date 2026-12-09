@@ -153,6 +153,7 @@ async function matchingBindings(
         and lower(b.repo_name)=lower($3)
         and b.provider=$4
         and b.status='ACTIVE'
+        and b.target_type='worker'
         and coalesce(i.status, gc.status)='ACTIVE'
         and ($6::text is null or b.branch=$6)
       order by b.worker_id asc`,

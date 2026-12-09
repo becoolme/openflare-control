@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+# One run per ref: a newer push to a pull request or to main cancels the
+# superseded run, so stale runs stop holding runners while the merge queue
+# waits. Every merge group gets its own gh-readonly-queue ref, so queue runs
+# never cancel each other.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   quality:
     runs-on: ubuntu-24.04

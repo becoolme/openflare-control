@@ -2,7 +2,9 @@
 import { UNSUPPORTED_CODE } from '~/composables/useStandaloneContainer'
 import {
   APPS_PAGE,
+  IMAGE_BUILD_SETTINGS_PATH,
   NEW_APP_PAGE,
+  appUploadCommand,
   autoDomainPreview,
   createErrors,
   createPayload,
@@ -15,6 +17,7 @@ import {
   templatePayload,
   templatesApiPath,
   type ContainerTemplateInfo,
+  type ImageBuildSettings,
   type ProjectInfo,
   type StandaloneContainer,
   type TemplateConnection,
@@ -55,10 +58,30 @@ const { has } = useCellCapabilities()
 const { activeTeam, teams, refresh: refreshTeams } = useTeamSelection()
 const action = useAction()
 
+/* ---------- image builds ----------
+ * The plane is the only authority on whether uploads are open. Read the
+ * plane-wide flag once instead of guessing from the cell capabilities: the
+ * build pipeline is a plane feature, not something a cell reports.
+ */
+const { data: buildSettings } = useLazyAsyncData(
+  () => 'image-build-settings',
+  async () => {
+    try {
+      return await consoleApi<ImageBuildSettings>(IMAGE_BUILD_SETTINGS_PATH)
+    } catch {
+      return null
+    }
+  }
+)
+const buildsEnabled = computed(() => buildSettings.value?.enabled === true)
+const buildsKnown = computed(() => buildSettings.value !== undefined)
+
 const team = ref(activeTeam.value)
 watch(activeTeam, (t) => {
   if (!team.value) team.value = t
 })
+// Derived from the same cell/team selection the rest of the wizard submits.
+const uploadCommand = computed(() => appUploadCommand(activeCell.value, team.value ?? ''))
 onMounted(() => {
   if (!teams.value.length) void refreshTeams().catch(() => undefined)
 })
@@ -246,6 +269,33 @@ async function submit() {
         <span style="font-weight: 600">{{ s.title }}</span>
         <span class="muted" style="font-size: 12.5px">{{ s.description }}</span>
       </NuxtLink>
+      <article
+        class="card nc-src nc-upload"
+        :data-builds="buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
+        data-upload-card
+      >
+        <div class="nc-upload-top">
+          <UiIcon name="upload" />
+          <span style="font-weight: 600">Upload from the CLI</span>
+          <UiBadge v-if="buildsKnown" :tone="buildsEnabled ? 'ok' : 'warn'" dot>
+            {{ buildsEnabled ? 'available' : 'disabled' }}
+          </UiBadge>
+        </div>
+        <span class="muted" style="font-size: 12.5px">
+          Build an image from a local project directory and deploy it as an app. The CLI packs the context, uploads it and streams the build.
+        </span>
+        <div class="nc-cmd">
+          <code class="mono" data-upload-command>{{ uploadCommand }}</code>
+          <UiButton variant="secondary" size="sm" type="button" :disabled="!buildsEnabled" @click="copy(uploadCommand)">Copy</UiButton>
+        </div>
+        <p v-if="!buildsKnown" class="csf-hint" data-upload-checking>Checking image build availability…</p>
+        <p v-else-if="!buildsEnabled" class="csf-hint" data-upload-disabled>
+          Image builds are disabled on this control plane (<span class="mono">OF_IMAGE_BUILDS_DISABLED</span>). The command is shown for reference but will be refused until an operator enables builds.
+        </p>
+        <p v-else class="csf-hint">
+          Runs against cell <span class="mono">{{ activeCell || '—' }}</span> and team <span class="mono">{{ team || '—' }}</span>.
+        </p>
+      </article>
     </section>
 
     <section v-else-if="source === 'compose'" style="display: flex; flex-direction: column; gap: 14px" data-compose-source>
@@ -467,6 +517,31 @@ async function submit() {
 .nc-src:hover,
 .nc-src:focus-visible {
   border-color: var(--accent);
+}
+.nc-upload {
+  grid-column: 1 / -1;
+}
+.nc-upload-top,
+.nc-cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.nc-upload-top {
+  flex-wrap: wrap;
+}
+.nc-cmd {
+  justify-content: space-between;
+  background: var(--bg);
+  border: 1px solid var(--b1);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.nc-cmd code {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 .nc-tpl-grid {
   display: grid;
