@@ -535,8 +535,8 @@ const proofLabel: Record<ProofMethod, string> = {
         class="pnl-note"
         data-test="mfa-member-credential"
         >Once a second factor is on, your member credential only signs you in here. API calls and
-        MCP clients that use it stop working; for automation, ask an administrator for the narrowest
-        credential: a worker token for one worker, or an API key limited to the scopes you need.</p
+        MCP clients that use it stop working; for automation, create a member API key below, limited
+        to the teams and scopes you need.</p
       >
     </template>
 
