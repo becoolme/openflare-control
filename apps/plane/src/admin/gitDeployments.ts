@@ -381,6 +381,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
       deps,
       `${bindingSelect}
         where b.cell_id=$1
+          and b.target_type='worker'
         order by b.created_at desc, b.binding_id desc
         limit 500`,
       [cell]
@@ -420,10 +421,10 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     try {
       const result = await deps.pool.query(
         `insert into plane_git_repositories
-           (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
+           (binding_id, installation_id, team_id, cell_id, target_type, worker_id, worker_name,
             repo_owner, repo_name, branch, root_directory, watch_paths,
             install_command, build_command, status, provider, connection_id)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+         values ($1,$2,$3,$4,'worker',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          on conflict (worker_id) do update set
            build_environment=case when
              (plane_git_repositories.provider,plane_git_repositories.installation_id,plane_git_repositories.connection_id,lower(plane_git_repositories.repo_owner),lower(plane_git_repositories.repo_name),plane_git_repositories.branch,plane_git_repositories.root_directory)

@@ -1844,6 +1844,69 @@ begin
   end if;
 end
 $$;
+
+alter table plane_git_repositories add column if not exists target_type text;
+alter table plane_git_repositories add column if not exists container_id text;
+alter table plane_git_repositories add column if not exists container_name text;
+update plane_git_repositories set target_type='worker' where target_type is null;
+alter table plane_git_repositories alter column target_type set default 'worker';
+alter table plane_git_repositories alter column target_type set not null;
+alter table plane_git_repositories alter column worker_id drop not null;
+alter table plane_git_repositories alter column worker_name drop not null;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_target_type_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_target_type_check
+      check (target_type in ('worker','app'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_target_shape_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_target_shape_check
+      check (
+        (
+          target_type = 'worker'
+          and worker_id is not null
+          and worker_name is not null
+          and container_id is null
+          and container_name is null
+        ) or (
+          target_type = 'app'
+          and worker_id is null
+          and worker_name is null
+          and container_id is not null
+          and container_name is not null
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_container_fk'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_container_fk
+      foreign key (container_id) references plane_containers(container_id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_container_unique'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_container_unique unique (container_id);
+  end if;
+end
+$$;
+
 -- Pre-deploy backups that gated this deployment (issue #363): a list of
 -- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
 -- had no pre-deploy policy (or whose image-major condition did not match).

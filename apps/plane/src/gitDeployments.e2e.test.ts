@@ -818,6 +818,13 @@ maybe('GitHub git-deploy plane foundation', () => {
     })
     expect(binding.status).toBe(201)
     expect(binding.body.data.binding.workerId).toBe(workerId)
+    expect(binding.body.data.binding.targetType).toBe('worker')
+    expect(binding.body.data.binding.target).toEqual({
+      type: 'worker',
+      id: workerId,
+      name: worker,
+    })
+    expect(binding.body.data.binding.containerId).toBeNull()
     expect(binding.body.data.binding.repository).toBe('OpenFlare-Test/repo-one')
     expect(binding.body.data.binding.rootDirectory).toBe('apps/worker')
     // Omitted provider is the legacy GitHub shape.
