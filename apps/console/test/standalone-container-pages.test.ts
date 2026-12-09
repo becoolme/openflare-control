@@ -441,6 +441,7 @@ describe('public TCP access card', () => {
   it('disables exposing when the cell offers no public TCP', () => {
     const w = mountCard(db)
     expect(w.text()).toContain('does not offer public TCP')
+    expect(w.text()).toContain('install.sh --reconfigure --standalone-public-tcp-address <address>')
     expect(w.get('[data-internal-port="pg"] button').attributes('disabled')).toBeDefined()
   })
 })

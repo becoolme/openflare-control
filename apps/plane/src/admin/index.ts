@@ -1,5 +1,6 @@
 import { authorizeMember, registerMembers } from './members.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
+import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
 import {
   LEGACY_BASIC_HEADER,
@@ -134,6 +135,8 @@ export function createAdminApp(deps: AdminDeps): Hono {
       if (header.startsWith('Session '))
         await authorizeSession(c, normalizedDeps, header.slice(8).trim())
       else if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
+      else if (/^ofp_[0-9a-f]{48}$/.test(token))
+        await authorizeMemberApiKey(c, normalizedDeps, token)
       else if (/^ofw_[0-9a-f]{64}$/.test(token))
         await authorizeWorkerToken(c, normalizedDeps, token)
       else await authorizeMember(c, normalizedDeps, header)
@@ -180,6 +183,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerVolumeBackups(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
+  registerMemberApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
   registerAuthSessions(app, normalizedDeps)
   registerMfa(app, normalizedDeps)

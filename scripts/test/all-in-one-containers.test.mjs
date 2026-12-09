@@ -370,7 +370,7 @@ test('enabled Standalone renders of-host networkIngressDir', () => {
 test('Standalone public TCP is off unless an address is set', () => {
   const containers = containersSettings(enabledEnv)
   const base = { ...enabledEnv, OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1' }
-  for (const address of [undefined, '', '  ']) {
+  for (const address of [undefined, '', '  ', 'off']) {
     const settings = standaloneSettings({ ...base, OF_STANDALONE_PUBLIC_TCP_ADDRESS: address })
     assert.equal(settings.publicTcp, null)
     const text = renderStandaloneCellController(cellControllerTemplate, settings)

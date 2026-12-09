@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
+import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/memberApiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
 import {
@@ -109,6 +110,35 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const MemberApiKey = named(
+  'MemberApiKey',
+  z.looseObject({
+    id: z.string(),
+    login: z.string(),
+    label: z.string(),
+    prefix: z.string(),
+    scopes: z.array(z.string()),
+    teams: z.array(z.string()).nullable(),
+    createdAt: timestamp,
+    expiresAt: timestamp,
+    revokedAt: timestamp,
+    lastUsedAt: timestamp,
+  }),
+  'Member API key metadata. Only the display prefix is stored and returned; the token hash and plaintext never are.'
+)
+
+export const MemberApiKeyPolicy = named(
+  'MemberApiKeyPolicy',
+  z.looseObject({
+    enabled: z.boolean(),
+    maxExpiryDays: z.number().int(),
+    maxKeysPerMember: z.number().int(),
+    updatedAt: timestamp,
+    updatedBy: z.string().nullable(),
+  }),
+  'Operator policy governing member API keys.'
 )
 
 export const ListedCertificate = named(
@@ -366,7 +396,7 @@ export const Identity = named(
   'Identity',
   z.looseObject({
     login: z.string(),
-    authType: z.enum(['master', 'member', 'api-key']),
+    authType: z.enum(['master', 'member', 'api-key', 'member-key']),
     key: z
       .looseObject({
         id: z.string(),
@@ -1081,6 +1111,26 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Revoke an API key',
     response: z.looseObject({ revoked: z.literal(true) }),
   },
+  // ------------------------------------------------------ member API keys
+  'GET /api/v1/member-api-keys': {
+    summary: 'List member API keys',
+    description: 'Master-token administration view; `login` may filter to one member.',
+    query: z.object({ login: z.string().optional() }),
+    response: z.looseObject({ keys: z.array(MemberApiKey) }),
+  },
+  'DELETE /api/v1/member-api-keys/:id': {
+    summary: "Revoke a member's API key",
+    response: z.looseObject({ revoked: z.literal(true) }),
+  },
+  'GET /api/v1/member-api-keys/policy': {
+    summary: 'Read the member API key policy',
+    response: z.looseObject({ policy: MemberApiKeyPolicy }),
+  },
+  'PUT /api/v1/member-api-keys/policy': {
+    summary: 'Update the member API key policy',
+    body: memberApiKeyPolicyInput,
+    response: z.looseObject({ policy: MemberApiKeyPolicy }),
+  },
   // ---------------------------------------------------------------- teams
   'GET /api/v1/teams': {
     summary: 'List teams',
@@ -1588,6 +1638,26 @@ export const contracts: Record<string, OperationContract> = {
           .describe('Present when a recovery code was used.'),
       }),
     ]),
+  },
+  'GET /api/v1/auth/member-api-keys': {
+    summary: 'List the calling member’s API keys',
+    response: z.looseObject({
+      keys: z.array(MemberApiKey),
+      policy: MemberApiKeyPolicy,
+      requiresPassword: z.boolean(),
+    }),
+  },
+  'POST /api/v1/auth/member-api-keys': {
+    summary: 'Create a member API key',
+    description:
+      'The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password.',
+    body: createMemberApiKeyInput,
+    status: 201,
+    response: z.looseObject({ key: MemberApiKey.extend({ token: z.string() }) }),
+  },
+  'DELETE /api/v1/auth/member-api-keys/:id': {
+    summary: 'Revoke one of the calling member’s API keys',
+    response: z.looseObject({ revoked: z.literal(true) }),
   },
   'GET /api/v1/auth/mfa': {
     summary: "Describe the caller's second factors",

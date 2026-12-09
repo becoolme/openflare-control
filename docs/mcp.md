@@ -141,7 +141,8 @@ identification:
 The only supported OAuth scope is `mcp`. The authorization page asks for an
 existing OpenFlare management credential. Accepted credentials are the master
 admin token, an operator API key (`ofk_…`), a member credential (`ofm_…`) or a
-worker token (`ofw_…`). A member credential is refused
+worker token (`ofw_…`). Member API keys (`ofp_…`) are deliberately not accepted
+for OAuth delegation: they cannot manage member keys or sessions through MCP. A member credential is refused
 (`OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`) once the member has a second factor,
 and confirming a factor revokes the member's existing MCP grants. OAuth therefore does not create a parallel permission
 system: every executed management call is still authorized by the existing
@@ -153,7 +154,7 @@ Model-written code can use operations that are both allowed for the delegated
 management credential and available through MCP. MCP is intentionally narrower
 than the management API even for the master admin token: operations that mint,
 rotate, reveal or revoke control-plane credentials; manage sign-in, sessions,
-multi-factor authentication, step-up policy or team membership; exchange CLI
+multi-factor authentication, step-up policy, member API keys or team membership; exchange CLI
 credentials; expose render inputs; return persistent generated application
 secrets; change team authorization settings; write or export the audit log; or
 create, return or link to data archives (backup triggers and downloads, D1

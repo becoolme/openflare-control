@@ -3072,6 +3072,319 @@
     },
     {
       "schemaVersion": 1,
+      "id": "member-api-keys",
+      "version": 1,
+      "owner": "member-api-keys",
+      "operations": [
+        {
+          "id": "member-api-keys.self.list",
+          "method": "GET",
+          "path": "/api/v1/auth/member-api-keys",
+          "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+          "input": [],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/memberApiKeys.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts"
+          ],
+          "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "member-api-keys.self.create",
+          "method": "POST",
+          "path": "/api/v1/auth/member-api-keys",
+          "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+          "input": [],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/memberApiKeys.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts"
+          ],
+          "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "member-api-keys.self.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/auth/member-api-keys/{id}",
+          "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+          "input": [],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/memberApiKeys.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts"
+          ],
+          "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "member-api-keys.master.list",
+          "method": "GET",
+          "path": "/api/v1/member-api-keys",
+          "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+          "input": [],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/memberApiKeys.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts"
+          ],
+          "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "member-api-keys.master.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/member-api-keys/{id}",
+          "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+          "input": [],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/memberApiKeys.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts"
+          ],
+          "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "member-api-keys.policy.get",
+          "method": "GET",
+          "path": "/api/v1/member-api-keys/policy",
+          "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+          "input": [],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/memberApiKeys.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts"
+          ],
+          "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        },
+        {
+          "id": "member-api-keys.policy.put",
+          "method": "PUT",
+          "path": "/api/v1/member-api-keys/policy",
+          "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+          "input": [],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/memberApiKeys.e2e.test.ts",
+            "apps/plane/src/openapi.unit.test.ts",
+            "apps/plane/src/stepUp.unit.test.ts"
+          ],
+          "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "member-api-keys.self.create",
+          "method": "POST",
+          "path": "/api/v1/auth/member-api-keys",
+          "io": "body",
+          "fields": [
+            "expiresAt",
+            "label",
+            "password",
+            "scopes[]",
+            "teamIds[]"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/memberApiKeys.ts; src/memberApiKeys.e2e.test.ts covers required expiry, password re-authentication, team subsets, scope subsets and validation failures."
+        },
+        {
+          "operation": "member-api-keys.master.list",
+          "method": "GET",
+          "path": "/api/v1/member-api-keys",
+          "io": "query",
+          "fields": [
+            "login"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "The handler validates the optional member login filter; src/memberApiKeys.e2e.test.ts exercises the filtered master list."
+        },
+        {
+          "operation": "member-api-keys.policy.put",
+          "method": "PUT",
+          "path": "/api/v1/member-api-keys/policy",
+          "io": "body",
+          "fields": [
+            "enabled",
+            "maxExpiryDays",
+            "maxKeysPerMember"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in admin/memberApiKeys.ts; src/memberApiKeys.e2e.test.ts exercises the policy fields and their enforcement."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "member-api-keys.self.list",
+          "method": "GET",
+          "path": "/api/v1/auth/member-api-keys",
+          "fields": [
+            "keys[].createdAt",
+            "keys[].expiresAt",
+            "keys[].id",
+            "keys[].label",
+            "keys[].lastUsedAt",
+            "keys[].login",
+            "keys[].prefix",
+            "keys[].revokedAt",
+            "keys[].scopes[]",
+            "keys[].teams[]",
+            "policy.enabled",
+            "policy.maxExpiryDays",
+            "policy.maxKeysPerMember",
+            "policy.updatedAt",
+            "policy.updatedBy",
+            "requiresPassword"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts list metadata, password requirement, prefix hygiene and policy fields."
+        },
+        {
+          "operation": "member-api-keys.self.create",
+          "method": "POST",
+          "path": "/api/v1/auth/member-api-keys",
+          "fields": [
+            "key.createdAt",
+            "key.expiresAt",
+            "key.id",
+            "key.label",
+            "key.lastUsedAt",
+            "key.login",
+            "key.prefix",
+            "key.revokedAt",
+            "key.scopes[]",
+            "key.teams[]",
+            "key.token"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts the one-time token, display prefix, scopes, teams and timestamps."
+        },
+        {
+          "operation": "member-api-keys.self.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/auth/member-api-keys/{id}",
+          "fields": [
+            "revoked"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts self revocation and immediate loss of access."
+        },
+        {
+          "operation": "member-api-keys.master.list",
+          "method": "GET",
+          "path": "/api/v1/member-api-keys",
+          "fields": [
+            "keys[].createdAt",
+            "keys[].expiresAt",
+            "keys[].id",
+            "keys[].label",
+            "keys[].lastUsedAt",
+            "keys[].login",
+            "keys[].prefix",
+            "keys[].revokedAt",
+            "keys[].scopes[]",
+            "keys[].teams[]"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts the master metadata view never returns plaintext."
+        },
+        {
+          "operation": "member-api-keys.master.revoke",
+          "method": "DELETE",
+          "path": "/api/v1/member-api-keys/{id}",
+          "fields": [
+            "revoked"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts master revocation and immediate loss of access."
+        },
+        {
+          "operation": "member-api-keys.policy.get",
+          "method": "GET",
+          "path": "/api/v1/member-api-keys/policy",
+          "fields": [
+            "policy.enabled",
+            "policy.maxExpiryDays",
+            "policy.maxKeysPerMember",
+            "policy.updatedAt",
+            "policy.updatedBy"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts policy reads and updates."
+        },
+        {
+          "operation": "member-api-keys.policy.put",
+          "method": "PUT",
+          "path": "/api/v1/member-api-keys/policy",
+          "fields": [
+            "policy.enabled",
+            "policy.maxExpiryDays",
+            "policy.maxKeysPerMember",
+            "policy.updatedAt",
+            "policy.updatedBy"
+          ],
+          "owner": "member-api-keys",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in openapi/registry.ts; src/memberApiKeys.e2e.test.ts asserts policy reads and updates."
+        }
+      ],
+      "file": "member-api-keys.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "metrics-alert-rules",
       "version": 1,
       "owner": "metrics",
@@ -5854,6 +6167,125 @@
       "description": "Private certificate material consumed by the trusted cell-side tls-materializer. Excluded from the public OpenAPI document because it carries decrypted private keys."
     },
     {
+      "id": "member-api-keys.self.list",
+      "method": "GET",
+      "path": "/api/v1/auth/member-api-keys",
+      "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+      "input": [],
+      "owner": "member-api-keys",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/memberApiKeys.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts"
+      ],
+      "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "member-api-keys.self.create",
+      "method": "POST",
+      "path": "/api/v1/auth/member-api-keys",
+      "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+      "input": [],
+      "owner": "member-api-keys",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/memberApiKeys.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts"
+      ],
+      "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "member-api-keys.self.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/auth/member-api-keys/{id}",
+      "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+      "input": [],
+      "owner": "member-api-keys",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/memberApiKeys.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts"
+      ],
+      "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "member-api-keys.master.list",
+      "method": "GET",
+      "path": "/api/v1/member-api-keys",
+      "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+      "input": [],
+      "owner": "member-api-keys",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/memberApiKeys.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts"
+      ],
+      "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "member-api-keys.master.revoke",
+      "method": "DELETE",
+      "path": "/api/v1/member-api-keys/{id}",
+      "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+      "input": [],
+      "owner": "member-api-keys",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/memberApiKeys.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts"
+      ],
+      "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "member-api-keys.policy.get",
+      "method": "GET",
+      "path": "/api/v1/member-api-keys/policy",
+      "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+      "input": [],
+      "owner": "member-api-keys",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/memberApiKeys.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts"
+      ],
+      "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
+      "id": "member-api-keys.policy.put",
+      "method": "PUT",
+      "path": "/api/v1/member-api-keys/policy",
+      "source": "admin/memberApiKeys.ts#registerMemberApiKeys",
+      "input": [],
+      "owner": "member-api-keys",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/memberApiKeys.e2e.test.ts",
+        "apps/plane/src/openapi.unit.test.ts",
+        "apps/plane/src/stepUp.unit.test.ts"
+      ],
+      "description": "Member API keys: verified-console creation, one-time plaintext, dynamic team/scope/member authorization, revocation, expiry and operator policy. Validated by production strict zod schemas in admin/memberApiKeys.ts registered in the OpenAPI registry; src/memberApiKeys.e2e.test.ts drives real HTTP requests through createApp against Postgres."
+    },
+    {
       "id": "metrics.alert-rules.list",
       "method": "GET",
       "path": "/api/v1/metrics/alert-rules",
@@ -6438,7 +6870,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2851,
+    "generatedCases": 2897,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -39592,6 +40024,7 @@
           "values": [
             "admin",
             "api_key",
+            "member_key",
             "mcp",
             "member",
             "worker_token",
@@ -39603,6 +40036,7 @@
         "values": [
           "admin",
           "api_key",
+          "member_key",
           "mcp",
           "member",
           "worker_token",
@@ -39661,6 +40095,7 @@
           "values": [
             "admin",
             "api_key",
+            "member_key",
             "mcp",
             "member",
             "worker_token",
@@ -39672,6 +40107,7 @@
         "values": [
           "admin",
           "api_key",
+          "member_key",
           "mcp",
           "member",
           "worker_token",
@@ -39727,6 +40163,7 @@
           "values": [
             "admin",
             "api_key",
+            "member_key",
             "mcp",
             "member",
             "worker_token",
@@ -39738,6 +40175,7 @@
         "values": [
           "admin",
           "api_key",
+          "member_key",
           "mcp",
           "member",
           "worker_token",
@@ -39793,6 +40231,7 @@
           "values": [
             "admin",
             "api_key",
+            "member_key",
             "mcp",
             "member",
             "worker_token",
@@ -39804,6 +40243,7 @@
         "values": [
           "admin",
           "api_key",
+          "member_key",
           "mcp",
           "member",
           "worker_token",
@@ -43920,6 +44360,111 @@
       },
       "base": {
         "teamId": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_member_api_keys.query.login.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/member-api-keys",
+      "operationPart": "query",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "login": "valid"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_member_api_keys.query.login.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/member-api-keys",
+      "operationPart": "query",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "login": "valid"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_member_api_keys.query.login.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/member-api-keys",
+      "operationPart": "query",
+      "path": "login",
+      "derivedField": {
+        "path": "login",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "login": "valid"
       },
       "input": {
         "kind": "invalid",
@@ -64432,6 +64977,1573 @@
         },
         "outcome": "success",
         "sourceIp": "valid"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "expiresAt",
+      "derivedField": {
+        "path": "expiresAt",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "datetime",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.label.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.label.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.label.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.label.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.label.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.label.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.label.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "label",
+      "derivedField": {
+        "path": "label",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.password.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.password.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.password.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.password.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.password.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.password.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.password.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "password",
+      "derivedField": {
+        "path": "password",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "scopes[]",
+      "derivedField": {
+        "path": "scopes[]",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write"
+          ]
+        },
+        "values": [
+          "*",
+          "workers:read",
+          "workers:write",
+          "kv:read",
+          "kv:write",
+          "d1:read",
+          "d1:write",
+          "r2:read",
+          "r2:write",
+          "queues:read",
+          "queues:write",
+          "hyperdrive:read",
+          "hyperdrive:write",
+          "workflows:read",
+          "workflows:write",
+          "durable-objects:read",
+          "durable-objects:write",
+          "domains:read",
+          "domains:write",
+          "cells:read",
+          "cells:write",
+          "teams:read",
+          "teams:write",
+          "backups:read",
+          "backups:write",
+          "edge:read",
+          "edge:write",
+          "git-deploy:read",
+          "git-deploy:write",
+          "assets:read",
+          "assets:write",
+          "projects:read",
+          "projects:write",
+          "containers:read",
+          "containers:write",
+          "browser-run:read",
+          "browser-run:write",
+          "notifications:read",
+          "notifications:write"
+        ]
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "teamIds[]",
+      "derivedField": {
+        "path": "teamIds[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "teamIds[]",
+      "derivedField": {
+        "path": "teamIds[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "teamIds[]",
+      "derivedField": {
+        "path": "teamIds[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/auth/member-api-keys",
+      "operationPart": "body",
+      "path": "teamIds[]",
+      "derivedField": {
+        "path": "teamIds[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+        }
+      },
+      "base": {
+        "expiresAt": "2025-01-01T00:00:00Z",
+        "label": "valid",
+        "password": "valid",
+        "scopes": [
+          "*"
+        ],
+        "teamIds": [
+          "valid-name"
+        ]
       },
       "input": {
         "kind": "invalid",
@@ -228415,6 +230527,759 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.enabled.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.enabled.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.enabled.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxExpiryDays",
+      "derivedField": {
+        "path": "maxExpiryDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 3651,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxExpiryDays",
+      "derivedField": {
+        "path": "maxExpiryDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxExpiryDays",
+      "derivedField": {
+        "path": "maxExpiryDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 3650
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 3650
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxExpiryDays",
+      "derivedField": {
+        "path": "maxExpiryDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxExpiryDays",
+      "derivedField": {
+        "path": "maxExpiryDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxExpiryDays",
+      "derivedField": {
+        "path": "maxExpiryDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxExpiryDays",
+      "derivedField": {
+        "path": "maxExpiryDays",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 3650,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxKeysPerMember",
+      "derivedField": {
+        "path": "maxKeysPerMember",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 101,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxKeysPerMember",
+      "derivedField": {
+        "path": "maxKeysPerMember",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxKeysPerMember",
+      "derivedField": {
+        "path": "maxKeysPerMember",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 100
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 100
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxKeysPerMember",
+      "derivedField": {
+        "path": "maxKeysPerMember",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxKeysPerMember",
+      "derivedField": {
+        "path": "maxKeysPerMember",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxKeysPerMember",
+      "derivedField": {
+        "path": "maxKeysPerMember",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/member-api-keys/policy",
+      "operationPart": "body",
+      "path": "maxKeysPerMember",
+      "derivedField": {
+        "path": "maxKeysPerMember",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 100,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "enabled": true,
+        "maxExpiryDays": 1,
+        "maxKeysPerMember": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "email-smtp-restrictions",
       "binding": "send-email",
       "layer": "binding-smoke-real-workerd",
@@ -231364,6 +234229,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "e26714ae9c13a24bcca5db82e0460818bed415dfaa6d964c45e379e6847b6f6f",
-  "planDigest": "cbea76d44723a6f458ec7ce0717fc7980dbe67c8ac76182904410f407ed4947f"
+  "definitionsDigest": "43f9412ba29f01afb58dee71eaf61de96b3870b1bfc73e81a433e5ffec7b3f01",
+  "planDigest": "2c516d039c0b7859d0f78f715e4aeaed8f8df35d674c36346f824a3733ea44c7"
 }
