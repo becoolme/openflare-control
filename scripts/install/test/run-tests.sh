@@ -6503,6 +6503,9 @@ EOF
 
 test_ofctl_restore_prepare_and_confirm() {
   test_begin 'ofctl restore validates into staging and applies only an unchanged plan'
+  # Earlier tests leave OPENFLARE_ENV_FILE exported in this shell; restore
+  # refuses an env-file override, so shadow it for this test and its children.
+  local OPENFLARE_ENV_FILE=''
   local root="$TEST_TMP/ofctl-restore"
   mkdir -p "$root"
   local sha plan="$root/plan.json"
