@@ -279,6 +279,116 @@ doctor_check_containers() {
   fi
 }
 
+# ---------------------------------------------------------- standalone trust
+
+doctor_check_trust_mode() {
+  local mode runtime quota runtimes detail runtime_problems=0 quota_problem=0
+  mode=$(doctor_env OPENFLARE_TRUST_MODE single-owner)
+  case $mode in
+    single-owner|shared) ;;
+    *)
+      doctor_report FAIL trust "OPENFLARE_TRUST_MODE must be single-owner or shared (got $mode)" \
+        'run ofctl install --reconfigure with --trust-mode single-owner or --trust-mode shared'
+      return 0
+      ;;
+  esac
+
+  if [[ $(doctor_env OPENFLARE_ENABLE_CONTAINERS 0) != 1 || $(doctor_env OPENFLARE_ENABLE_STANDALONE_CONTAINERS 0) != 1 ]]; then
+    doctor_report PASS trust "mode $mode (Standalone containers disabled)"
+    return 0
+  fi
+
+  runtime=$(doctor_env OF_STANDALONE_RUNTIME runsc)
+  quota=$(doctor_env OF_STANDALONE_ENFORCE_DISK_QUOTA 0)
+  local effective_flags
+  effective_flags=$(standalone_runner_flags_for "$runtime" "$quota")
+  case $runtime in
+    runsc|runc) ;;
+    *)
+      doctor_report FAIL standalone-runtime "OF_STANDALONE_RUNTIME must be runsc or runc (got $runtime)" \
+        'run ofctl install --reconfigure with a valid --standalone-runtime'
+      runtime_problems=1
+      ;;
+  esac
+  case $quota in
+    0|1) ;;
+    *)
+      doctor_report FAIL standalone-quota "OF_STANDALONE_ENFORCE_DISK_QUOTA must be 0 or 1 (got $quota)" \
+        'run ofctl install --reconfigure so the installer re-probes the Docker data root'
+      quota_problem=1
+      ;;
+  esac
+
+  runtimes=''
+  if ((DOCTOR_DOCKER_OK)); then
+    runtimes=$(installer_controlled_docker info --format '{{json .Runtimes}}' 2>/dev/null || true)
+  fi
+  if [[ $mode == shared && $runtime == runc ]]; then
+    doctor_report FAIL standalone-runtime 'shared trust mode is configured with runc, which has no tenant sandbox' \
+      'run ofctl install --reconfigure --trust-mode shared --standalone-runtime runsc after installing gVisor'
+    runtime_problems=1
+  elif [[ $runtime == runsc && $runtimes != *'"runsc"'* ]]; then
+    if [[ $mode == shared ]]; then
+      doctor_report FAIL standalone-runtime 'shared trust mode requires runsc, but dockerd has no runsc runtime' \
+        'install gVisor, register runsc with dockerd, then run ofctl install --reconfigure'
+    else
+      doctor_report WARN standalone-runtime 'OF_STANDALONE_RUNTIME=runsc but dockerd has no runsc runtime' \
+        'install gVisor or reconfigure the single-owner host with --standalone-runtime runc'
+    fi
+    runtime_problems=1
+  elif [[ $runtime == runc ]]; then
+    doctor_report WARN standalone-runtime 'single-owner host uses runc: tenant images have no sandbox from the host kernel' \
+      'install gVisor and reconfigure with --standalone-runtime runsc when database performance permits'
+  fi
+
+  detail='the Docker data root cannot currently enforce project quotas'
+  if standalone_probe_docker_disk_quota; then
+    detail=$STANDALONE_DISK_QUOTA_DETAIL
+    if [[ $quota != 1 ]]; then
+      if [[ $mode == shared ]]; then
+        doctor_report FAIL standalone-quota 'shared trust mode lacks the installer disk-quota proof in the env file' \
+          'run ofctl install --reconfigure so the installer records enforcement and passes --enforce-disk-quota'
+      else
+        doctor_report WARN standalone-quota 'container diskMb is not enforced even though this Docker data root supports it' \
+          'run ofctl install --reconfigure to enable --enforce-disk-quota'
+      fi
+      quota_problem=1
+    fi
+  else
+    detail=$STANDALONE_DISK_QUOTA_DETAIL
+    if [[ $mode == shared ]]; then
+      doctor_report FAIL standalone-quota "shared trust mode cannot enforce container disk quotas: $detail" \
+        'move the Docker data root to XFS mounted with pquota, then run ofctl install --reconfigure'
+    elif [[ $quota == 1 ]]; then
+      doctor_report WARN standalone-quota "the recorded disk-quota enforcement no longer matches the host: $detail" \
+        'run ofctl install --reconfigure to re-probe the Docker data root'
+    else
+      doctor_report WARN standalone-quota "container diskMb is not enforced: $detail" \
+        'for enforcement, move the Docker data root to XFS mounted with pquota and reconfigure'
+    fi
+    quota_problem=1
+  fi
+
+  doctor_report PASS trust "mode $mode; effective flags: $effective_flags"
+}
+
+doctor_check_standalone_public_tcp() {
+  [[ $(doctor_env OPENFLARE_ENABLE_STANDALONE_CONTAINERS) == 1 ]] || return 0
+  local address ports
+  address=$(doctor_env OF_STANDALONE_PUBLIC_TCP_ADDRESS)
+  ports=$(doctor_env OF_STANDALONE_PUBLIC_TCP_PORTS 20000-20999)
+  if [[ $address == off ]]; then
+    doctor_report PASS standalone-tcp 'public TCP off (operator opt-out)'
+    return 0
+  fi
+  if [[ -z $address ]]; then
+    doctor_report WARN standalone-tcp 'public TCP is off, so standalone containers cannot expose a TCP port' \
+      'enable it with install.sh --reconfigure --standalone-public-tcp-address <address>'
+    return 0
+  fi
+  doctor_report PASS standalone-tcp "public TCP $address ports $ports (allow this TCP range in the host firewall / cloud security group)"
+}
+
 # ---------------------------------------------------------- disk and memory
 
 doctor_check_host_resources() {
@@ -763,6 +873,8 @@ installer_doctor_run() {
   if doctor_load_config; then
     doctor_prepare_ca
     doctor_check_containers
+    doctor_check_trust_mode
+    doctor_check_standalone_public_tcp
     doctor_check_host_resources
     doctor_check_clock
     doctor_check_dns

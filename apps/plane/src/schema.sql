@@ -178,6 +178,42 @@ create table if not exists plane_members (
   credential_hash text unique not null,
   revoked_at timestamptz
 );
+
+-- Member API keys (`ofp_`): personal credentials owned by one member. The
+-- plaintext is returned once at creation; only its SHA-256 and a display
+-- prefix are stored. `team_ids` is null for every team the member currently
+-- belongs to, or a JSON array restricting the key to that subset. Effective
+-- access is evaluated on every request from the member's current grants, so
+-- removing a team or revoking the member needs no key rewrite.
+create table if not exists plane_member_api_keys (
+  id text primary key,
+  login text not null references plane_members(login),
+  label text not null,
+  token_hash text not null unique,
+  token_prefix text not null,
+  scopes jsonb not null default '["*"]'::jsonb,
+  team_ids jsonb,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  last_used_at timestamptz
+);
+create index if not exists plane_member_api_keys_login
+  on plane_member_api_keys(login, created_at desc);
+
+-- Operator policy for member API keys. `enabled=false` refuses both minting
+-- and use; expiry and count caps apply to new keys, while existing keys stay
+-- bounded by their own stored expiry.
+create table if not exists plane_member_api_key_policy (
+  id smallint primary key default 1 check (id = 1),
+  enabled boolean not null default true,
+  max_expiry_days integer not null default 90 check (max_expiry_days between 1 and 3650),
+  max_keys_per_member integer not null default 10 check (max_keys_per_member between 1 and 100),
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+insert into plane_member_api_key_policy (id) values (1) on conflict (id) do nothing;
+
 -- Console sign-in sessions (docs/security/authorization-inventory.md). The
 -- browser holds a random 32-byte token in an HttpOnly cookie; only its
 -- SHA-256 is stored, so a database read cannot replay a session. `aal` is
@@ -1814,6 +1850,33 @@ $$;
 -- Kept on the deployment row so the history explains why a deploy waited.
 alter table plane_container_deployments
   add column if not exists pre_deploy_backups jsonb not null default '[]'::jsonb;
+
+
+-- Compressed build-context uploads (image build pipeline §9.1). Rows are
+-- team/cell/name scoped but deliberately do not reference plane_containers:
+-- create-from-upload must be able to use a context before the app exists.
+-- The object key is server-minted from the upload id; bytes live in the
+-- dedicated container-upload object store, never in Postgres.
+create table if not exists plane_container_uploads (
+  upload_id text primary key check (upload_id ~ '^upl_[0-9a-f]{24}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  cell_id text not null,
+  container_name text not null,
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  bytes bigint not null check (bytes >= 0),
+  storage_key text not null check (storage_key ~ '^upl_[0-9a-f]{24}$'),
+  status text not null default 'READY' check (status in ('READY','CONSUMED','EXPIRED')),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  used_at timestamptz
+);
+create index if not exists plane_container_uploads_team
+  on plane_container_uploads(team_id, status, expires_at);
+create index if not exists plane_container_uploads_expiry
+  on plane_container_uploads(expires_at, upload_id) where status <> 'EXPIRED';
+create unique index if not exists plane_container_uploads_ready_digest
+  on plane_container_uploads(team_id, cell_id, container_name, sha256)
+  where status = 'READY';
 -- Container secrets live apart from the worker-keyed plane_secrets (whose
 -- primary key and cascade are on worker_id). Values are SecretsCipher
 -- ciphertext; render-inputs exposes them as `ctrsec:<containerId>:<NAME>`.
@@ -1912,7 +1975,7 @@ begin
   end if;
   if not exists (select 1 from pg_constraint where conname = 'plane_audit_events_actor_kind') then
     alter table plane_audit_events add constraint plane_audit_events_actor_kind
-      check (actor_kind in ('admin', 'api_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
+      check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
   end if;
 end
 $$;
@@ -1921,6 +1984,20 @@ create index if not exists plane_audit_events_time on plane_audit_events(occurre
 create index if not exists plane_audit_events_team_time on plane_audit_events(team_id, occurred_at desc);
 create index if not exists plane_audit_events_action_time on plane_audit_events(action, occurred_at desc);
 create index if not exists plane_audit_events_actor on plane_audit_events(actor_kind, actor_id, id desc);
+
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_audit_events_actor_kind'
+       and pg_get_constraintdef(oid) not like '%member_key%'
+  ) then
+    alter table plane_audit_events drop constraint plane_audit_events_actor_kind;
+    alter table plane_audit_events add constraint plane_audit_events_actor_kind
+      check (actor_kind in ('admin', 'api_key', 'member_key', 'mcp', 'member', 'worker_token', 'cell', 'git_runner', 'system'));
+  end if;
+end
+$$;
 
 -- Append-only: rows are never updated; deletes are allowed only to the
 -- retention sweep, which sets `openflare.audit_prune` locally.
@@ -2106,6 +2183,11 @@ create table if not exists plane_git_preview_settings (
 
 alter table plane_team_quotas
   add column if not exists previews_max integer not null default 10 check (previews_max >= 0);
+
+-- Image-build upload intake quota. NULL means the plane's platform default;
+-- zero disables build-context uploads for the team.
+alter table plane_team_quotas
+  add column if not exists upload_storage_bytes bigint check (upload_storage_bytes >= 0);
 
 -- One row per pull request preview lifetime. Terminal rows (CLOSED, EXPIRED,
 -- DELETED, ORPHANED) are kept for history; at most one live row exists per
@@ -2407,7 +2489,7 @@ create table if not exists plane_volume_backups (
   volume_name text not null default '',
   container_name text not null default '',
   op_id text,
-  kind text not null check (kind in ('manual','scheduled','pre-deploy')),
+  kind text not null check (kind in ('manual','scheduled','pre-deploy','host-change')),
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
@@ -2431,17 +2513,18 @@ alter table plane_volume_backups
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
 alter table plane_volume_backups add column if not exists protected_by text;
 -- The original table shipped with manual/scheduled only; widen the check
--- in place so existing installs accept pre-deploy backups on next boot.
--- Skip the drop/rebuild when the current definition already includes the
--- new value (the fresh-install inline constraint does), so a normal boot
--- does not take an ACCESS EXCLUSIVE lock and table scan for nothing.
+-- in place so existing installs accept pre-deploy and host-change backups on
+-- next boot. Skip the drop/rebuild when the current definition already
+-- includes the newest value (the fresh-install inline constraint does), so a
+-- normal boot does not take an ACCESS EXCLUSIVE lock and table scan for
+-- nothing.
 do $$
 begin
   if exists (
     select 1 from pg_constraint
      where conname = 'plane_volume_backups_kind_check'
        and connamespace = current_schema()::regnamespace
-       and pg_get_constraintdef(oid) not like '%pre-deploy%'
+       and pg_get_constraintdef(oid) not like '%host-change%'
   ) then
     alter table plane_volume_backups drop constraint plane_volume_backups_kind_check;
   end if;
@@ -2451,7 +2534,7 @@ begin
        and connamespace = current_schema()::regnamespace
   ) then
     alter table plane_volume_backups add constraint plane_volume_backups_kind_check
-      check (kind in ('manual','scheduled','pre-deploy'));
+      check (kind in ('manual','scheduled','pre-deploy','host-change'));
   end if;
 end $$;
 create index if not exists plane_volume_backups_protected

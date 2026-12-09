@@ -85,7 +85,7 @@ export async function lockSecondFactors(
 export const MEMBER_CREDENTIAL_REQUIRES_SESSION = {
   code: 'OF_MEMBER_CREDENTIAL_REQUIRES_SESSION',
   message:
-    'Two-factor authentication is enabled for this member, so its ofm_ credential only signs in to the console. Sign in to the console, or ask an administrator for the narrowest credential that does the job: a worker token (ofw_) for one worker, or an API key (ofk_) limited to the scopes needed.',
+    'Two-factor authentication is enabled for this member, so its ofm_ credential only signs in to the console. Sign in to the console, or create a member API key (ofp_) in Security settings limited to the teams and scopes needed.',
 } as const
 
 /** Whether a member's `ofm_` credential may authenticate API calls on its
