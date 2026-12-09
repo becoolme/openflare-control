@@ -1549,7 +1549,7 @@ openflare-git-builder   # ephemeral build image
 - runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
-- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `9215aa49fd7b77328103925e122bd6ef069fd671`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `dbd8df01db143e5320ed2aa613bf51cc7012886e`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖完整十二镜像 train，包括 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
 启用要求：
