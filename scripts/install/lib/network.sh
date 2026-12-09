@@ -97,7 +97,7 @@ detect_primary_egress_ipv4() {
   printf '%s' "$src"
 }
 
-tls_bind_address_is_local() {
+ipv4_address_is_local() {
   local wanted=$1 line addr
   while IFS= read -r line; do
     addr=${line#* inet }
@@ -105,6 +105,10 @@ tls_bind_address_is_local() {
     [[ -n $addr && $addr != "$line" && $addr == "$wanted" ]] && return 0
   done < <(ip -o -4 addr show 2>/dev/null)
   return 1
+}
+
+tls_bind_address_is_local() {
+  ipv4_address_is_local "$1"
 }
 
 resolve_tls_bind_or_die() {
@@ -122,6 +126,40 @@ resolve_tls_bind_or_die() {
   [[ $OF_TLS_BIND != 0.0.0.0 ]] || return 0
   tls_bind_address_is_local "$OF_TLS_BIND" || \
     die_unavailable 'E_TLS_BIND' "OF_TLS_BIND=$OF_TLS_BIND is not assigned to a local IPv4 interface (or iproute2 is unavailable); set the host interface address Traefik should bind"
+}
+
+# Default Standalone public TCP to the host's public IPv4.
+#
+# The cell-level pool publishes nothing until a container owner opens a port in
+# the console, so enabling it on a fresh install does not expose any workload.
+# An explicit address (or the `off` opt-out) always wins; --reconfigure and an
+# existing env file keep whatever was stored, including an empty address, so an
+# upgrade never turns the pool on behind the operator's back. When the resolved
+# public IPv4 is not assigned locally, it is advertised only if the operator
+# supplied it explicitly (the existing NAT acknowledgement); otherwise public
+# TCP stays off and the reason is printed.
+resolve_standalone_public_tcp_or_die() {
+  [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]] || return 0
+
+  if input_is_explicit OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS; then
+    return 0
+  fi
+  [[ -z ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} ]] || return 0
+  [[ ${INSTALLER_RECONFIGURE:-0} != 1 ]] || return 0
+  [[ ! -e ${OPENFLARE_ENV_FILE:-} ]] || return 0
+
+  local address=${OPENFLARE_PUBLIC_IPV4:-}
+  [[ -n $address ]] || return 0
+
+  if [[ ${INSTALLER_PUBLIC_IPV4_SOURCE:-} != explicit ]] && ! ipv4_address_is_local "$address"; then
+    log_warn "public TCP stays off: $address is not assigned to a local IPv4 interface (NAT or split horizon); rerun with --public-ipv4 $address if that address reaches this host through port forwarding, or pass --standalone-public-tcp-address explicitly"
+    return 0
+  fi
+
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=$address
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
+  validate_standalone_public_tcp_or_die
+  log_info "Standalone public TCP: $OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS ports $OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS (open this TCP range in the host firewall / cloud security group)"
 }
 
 assert_not_unacknowledged_nat() {
