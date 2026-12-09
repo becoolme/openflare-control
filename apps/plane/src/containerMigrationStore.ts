@@ -230,6 +230,7 @@ class PostgresContainerMigrationTransaction implements ContainerMigrationTransac
               rollback_origin_state=$7,
               source_cleanup_state=$8,
               terminal_at=$9,
+              confirmation_digest=$10,
               updated_at=now()
         where migration_id=$1`,
       [
@@ -242,6 +243,7 @@ class PostgresContainerMigrationTransaction implements ContainerMigrationTransac
         migration.rollbackOriginState,
         migration.sourceCleanupState,
         migration.terminalAt,
+        migration.confirmationDigest,
       ]
     )
     if ((result.rowCount ?? 0) !== 1) {

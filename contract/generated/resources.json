@@ -1010,6 +1010,11 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1091,6 +1096,21 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1224,6 +1244,11 @@
           "repo": "control",
           "id": "container-exec",
           "source": "contract/definitions/container-exec.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-migration",
+          "source": "contract/definitions/container-migration.v1.json"
         },
         {
           "repo": "control",
@@ -1722,6 +1747,29 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.restartPolicy.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.restartPolicy.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.restartPolicy.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.callerKey.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.targetCellId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.targetCellId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.targetCellId.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations.body.targetCellId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.acknowledgeEndpointChange.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.acknowledgeEndpointChange.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.acknowledgeEndpointChange.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.endpointDiffDigest.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.endpointDiffDigest.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.endpointDiffDigest.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_confirm_cutover.body.endpointDiffDigest.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_migrations_migrationId_rollback.body.reason.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.allowCidrs.wrong-type",

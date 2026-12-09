@@ -1,5 +1,60 @@
 # Changelog
 
+## 2026-12-09 — 0.14.0: ofctl day-2 operations and rollback, standalone container trust tiers, app build groundwork, and template password reveal
+
+0.14.0 is the first stable release after 0.13.0. The Runtime pin stays at OpenFlare `dbd8df0`; this release changes the control plane, console, installer and updater only.
+
+### Operator CLI, installer and updater
+
+- **`ofctl config`, `backup` and `restore`.** `ofctl config` reads and changes non-secret day-2 configuration through the installer's existing `--reconfigure` path. `ofctl backup` drives the backup-runner manual job and copies out a digest-verified artifact. `ofctl restore` wraps `scripts/restore.sh` in a two-step prepare/confirm flow.
+- **Operator-triggered rollback.** The updater gains `POST /v1/rollback` and a read-only preview, and `ofctl rollback [--to TAG]` drives them. Only the previous release recorded by the latest succeeded upgrade is admitted. The rollback needs exact confirmation, is refused while another job is active, and is refused when the plane schema changed between the two releases. Data is never restored automatically. `--dry-run` prints the planned action without creating a job.
+- **The updater replaces the installed `ofctl` after a verified upgrade.** Once the release train converges, the updater downloads the target tag's `ofctl` and checks the published sha256 and the sigstore bundle with the pinned cosign verifier. It then atomically replaces the binary at `OPENFLARE_OFCTL_PATH` (default `/usr/local/bin/ofctl`). A failed replacement is logged but does not undo a successful platform upgrade.
+- **Standalone container trust tiers.** Installs choose an explicit `single-owner` or `shared` tier, and the choice is carried through install, reconfigure, compose, upgrades and `doctor`.
+  - `single-owner` prefers gVisor and falls back to `runc` with a warning.
+  - `shared` fails closed unless both gVisor and enforceable disk quotas are present.
+  - Switching tiers explains the recreation and security consequences and requires confirmation before anything is changed.
+- **Volume backups before host-level changes.** When `--reconfigure` changes the derived `of-container-runner` flags, including a disk-quota flip, the installer first takes one protected backup of each live standalone volume. Containers are stopped for the backup by default. `--host-change-backup live` skips the stop, and `--skip-host-change-backup` is an explicit, confirmed opt-out.
+
+### Containers
+
+- **Reveal template database passwords on demand.** `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal` returns the generated password of a template database container, plus connection strings rendered with it.
+  - Access uses the existing container-write boundary and the new `containers.secret.reveal` step-up action (sensitive reads).
+  - MCP is refused.
+  - Responses are `no-store`, and the audit record never contains the value.
+  - The console app overview has a Show/Hide control, and the create banner no longer says the password can never be read again.
+- **Clearer public TCP allow-lists.** The expose dialog explains CIDR notation with single-address and internet-wide examples, and says that `0.0.0.0/0` or `::/0` needs explicit confirmation. The plane returns actionable messages for malformed CIDRs and for a missing `confirmOpenToInternet`.
+- **Resumable cross-cell migrations (control-plane state).** Migration attempts are persisted as a state machine that survives control-plane crashes and resumes through stored idempotency state. Every transition emits a migration event and a platform audit record. Real cell operations will be connected later.
+- **Image build deployment schema.** This adds the queue and deployment metadata schema that build enqueueing will use. Standalone deployment objects now expose lifecycle and source metadata. Existing deployments migrate as active image deployments, and rows that cannot be deployed are ignored by rollback and desired-state rendering.
+
+### App builds and git deployment
+
+- **Detection previews.** The plane previews `openflare-app-build` detection without building anything, in two places:
+  - For a GitHub App repository branch and root directory, it reads the tree through the installation token instead of cloning. The result includes Dockerfile presence and a port hint.
+  - For an uploaded build context, a bounded tar parser streams the stored archive without extracting it. This endpoint keeps the upload route's authorization and fails closed while `PLANE_IMAGE_BUILDS` is off.
+- **CLI upload card in New app.** The source chooser shows the `of apps deploy` command for the selected cell and team. The new read-only `GET /api/v1/image-builds/settings` endpoint reports whether image builds are enabled and returns the upload limits.
+- **Generalized repository binding targets.** A git repository binding can now target either a Worker or an app/standalone container. Existing bindings migrate as `target_type='worker'` and behave as before. Responses add a normalized `target` object and keep the legacy Worker fields. Enqueue, redeploy and preview remain Worker-only for now.
+
+### Analytics and console
+
+- **Per-hostname traffic analytics (control-plane half).** This adds:
+  - a bounded minute-snapshot ingest channel, with idempotent storage and daily rollups;
+  - a team-scoped read API;
+  - a per-project Top Paths opt-in;
+  - a Worker Analytics tab in the console.
+
+  The cell runtime still does the counting.
+
+- **Console polish.** The Alerts page and the firing-alert banner follow the console's page, form and table conventions and show readable alert details. On the Worker Deployments tab, "Compare versions" is now a per-row dialog, and the raw publication history section has been removed.
+
+### Security
+
+- **Public-only egress for Hyperdrive and Postgres endpoints.** The control plane rejects non-public hosts for Hyperdrive origins and Postgres HTTP endpoints.
+- **Reduced container agent capabilities.** In the all-in-one container overlays, `of-container-agent` and `of-container-runner` drop all default Linux capabilities and add back only `NET_ADMIN`.
+
+### Upgrade notes
+
+- This release adds plane schema migrations for analytics, git binding targets, image build deployments and container migrations. `ofctl rollback` therefore refuses to roll a 0.14.0 plane back to 0.13.0. Take a backup (`ofctl backup`) before upgrading.
+
 ## 2026-12-09 — 0.13.0: member API keys, the ofctl operator CLI, passkey step-up security, and standalone container operations
 
 0.13.0 is the first stable release after 0.12.1. It advances the Runtime pin to OpenFlare `dbd8df0` and carries the standalone-container public TCP repairs needed for a multi-network all-in-one cell: the TCP ingress now sees runner socket state, and the container gateway keeps DNS running while retrying an HTTP bind conflict.

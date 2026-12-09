@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  confirmContainerMigrationCutover,
   driveContainerMigrationOnce,
   requestContainerMigrationRollback,
   type ContainerMigrationEventInput,
@@ -398,6 +399,46 @@ describe('container migration driver', () => {
     expect(store.migration.state).toBe('rolled-back')
     expect(store.migration.terminalAt).not.toBeNull()
   })
+
+  it('confirms cutover from awaiting-cutover and records the endpoint-diff digest', async () => {
+    const digest = 'c'.repeat(64)
+    const store = new MemoryStore(migrationFixture('awaiting-cutover'))
+    const confirmed = await confirmContainerMigrationCutover(store, 'mig_test', {
+      confirmationDigest: digest,
+      actorKind: 'member',
+      actorId: 'operator',
+    })
+    expect(confirmed.state).toBe('cutover')
+    expect(confirmed.confirmationDigest).toBe(digest)
+    expect(store.migration.state).toBe('cutover')
+    expect(store.migration.confirmationDigest).toBe(digest)
+    expect(store.events.at(-1)?.event).toMatchObject({
+      kind: 'state',
+      state: 'cutover',
+      auditPlatform: true,
+      actorKind: 'member',
+      actorId: 'operator',
+    })
+    expect(store.events.at(-1)?.event.details).toMatchObject({
+      from: 'awaiting-cutover',
+      to: 'cutover',
+      confirmationDigest: digest,
+    })
+  })
+
+  it.each(['planned', 'verifying', 'cutover', 'done', 'rolling-back', 'rolled-back'] as const)(
+    'rejects cutover confirmation from %s',
+    async (state) => {
+      const store = new MemoryStore(migrationFixture(state))
+      await expect(
+        confirmContainerMigrationCutover(store, 'mig_test', {
+          confirmationDigest: 'c'.repeat(64),
+        })
+      ).rejects.toThrow(ContainerMigrationTransitionError)
+      expect(store.migration.state).toBe(state)
+      expect(store.migration.confirmationDigest).toBeNull()
+    }
+  )
 
   it.each(['cutover', 'done', 'rolling-back', 'rolled-back'] as const)(
     'rejects rollback once rollback is closed from %s',

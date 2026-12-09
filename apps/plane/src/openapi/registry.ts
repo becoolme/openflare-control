@@ -21,6 +21,15 @@ import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
+import {
+  confirmContainerMigrationCutoverInput,
+  createContainerMigrationInput,
+  requestContainerMigrationRollbackInput,
+} from '../admin/containerMigrations.js'
+import {
+  CONTAINER_MIGRATION_STATES,
+  CONTAINER_MIGRATION_STEP_STATUSES,
+} from '../containerMigrationState.js'
 import { composeDeployInput, composeImportInput } from '../admin/standaloneContainers.js'
 import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
@@ -949,6 +958,67 @@ export const ContainerExec = named(
       .nullable(),
   }),
   'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
+)
+
+export const ContainerMigration = named(
+  'ContainerMigration',
+  z.looseObject({
+    migrationId: z.string(),
+    containerId: z.string(),
+    containerName: z.string(),
+    teamId: z.string(),
+    environmentId: z.string(),
+    sourceCellId: z.string(),
+    targetCellId: z.string(),
+    state: z.enum(CONTAINER_MIGRATION_STATES),
+    deploymentId: z.string(),
+    imageDigest: z.string(),
+    specSha256: z.string(),
+    envSnapshotId: z.string().nullable(),
+    sourceCommit: z.string().nullable(),
+    callerKey: z.string(),
+    publicTcpPlan: z.looseObject({}),
+    endpointDiffDigest: z
+      .string()
+      .describe(
+        'Digest of the planned public TCP endpoint diff; a cutover confirmation must send this exact value.'
+      ),
+    confirmationDigest: z.string().nullable(),
+    sourceRetainUntil: timestamp,
+    sourceCleanupState: z.enum(['pending', 'retained', 'cleaned', 'skipped']),
+    errorCode: z.string().nullable(),
+    errorMessage: z.string().nullable(),
+    conflict: z.looseObject({}).nullable(),
+    retryCount: z.number().int(),
+    rollbackOriginState: z.enum(CONTAINER_MIGRATION_STATES).nullable(),
+    actorKind: z.string(),
+    actorId: z.string(),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    terminalAt: timestamp,
+  }),
+  'One planned or in-flight cross-cell migration of a standalone container, frozen to one deployment. ' +
+    'The state machine advances through planned, quiescing, moving-data, deploying, verifying, ' +
+    'awaiting-cutover, cutover and done, with rolling-back reachable before cutover.'
+)
+
+export const ContainerMigrationStep = named(
+  'ContainerMigrationStep',
+  z.looseObject({
+    stepKey: z.string(),
+    attempt: z.number().int(),
+    status: z.enum(CONTAINER_MIGRATION_STEP_STATUSES),
+    idempotencyKey: z.string(),
+    cellOpId: z.string().nullable(),
+    publicationCellId: z.string().nullable(),
+    publicationRevision: z.number().int().nullable(),
+    output: z.looseObject({}).nullable(),
+    error: z.looseObject({}).nullable(),
+    createdAt: timestamp,
+    startedAt: timestamp,
+    finishedAt: timestamp,
+  }),
+  'One persisted migration step attempt with its bounded, audit-safe output and error evidence.'
 )
 
 export const Op = named(
@@ -2478,6 +2548,53 @@ export const contracts: Record<string, OperationContract> = {
   [`GET ${C}/:name/exec/:execId`]: {
     summary: 'Get a mediated exec operation and bounded output',
     response: z.looseObject({ exec: ContainerExec }),
+  },
+  [`POST ${C}/:name/migrations`]: {
+    summary: 'Plan a cross-cell migration of a standalone container',
+    description:
+      'Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or ' +
+      'incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the ' +
+      '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
+      'when the container exposes ports), hold a registered edge endpoint when verified hostnames exist, ' +
+      'and have no same-name container or source service-binding consumer. The same `callerKey` with the ' +
+      'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
+      'workload; step executors drive the persisted state machine separately.',
+    body: createContainerMigrationInput,
+    status: 201,
+    alsoStatus: [200],
+    response: z.looseObject({
+      migration: ContainerMigration,
+      resumed: z.boolean().optional(),
+    }),
+  },
+  [`GET ${C}/:name/migrations/:migrationId`]: {
+    summary: 'Get a container migration and its step evidence',
+    description:
+      'Returns the frozen deployment coordinates, the public TCP plan with the endpoint-diff digest a ' +
+      'cutover confirmation must bind to, the current error/conflict summary and every persisted step attempt.',
+    response: z.looseObject({
+      migration: ContainerMigration,
+      steps: z.array(ContainerMigrationStep),
+    }),
+  },
+  [`POST ${C}/:name/migrations/:migrationId/rollback`]: {
+    summary: 'Request rollback of a container migration before cutover',
+    description:
+      'Transitions the migration to `rolling-back`; the driver then compensates back to the source. ' +
+      '409 `OF_CONTAINER_MIGRATION_INVALID_TRANSITION` once cutover has been entered or the migration is terminal.',
+    body: requestContainerMigrationRollbackInput,
+    bodyOptional: true,
+    response: z.looseObject({ migration: ContainerMigration }),
+  },
+  [`POST ${C}/:name/migrations/:migrationId/confirm-cutover`]: {
+    summary: 'Confirm cutover of a container migration awaiting confirmation',
+    description:
+      'Enters `cutover` (the point of no return) only from `awaiting-cutover` and only when ' +
+      '`endpointDiffDigest` equals the digest of the planned endpoint diff returned by the get operation. ' +
+      'When the public TCP address changes, `acknowledgeEndpointChange: true` is also required. The ' +
+      'placement transaction itself is executed by the migration driver.',
+    body: confirmContainerMigrationCutoverInput,
+    response: z.looseObject({ migration: ContainerMigration }),
   },
   // ------------------------------------------------------- certificates
   'GET /api/v1/certificates': {

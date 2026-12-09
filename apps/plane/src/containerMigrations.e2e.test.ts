@@ -1,0 +1,572 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
+/**
+ * Cross-cell container migration management API: planned creation from the
+ * active frozen deployment (legacy deployments refused), target-cell
+ * capability preflight, idempotent resume by caller key, scoped reads,
+ * pre-cutover rollback requests and endpoint-diff-bound cutover
+ * confirmation. Step execution itself is covered by the driver tests; here
+ * the state is advanced with guarded SQL updates where a test needs a
+ * later state.
+ */
+import { readFile } from 'node:fs/promises'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { Pool } from 'pg'
+import type { BundleStore } from 'openflare-control'
+import { createApp } from './routes.js'
+import { createPlaneStore } from './store.js'
+import { resolvePlaneSigningKey } from './signing.js'
+import { createSecretsCipher } from './secretsCipher.js'
+import { testMetricsStore } from './metrics/testing.js'
+import { MemoryContainerUploadStore } from './containerUploadStore.js'
+import {
+  buildEnvSnapshot,
+  encryptEnvSnapshot,
+  specWithFrozenEnv,
+} from './containerRollbackState.js'
+import { containerMigrationInputHash } from './containerMigrationDriver.js'
+import type { ContainerSpec } from './containerSpec.js'
+
+const url = process.env.DATABASE_URL
+const maybe = url ? describe : describe.skip
+const ADMIN = 'migration-admin-token-0123456789abcdef01'
+const DIGEST_HEX = 'a'.repeat(64)
+
+class NoBundles implements BundleStore {
+  async put() {
+    return { key: 'x', sha256: 'f'.repeat(64) }
+  }
+  async get() {
+    return null
+  }
+}
+
+interface Fixture {
+  name: string
+  containerId: string
+  deploymentId: string
+  spec: ContainerSpec
+  snapshotId: string
+  path: string
+}
+
+maybe('container migration management API e2e', () => {
+  let pool: Pool
+  let app: ReturnType<typeof createApp>
+  const cipher = createSecretsCipher('migration-secrets-key-test-000001')
+  const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e4)}`
+  const team = `mig538-team-${suffix}`
+  const project = `mig538-prj-${suffix}`
+  const environment = `mig538-env-${suffix}`
+  const environment2 = `mig538-env2-${suffix}`
+  const source = `mig538-src-${suffix}`
+  const target = `mig538-tgt-${suffix}`
+  const otherTarget = `mig538-other-${suffix}`
+  const bare = `mig538-bare-${suffix}`
+  const noTcp = `mig538-notcp-${suffix}`
+  const noPublic = `mig538-nopub-${suffix}`
+  const draining = `mig538-drain-${suffix}`
+  const edgeTarget = `mig538-edge-${suffix}`
+  const publicTcp = (address: string) => ({
+    standaloneContainersPublicTcp: { address, portRange: [20000, 29999] },
+  })
+
+  async function call(method: string, path: string, body?: unknown) {
+    const res = await app.request(path, {
+      method,
+      headers: { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    return { status: res.status, body: text ? (JSON.parse(text) as any) : null }
+  }
+
+  async function addCell(id: string, capabilities: unknown, status = 'ACTIVE') {
+    await pool.query(
+      'insert into plane_cells (cell_id, cluster_id, capabilities, status) values ($1,$1,$2::jsonb,$3) on conflict (cell_id) do nothing',
+      [id, JSON.stringify(capabilities), status]
+    )
+  }
+
+  let counter = 0
+  async function makeContainer(
+    opts: {
+      frozen?: boolean
+      tcp?: boolean
+      publicPort?: boolean
+      verifiedHostname?: boolean
+      corruptSnapshot?: boolean
+    } = {}
+  ): Promise<Fixture> {
+    counter += 1
+    const name = `migapp${counter}`
+    const containerId = `ctr_mig538_${suffix}_${counter}`
+    const deploymentId = `dep_mig538_${suffix}_${counter}`
+    const snapshotId = `env_mig538_${suffix}_${counter}`
+    const spec: ContainerSpec = {
+      image: `example.test/app@sha256:${DIGEST_HEX}`,
+      env: [{ name: 'MODE', value: 'prod' }],
+      ports: [
+        { name: 'http', containerPort: 8080, protocol: 'http' },
+        ...(opts.tcp || opts.publicPort
+          ? [{ name: 'db', containerPort: 5432, protocol: 'tcp' as const }]
+          : []),
+      ],
+      instance: { vcpuMicros: 250_000, memoryMib: 1024, diskMb: 4000 },
+      replicas: 1,
+      volumes: [],
+      restartPolicy: 'always',
+    }
+    const frozen = opts.frozen !== false
+    const snapshot = buildEnvSnapshot(spec, [])
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name, active_deployment_id)
+       values ($1,$2,$3,$4,$5,$6)`,
+      [containerId, team, source, environment, name, deploymentId]
+    )
+    if (frozen) {
+      await pool.query(
+        'insert into plane_container_env_snapshots (snapshot_id, container_id, ciphertext) values ($1,$2,$3)',
+        [
+          snapshotId,
+          containerId,
+          opts.corruptSnapshot ? 'not-sealed' : encryptEnvSnapshot(cipher, snapshot),
+        ]
+      )
+    }
+    await pool.query(
+      `insert into plane_container_deployments
+         (deployment_id, container_id, spec, cause, created_by, image_digest, freeze_state,
+          env_snapshot_id, env_keys, source_commit, status, source, activated_at)
+       values ($1,$2,$3::jsonb,'CREATE','migration-test',$4,$5,$6,$7::jsonb,$8,'ACTIVE','image',now())`,
+      [
+        deploymentId,
+        containerId,
+        JSON.stringify(spec),
+        frozen ? `sha256:${DIGEST_HEX}` : null,
+        frozen ? 'frozen' : 'legacy',
+        frozen ? snapshotId : null,
+        JSON.stringify(['MODE']),
+        'abc1234',
+      ]
+    )
+    if (opts.publicPort) {
+      await pool.query(
+        `insert into plane_container_public_ports
+           (cluster_id, team_id, container_id, port_name, host_port, allow_cidrs, created_by)
+         values ($1,$2,$3,'db',$4,$5::jsonb,'migration-test')`,
+        [source, team, containerId, 21000 + counter, JSON.stringify(['203.0.113.0/24'])]
+      )
+    }
+    if (opts.verifiedHostname) {
+      await pool.query(
+        `insert into plane_hostnames (id, hostname, container_id, container_port, status, kind, team_id)
+         values ($1,$2,$3,'http','VERIFIED','MANAGED',$4)`,
+        [
+          `hos_mig538_${suffix}_${counter}`,
+          `mig${counter}-${suffix}.example.test`,
+          containerId,
+          team,
+        ]
+      )
+    }
+    return {
+      name,
+      containerId,
+      deploymentId,
+      spec,
+      snapshotId,
+      path: `/api/v1/cells/${source}/teams/${team}/containers/${name}`,
+    }
+  }
+
+  async function createMigration(fixture: Fixture, targetCellId: string, callerKey: string) {
+    return call('POST', `${fixture.path}/migrations`, { targetCellId, callerKey })
+  }
+
+  async function advanceTo(fixture: Fixture, migrationId: string, states: string[]) {
+    for (const state of states)
+      await pool.query('update plane_container_migrations set state=$2 where migration_id=$1', [
+        migrationId,
+        state,
+      ])
+    void fixture
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: url })
+    await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    app = createApp({
+      store: createPlaneStore(pool),
+      pool,
+      adminToken: ADMIN,
+      signing: resolvePlaneSigningKey('migration-signing-secret-test-00001'),
+      secrets: cipher,
+      bundleStore: new NoBundles(),
+      metrics: testMetricsStore(),
+      containerUploadStore: new MemoryContainerUploadStore(),
+    })
+    await pool.query(
+      'insert into plane_teams (team_id, name) values ($1,$2) on conflict do nothing',
+      [team, team]
+    )
+    await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$3)', [
+      project,
+      team,
+      project,
+    ])
+    await pool.query(
+      'insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)',
+      [environment, project, 'production']
+    )
+    await pool.query(
+      'insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$3)',
+      [environment2, project, 'staging']
+    )
+    await addCell(source, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      ...publicTcp('192.0.2.10'),
+    })
+    await addCell(target, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      ...publicTcp('192.0.2.20'),
+    })
+    await addCell(otherTarget, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      ...publicTcp('192.0.2.30'),
+    })
+    await addCell(bare, { standaloneContainers: false })
+    await addCell(noTcp, { standaloneContainers: true })
+    await addCell(noPublic, { standaloneContainers: true, containerTcpPorts: true })
+    await addCell(draining, { standaloneContainers: true, ...publicTcp('192.0.2.40') }, 'DRAINING')
+    await addCell(edgeTarget, {
+      standaloneContainers: true,
+      containerTcpPorts: true,
+      ...publicTcp('192.0.2.50'),
+    })
+    for (const cell of [target, otherTarget])
+      await pool.query(
+        'insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2::jsonb) on conflict do nothing',
+        [cell, JSON.stringify(['192.0.2.99:443'])]
+      )
+  }, 60_000)
+
+  afterAll(async () => {
+    await pool.end()
+  })
+
+  it('creates a planned migration freezing the active deployment and resumes by caller key', async () => {
+    const fixture = await makeContainer({ tcp: true, publicPort: true })
+    const snapshot = buildEnvSnapshot(fixture.spec, [])
+    const expectedSpecSha = containerMigrationInputHash(
+      specWithFrozenEnv(fixture.spec, snapshot) as never
+    )
+
+    const created = await createMigration(fixture, target, 'create-1')
+    expect(created.status, JSON.stringify(created.body)).toBe(201)
+    const migration = created.body.data.migration
+    expect(migration).toMatchObject({
+      containerId: fixture.containerId,
+      containerName: fixture.name,
+      teamId: team,
+      environmentId: environment,
+      sourceCellId: source,
+      targetCellId: target,
+      state: 'planned',
+      deploymentId: fixture.deploymentId,
+      imageDigest: DIGEST_HEX,
+      specSha256: expectedSpecSha,
+      envSnapshotId: fixture.snapshotId,
+      sourceCommit: 'abc1234',
+      callerKey: 'create-1',
+      sourceCleanupState: 'pending',
+      retryCount: 0,
+      confirmationDigest: null,
+    })
+    expect(migration.publicTcpPlan).toMatchObject({
+      ports: [{ portName: 'db', allowCidrs: ['203.0.113.0/24'] }],
+      sourceAddress: '192.0.2.10',
+      targetAddress: '192.0.2.20',
+    })
+    expect(migration.endpointDiffDigest).toMatch(/^[0-9a-f]{64}$/)
+
+    const audit = await pool.query(
+      "select count(*)::int as n from plane_audit_events where action='container.migration.state' and resource_id=$1",
+      [migration.migrationId]
+    )
+    expect(audit.rows[0].n).toBeGreaterThanOrEqual(1)
+
+    const read = await call('GET', `${fixture.path}/migrations/${migration.migrationId}`)
+    expect(read.status).toBe(200)
+    expect(read.body.data.migration.migrationId).toBe(migration.migrationId)
+    expect(read.body.data.migration.endpointDiffDigest).toBe(migration.endpointDiffDigest)
+    expect(read.body.data.steps).toEqual([])
+
+    const resumed = await createMigration(fixture, target, 'create-1')
+    expect(resumed.status).toBe(200)
+    expect(resumed.body.data).toMatchObject({
+      resumed: true,
+      migration: { migrationId: migration.migrationId },
+    })
+
+    const conflict = await createMigration(fixture, otherTarget, 'create-1')
+    expect(conflict.status).toBe(409)
+    expect(conflict.body.error.code).toBe('OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT')
+
+    const active = await createMigration(fixture, target, 'create-2')
+    expect(active.status).toBe(409)
+    expect(active.body.error.code).toBe('OF_CONTAINER_MIGRATION_ACTIVE_EXISTS')
+  })
+
+  it('validates the create body and container scope', async () => {
+    const fixture = await makeContainer()
+    for (const body of [
+      {},
+      { targetCellId: target },
+      { targetCellId: 'Bad_Cell!', callerKey: 'x' },
+      { targetCellId: target, callerKey: 'x', privileged: true },
+      { targetCellId: source, callerKey: 'x' },
+    ]) {
+      const res = await call('POST', `${fixture.path}/migrations`, body)
+      expect(res.status, JSON.stringify(body)).toBe(400)
+    }
+    const missing = await call(
+      'POST',
+      `/api/v1/cells/${source}/teams/${team}/containers/nope/migrations`,
+      { targetCellId: target, callerKey: 'x' }
+    )
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
+  })
+
+  it('refuses legacy and incompletely frozen deployments', async () => {
+    const legacy = await makeContainer({ frozen: false })
+    const refused = await createMigration(legacy, target, 'legacy-1')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN')
+
+    const corrupt = await makeContainer({ corruptSnapshot: true })
+    const corruptRes = await createMigration(corrupt, target, 'corrupt-1')
+    expect(corruptRes.status).toBe(409)
+    expect(corruptRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN')
+
+    for (const fixture of [legacy, corrupt]) {
+      const count = await pool.query(
+        'select count(*)::int as n from plane_container_migrations where container_id=$1',
+        [fixture.containerId]
+      )
+      expect(count.rows[0].n).toBe(0)
+    }
+  })
+
+  it('preflights the target cell: existence, status and capabilities', async () => {
+    const unknown = await makeContainer()
+    const unknownRes = await createMigration(unknown, `mig538-nope-${suffix}`, 't-unknown')
+    expect(unknownRes.status).toBe(404)
+    expect(unknownRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_TARGET_NOT_FOUND')
+
+    const bareFixture = await makeContainer()
+    const bareRes = await createMigration(bareFixture, bare, 't-bare')
+    expect(bareRes.status).toBe(409)
+    expect(bareRes.body.error.code).toBe('standalone_containers_unsupported')
+
+    const drainingFixture = await makeContainer()
+    const drainingRes = await createMigration(drainingFixture, draining, 't-draining')
+    expect(drainingRes.status).toBe(409)
+    expect(drainingRes.body.error.code).toBe('OF_CONTAINER_MIGRATION_TARGET_NOT_ACTIVE')
+
+    const tcpFixture = await makeContainer({ tcp: true })
+    const tcpRes = await createMigration(tcpFixture, noTcp, 't-notcp')
+    expect(tcpRes.status).toBe(409)
+    expect(tcpRes.body.error.code).toBe('container_tcp_ports_unsupported')
+    const httpFixture = await makeContainer()
+    const httpRes = await createMigration(httpFixture, noTcp, 't-http-ok')
+    expect(httpRes.status).toBe(201)
+
+    const pubFixture = await makeContainer({ tcp: true, publicPort: true })
+    const pubRes = await createMigration(pubFixture, noPublic, 't-nopub')
+    expect(pubRes.status).toBe(409)
+    expect(pubRes.body.error.code).toBe('public_tcp_unsupported')
+  })
+
+  it('requires an edge endpoint when verified hostnames exist, and a free target name', async () => {
+    const edgeFixture = await makeContainer({ verifiedHostname: true })
+    const refused = await createMigration(edgeFixture, edgeTarget, 't-edge')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_TARGET_NO_EDGE')
+    await pool.query(
+      'insert into plane_cell_endpoints (cell_id, endpoints) values ($1,$2::jsonb) on conflict (cell_id) do update set endpoints=excluded.endpoints, updated_at=now()',
+      [edgeTarget, JSON.stringify(['192.0.2.51:443'])]
+    )
+    const accepted = await createMigration(edgeFixture, edgeTarget, 't-edge')
+    expect(accepted.status).toBe(201)
+
+    const clashFixture = await makeContainer()
+    await pool.query(
+      `insert into plane_containers (container_id, team_id, cluster_id, environment_id, name)
+       values ($1,$2,$3,$4,$5)`,
+      [`ctr_mig538_clash_${suffix}`, team, target, environment2, clashFixture.name]
+    )
+    const clash = await createMigration(clashFixture, target, 't-clash')
+    expect(clash.status).toBe(409)
+    expect(clash.body.error.code).toBe('OF_CONTAINER_MIGRATION_TARGET_CONFLICT')
+  })
+
+  it('refuses service-binding consumers on the source cell', async () => {
+    const fixture = await makeContainer()
+    const workerName = `consumer${counter}`
+    const worker = `${team}:${workerName}`
+    const version = `ver_mig538_${suffix}`
+    await pool.query(
+      `insert into plane_workers (id, team_id, cluster_id, name, environment_id, active_version_id)
+       values ($1,$2,$3,$4,$5,$6)`,
+      [worker, team, source, workerName, environment, version]
+    )
+    await pool.query(
+      `insert into plane_versions (version_id, worker_id, bundle_sha256, bindings_fingerprint, status, row)
+       values ($1,$2,$3,$4,'ACTIVE',$5::jsonb)`,
+      [
+        version,
+        worker,
+        'd'.repeat(64),
+        'e'.repeat(64),
+        JSON.stringify({
+          bindings: [{ type: 'SERVICE', name: 'BACKEND', resourceId: `${team}:${fixture.name}` }],
+        }),
+      ]
+    )
+    const refused = await createMigration(fixture, target, 't-consumer')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_MIGRATION_SERVICE_CONSUMERS')
+
+    await pool.query('delete from plane_workers where id=$1', [worker])
+    const accepted = await createMigration(fixture, target, 't-consumer')
+    expect(accepted.status).toBe(201)
+  })
+
+  it('requests rollback once, scopes reads to the container, and rejects repeats', async () => {
+    const fixture = await makeContainer()
+    const other = await makeContainer()
+    const created = await createMigration(fixture, target, 'rb-1')
+    expect(created.status).toBe(201)
+    const migrationId = created.body.data.migration.migrationId
+
+    const missing = await call('POST', `${fixture.path}/migrations/mig_nope/rollback`, {})
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('OF_CONTAINER_MIGRATION_NOT_FOUND')
+
+    const crossContainer = await call('GET', `${other.path}/migrations/${migrationId}`)
+    expect(crossContainer.status).toBe(404)
+    expect(crossContainer.body.error.code).toBe('OF_CONTAINER_MIGRATION_NOT_FOUND')
+
+    const rolled = await call('POST', `${fixture.path}/migrations/${migrationId}/rollback`, {
+      reason: 'operator aborted',
+    })
+    expect(rolled.status).toBe(200)
+    expect(rolled.body.data.migration).toMatchObject({
+      state: 'rolling-back',
+      rollbackOriginState: 'planned',
+    })
+
+    const again = await call('POST', `${fixture.path}/migrations/${migrationId}/rollback`, {})
+    expect(again.status).toBe(409)
+    expect(again.body.error.code).toBe('OF_CONTAINER_MIGRATION_INVALID_TRANSITION')
+  })
+
+  it('confirms cutover only with the current endpoint-diff digest and acknowledgement', async () => {
+    const fixture = await makeContainer({ tcp: true, publicPort: true })
+    const created = await createMigration(fixture, target, 'cut-1')
+    expect(created.status).toBe(201)
+    const migrationId = created.body.data.migration.migrationId
+    const digest = created.body.data.migration.endpointDiffDigest
+
+    await pool.query(
+      `insert into plane_container_migration_steps
+         (migration_id, step_key, attempt, input_hash, input, status, idempotency_key, output, created_at, started_at, finished_at)
+       values ($1,'planned',1,$2,'{}'::jsonb,'DONE',$3,'{"ok":true}'::jsonb,now(),now(),now())`,
+      [migrationId, 'a'.repeat(64), `${migrationId}:planned:1`]
+    )
+
+    const wrong = await call('POST', `${fixture.path}/migrations/${migrationId}/confirm-cutover`, {
+      endpointDiffDigest: 'f'.repeat(64),
+      acknowledgeEndpointChange: true,
+    })
+    expect(wrong.status).toBe(409)
+    expect(wrong.body.error.code).toBe('OF_CONTAINER_MIGRATION_CONFIRMATION_MISMATCH')
+
+    await advanceTo(fixture, migrationId, [
+      'quiescing',
+      'moving-data',
+      'deploying',
+      'verifying',
+      'awaiting-cutover',
+    ])
+
+    const unacknowledged = await call(
+      'POST',
+      `${fixture.path}/migrations/${migrationId}/confirm-cutover`,
+      { endpointDiffDigest: digest }
+    )
+    expect(unacknowledged.status).toBe(400)
+    expect(unacknowledged.body.error.code).toBe('OF_CONFIRMATION_REQUIRED')
+
+    const confirmed = await call(
+      'POST',
+      `${fixture.path}/migrations/${migrationId}/confirm-cutover`,
+      { endpointDiffDigest: digest, acknowledgeEndpointChange: true }
+    )
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.data.migration).toMatchObject({
+      state: 'cutover',
+      confirmationDigest: digest,
+    })
+
+    const read = await call('GET', `${fixture.path}/migrations/${migrationId}`)
+    expect(read.body.data.migration.confirmationDigest).toBe(digest)
+    expect(read.body.data.steps).toHaveLength(1)
+    expect(read.body.data.steps[0]).toMatchObject({
+      stepKey: 'planned',
+      status: 'DONE',
+      output: { ok: true },
+    })
+
+    const again = await call('POST', `${fixture.path}/migrations/${migrationId}/confirm-cutover`, {
+      endpointDiffDigest: digest,
+      acknowledgeEndpointChange: true,
+    })
+    expect(again.status).toBe(409)
+    expect(again.body.error.code).toBe('OF_CONTAINER_MIGRATION_INVALID_TRANSITION')
+
+    const rollback = await call('POST', `${fixture.path}/migrations/${migrationId}/rollback`, {})
+    expect(rollback.status).toBe(409)
+    expect(rollback.body.error.code).toBe('OF_CONTAINER_MIGRATION_INVALID_TRANSITION')
+  })
+
+  it('confirms cutover without an endpoint acknowledgement when nothing is exposed', async () => {
+    const fixture = await makeContainer()
+    const created = await createMigration(fixture, target, 'cut-2')
+    expect(created.status).toBe(201)
+    const migrationId = created.body.data.migration.migrationId
+    await advanceTo(fixture, migrationId, [
+      'quiescing',
+      'moving-data',
+      'deploying',
+      'verifying',
+      'awaiting-cutover',
+    ])
+    const confirmed = await call(
+      'POST',
+      `${fixture.path}/migrations/${migrationId}/confirm-cutover`,
+      { endpointDiffDigest: created.body.data.migration.endpointDiffDigest }
+    )
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.data.migration.state).toBe('cutover')
+  })
+})

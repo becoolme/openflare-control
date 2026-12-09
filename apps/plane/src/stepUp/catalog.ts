@@ -291,6 +291,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`DELETE ${CELL}/hyperdrive/:hyperdriveId`],
     ],
     ['containers.delete', 'critical', 'Delete a container service', [`DELETE ${CONTAINER}`]],
+    [
+      'containers.migration_cutover_confirm',
+      'critical',
+      'Confirm a container migration cutover',
+      [`POST ${CONTAINER}/migrations/:migrationId/confirm-cutover`],
+    ],
     ['pg.database.delete', 'critical', 'Delete a Postgres database', [`DELETE ${CELL}/pg/:pgId`]],
     [
       'vectorize.index.delete',
@@ -717,6 +723,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Close a public container port',
       [`DELETE ${CONTAINER}/public-ports/:portName`],
+    ],
+    [
+      'containers.migration_create',
+      'medium',
+      'Plan a container cross-cell migration',
+      [`POST ${TEAM}/containers/:name/migrations`],
+    ],
+    [
+      'containers.migration_rollback',
+      'medium',
+      'Request rollback of a container migration',
+      [`POST ${CONTAINER}/migrations/:migrationId/rollback`],
     ],
   ],
   data: [

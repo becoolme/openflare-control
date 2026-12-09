@@ -340,6 +340,74 @@ export type ContainerInput = {
   autoDomain?: boolean
 }
 
+export type ContainerMigration = {
+  migrationId: string
+  containerId: string
+  containerName: string
+  teamId: string
+  environmentId: string
+  sourceCellId: string
+  targetCellId: string
+  state:
+    | 'planned'
+    | 'quiescing'
+    | 'moving-data'
+    | 'deploying'
+    | 'verifying'
+    | 'awaiting-cutover'
+    | 'cutover'
+    | 'done'
+    | 'rolling-back'
+    | 'rolled-back'
+  deploymentId: string
+  imageDigest: string
+  specSha256: string
+  envSnapshotId: string | null
+  sourceCommit: string | null
+  callerKey: string
+  publicTcpPlan: Record<string, unknown>
+  endpointDiffDigest: string
+  confirmationDigest: string | null
+  sourceRetainUntil: string | null
+  sourceCleanupState: 'pending' | 'retained' | 'cleaned' | 'skipped'
+  errorCode: string | null
+  errorMessage: string | null
+  conflict: Record<string, unknown> | null
+  retryCount: number
+  rollbackOriginState:
+    | 'planned'
+    | 'quiescing'
+    | 'moving-data'
+    | 'deploying'
+    | 'verifying'
+    | 'awaiting-cutover'
+    | 'cutover'
+    | 'done'
+    | 'rolling-back'
+    | 'rolled-back'
+    | null
+  actorKind: string
+  actorId: string
+  createdAt: string | null
+  updatedAt: string | null
+  terminalAt: string | null
+}
+
+export type ContainerMigrationStep = {
+  stepKey: string
+  attempt: number
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'FAILED' | 'CONFLICT' | 'SKIPPED' | 'ROLLED_BACK'
+  idempotencyKey: string
+  cellOpId: string | null
+  publicationCellId: string | null
+  publicationRevision: number | null
+  output: Record<string, unknown> | null
+  error: Record<string, unknown> | null
+  createdAt: string | null
+  startedAt: string | null
+  finishedAt: string | null
+}
+
 export type ContainerPatch = {
   image?: string
   imageCredentialRef?: string | null
