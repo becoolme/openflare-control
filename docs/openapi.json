@@ -30895,12 +30895,24 @@
           "sourceKind": {
             "type": "string",
             "enum": [
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "sourceRef": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          },
+          "sourceCommit": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sourceBytes": {
             "type": "integer",
@@ -30921,6 +30933,7 @@
           "buildArgs",
           "sourceKind",
           "sourceRef",
+          "sourceCommit",
           "sourceBytes",
           "expiresAt"
         ],
@@ -30964,7 +30977,8 @@
             "type": "string",
             "enum": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "sourceRef": {

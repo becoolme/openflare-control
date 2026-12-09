@@ -864,8 +864,13 @@ export const ContainerBuild = named(
     dockerfilePath: z.string(),
     target: z.string().nullable(),
     buildArgs: z.record(z.string(), z.string()),
-    sourceKind: z.enum(['upload']),
+    sourceKind: z.enum(['upload', 'github']),
     sourceRef: z.string().regex(/^[0-9a-f]{64}$/),
+    sourceCommit: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .nullable()
+      .describe('Exact commit the context was packed from; set only for github builds.'),
     sourceBytes: z.number().int().nonnegative(),
     expiresAt: z.string().describe('Expiry of the referenced build-context upload.'),
   }),
@@ -881,7 +886,7 @@ export const ContainerDeployment = named(
     createdAt: timestamp,
     active: z.boolean(),
     status: z.enum(['BUILDING', 'ACTIVE', 'FAILED', 'CANCELED', 'SUPERSEDED']),
-    source: z.enum(['image', 'upload']),
+    source: z.enum(['image', 'upload', 'github']),
     sourceRef: z.string().nullable(),
     buildId: z.string().nullable(),
     error: z

@@ -7616,12 +7616,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -14406,12 +14408,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -19652,12 +19656,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -21053,12 +21059,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -21596,6 +21604,17 @@
           }
         },
         {
+          "path": "build.sourceCommit",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{40}$"
+          }
+        },
+        {
           "path": "build.sourceKind",
           "type": "enum",
           "optional": false,
@@ -21603,11 +21622,13 @@
           "defaulted": false,
           "constraints": {
             "values": [
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -22163,12 +22184,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -24202,12 +24225,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {

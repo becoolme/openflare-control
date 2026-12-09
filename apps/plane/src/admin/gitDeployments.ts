@@ -1,4 +1,13 @@
+import { Readable } from 'node:stream'
 import { registerGitStageLogs } from './gitStageLogs.js'
+import {
+  assertGzipContentType,
+  assertUploadsEnabled,
+  storeContainerUpload,
+  uploadSettings,
+} from './containerUploads.js'
+import { containerUploadBuildSourceInput, enqueueContainerBuild } from './standaloneContainers.js'
+import { containerName } from '../containerSpec.js'
 import { readDeploymentCommitStatuses, registerGitCommitStatuses } from './gitCommitStatuses.js'
 import { gitWorkerScope, registerGitBuildEnvironment } from './gitBuildEnvironment.js'
 import { registerGitCatalog } from './gitCatalog.js'
@@ -37,12 +46,15 @@ import {
   type AdminDeps,
   cellId,
   digest,
+  iso,
   isUniqueViolation,
   parse,
   readJson,
   readJsonOrEmpty,
+  requireTeam,
   resourceId,
   rows,
+  s,
   teamId,
   workerName,
 } from './context.js'
@@ -316,6 +328,127 @@ const bindingSelect = `
        limit 1
     ) latest on true
 `
+
+const gitBuildHandoffBody = z
+  .object({
+    teamId,
+    cellId,
+    name: z.string().min(1).max(128),
+    uploadId: z.string().min(1).max(128),
+    commitSha: z.string().regex(/^[0-9a-f]{40}$/),
+    dockerfile: z.string().optional(),
+    target: z.string().optional(),
+    buildArgs: z.record(z.string(), z.unknown()).optional(),
+    runnerId: runnerId.optional(),
+  })
+  .strict()
+
+/**
+ * Trusted-runner intake for git-packed build contexts (app-git-sources §5).
+ * The git-runner clones the exact commit, packs the tree, and PUTs the
+ * compressed context here; the handoff then enqueues the image build with
+ * `source_kind='github'`, the context SHA-256 as `source_ref`, and the exact
+ * commit as `source_commit`. Both routes run behind the scoped git-runner
+ * bearer middleware registered in `registerGitDeployments`; the packed bytes
+ * are inert until the handoff transaction creates the build.
+ */
+function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
+  app.put('/api/internal/git-deploy/build-contexts/:teamId/:cellId/:name', async (c) => {
+    assertUploadsEnabled(deps)
+    if (!deps.containerUploadStore) {
+      throw new OfControlError(
+        503,
+        'Container upload object store is not configured',
+        'OF_BUILD_CONTEXT_STORE_UNAVAILABLE'
+      )
+    }
+    const { cellId: cell, teamId: team, name: rawName } = c.req.param()
+    const name = parse(containerName, rawName)
+    await requireTeam(deps, team)
+    assertGzipContentType(c.req.header('content-type'))
+
+    const settings = uploadSettings(deps)
+    const declared = Number(c.req.header('content-length') ?? '0')
+    if (Number.isFinite(declared) && declared > settings.maxBytes) {
+      throw new OfControlError(
+        413,
+        `Build context exceeds the ${settings.maxBytes}-byte compressed upload limit`,
+        'OF_BUILD_CONTEXT_TOO_LARGE'
+      )
+    }
+    if (!c.req.raw.body) {
+      throw new OfControlError(400, 'Build context upload body is empty', 'OF_BUILD_CONTEXT_EMPTY')
+    }
+
+    const runnerIdHeader = c.req.header('x-git-runner-id') ?? ''
+    const row = await storeContainerUpload(deps, c, {
+      team,
+      cell,
+      name,
+      body: Readable.fromWeb(c.req.raw.body as never),
+      auditActor: { kind: 'git_runner', id: runnerIdHeader },
+      auditDetailExtra: { sourceKind: 'github' },
+    })
+    return c.json(
+      {
+        data: {
+          uploadId: s(row.upload_id),
+          sha256: s(row.sha256),
+          bytes: Number(row.bytes),
+          expiresAt: iso(row.expires_at),
+        },
+      },
+      201
+    )
+  })
+
+  app.post('/api/internal/git-deploy/build-contexts/handoff', async (c) => {
+    const body = parse(gitBuildHandoffBody, await readJson(c, 32 * 1024))
+    const name = parse(containerName, body.name)
+    const source = parse(containerUploadBuildSourceInput, {
+      upload: body.uploadId,
+      ...(body.dockerfile !== undefined ? { dockerfile: body.dockerfile } : {}),
+      ...(body.target !== undefined ? { target: body.target } : {}),
+      ...(body.buildArgs !== undefined ? { buildArgs: body.buildArgs } : {}),
+    })
+    const runnerIdValue = body.runnerId ?? c.req.header('x-git-runner-id') ?? ''
+    const outcome = await enqueueContainerBuild(deps, c, {
+      team: body.teamId,
+      cell: body.cellId,
+      name,
+      uploadId: source.upload,
+      sourceKind: 'github',
+      sourceCommit: body.commitSha,
+      dockerfile: source.dockerfile,
+      target: source.target ?? null,
+      buildArgs: source.buildArgs,
+      createdBy: runnerIdValue ? `git_runner:${runnerIdValue}` : 'git_runner',
+      auditActor: { kind: 'git_runner', id: runnerIdValue },
+    })
+    const build = outcome.build
+    return c.json(
+      {
+        data: {
+          deploymentId: s(outcome.deployment.deployment_id),
+          buildId: s(build.build_id),
+          status: s(build.status),
+          strategy: s(build.strategy),
+          strategyVersion: s(build.strategy_version),
+          dockerfilePath: s(build.dockerfile_path),
+          target: build.target == null ? null : s(build.target),
+          buildArgs: (build.build_args as Record<string, string> | null) ?? {},
+          sourceKind: s(build.source_kind),
+          sourceRef: s(build.source_ref),
+          sourceCommit: build.source_commit == null ? null : s(build.source_commit),
+          sourceBytes: Number(build.source_bytes),
+          expiresAt: iso(outcome.upload.expires_at),
+          replayed: outcome.replayed,
+        },
+      },
+      outcome.replayed ? 200 : 202
+    )
+  })
+}
 
 /**
  * Git deployment administration plus the private runner queue API. The runner
@@ -668,4 +801,5 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   })
 
   registerGitCommitStatuses(app, deps)
+  registerGitBuildContexts(app, deps)
 }

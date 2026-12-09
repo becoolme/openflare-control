@@ -28,6 +28,7 @@
         "build.dockerfilePath",
         "build.expiresAt",
         "build.sourceBytes",
+        "build.sourceCommit",
         "build.sourceKind",
         "build.sourceRef",
         "build.status",

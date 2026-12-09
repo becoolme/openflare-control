@@ -7128,9 +7128,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["image", "upload"]
+            "values": ["image", "upload", "github"]
           },
-          "values": ["image", "upload"]
+          "values": ["image", "upload", "github"]
         },
         {
           "path": "deployments[].sourceCommit",
@@ -13560,9 +13560,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["image", "upload"]
+            "values": ["image", "upload", "github"]
           },
-          "values": ["image", "upload"]
+          "values": ["image", "upload", "github"]
         },
         {
           "path": "deployment.sourceCommit",
@@ -18490,9 +18490,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["image", "upload"]
+            "values": ["image", "upload", "github"]
           },
-          "values": ["image", "upload"]
+          "values": ["image", "upload", "github"]
         },
         {
           "path": "services[].deployment.sourceCommit",
@@ -19795,9 +19795,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["image", "upload"]
+            "values": ["image", "upload", "github"]
           },
-          "values": ["image", "upload"]
+          "values": ["image", "upload", "github"]
         },
         {
           "path": "deployment.sourceCommit",
@@ -20296,15 +20296,26 @@
           }
         },
         {
+          "path": "build.sourceCommit",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{40}$"
+          }
+        },
+        {
           "path": "build.sourceKind",
           "type": "enum",
           "optional": false,
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["upload"]
+            "values": ["upload", "github"]
           },
-          "values": ["upload"]
+          "values": ["upload", "github"]
         },
         {
           "path": "build.sourceRef",
@@ -20829,9 +20840,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["image", "upload"]
+            "values": ["image", "upload", "github"]
           },
-          "values": ["image", "upload"]
+          "values": ["image", "upload", "github"]
         },
         {
           "path": "deployment.sourceCommit",
@@ -22748,9 +22759,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["image", "upload"]
+            "values": ["image", "upload", "github"]
           },
-          "values": ["image", "upload"]
+          "values": ["image", "upload", "github"]
         },
         {
           "path": "deployment.sourceCommit",

@@ -562,6 +562,7 @@ maybe('container upload intake e2e', () => {
       buildArgs: { NODE_ENV: 'production' },
       sourceKind: 'upload',
       sourceRef: sha,
+      sourceCommit: null,
       sourceBytes: body.byteLength,
     })
     expect(new Date(first.body.data.build.expiresAt).getTime()).toBeGreaterThan(Date.now())
