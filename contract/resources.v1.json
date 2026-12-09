@@ -474,6 +474,23 @@
       "runtimeSchemas": []
     },
     {
+      "id": "member-api-keys",
+      "owner": "member-api-keys",
+      "api": [
+        "DELETE /api/v1/auth/member-api-keys/{id}",
+        "DELETE /api/v1/member-api-keys/{id}",
+        "GET /api/v1/auth/member-api-keys",
+        "GET /api/v1/member-api-keys",
+        "GET /api/v1/member-api-keys/policy",
+        "POST /api/v1/auth/member-api-keys",
+        "PUT /api/v1/member-api-keys/policy"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "metrics",
       "owner": "metrics",
       "api": [
@@ -923,7 +940,8 @@
       "mfa": ["mfa"],
       "tls-verification": ["workers", "containers"],
       "metrics-alert-rules": ["metrics"],
-      "system-advisories": ["system-advisories"]
+      "system-advisories": ["system-advisories"],
+      "member-api-keys": ["member-api-keys"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

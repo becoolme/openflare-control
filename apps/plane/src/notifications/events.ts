@@ -83,6 +83,12 @@ export const NOTIFICATION_EVENTS = {
     description:
       'Repeated second-factor checks (sign-in or step-up) failed for a console principal from one address, which is now locked for a while.',
   },
+  'auth.member_api_key.created': {
+    scope: 'global',
+    severity: 'warning',
+    emitted: true,
+    description: 'A member created a personal member API key.',
+  },
   'auth.mfa.removed': {
     scope: 'global',
     severity: 'warning',
