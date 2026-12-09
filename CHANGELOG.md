@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-12-09 — 0.14.1: release gate fix, app preview settings, upload-backed image builds, and cross-cell migration API
+
+0.14.1 replaces 0.14.0, whose tag release stopped at the release resource matrix before any image or GitHub release was published. Upgrade from 0.13.0 straight to 0.14.1; everything in the 0.14.0 notes below applies. The Runtime pin stays at OpenFlare `dbd8df0`.
+
+### Release gate
+
+- **Release contract matrix reaches its Postgres fixtures again.** The public-only egress policy for Hyperdrive origins and Postgres HTTP endpoints rejected the matrix's in-compose fixture hosts, which failed the `hyperdrive-postgres` and `pg-query-transaction` lanes. The disposable matrix overlay now sets the existing `OF_ALLOW_PRIVATE_PG_ORIGIN=1` escape hatch. Production defaults are unchanged.
+
+### Containers and app builds
+
+- **Upload-backed image builds.** `POST .../containers/{name}/deployments` accepts an uploaded build context and returns `202` after enqueueing a Dockerfile build. The pending deployment and queued build are created atomically, older queued builds are superseded, the active deployment is left untouched, and the referenced context is kept from retention while the build is running.
+- **In-browser build context packer.** The console can pack a dropped folder, or repack a `.zip` or `.tar.gz`, into the deterministic gzip tar the upload endpoint accepts. It applies `.dockerignore` before reading files, excludes likely secret files by default, and refuses contexts over the plane's file-count and upload limits before uploading.
+- **App preview settings and records.** A git-bound container can opt into pull request previews with a TTL, idle-stop lifetime, instance preset, HTTP port, volume mode and sealed preview variables. Preview records now store app previews as well as Worker previews, and teams get an `app_previews_max` quota (default 3). Previews are not built or run yet.
+- **Cross-cell container migration API.** Operators can plan a migration of a standalone container to another cell, read its step evidence, request a pre-cutover rollback, and confirm cutover bound to the planned endpoint-diff digest. Planning freezes the active deployment and preflights the target cell first.
+
+### Internal
+
+- The plane cell transaction adapter is split into standalone-state, hostname and D1 modules, and the worker lifecycle admin routes move to their own module, with no behavior change.
+
+### Upgrade notes
+
+- These changes add plane schema migrations on top of 0.14.0's. As with 0.14.0, `ofctl rollback` refuses to roll a 0.14.1 plane back to 0.13.0. Take a backup (`ofctl backup`) before upgrading.
+
 ## 2026-12-09 — 0.14.0: ofctl day-2 operations and rollback, standalone container trust tiers, app build groundwork, and template password reveal
 
 0.14.0 is the first stable release after 0.13.0. The Runtime pin stays at OpenFlare `dbd8df0`; this release changes the control plane, console, installer and updater only.
