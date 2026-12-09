@@ -641,7 +641,7 @@ const server = createServer(async (req, res) => {
       await scopedProxy(req, res, path0)
       return
     }
-    // Forward personal, Worker and CLI-login (`ofk_`) credentials to the plane
+    // Forward personal, Worker, CLI-login (`ofk_`) and member API (`ofp_`) credentials to the plane
     // for scoped authorization.
     const authorization = req.headers.authorization ?? ''
     const authRoute = [SIGN_IN_PATH, SIGN_OUT_PATH, ...ROTATING_PATHS].includes(
@@ -649,7 +649,7 @@ const server = createServer(async (req, res) => {
     )
     const bearerTarget =
       !authRoute &&
-      /^Bearer (of[wm]_[0-9a-f]{64}|ofk_[0-9a-f]{48})$/.test(authorization) &&
+      /^Bearer (of[wm]_[0-9a-f]{64}|of[kp]_[0-9a-f]{48})$/.test(authorization) &&
       authorization !== 'Bearer ' + adminToken
         ? proxyTarget(url)
         : null

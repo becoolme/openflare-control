@@ -66,7 +66,7 @@ export const API_KEY_RESOURCES = [
   'notifications',
 ] as const
 
-const scopeShape = z
+export const apiKeyScopeShape = z
   .array(z.enum(['*', ...API_KEY_RESOURCES.flatMap((r) => [`${r}:read`, `${r}:write`] as const)]))
   .min(1)
   .max(64)
@@ -212,7 +212,13 @@ const GENERIC_CELL_OP_SUBMISSION_SCOPES = [
 ] as const
 
 function keyScopes(c: Context): string[] | null {
-  return c.get('apiKey')?.scopes ?? null
+  const operator = c.get('apiKey')?.scopes
+  if (operator) return operator
+  // Member API keys share the operator-key scope vocabulary. They are still
+  // bounded by the member allow-list first; this only makes asynchronous
+  // operation checks use the same intersection for both credential kinds.
+  const memberKey = c.get('memberApiKey') as { scopes?: unknown } | undefined
+  return Array.isArray(memberKey?.scopes) ? (memberKey.scopes as string[]) : null
 }
 
 function hasScope(scopes: readonly string[], scope: string): boolean {
@@ -267,6 +273,7 @@ const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'token',
   'tokens',
   'api-tokens',
+  'member-api-keys',
   'certificates',
 ])
 
@@ -483,7 +490,7 @@ export function staticScopeRequirement(
   return scope ? anyOf([scope]) : none
 }
 
-async function scopeRequirement(
+export async function scopeRequirement(
   method: string,
   pathname: string,
   shape: readonly string[] | null,
@@ -500,6 +507,19 @@ async function scopeRequirement(
   return scope ? anyOf([scope]) : { type: 'op-unknown' }
 }
 
+export function admittedByScopes(
+  scopes: readonly string[],
+  requirement: ScopeRequirement,
+  wildcardAdmitsUnknown = false
+): boolean {
+  if (requirement.type === 'open') return true
+  if (requirement.type === 'deferred')
+    return requirement.admission.some((scope) => hasScope(scopes, scope))
+  if (requirement.type === 'anyOf')
+    return requirement.scopes.some((scope) => hasScope(scopes, scope))
+  return requirement.type === 'op-unknown' && wildcardAdmitsUnknown && scopes.includes('*')
+}
+
 export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string): Promise<void> {
   const {
     rows: [key],
@@ -513,14 +533,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
   const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
-  const admitted =
-    requirement.type === 'open'
-      ? true
-      : requirement.type === 'deferred'
-        ? requirement.admission.some((scope) => hasScope(scopes, scope))
-        : requirement.type === 'anyOf'
-          ? requirement.scopes.some((scope) => hasScope(scopes, scope))
-          : requirement.type === 'op-unknown' && scopes.includes('*')
+  const admitted = admittedByScopes(scopes, requirement, true)
   if (!admitted) {
     const needed = requirement.type === 'anyOf' ? requirement.scopes[0]! : null
     throw new OfControlError(
@@ -551,14 +564,14 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
 export const createApiKeyInput = z
   .object({
     label: z.string().min(1).max(80),
-    scopes: scopeShape,
+    scopes: apiKeyScopeShape,
     expiresAt: z.string().datetime({ offset: true }).optional(),
   })
   .strict()
 export const patchApiKeyInput = z
   .object({
     label: z.string().min(1).max(80).optional(),
-    scopes: scopeShape.optional(),
+    scopes: apiKeyScopeShape.optional(),
     expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   })
   .strict()
