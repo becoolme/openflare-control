@@ -5715,6 +5715,18 @@ test_ofctl_version_and_shim_dispatch() {
     test_fail 'status is not recognised as an ofctl subcommand'
     return 1
   fi
+  if ! installer_ofctl_subcommand config; then
+    test_fail 'config is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand backup; then
+    test_fail 'backup is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand restore; then
+    test_fail 'restore is not recognised as an ofctl subcommand'
+    return 1
+  fi
   if installer_ofctl_subcommand '--release-tag'; then
     test_fail 'a historical installer flag was misread as a subcommand'
     return 1
@@ -5998,6 +6010,373 @@ test_ofctl_json_field_parsing() {
     test_fail 'an absent field was reported as success'
     return 1
   fi
+}
+
+test_ofctl_config_get_and_set() {
+  test_begin 'ofctl config reads and writes only non-secret day-2 configuration'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-config)
+  printf 'OPENFLARE_BASE_DOMAIN=old.example.com\n' >>"$root/config/.env"
+  local out
+
+  out=$(
+    ofctl_cmd_config get OPENFLARE_BASE_DOMAIN \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq 'old.example.com' "$out" 'config get reads the stored value' || return 1
+  out=$(
+    ofctl_cmd_config get OPENFLARE_VERSION \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq 'v1.2.3' "$out" 'config get accepts the OPENFLARE_IMAGE_TAG alias' || return 1
+  out=$(
+    ofctl_cmd_config get CONSOLE_HOST --json \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '{"key":"OPENFLARE_CONSOLE_HOST","value":"console.example.com"}' "$out" \
+    'config get --json output' || return 1
+
+  expect_failure_with 'E_CONFIG_SECRET' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config get POSTGRES_PASSWORD --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_KEY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config get OPENFLARE_NOT_SETTABLE --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_SECRET' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set POSTGRES_PASSWORD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_VERSION' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_VERSION v9.9.9 --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_IDENTITY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_CONFIG_ROOT /srv/elsewhere --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_KEY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_NOT_SETTABLE value --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'must be proxied or dns-only' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_CLOUDFLARE_EDGE_MODE mixed --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  local captured="$root/config-set-probe"
+  out=$(
+    CAPTURE=$captured
+    installer_run_install() {
+      printf '%s|%s|%s' "$*" "$OPENFLARE_BASE_DOMAIN" "${INSTALLER_DRY_RUN:-0}" >"$CAPTURE"
+    }
+    ofctl_cmd_config set OPENFLARE_BASE_DOMAIN new.example.com \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '--reconfigure|new.example.com|0' "$(cat "$captured")" \
+    'config set reaches the installer reconfigure path with the new value' || return 1
+  if grep -q 'new.example.com' "$root/config/.env"; then
+    test_fail 'config set bypassed the reconfigure path and wrote the env file itself'
+    return 1
+  fi
+
+  out=$(
+    CAPTURE=$captured
+    installer_run_install() {
+      printf '%s|%s|%s' "$*" "$OPENFLARE_BASE_DOMAIN" "${INSTALLER_DRY_RUN:-0}" >"$CAPTURE"
+    }
+    ofctl_cmd_config set OPENFLARE_BASE_DOMAIN dry.example.com --dry-run \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '--reconfigure|dry.example.com|1' "$(cat "$captured")" \
+    'config set --dry-run still reaches the installer reconfigure validation' || return 1
+}
+
+test_ofctl_backup_delegates_to_plane() {
+  test_begin 'ofctl backup enqueues the existing job and verifies the copied artifact'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-backup)
+  local artifact='openflare-backup-2026-01-01T00-00-00-000Z-manual-aaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz'
+  local source="$root/artifact-src"
+  printf 'artifact-bytes\n' >"$source"
+  local sha
+  sha=$(sha256_hex "$source")
+  local out
+  out=$(
+    ROOT=$root ARTIFACT="$artifact" SHA=$sha
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf 'ctr-plane'; }
+    ofctl_plane_request() {
+      case "$1 $2" in
+        'POST /api/v1/backups')
+          printf '{"data":{"id":"job1","status":"pending"}}'
+          ;;
+        'GET /api/v1/backups/job1')
+          printf '{"data":{"backup":{"id":"job1","status":"done","artifactFile":"%s","artifactSha256":"%s"}}}' \
+            "$ARTIFACT" "$SHA"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    installer_controlled_docker() {
+      if [[ $1 == cp ]]; then
+        cp "$ROOT/artifact-src" "$3"
+        return 0
+      fi
+      return 0
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_backup --output "$ROOT/backups" \
+      --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+  )
+  if [[ $out != *"backup job1 complete: $root/backups/$artifact"* ]]; then
+    test_fail "backup did not report the verified artifact: $out"
+    return 1
+  fi
+  [[ -f "$root/backups/$artifact" ]] || {
+    test_fail 'backup did not copy the artifact'
+    return 1
+  }
+  [[ "$(sha256_hex "$root/backups/$artifact")" == "$sha" ]] || {
+    test_fail 'copied artifact bytes changed'
+    return 1
+  }
+  assert_eq "$sha  $artifact" "$(cat "$root/backups/$artifact.sha256")" \
+    'backup writes a sidecar from the verified local bytes' || return 1
+
+  expect_failure_with 'E_BACKUP_FAILED' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf "ctr-plane"; }
+    ofctl_plane_request() {
+      case "$1 $2" in
+        "POST /api/v1/backups") printf "{\"data\":{\"id\":\"job3\",\"status\":\"pending\"}}" ;;
+        "GET /api/v1/backups/job3") printf "{\"data\":{\"backup\":{\"id\":\"job3\",\"status\":\"failed\",\"error\":\"fixture failure\"}}}" ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_backup --output "$2/backups-failed" --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  # The copy is verified against the job's digest and a mismatch is fatal.
+  expect_failure_with 'E_BACKUP_VERIFY' bash -c '
+    INSTALLER_ROOT=$1
+    ROOT=$2 ARTIFACT=$3
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    printf "different-bytes\n" >"$ROOT/wrong-src"
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf "ctr-plane"; }
+    ofctl_plane_request() {
+      case "$1 $2" in
+        "POST /api/v1/backups") printf "{\"data\":{\"id\":\"job4\",\"status\":\"pending\"}}" ;;
+        "GET /api/v1/backups/job4") printf "{\"data\":{\"backup\":{\"id\":\"job4\",\"status\":\"done\",\"artifactFile\":\"%s\",\"artifactSha256\":\"%s\"}}}" "$ARTIFACT" "$(printf "%064d" 0)" ;;
+        *) return 1 ;;
+      esac
+    }
+    installer_controlled_docker() {
+      if [[ $1 == cp ]]; then cp "$ROOT/wrong-src" "$3"; return 0; fi
+      return 0
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_backup --output "$ROOT/backups-wrong" --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" "$artifact" || return 1
+
+  # --dry-run never talks to the plane.
+  out=$(
+    ROOT=$root
+    ofctl_begin_mutation() { return 0; }
+    ofctl_plane_request() { printf 'PLANE_WAS_CALLED'; return 1; }
+    ofctl_cmd_backup --dry-run --output "$ROOT/backups-dry" \
+      --config-root "$ROOT/config" --env-file "$ROOT/config/.env" 2>&1
+  )
+  if [[ $out == *PLANE_WAS_CALLED* || $out != *'would enqueue one manual backup job'* ]]; then
+    test_fail "backup --dry-run did not stay read-only: $out"
+    return 1
+  fi
+}
+
+write_restore_fixture_archive() {
+  local dir=$1
+  mkdir -p "$dir/payload/state" "$dir/payload/bundles" "$dir/payload/assets"
+  cat >"$dir/payload/manifest.json" <<'EOF'
+{
+  "format": 1,
+  "jobId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kind": "manual",
+  "startedAt": "2026-01-01T00:00:00.000Z",
+  "database": "of_plane",
+  "entries": ["plane.pgdump", "bundles", "assets", "state"]
+}
+EOF
+  printf 'PGDMP fixture custom-format dump\n' >"$dir/payload/plane.pgdump"
+  cat >"$dir/payload/state/.env" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_CONFIG_ROOT=/var/lib/openflare
+OPENFLARE_ENV_FILE=/var/lib/openflare/.env
+POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
+PLANE_SECRETS_KEY=0123456789abcdef0123456789abcdef
+PLANE_SIGNING_SECRET=0123456789abcdef0123456789abcdef
+EOF
+  tar -czf "$dir/backup.tar.gz" -C "$dir/payload" .
+  local sha
+  sha=$(sha256_hex "$dir/backup.tar.gz")
+  printf '%s  backup.tar.gz\n' "$sha" >"$dir/backup.tar.gz.sha256"
+  printf '%s' "$sha"
+}
+
+test_ofctl_restore_prepare_and_confirm() {
+  test_begin 'ofctl restore validates into staging and applies only an unchanged plan'
+  local root="$TEST_TMP/ofctl-restore"
+  mkdir -p "$root"
+  local sha plan="$root/plan.json"
+  sha=$(write_restore_fixture_archive "$root")
+  local out
+  out=$(
+    exec 2>&1
+    ofctl_cmd_restore --prepare "$root/backup.tar.gz" --plan-out "$plan" \
+      --config-root "$root/newconfig"
+  )
+  [[ -f $plan ]] || {
+    test_fail 'prepare did not write a restore plan'
+    return 1
+  }
+  if [[ $out != *'nothing on the host was changed'* ]]; then
+    test_fail "prepare did not announce its read-only result: $out"
+    return 1
+  fi
+  if [[ -e "$root/newconfig" ]]; then
+    test_fail 'prepare created the restore target config root'
+    return 1
+  fi
+  grep -Fq "\"archiveSha256\": \"$sha\"" "$plan" || {
+    test_fail 'plan does not record the verified archive digest'
+    return 1
+  }
+
+  local fake="$root/fake-restore.sh" applied="$root/applied"
+  cat >"$fake" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$FAKE_RESTORE_OUT"
+EOF
+  chmod 755 "$fake"
+  (
+    export FAKE_RESTORE_OUT=$applied
+    OPENFLARE_RESTORE_SCRIPT=$fake
+    ofctl_cmd_restore --confirm --plan "$plan" --config-root "$root/newconfig"
+  ) || {
+    test_fail 'restore --confirm did not apply the prepared plan'
+    return 1
+  }
+  assert_eq "$root/backup.tar.gz --sha256 $sha" "$(cat "$applied")" \
+    'confirm passes the archive and its prepared digest to restore.sh' || return 1
+
+  expect_failure_with 'already exists' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  # The plan is bound to the exact archive bytes.
+  printf 'x' >>"$root/backup.tar.gz"
+  expect_failure_with 'E_RESTORE_CHECKSUM' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --confirm --plan "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  # Missing checksum refuses unless --skip-verify; prepare never writes.
+  local unsafedir="$root/unverified"
+  mkdir -p "$unsafedir/payload/state"
+  printf '{"format":1}\n' >"$unsafedir/payload/manifest.json"
+  printf 'PGDMP fixture\n' >"$unsafedir/payload/plane.pgdump"
+  cat >"$unsafedir/payload/state/.env" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_CONFIG_ROOT=/var/lib/openflare
+OPENFLARE_ENV_FILE=/var/lib/openflare/.env
+POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
+PLANE_SECRETS_KEY=0123456789abcdef0123456789abcdef
+PLANE_SIGNING_SECRET=0123456789abcdef0123456789abcdef
+EOF
+  tar -czf "$unsafedir/backup.tar.gz" -C "$unsafedir/payload" .
+  expect_failure_with 'no checksum' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$unsafedir" || return 1
+
+  # Payload shape is validated, not just the checksum.
+  local badmagic="$root/badmagic"
+  mkdir -p "$badmagic/payload/state"
+  printf '{"format":1}\n' >"$badmagic/payload/manifest.json"
+  printf 'NOTPG\n' >"$badmagic/payload/plane.pgdump"
+  cp "$unsafedir/payload/state/.env" "$badmagic/payload/state/.env"
+  tar -czf "$badmagic/backup.tar.gz" -C "$badmagic/payload" .
+  printf '%s  backup.tar.gz\n' "$(sha256_hex "$badmagic/backup.tar.gz")" >"$badmagic/backup.tar.gz.sha256"
+  expect_failure_with 'not a PostgreSQL custom-format dump' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$badmagic" || return 1
+
+  # A non-empty target is refused before anything is staged or applied.
+  mkdir -p "$root/full"
+  printf 'occupied\n' >"$root/full/existing"
+  expect_failure_with 'E_RESTORE_TARGET_NOT_EMPTY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/full-plan.json" --config-root "$3"
+  ' _ "$INSTALLER_ROOT" "$root" "$root/full" || return 1
+
+  # An age header without an identity is refused before decrypting.
+  local aged="$root/aged"
+  mkdir -p "$aged"
+  printf 'age-encryption.org/v1\nnot-a-real-age-file\n' >"$aged/backup.tar.gz.age"
+  printf '%s  x\n' "$(sha256_hex "$aged/backup.tar.gz.age")" >"$aged/backup.tar.gz.age.sha256"
+  expect_failure_with 'E_RESTORE_DECRYPT' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz.age" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$aged" || return 1
 }
 
 test_ofctl_purge_guard_and_confirmation() {
@@ -6298,6 +6677,9 @@ main() {
   test_ofctl_foreign_stack_guard
   test_ofctl_uninstall_dry_run_keeps_data
   test_ofctl_json_field_parsing
+  test_ofctl_config_get_and_set
+  test_ofctl_backup_delegates_to_plane
+  test_ofctl_restore_prepare_and_confirm
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_upgrade_delegates_to_updater
