@@ -46,7 +46,7 @@ runner 会向 plane 上传静态文件和资源清单。all-in-one 只挂载了 
 
 ### 7. 指定已有共享目录时，安装器会直接收紧宿主机权限
 
-操作员指定 runner 工作目录后，安装器对已存在的目录也执行 `chmod 0700`。如果路径误指向共享目录，root 安装过程会立即撤销其他用户的访问权限。runner 自身已有拒绝不合规目录的检查，但安装器先修改了目录模式。[安装器权限修改，第 849–851 行](../scripts/install/lib/config.sh#L849) · [runner 目录校验](../apps/git-runner/lib/workspace.mjs#L25)
+操作员指定 runner 工作目录后，安装器对已存在的目录也执行 `chmod 0700`。如果路径误指向共享目录，root 安装过程会立即撤销其他用户的访问权限。runner 自身已有拒绝不合规目录的检查，但安装器先修改了目录模式。[安装器权限修改，第 849–851 行](../scripts/install/lib/config.sh#L849) · [runner 目录校验](../packages/runner-core/src/workspace.mjs#L25)
 
 **修复与验收。** 仅在新建专用目录时设置权限。对已有目录校验属主和模式，不合格时退出，并验证原目录权限保持原值。
 

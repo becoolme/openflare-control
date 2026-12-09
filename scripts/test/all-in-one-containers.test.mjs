@@ -368,6 +368,27 @@ test('enabled Standalone renders of-host networkIngressDir', () => {
   assert.throws(() => renderStandaloneOfHost(text, settings), /already sets networkIngressDir/)
 })
 
+test(
+  'Standalone overlay carries shared trust runtime and quota proof',
+  { skip: skipCompose },
+  () => {
+    const result = composeConfig(
+      standaloneEnv([
+        'OPENFLARE_TRUST_MODE=shared',
+        'OF_STANDALONE_RUNTIME=runsc',
+        'OF_STANDALONE_ENFORCE_DISK_QUOTA=1',
+      ]),
+      [BASE, OVERLAY, STANDALONE_OVERLAY],
+      ['tls', 'containers']
+    )
+    assert.equal(result.status, 0, result.stderr)
+    const runner = JSON.parse(result.stdout).services['of-container-runner']
+    assert.equal(runner.environment.OPENFLARE_TRUST_MODE, 'shared')
+    assert.equal(runner.environment.OF_STANDALONE_RUNTIME, 'runsc')
+    assert.equal(runner.environment.OF_STANDALONE_ENFORCE_DISK_QUOTA, '1')
+  }
+)
+
 test('Standalone public TCP is off unless an address is set', () => {
   const containers = containersSettings(enabledEnv)
   const base = { ...enabledEnv, OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1' }
@@ -472,12 +493,18 @@ test(
     assert.equal(runner.user, '10001:10001')
     assert.deepEqual(runner.ports ?? [], [], 'runner publishes no host port')
     assert.equal(runner.environment.OF_STANDALONE_RUNTIME, 'runsc')
+    assert.equal(runner.environment.OPENFLARE_TRUST_MODE, 'single-owner')
+    assert.equal(runner.environment.OF_STANDALONE_ENFORCE_DISK_QUOTA, '0')
     const script = runner.command.join('\n')
     assert.match(script, /exec \/usr\/local\/bin\/of-container-runner/)
     assert.match(script, /--assignment-dir \/run\/openflare\/standalone/)
     assert.match(script, /--runtime-dir \/run\/openflare\/containers/)
     assert.match(script, /--render-inputs-dir \/run\/of\/render-inputs/)
-    assert.match(script, /runc\) set -- --allow-runc-single-owner/)
+    assert.match(script, /OPENFLARE_TRUST_MODE/)
+    assert.match(script, /--allow-runc-single-owner/)
+    assert.match(script, /--enforce-disk-quota/)
+    assert.match(script, /runc is forbidden in shared trust mode/)
+    assert.match(script, /shared trust mode requires enforced disk quotas/)
 
     const mounts = (name) =>
       Object.fromEntries(
@@ -585,6 +612,10 @@ test(
       '/run/openflare/public-tcp-status',
     ])
     assert.deepEqual(mounts('of-tcp-ingress'), {
+      // Accepted public TCP connections splice to the runner's per-port unix
+      // sockets. Without this shared read-only mount the listener reports
+      // listening but every upstream connect fails with ENOENT.
+      '/run/openflare/containers': { source: 'cell-standalone-sockets', ro: true },
       '/run/openflare/public-tcp': { source: 'cell-standalone-public-tcp', ro: true },
       '/run/openflare/public-tcp-status': {
         source: 'cell-standalone-public-tcp-status',

@@ -2587,6 +2587,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/git-deploy/available-installations",
           "schema": null,
           "typed": false
@@ -2673,9 +2678,43 @@
       "inventory": [],
       "conformance": [],
       "metrics": [],
-      "testDefinitions": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "git-detection-preview",
+          "source": "contract/definitions/git-detection-preview.v1.json"
+        }
+      ],
       "bindingScenarios": [],
       "parserCases": [
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.branch.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.branch.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.branch.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.branch.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.branch.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.branch.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.branch.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.installationId.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.installationId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.installationId.pattern-negative",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.installationId.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryName.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryName.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryName.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryName.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryName.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryOwner.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryOwner.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryOwner.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryOwner.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.repositoryOwner.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.above-max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.below-min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.max-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.min-length",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_git_deploy_detection_preview.query.rootDirectory.wrong-type",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.limit.null",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.limit.omit",
         "derived.operation.GET_api_v1_cells_cellId_teams_teamId_workers_name_git_deploy_previews.query.limit.pattern-negative",
@@ -6676,7 +6715,12 @@
         }
       ],
       "bindings": [],
-      "runtime": [],
+      "runtime": [
+        {
+          "variant": "Json",
+          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#JsonBinding"
+        }
+      ],
       "runtimeSchemas": [
         "openflare:snapshot-protocol/src/compute_desired.rs#WorkerDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#PreviewDesired",

@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PlaneApiError, RunnerError } from '../lib/errors.mjs'
-import { Redactor } from '../lib/redaction.mjs'
+import { PlaneApiError, RunnerError, Redactor } from 'openflare-runner-core'
 import { GitRunnerService } from '../lib/runner.mjs'
 import {
   flushAsync,

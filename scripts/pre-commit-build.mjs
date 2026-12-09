@@ -19,6 +19,7 @@ import { pathToFileURL } from 'node:url'
 export const PACKAGE_DIRS = [
   'packages/control',
   'packages/app-build',
+  'packages/runner-core',
   'apps/plane',
   'apps/console',
   'apps/git-runner',

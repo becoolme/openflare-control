@@ -24,7 +24,14 @@ import { compareReleaseVersions, isVersionInChannel, versionTrack } from './lib/
 import { normalizeUpdateChannel, updateChannelFromEnvText } from './lib/updateChannel.mjs'
 import { upsertEnvValue, writeEnvAtomic } from './lib/envFile.mjs'
 import { createLastCheckWriter, readLastCheckFile } from './lib/lastCheck.mjs'
-import { performUpdate } from './lib/update.mjs'
+import { performRollback, performUpdate } from './lib/update.mjs'
+import {
+  evaluateRollbackAdmission,
+  latestSucceededUpdateJob,
+  planeSchemaChangedBetweenReleases,
+  schemaMigrationRefusalMessage,
+} from './lib/rollback.mjs'
+import { execText } from './lib/proc.mjs'
 import { sigstoreConfigFromEnv } from './lib/releaseSignatureVerification.mjs'
 import { detectConfiguredVersion } from './lib/version.mjs'
 import { AdvisoryFeedStore, advisoryConfigFromEnv } from './lib/securityAdvisories.mjs'
@@ -81,6 +88,15 @@ advisoryFeed.start()
 const lastCheckFile = join(stateDir, 'last-check.json')
 const readLastCheck = () => readLastCheckFile(lastCheckFile)
 const writeLastCheck = createLastCheckWriter(lastCheckFile)
+
+// Read-only git queries for rollback admission. The updater container mounts
+// the release checkout at the same path, so this borrows the same
+// dubious-ownership scope as the update job.
+const ROLLBACK_GIT_TIMEOUT_MS = 120_000
+const releaseGit = (args) =>
+  execText('git', ['-c', `safe.directory=${repoDir}`, '-C', repoDir, ...args], {
+    timeoutMs: ROLLBACK_GIT_TIMEOUT_MS,
+  })
 
 /** The self-refresh handoff is deliberately not waited on by the job that
  *  launches it, so the truth about it is evaluated from durable evidence:
@@ -538,6 +554,116 @@ const server = createServer(async (req, res) => {
             envFile,
             configRoot: configRoot ?? '/var/lib/openflare',
             targetEnabled,
+          })
+        })
+        ok(res, { job: serializeJob(job) }, 202)
+      } finally {
+        starting = false
+      }
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/v1/rollback') {
+      const body = await readJsonBody(req)
+      // Rollback is a mutating release operation and shares the same gates as
+      // an upgrade: an unresolved interruption means the deployment may be
+      // half-applied, and a second mutating job must never stack on that.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} (target ${interrupted.targetVersion}) was interrupted mid-update — the deployment may be half-applied. Inspect and repair it, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before rolling back.`
+        )
+        return
+      }
+      if (starting) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          'an update, rollback or configuration job is already active'
+        )
+        return
+      }
+      const activeJob = await store.active()
+      if (activeJob || starting) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          `an update, rollback or configuration job is already active (${activeJob?.id ?? 'starting'})`
+        )
+        return
+      }
+      starting = true
+      try {
+        const channelState = await updateChannelState()
+        const versionInfo = await currentVersionInfo(channelState.channel)
+        const sourceJob = latestSucceededUpdateJob(await store.list())
+        const admission = evaluateRollbackAdmission({
+          requestedTarget: typeof body.targetVersion === 'string' ? body.targetVersion : null,
+          latestSucceededJob: sourceJob,
+          currentVersion: versionInfo.version,
+        })
+        if (!admission.allowed) {
+          fail(res, 409, admission.code, admission.message)
+          return
+        }
+        if (body.confirmTarget !== admission.targetVersion) {
+          fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
+          return
+        }
+        let schema
+        try {
+          schema = await planeSchemaChangedBetweenReleases({
+            git: releaseGit,
+            fromVersion: admission.fromVersion,
+            toVersion: admission.targetVersion,
+          })
+        } catch (error) {
+          const backup = sourceJob.result?.backupFile
+            ? `at ${sourceJob.result.backupFile}`
+            : 'in the updater-state volume'
+          fail(
+            res,
+            409,
+            'ROLLBACK_SCHEMA_UNVERIFIED',
+            `cannot verify whether the plane schema changed between ${admission.targetVersion} and ${admission.fromVersion} (${
+              error instanceof Error ? error.message : String(error)
+            }); refusing to roll back without schema evidence. The pre-upgrade backup recorded by update job ${sourceJob.id} is ${backup}.`
+          )
+          return
+        }
+        if (schema.changed) {
+          fail(
+            res,
+            409,
+            'ROLLBACK_REQUIRES_BACKUP',
+            schemaMigrationRefusalMessage({
+              fromVersion: admission.fromVersion,
+              toVersion: admission.targetVersion,
+              sourceJobId: sourceJob.id,
+              backupFile: sourceJob.result?.backupFile ?? null,
+            })
+          )
+          return
+        }
+
+        const job = await store.create(admission.targetVersion)
+        job.kind = 'rollback'
+        job.fromVersion = admission.fromVersion
+        job.sourceUpdateJobId = admission.sourceJobId
+        await store.save(job)
+        setImmediate(() => {
+          void performRollback(job, store, {
+            repoDir,
+            composeFile,
+            envFile,
+            updateChannel: channelState.channel,
+            sourceJob,
+            ...(configRoot === null ? {} : { configRoot }),
           })
         })
         ok(res, { job: serializeJob(job) }, 202)

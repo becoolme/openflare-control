@@ -4,13 +4,15 @@ import {
   resolvesUnderPrivateNetworkPolicy,
   systemDnsLookup,
 } from '../egressGuard.mjs'
-import { conciseText, RunnerError } from '../errors.mjs'
-import { isValidForgeBaseUrl } from '../job.mjs'
-import { hasControlCharacters } from '../text.mjs'
-
+import {
+  conciseText,
+  RunnerError,
+  isValidForgeBaseUrl,
+  hasControlCharacters,
+} from 'openflare-runner-core'
 /** @typedef {import('./index.mjs').GitProvider} GitProvider */
-/** @typedef {import('../job.mjs').GitDeploymentJob} GitDeploymentJob */
-/** @typedef {import('../job.mjs').GitJobConnection} GitJobConnection */
+/** @typedef {import('openflare-runner-core').GitDeploymentJob} GitDeploymentJob */
+/** @typedef {import('openflare-runner-core').GitJobConnection} GitJobConnection */
 
 const DEFAULT_TOKEN_USERNAME = 'oauth2'
 const DEFAULT_STATUS_TIMEOUT_MS = 10_000

@@ -43,7 +43,8 @@ In scope:
 
 Out of scope for this phase, tracked separately:
 
-- GitHub-sourced apps and push-to-deploy (#385).
+- GitHub-sourced apps and push-to-deploy (#385; design in
+  [app-git-sources.md](app-git-sources.md)).
 - Console drag-and-drop upload (#386).
 - Framework detection and generated Dockerfiles (#393).
 - Compose `build:` support (#361).
@@ -132,8 +133,9 @@ the existing registry-credential path.
 Reusing `git-runner` would save one service, but it would couple worker deploys
 to image builds, mix two trust domains in one process, and force every
 git-runner deployment to carry the BuildKit toolchain and registry credentials.
-The shared code is still reused as a library: job validation, lease supervision,
-workspace handling, bounded process execution, stage logs and redaction.
+The shared code is still reused as the `openflare-runner-core` library: job
+validation, lease supervision, workspace handling, bounded process execution,
+stage logs and redaction.
 
 ## 4. Build queue and protocol
 

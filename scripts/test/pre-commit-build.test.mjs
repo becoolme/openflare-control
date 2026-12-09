@@ -10,6 +10,12 @@ test('maps staged paths to the packages that own them', () => {
   )
 })
 
+test('maps the shared runner package to its owning workspace', () => {
+  assert.deepEqual(touchedPackages(['packages/runner-core/src/process.mjs']), [
+    'packages/runner-core',
+  ])
+})
+
 test('ignores docs, root files and prefix look-alikes', () => {
   assert.deepEqual(touchedPackages(['README.md', 'CONTRIBUTING.md', 'pnpm-lock.yaml']), [])
   assert.deepEqual(touchedPackages(['apps/console-extra/x.ts', 'apps/planex/y.ts']), [])
