@@ -1,13 +1,5 @@
-import { buildEnvironmentDraft } from '../gitBuildEnvironment.js'
-import {
-  isValidGitBranch,
-  isValidGitHubOwner,
-  isValidGitHubRepositoryName,
-  isValidRootDirectory,
-} from '../gitDeployments.js'
 import { describeLimits } from '../workerLimits.js'
 import {
-  templateNames,
   templateBindings,
   templateCrons,
   templateDurableObjects,
@@ -33,18 +25,8 @@ import {
   type OfQuotasRecord,
   type OfCellCapabilities,
 } from 'openflare-control'
-import { isPreviewWorkerName } from '../gitPreviews.js'
 import { mutateCellAndPublish } from '../publish.js'
-import {
-  type AdminDeps,
-  parse,
-  readJson,
-  readBoundedStream,
-  rows,
-  teamId,
-  workerId,
-  workerName,
-} from './context.js'
+import { type AdminDeps, parse, readJson, readBoundedStream, rows, workerId } from './context.js'
 import {
   activateVersionInTransaction,
   activateVersionWithVarsAndPublish,
@@ -66,6 +48,8 @@ import {
   versionBody,
   type VersionBody,
 } from './workerVersionSchemas.js'
+import { assertNotPreviewWorker, assertNotSystemWorker } from './workerGuards.js'
+import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 
 export {
   activateVersionInTransaction,
@@ -78,66 +62,6 @@ export {
   type ActivatableVersion,
   type VersionBody,
 }
-
-function assertNotSystemWorker(name: string): void {
-  if (name.startsWith('sys-'))
-    throw new OfControlError(403, 'This Worker is managed by the platform')
-  assertNotPreviewWorker(name)
-}
-
-/** Preview Workers (`pr-<n>--<worker>`) are owned by the previews lifecycle:
- * their bindings are gated at git deploy time, so direct uploads, activation,
- * edits and deletes through the general Worker routes are refused. Use the
- * previews API to delete one. */
-function assertNotPreviewWorker(name: string): void {
-  if (isPreviewWorkerName(name))
-    throw new OfControlError(
-      403,
-      'This Worker is a pull request preview; manage it through the previews API',
-      'OF_PREVIEW_MANAGED'
-    )
-}
-
-export const createWorkerInput = z
-  .object({
-    teamId,
-    name: workerName,
-    creationKey: z.string().uuid().optional(),
-    template: z.enum(templateNames).optional(),
-    git: z
-      .object({
-        installationId: z.string().regex(/^[0-9]{1,39}$/),
-        repositoryOwner: z.string().refine(isValidGitHubOwner),
-        repositoryName: z.string().refine(isValidGitHubRepositoryName),
-        branch: z.string().refine(isValidGitBranch),
-        commitSha: z.string().regex(/^(?!0{40}$)[0-9a-f]{40}$/),
-        rootDirectory: z.string().refine(isValidRootDirectory).default('.'),
-        installCommand: z.string().min(1).max(1024).optional(),
-        buildCommand: z.string().min(1).max(1024).optional(),
-        buildEnvironment: buildEnvironmentDraft.optional(),
-      })
-      .strict()
-      .optional(),
-    entrypoint: z.string().min(1).max(255).optional(),
-    compatibilityDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
-  })
-  .strict()
-
-export const patchWorkerInput = z
-  .object({
-    entrypoint: z.string().min(1).max(255).optional(),
-    compatibilityDate: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/)
-      .optional(),
-    status: z.enum(['ACTIVE', 'SUSPENDED', 'DELETED']).optional(),
-  })
-  .strict()
-
-import { registerWorkerLifecycleRoutes } from './workerLifecycleRoutes.js'
 
 export function registerWorkers(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/teams/:teamId/workers/:name/limits', async (c) => {

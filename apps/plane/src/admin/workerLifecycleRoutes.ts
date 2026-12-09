@@ -42,47 +42,11 @@ import {
 } from './context.js'
 import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
-  activateVersionInTransaction,
-  createVersion,
-  createVersionInTransaction,
   isActiveTailTarget,
   isWorkflowTarget,
   lockWorkerEnvAndKeysBeforeCell,
-  versionAdmissionLockKeys,
-  type ActivatableVersion,
 } from './workerVersions.js'
-import { deployBody, versionBody, type VersionBody } from './workerVersionSchemas.js'
-
-export {
-  activateVersionInTransaction,
-  createVersion,
-  createVersionInTransaction,
-  deployBody,
-  lockWorkerEnvAndKeysBeforeCell,
-  versionAdmissionLockKeys,
-  versionBody,
-  type ActivatableVersion,
-  type VersionBody,
-}
-
-function assertNotSystemWorker(name: string): void {
-  if (name.startsWith('sys-'))
-    throw new OfControlError(403, 'This Worker is managed by the platform')
-  assertNotPreviewWorker(name)
-}
-
-/** Preview Workers (`pr-<n>--<worker>`) are owned by the previews lifecycle:
- * their bindings are gated at git deploy time, so direct uploads, activation,
- * edits and deletes through the general Worker routes are refused. Use the
- * previews API to delete one. */
-function assertNotPreviewWorker(name: string): void {
-  if (isPreviewWorkerName(name))
-    throw new OfControlError(
-      403,
-      'This Worker is a pull request preview; manage it through the previews API',
-      'OF_PREVIEW_MANAGED'
-    )
-}
+import { assertNotPreviewWorker, assertNotSystemWorker } from './workerGuards.js'
 
 export const createWorkerInput = z
   .object({
