@@ -877,7 +877,7 @@ overlay 内容与权限边界：
 
 - 新增 `of-container-runner`（与 `of-container-agent` 同一镜像，uid/gid 10001，宿主机网络命名空间，只读 rootfs）。**只有** agent 和 runner 挂载 `/var/run/docker.sock` 并持有 `NET_ADMIN`；runner 不开 TCP 监听、不发布任何宿主机端口。
 - 投递目录 `/run/openflare/standalone`（`cell-standalone` volume，0700）由 cell-controller 写 `assignment.json`、runner 写 `status.json`；cell-init 仅在启用时给 `cell-controller.toml` 追加 `[standalone] dir = "/run/openflare/standalone"`，cell-controller 据此上报 `capabilities.standaloneContainers`。
-- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 of-host（与 of-host 默认 `runtime_dir` 一致，两者同为 OF_UID:OF_GID，组可读）。
+- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 of-host 和 of-tcp-ingress（与 of-host 默认 `runtime_dir` 一致，三者同为 OF_UID:OF_GID，组可读写 socket；挂载本身无需可写）。
 - runner 只读挂载 `cell-run`（`/run/of/render-inputs`）读取容器 secret 与 registry 凭据。
 
 preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `of-container-runner` 容器。
