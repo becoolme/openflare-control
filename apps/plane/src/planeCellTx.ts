@@ -24,7 +24,6 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { quotaNeeds } from './workerLimits.js'
-import { claimHostname, normalizeHostname } from './hostnames.js'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
 import {
   createPlaneCellPublication,
@@ -37,6 +36,11 @@ import {
   planeCellStandaloneCapabilities,
   planeCellStandaloneState,
 } from './planeCellStandalone.js'
+import {
+  planeCellDeleteHostname,
+  planeCellInsertHostname,
+  planeCellPromoteHostnameToManaged,
+} from './planeCellHostnames.js'
 
 /** Ledger rule for MIGRATIONS_APPLY acks: the cell executes migrations in
  * payload order and stops at the first failure, so only the reported prefix of
@@ -884,50 +888,18 @@ class PlaneCellTx {
     status?: OfStoreHostname['status']
     kind?: OfStoreHostname['kind']
   }): Promise<OfStoreHostname> {
-    const claim = await claimHostname(this.client, input)
-    return {
-      id: claim.id,
-      hostname: claim.hostname,
-      status: claim.status,
-      kind: claim.kind,
-    }
+    return planeCellInsertHostname(this.client, input)
   }
 
   async promoteHostnameToManaged(
     hostnameOrInput: string | { workerId: string; hostname: string },
     positionalWorkerId?: string
   ): Promise<OfStoreHostname | null> {
-    const input =
-      typeof hostnameOrInput === 'string'
-        ? { hostname: hostnameOrInput, workerId: positionalWorkerId }
-        : hostnameOrInput
-    if (!input.workerId) throw new OfControlError(500, 'workerId is required')
-    const normalized = normalizeHostname(input.hostname)
-    const [existing] = await this.rows(
-      'select 1 from plane_hostnames where hostname=$1 and worker_id=$2',
-      [normalized, input.workerId]
-    )
-    if (!existing) return null
-    const claim = await claimHostname(this.client, {
-      workerId: input.workerId,
-      hostname: normalized,
-      status: 'VERIFIED',
-      kind: 'MANAGED',
-    })
-    return {
-      id: claim.id,
-      hostname: claim.hostname,
-      status: claim.status,
-      kind: claim.kind,
-    }
+    return planeCellPromoteHostnameToManaged(this.client, hostnameOrInput, positionalWorkerId)
   }
 
   async deleteHostname(hostname: string, workerId: string): Promise<boolean> {
-    const res = await this.client.query(
-      'delete from plane_hostnames where hostname=$1 and worker_id=$2',
-      [normalizeHostname(hostname), workerId]
-    )
-    return (res.rowCount ?? 0) > 0
+    return planeCellDeleteHostname(this.client, hostname, workerId)
   }
 
   async latestPublication(): Promise<OfStorePublicationDetail | null> {
