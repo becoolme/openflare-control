@@ -1,11 +1,14 @@
 import { gunzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import {
+  BUILD_CONTEXT_MAX_ENTRIES,
+  BUILD_CONTEXT_MAX_EXPANDED_BYTES,
   BuildContextTooLargeError,
   createDockerignoreMatcher,
   encodeBuildContextTar,
   packBuildContextArchive,
   packBuildContextEntries,
+  packBuildContextFiles,
   packDroppedBuildContext,
   type BuildContextEntry,
 } from '../app/utils/buildContext'
@@ -325,5 +328,86 @@ describe('dropped browser inputs', () => {
       } as never,
     ])
     expect(paths(packed.archive)).toEqual(['src/index.js'])
+  })
+
+  function unreadableFileEntry(name: string, size = 1) {
+    return {
+      isFile: true,
+      isDirectory: false,
+      name,
+      file: (success: (value: unknown) => void) =>
+        success({
+          name,
+          size,
+          arrayBuffer: () => Promise.reject(new Error(`${name} must not be read`)),
+        }),
+    }
+  }
+
+  it('does not walk or read directories ignored by .dockerignore', async () => {
+    let listed = false
+    const nodeModules = {
+      isFile: false,
+      isDirectory: true,
+      name: 'node_modules',
+      createReader: () => {
+        listed = true
+        throw new Error('ignored directory must not be listed')
+      },
+    }
+    const root = directoryEntry('app', [
+      fileEntry('.dockerignore', 'node_modules\n'),
+      fileEntry('Dockerfile', 'FROM scratch\n'),
+      nodeModules,
+    ])
+    const packed = await packDroppedBuildContext([itemForEntry(root) as never])
+    expect(listed).toBe(false)
+    expect(paths(packed.archive)).toEqual(['.dockerignore', 'Dockerfile'])
+  })
+
+  it('does not read ignored files when a negation rule prevents pruning', async () => {
+    const root = directoryEntry('app', [
+      fileEntry('.dockerignore', 'build\n!build/keep.txt\n'),
+      fileEntry('Dockerfile', 'FROM scratch\n'),
+      directoryEntry('build', [unreadableFileEntry('huge.bin'), fileEntry('keep.txt', 'kept')]),
+    ])
+    const packed = await packDroppedBuildContext([itemForEntry(root) as never])
+    expect(paths(packed.archive)).toEqual(['.dockerignore', 'Dockerfile', 'build/keep.txt'])
+    expect(packed.excludedFiles).toContainEqual({ path: 'build/huge.bin', reason: 'dockerignore' })
+  })
+
+  it('rejects an oversized folder from file sizes before reading any bytes', async () => {
+    const root = directoryEntry('app', [
+      unreadableFileEntry('a.bin', BUILD_CONTEXT_MAX_EXPANDED_BYTES),
+      unreadableFileEntry('b.bin', 1),
+    ])
+    await expect(packDroppedBuildContext([itemForEntry(root) as never])).rejects.toBeInstanceOf(
+      BuildContextTooLargeError
+    )
+  })
+})
+
+describe('build context entry limit', () => {
+  it('matches the plane upload detector cap on packed entries', async () => {
+    const many = Array.from({ length: BUILD_CONTEXT_MAX_ENTRIES + 1 }, (_, i) => ({
+      path: `f/${i}.txt`,
+      data: new Uint8Array(0),
+    }))
+    await expect(packBuildContextFiles(many)).rejects.toMatchObject({
+      code: 'BUILD_CONTEXT_ENTRY_LIMIT',
+    })
+  })
+
+  it('allows ignored inputs beyond the packed entry cap', async () => {
+    const many = Array.from({ length: BUILD_CONTEXT_MAX_ENTRIES + 1 }, (_, i) => ({
+      path: `node_modules/${i}.js`,
+      data: new Uint8Array(0),
+    }))
+    const packed = await packBuildContextFiles([
+      { path: '.dockerignore', data: encoder.encode('node_modules\n') },
+      { path: 'Dockerfile', data: encoder.encode('FROM scratch\n') },
+      ...many,
+    ])
+    expect(packed.fileCount).toBe(2)
   })
 })

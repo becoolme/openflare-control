@@ -13,7 +13,19 @@
  */
 import { Gunzip, gzipSync, unzipSync } from 'fflate'
 
-export const BUILD_CONTEXT_MAX_ENTRIES = 100_000
+/**
+ * Maximum file + directory entries in the packed output. This mirrors the
+ * plane upload detector (`APP_BUILD_MAX_FILES` in `openflare-app-build`), which
+ * rejects larger contexts after the bytes are already uploaded.
+ */
+export const BUILD_CONTEXT_MAX_ENTRIES = 20_000
+/**
+ * Sanity cap on raw input entries before `.dockerignore` filtering. Inputs
+ * past `.dockerignore` are only file handles, so this is deliberately larger
+ * than the output cap: a project whose ignored `node_modules` holds 100k
+ * files must still pack.
+ */
+export const BUILD_CONTEXT_MAX_INPUT_ENTRIES = 500_000
 export const BUILD_CONTEXT_MAX_PATH_BYTES = 4096
 export const BUILD_CONTEXT_MAX_EXPANDED_BYTES = 1024 * 1024 * 1024
 
@@ -61,6 +73,8 @@ export interface BuildContextFileInput {
   readonly webkitRelativePath?: string
   readonly kind?: 'file' | 'directory'
   readonly mode?: number | null
+  /** Byte size when known without reading (browser `File.size`). */
+  readonly size?: number
   readonly data?: Uint8Array | ArrayBuffer
   readonly arrayBuffer?: () => Promise<ArrayBuffer>
 }
@@ -672,10 +686,10 @@ function readTar(tar: Uint8Array): ArchiveReadResult {
     pendingSize = null
     if (!rawPath) throw invalidArchive('tar entry has an empty name')
     if (actualSize !== size) throw invalidArchive('PAX size does not match the tar entry size')
-    if (entries.length + skipped.length >= BUILD_CONTEXT_MAX_ENTRIES)
+    if (entries.length + skipped.length >= BUILD_CONTEXT_MAX_INPUT_ENTRIES)
       throw new BuildContextError(
         'BUILD_CONTEXT_ENTRY_LIMIT',
-        `build context has more than ${BUILD_CONTEXT_MAX_ENTRIES} entries`
+        `build context has more than ${BUILD_CONTEXT_MAX_INPUT_ENTRIES} entries`
       )
     expanded += TAR_BLOCK + padded
     if (expanded > BUILD_CONTEXT_MAX_EXPANDED_BYTES)
@@ -736,10 +750,10 @@ function scanZipEntries(zip: Uint8Array): ZipEntryInfo[] {
     throw invalidArchive('ZIP64 archives are not supported')
   const centralEnd = central + centralSize
   if (centralEnd > zip.byteLength) throw invalidArchive('ZIP central directory is out of bounds')
-  if (count > BUILD_CONTEXT_MAX_ENTRIES)
+  if (count > BUILD_CONTEXT_MAX_INPUT_ENTRIES)
     throw new BuildContextError(
       'BUILD_CONTEXT_ENTRY_LIMIT',
-      `build context has more than ${BUILD_CONTEXT_MAX_ENTRIES} entries`
+      `build context has more than ${BUILD_CONTEXT_MAX_INPUT_ENTRIES} entries`
     )
 
   const infos: ZipEntryInfo[] = []
@@ -846,6 +860,77 @@ async function materializeFile(input: BuildContextFileInput): Promise<BuildConte
   return { path: rawPath, kind, data, mode: input.mode ?? null }
 }
 
+function inputPath(input: BuildContextFileInput): string {
+  const rawPath = input.path ?? input.webkitRelativePath ?? input.name
+  if (!rawPath)
+    throw new BuildContextError('BUILD_CONTEXT_PATH_INVALID', 'input file has no context path')
+  return rawPath
+}
+
+function tooLargeExpanded(bytes: number): BuildContextTooLargeError {
+  return new BuildContextTooLargeError(
+    `build context exceeds the ${BUILD_CONTEXT_MAX_EXPANDED_BYTES}-byte decompressed limit`,
+    bytes,
+    BUILD_CONTEXT_MAX_EXPANDED_BYTES
+  )
+}
+
+/**
+ * Read only the inputs that survive the root `.dockerignore`. Ignored files are
+ * passed on with empty data so `packNormalized` still reports them as
+ * excluded, and known sizes are summed before any byte is read so an
+ * oversized folder fails fast instead of exhausting tab memory.
+ */
+async function materializeFiltered(
+  inputs: readonly BuildContextFileInput[],
+  preloadedMatcher?: DockerignoreMatcher | null
+): Promise<BuildContextEntry[]> {
+  if (inputs.length > BUILD_CONTEXT_MAX_INPUT_ENTRIES)
+    throw new BuildContextError(
+      'BUILD_CONTEXT_ENTRY_LIMIT',
+      `build context has more than ${BUILD_CONTEXT_MAX_INPUT_ENTRIES} entries`
+    )
+  const paths = inputs.map((input) => normalizeBuildContextPath(inputPath(input)))
+  let matcher = preloadedMatcher ?? null
+  if (preloadedMatcher === undefined) {
+    const index = paths.findIndex(
+      (path, i) => path === '.dockerignore' && (inputs[i]!.kind ?? 'file') === 'file'
+    )
+    if (index >= 0) {
+      const file = await materializeFile(inputs[index]!)
+      matcher = createDockerignoreMatcher(textDecoder.decode(file.data))
+    }
+  }
+
+  const keep: boolean[] = []
+  let knownBytes = 0
+  for (let i = 0; i < inputs.length; i++) {
+    const input = inputs[i]!
+    const path = paths[i]!
+    const preserved = path === 'Dockerfile' || path === '.dockerignore'
+    const kept = preserved || !matcher?.ignores(path)
+    keep.push(kept)
+    if (kept && (input.kind ?? 'file') === 'file') {
+      knownBytes += input.size ?? input.data?.byteLength ?? 0
+      if (knownBytes > BUILD_CONTEXT_MAX_EXPANDED_BYTES) throw tooLargeExpanded(knownBytes)
+    }
+  }
+
+  const entries: BuildContextEntry[] = []
+  for (let i = 0; i < inputs.length; i++) {
+    const input = inputs[i]!
+    if (keep[i]) entries.push(await materializeFile(input))
+    else
+      entries.push({
+        path: paths[i]!,
+        kind: input.kind ?? 'file',
+        data: new Uint8Array(0),
+        mode: input.mode ?? null,
+      })
+  }
+  return entries
+}
+
 function archiveKind(name: string, data: Uint8Array): 'zip' | 'tar.gz' {
   const lower = name.toLowerCase()
   if (
@@ -881,10 +966,10 @@ function normalizeEntries(entries: readonly BuildContextEntry[]): NormalizedEntr
       )
     normalized.set(path, { ...entry, path })
   }
-  if (normalized.size > BUILD_CONTEXT_MAX_ENTRIES)
+  if (normalized.size > BUILD_CONTEXT_MAX_INPUT_ENTRIES)
     throw new BuildContextError(
       'BUILD_CONTEXT_ENTRY_LIMIT',
-      `build context has more than ${BUILD_CONTEXT_MAX_ENTRIES} entries`
+      `build context has more than ${BUILD_CONTEXT_MAX_INPUT_ENTRIES} entries`
     )
   return [...normalized.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
 }
@@ -930,6 +1015,11 @@ function packNormalized(
     included.push(entry)
   }
 
+  if (included.length > BUILD_CONTEXT_MAX_ENTRIES)
+    throw new BuildContextError(
+      'BUILD_CONTEXT_ENTRY_LIMIT',
+      `build context has ${included.length} entries after .dockerignore; the upload limit is ${BUILD_CONTEXT_MAX_ENTRIES}`
+    )
   const tar = encodeBuildContextTar(included)
   if (tar.byteLength > BUILD_CONTEXT_MAX_EXPANDED_BYTES)
     throw new BuildContextTooLargeError(
@@ -970,9 +1060,7 @@ export async function packBuildContextFiles(
   files: readonly BuildContextFileInput[],
   options: PackBuildContextOptions = {}
 ): Promise<PackedBuildContext> {
-  const entries: BuildContextEntry[] = []
-  for (const file of files) entries.push(await materializeFile(file))
-  return packNormalized(entries, options)
+  return packNormalized(await materializeFiltered(files), options)
 }
 
 /** Unpack a `.zip` or `.tar.gz` and repack it as the canonical upload gzip tar. */
@@ -980,6 +1068,8 @@ export async function packBuildContextArchive(
   input: BuildContextFileInput,
   options: PackBuildContextOptions = {}
 ): Promise<PackedBuildContext> {
+  if (input.size !== undefined && input.size > BUILD_CONTEXT_MAX_EXPANDED_BYTES)
+    throw tooLargeExpanded(input.size)
   const file = await materializeFile(input)
   const name = input.path ?? input.name ?? file.path
   const scanned = readArchive(name, file.data)
@@ -1036,55 +1126,117 @@ async function readDirectoryEntries(entry: FileSystemEntryLike): Promise<FileSys
   }
 }
 
+type DroppedFile = BuildContextFileInput & { readonly name: string; readonly size?: number }
+
+/**
+ * Wrap a browser `File` as a lazy input. Spreading a real `File` would drop its
+ * prototype getters and `arrayBuffer()`, so copy the needed members explicitly.
+ */
+function lazyFileInput(file: DroppedFile, path: string): BuildContextFileInput {
+  return {
+    path,
+    kind: 'file',
+    mode: file.mode ?? null,
+    size: typeof file.size === 'number' ? file.size : undefined,
+    data: file.data,
+    arrayBuffer: file.arrayBuffer ? () => file.arrayBuffer!.call(file) : undefined,
+  }
+}
+
+interface WalkState {
+  readonly matcher: DockerignoreMatcher | null
+  /** Directories can be pruned only when no `!` rule could re-include a child. */
+  readonly prune: boolean
+  count: number
+}
+
 async function walkFileSystemEntry(
   entry: FileSystemEntryLike,
-  path: string
-): Promise<BuildContextEntry[]> {
+  path: string,
+  state: WalkState,
+  out: BuildContextFileInput[]
+): Promise<void> {
+  if (++state.count > BUILD_CONTEXT_MAX_INPUT_ENTRIES)
+    throw new BuildContextError(
+      'BUILD_CONTEXT_ENTRY_LIMIT',
+      `build context has more than ${BUILD_CONTEXT_MAX_INPUT_ENTRIES} entries`
+    )
   if (entry.isFile) {
-    const file = await entryFile(entry)
-    return [await materializeFile({ ...file, path })]
+    out.push(lazyFileInput(await entryFile(entry), path))
+    return
   }
-  if (!entry.isDirectory) return []
-  const entries: BuildContextEntry[] = path
-    ? [{ path, kind: 'directory', data: new Uint8Array(0), mode: null }]
-    : []
+  if (!entry.isDirectory) return
+  if (path) {
+    // An ignored directory with no negation rules cannot contribute anything;
+    // skip walking it (node_modules, .git) instead of listing every child.
+    if (state.prune && state.matcher?.ignores(path)) return
+    out.push({ path, kind: 'directory', mode: null })
+  }
   for (const child of await readDirectoryEntries(entry)) {
-    entries.push(...(await walkFileSystemEntry(child, path ? `${path}/${child.name}` : child.name)))
+    await walkFileSystemEntry(child, path ? `${path}/${child.name}` : child.name, state, out)
   }
-  return entries
+}
+
+async function rootDockerignore(entry: FileSystemEntryLike): Promise<DockerignoreMatcher | null> {
+  if (!entry.isDirectory) return null
+  for (const child of await readDirectoryEntries(entry)) {
+    if (child.isFile && child.name === '.dockerignore') {
+      const file = await materializeFile(lazyFileInput(await entryFile(child), '.dockerignore'))
+      return createDockerignoreMatcher(textDecoder.decode(file.data))
+    }
+  }
+  return null
 }
 
 function entryList(items: readonly DataTransferItemLike[] | ArrayLike<DataTransferItemLike>) {
   return Array.from(items as ArrayLike<DataTransferItemLike>)
 }
 
+interface DroppedInputs {
+  readonly inputs: BuildContextFileInput[]
+  /** Root `.dockerignore` matcher already read during traversal, if any. */
+  readonly matcher: DockerignoreMatcher | null | undefined
+}
+
 /**
- * Read browser drop items without wiring any UI. A dropped directory becomes
- * the context root (the directory's own name is not included in entry paths).
+ * Collect browser drop items as lazy inputs without reading file bytes. A
+ * dropped directory becomes the context root (the directory's own name is not
+ * included in entry paths); a single dropped directory's root `.dockerignore`
+ * is read first so ignored subtrees are never walked.
  */
-export async function readDroppedBuildContextEntries(
+export async function readDroppedBuildContextInputs(
   items: readonly DataTransferItemLike[] | ArrayLike<DataTransferItemLike>
-): Promise<BuildContextEntry[]> {
-  const entries: BuildContextEntry[] = []
-  for (const item of entryList(items)) {
-    const entry = item.webkitGetAsEntry?.() ?? null
+): Promise<DroppedInputs> {
+  const list = entryList(items)
+  const inputs: BuildContextFileInput[] = []
+  const roots = list.map((item) => item.webkitGetAsEntry?.() ?? null)
+  const singleDirectory = list.length === 1 && roots[0]?.isDirectory === true
+  const matcher = singleDirectory ? await rootDockerignore(roots[0]!) : undefined
+  const state: WalkState = {
+    matcher: matcher ?? null,
+    prune: !!matcher && !matcher.rules.some((rule) => rule.negated),
+    count: 0,
+  }
+  for (let i = 0; i < list.length; i++) {
+    const entry = roots[i]
     if (entry) {
-      entries.push(...(await walkFileSystemEntry(entry, entry.isDirectory ? '' : entry.name)))
+      await walkFileSystemEntry(entry, entry.isDirectory ? '' : entry.name, state, inputs)
       continue
     }
-    const file = item.getAsFile?.()
+    const file = list[i]!.getAsFile?.() as DroppedFile | null | undefined
     if (!file) continue
     const relative = file.webkitRelativePath ?? file.path ?? file.name
     const parts = relative.split('/').filter(Boolean)
     const path = file.webkitRelativePath && parts.length > 1 ? parts.slice(1).join('/') : relative
-    entries.push(await materializeFile({ ...file, path }))
+    inputs.push(lazyFileInput(file, path))
   }
-  return entries
+  return { inputs, matcher }
 }
 
 /**
  * Pack a browser drop. A single dropped `.zip`/`.tar.gz` file is treated as
  * an archive; a dropped folder is traversed and its contents become the root.
+ * File bytes are read only after `.dockerignore` filtering and size checks.
  */
 export async function packDroppedBuildContext(
   items: readonly DataTransferItemLike[] | ArrayLike<DataTransferItemLike>,
@@ -1093,12 +1245,16 @@ export async function packDroppedBuildContext(
   const list = entryList(items)
   const firstEntry = list.length === 1 ? (list[0]!.webkitGetAsEntry?.() ?? null) : null
   const singlePlainFile = list.length === 1 && (!firstEntry || firstEntry.isFile)
-  const entries = await readDroppedBuildContextEntries(list)
-  if (entries.length === 0)
+  const { inputs, matcher } = await readDroppedBuildContextInputs(list)
+  if (inputs.length === 0)
     throw new BuildContextError('BUILD_CONTEXT_EMPTY', 'the dropped folder contains no files')
-  if (singlePlainFile && entries.length === 1 && entries[0]!.kind === 'file') {
+  if (singlePlainFile && inputs.length === 1 && (inputs[0]!.kind ?? 'file') === 'file') {
+    const input = inputs[0]!
+    if (input.size !== undefined && input.size > BUILD_CONTEXT_MAX_EXPANDED_BYTES)
+      throw tooLargeExpanded(input.size)
+    const file = await materializeFile(input)
     try {
-      const scanned = readArchive(entries[0]!.path, entries[0]!.data)
+      const scanned = readArchive(file.path, file.data)
       return packNormalized(scanned.entries, options, scanned.skipped)
     } catch (error) {
       if (
@@ -1109,6 +1265,7 @@ export async function packDroppedBuildContext(
       // A plain source file that merely shares an archive extension is packed
       // as a file rather than failing the whole drop.
     }
+    return packNormalized([file], options)
   }
-  return packNormalized(entries, options)
+  return packNormalized(await materializeFiltered(inputs, matcher), options)
 }
