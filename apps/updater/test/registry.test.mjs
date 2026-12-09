@@ -327,6 +327,60 @@ test('paginationNextLink parses RFC 5988 rel=next targets', () => {
   assert.equal(paginationNextLink('</v2/x>; rel="previous"'), null)
 })
 
+test('a never-resolving GHCR token request rejects after the configured timeout', async () => {
+  const calls = []
+  const fetchImpl = (url, options = {}) => {
+    calls.push({ url, signal: options.signal })
+    return new Promise(() => {})
+  }
+
+  await assert.rejects(
+    listGhcrTags('becoolme/openflare-plane', { fetchImpl, timeoutMs: 20 }),
+    (error) => {
+      assert.equal(error.code, 'REGISTRY_TIMEOUT')
+      assert.match(error.message, /ghcr token for becoolme\/openflare-plane/)
+      assert.match(error.message, /timed out after 20ms/)
+      return true
+    }
+  )
+  assert.equal(calls.length, 1, 'only the hanging token request was attempted')
+  assert.ok(calls[0].signal instanceof AbortSignal, 'the token request receives the abort signal')
+})
+
+test('a hanging GHCR tag page rejects after the configured timeout', async () => {
+  const calls = []
+  const startedAt = Date.now()
+  const fetchImpl = (url, options = {}) => {
+    calls.push({ url, signal: options.signal })
+    if (url.startsWith('https://ghcr.io/token?')) {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ token: 'anonymous-token' }),
+      })
+    }
+    // Never resolves and deliberately does not listen to the abort signal:
+    // the caller-side deadline, not cooperative fixture behavior, must win.
+    return new Promise(() => {})
+  }
+
+  await assert.rejects(
+    listGhcrTags('becoolme/openflare-plane', { fetchImpl, timeoutMs: 20 }),
+    (error) => {
+      assert.equal(error.code, 'REGISTRY_TIMEOUT')
+      assert.match(error.message, /ghcr tags for becoolme\/openflare-plane/)
+      assert.match(error.message, /timed out after 20ms/)
+      return true
+    }
+  )
+  assert.ok(Date.now() - startedAt < 1_000, 'the hanging request did not wait for undici defaults')
+  assert.equal(calls.length, 2, 'the token request and first tag page were attempted')
+  assert.ok(
+    calls.every(({ signal }) => signal instanceof AbortSignal),
+    'both GHCR requests receive the shared abort signal'
+  )
+})
+
 test('tags spanning multiple Link-paginated pages are all discovered', async () => {
   const calls = []
   // 230 lexicographically-sorted tags: newest stable release sits on page 3.
