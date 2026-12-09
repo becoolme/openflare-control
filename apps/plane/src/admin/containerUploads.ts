@@ -1,0 +1,237 @@
+/** Local build-context upload intake (image build pipeline §9.1).
+ *
+ * This slice intentionally stops at intake: uploads are stored, quotaed,
+ * audited and expired, but no deployment or build queue endpoint exists yet.
+ * The feature flag therefore fails closed by default.
+ */
+import type { Hono } from 'hono'
+import { randomBytes } from 'node:crypto'
+import { Readable } from 'node:stream'
+import { OfControlError } from 'openflare-control'
+import type { PoolClient } from 'pg'
+import { containerName } from '../containerSpec.js'
+import {
+  ContainerUploadTooLargeError,
+  DEFAULT_CONTAINER_UPLOAD_MAX_BYTES,
+  DEFAULT_CONTAINER_UPLOAD_STORAGE_BYTES,
+  DEFAULT_CONTAINER_UPLOAD_TTL_MS,
+} from '../containerUploadStore.js'
+import { type AdminDeps, iso, parse, requireTeam, s, withAdvisoryLocks } from './context.js'
+import { writeAudit } from './standaloneContainers.js'
+
+const newUploadId = () => 'upl_' + randomBytes(12).toString('hex')
+
+type UploadRow = Record<string, unknown>
+
+function mapUpload(row: UploadRow) {
+  return {
+    uploadId: s(row.upload_id),
+    sha256: s(row.sha256),
+    bytes: Number(row.bytes),
+    expiresAt: iso(row.expires_at),
+  }
+}
+
+function uploadsEnabled(deps: AdminDeps): boolean {
+  return deps.imageBuilds?.enabled === true
+}
+
+function uploadSettings(deps: AdminDeps) {
+  return {
+    maxBytes: deps.imageBuilds?.uploadMaxBytes ?? DEFAULT_CONTAINER_UPLOAD_MAX_BYTES,
+    ttlMs: deps.imageBuilds?.uploadTtlMs ?? DEFAULT_CONTAINER_UPLOAD_TTL_MS,
+    storageBytes: deps.imageBuilds?.uploadStorageBytes ?? DEFAULT_CONTAINER_UPLOAD_STORAGE_BYTES,
+  }
+}
+
+function assertUploadsEnabled(deps: AdminDeps): void {
+  if (!uploadsEnabled(deps)) {
+    throw new OfControlError(
+      409,
+      'Image builds are disabled on this control plane',
+      'OF_IMAGE_BUILDS_DISABLED'
+    )
+  }
+}
+
+function assertGzipContentType(header: string | undefined): void {
+  const mediaType = (header ?? '').split(';', 1)[0]?.trim().toLowerCase()
+  if (mediaType !== 'application/gzip') {
+    throw new OfControlError(
+      400,
+      'Build context uploads require Content-Type: application/gzip',
+      'OF_BUILD_CONTEXT_CONTENT_TYPE'
+    )
+  }
+}
+
+async function expiredReadyUploads(
+  client: PoolClient,
+  team: string,
+  cell: string,
+  name: string,
+  sha256: string
+): Promise<UploadRow[]> {
+  const result = await client.query(
+    `delete from plane_container_uploads
+      where team_id=$1 and cell_id=$2 and container_name=$3 and sha256=$4
+        and status='READY' and expires_at <= now()
+      returning upload_id, storage_key`,
+    [team, cell, name, sha256]
+  )
+  return result.rows as UploadRow[]
+}
+
+async function assertUploadQuota(
+  client: PoolClient,
+  team: string,
+  bytes: number,
+  platformDefault: number
+): Promise<void> {
+  const quotaRows = await client.query(
+    'select upload_storage_bytes from plane_team_quotas where team_id=$1',
+    [team]
+  )
+  const configured = quotaRows.rows[0]?.upload_storage_bytes
+  const quota = configured == null ? platformDefault : Number(configured)
+  if (quota === 0) {
+    throw new OfControlError(
+      429,
+      'Build upload quota exceeded: uploadStorageBytes is disabled for this team',
+      'OF_BUILD_QUOTA_EXCEEDED'
+    )
+  }
+  const usedRows = await client.query(
+    `select coalesce(sum(bytes),0)::bigint as used
+       from plane_container_uploads
+      where team_id=$1 and status <> 'EXPIRED'`,
+    [team]
+  )
+  const used = Number(usedRows.rows[0]?.used ?? 0)
+  if (used + bytes > quota) {
+    throw new OfControlError(
+      429,
+      `Build upload quota exceeded: uploadStorageBytes (${used + bytes}/${quota} bytes)`,
+      'OF_BUILD_QUOTA_EXCEEDED'
+    )
+  }
+}
+
+export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
+  app.post('/api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads', async (c) => {
+    assertUploadsEnabled(deps)
+    const store = deps.containerUploadStore
+    if (!store) {
+      throw new OfControlError(
+        503,
+        'Container upload object store is not configured',
+        'OF_BUILD_CONTEXT_STORE_UNAVAILABLE'
+      )
+    }
+    const { cellId: cell, teamId: team, name: rawName } = c.req.param()
+    const name = parse(containerName, rawName)
+    await requireTeam(deps, team)
+    assertGzipContentType(c.req.header('content-type'))
+
+    const settings = uploadSettings(deps)
+    const declared = Number(c.req.header('content-length') ?? '0')
+    if (Number.isFinite(declared) && declared > settings.maxBytes) {
+      throw new OfControlError(
+        413,
+        `Build context exceeds the ${settings.maxBytes}-byte compressed upload limit`,
+        'OF_BUILD_CONTEXT_TOO_LARGE'
+      )
+    }
+    if (!c.req.raw.body) {
+      throw new OfControlError(400, 'Build context upload body is empty', 'OF_BUILD_CONTEXT_EMPTY')
+    }
+
+    const uploadId = newUploadId()
+    const cleanup = new Set<string>()
+    let row: UploadRow | null = null
+    let stored: { sha256: string; bytes: number } | null = null
+    let keepStored = false
+    let idempotentReplay = false
+
+    try {
+      let storedResult: { sha256: string; bytes: number }
+      try {
+        storedResult = await store.putStream(
+          uploadId,
+          Readable.fromWeb(c.req.raw.body as never),
+          settings.maxBytes
+        )
+      } catch (error) {
+        if (error instanceof ContainerUploadTooLargeError) {
+          throw new OfControlError(
+            413,
+            `Build context exceeds the ${settings.maxBytes}-byte compressed upload limit`,
+            'OF_BUILD_CONTEXT_TOO_LARGE'
+          )
+        }
+        throw error
+      }
+      stored = storedResult
+      const digest = storedResult.sha256
+      const expiresAt = new Date(Date.now() + settings.ttlMs)
+      await withAdvisoryLocks(deps, [`plane-container-uploads:${team}`], async (client) => {
+        await client.query('begin')
+        try {
+          for (const expired of await expiredReadyUploads(client, team, cell, name, digest)) {
+            cleanup.add(s(expired.storage_key))
+          }
+          const existing = await client.query(
+            `select upload_id, sha256, bytes, expires_at, storage_key
+               from plane_container_uploads
+              where team_id=$1 and cell_id=$2 and container_name=$3 and sha256=$4
+                and status='READY' and expires_at > now()
+              order by expires_at desc, upload_id desc
+              limit 1
+              for update`,
+            [team, cell, name, digest]
+          )
+          if (existing.rows[0]) {
+            row = existing.rows[0] as UploadRow
+            idempotentReplay = true
+          } else {
+            await assertUploadQuota(client, team, storedResult.bytes, settings.storageBytes)
+            const inserted = await client.query(
+              `insert into plane_container_uploads
+                 (upload_id, team_id, cell_id, container_name, sha256, bytes, storage_key, expires_at)
+               values ($1,$2,$3,$4,$5,$6,$7,$8)
+               returning upload_id, sha256, bytes, expires_at, storage_key`,
+              [uploadId, team, cell, name, digest, storedResult.bytes, uploadId, expiresAt]
+            )
+            row = inserted.rows[0] as UploadRow
+            keepStored = true
+          }
+          await writeAudit(client, c, {
+            teamId: team,
+            action: 'container.upload.create',
+            targetKind: 'container.upload',
+            targetId: s(row.upload_id),
+            detail: {
+              containerName: name,
+              sha256: digest,
+              bytes: storedResult.bytes,
+              expiresAt: iso(row.expires_at),
+              ...(idempotentReplay ? { idempotentReplay: true } : {}),
+            },
+          })
+          await client.query('commit')
+        } catch (error) {
+          await client.query('rollback').catch(() => undefined)
+          throw error
+        }
+      })
+    } catch (error) {
+      if (stored && !keepStored) await store.delete(uploadId)
+      throw error
+    }
+
+    if (!row || !stored) throw new OfControlError(500, 'Container upload did not round-trip')
+    if (!keepStored) await store.delete(uploadId)
+    for (const key of cleanup) await store.delete(key)
+    return c.json({ data: mapUpload(row) }, 201)
+  })
+}

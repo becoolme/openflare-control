@@ -1128,6 +1128,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/api-tokens"
     },
     {
@@ -10197,6 +10201,13 @@
           "defaulted": false
         },
         {
+          "path": "teams[].quotas.uploadStorageBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "teams[].quotas.workersMax",
           "type": "number",
           "optional": false,
@@ -10275,6 +10286,13 @@
           "path": "team.quotas.requestsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.uploadStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -13253,6 +13271,21 @@
           }
         },
         {
+          "path": "quotas.uploadStorageBytes",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "quotas.workersMax",
           "type": "number",
           "optional": true,
@@ -13316,6 +13349,13 @@
           "path": "team.quotas.requestsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.uploadStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
@@ -20641,6 +20681,56 @@
       ]
     },
     {
+      "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "sha256",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        {
+          "path": "uploadId",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^upl_[0-9a-f]{24}$"
+          }
+        }
+      ]
+    },
+    {
       "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/deploy",
       "typed": true,
       "bodyFields": [
@@ -24672,6 +24762,13 @@
           "path": "team.quotas.requestsMonth",
           "type": "number",
           "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.uploadStorageBytes",
+          "type": "number",
+          "optional": true,
           "nullable": true,
           "defaulted": false
         },
