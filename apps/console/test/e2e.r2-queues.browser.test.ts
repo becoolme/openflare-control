@@ -998,7 +998,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await dlg.getByPlaceholder('config name').fill(hd1)
     await dlg
       .getByPlaceholder('postgres://user:pass@host:5432/dbname')
-      .fill('postgres://app:s3cret@db.internal:5432/shop')
+      .fill('postgres://app:s3cret@db.example.com:5432/shop')
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
     await expect.poll(() => toast(page, 'config created').isVisible(), T).toBe(true)
     await expect.poll(() => dlg.isVisible()).toBe(false)
@@ -1008,7 +1008,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await dlg.getByPlaceholder('config name').fill(hd2)
     await dlg
       .getByPlaceholder('postgres://user:pass@host:5432/dbname')
-      .fill('postgres://warehouse.internal:5432/events')
+      .fill('postgres://warehouse.example.com:5432/events')
     await dlg.getByLabel('Username').fill('reader')
     await dlg.getByLabel('Password', { exact: true }).fill('pw')
     await dlg.getByRole('button', { name: 'Create', exact: true }).click()
@@ -1023,7 +1023,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       'select origin, credential_user, credential_version from plane_hyperdrives where name=$1',
       [hd1]
     )
-    expect(db1.origin).toBe('postgres://db.internal:5432/shop')
+    expect(db1.origin).toBe('postgres://db.example.com:5432/shop')
     expect(db1.credential_user).toBe('app')
 
     // filter
@@ -1038,7 +1038,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await rowMenu(page, hd1, 'Edit connection')
     const rot = page.getByRole('dialog').filter({ hasText: `Edit connection · ${hd1}` })
     await fillConnection(rot, {
-      host: 'db2.internal',
+      host: 'db2.example.com',
       port: '6543',
       database: 'app2',
       user: 'app2',
@@ -1053,7 +1053,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
       'select origin, credential_user, credential_version from plane_hyperdrives where name=$1',
       [hd1]
     )
-    expect(db1b.origin).toBe('postgres://db2.internal:6543/app2')
+    expect(db1b.origin).toBe('postgres://db2.example.com:6543/app2')
     expect(db1b.credential_user).toBe('app2')
     expect(Number(db1b.credential_version)).toBe(Number(db1.credential_version) + 1)
 
@@ -1102,7 +1102,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await call('POST', `${base}/hyperdrive`, {
       teamId: team,
       name: nocred,
-      origin: 'postgres://db.internal:5432/shop',
+      origin: 'postgres://db.example.com:5432/shop',
     })
     const list = (await call('GET', `${base}/hyperdrive`)).hyperdrives as Record<string, unknown>[]
     const nc = list.find((x) => x.name === nocred)!
@@ -1118,7 +1118,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     let conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
     // the dialog prefills host/port/database from the stored origin; the
     // credentials are write-only and always re-entered
-    expect(await conn.getByLabel('Host').inputValue()).toBe('db.internal')
+    expect(await conn.getByLabel('Host').inputValue()).toBe('db.example.com')
     await fillConnection(conn, { user: 'app', password: 's3cret' })
     await conn.getByRole('button', { name: 'Save connection' }).click()
     await expect.poll(() => toast(page, 'Connection updated').isVisible(), T).toBe(true)
@@ -1158,7 +1158,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await page.getByRole('button', { name: 'Edit connection' }).first().click()
     conn = page.getByRole('dialog').filter({ hasText: `Edit connection · ${nocred}` })
     await fillConnection(conn, {
-      host: 'db2.internal',
+      host: 'db2.example.com',
       port: '6543',
       database: 'shop2',
       user: 'app2',
@@ -1179,13 +1179,13 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
         conn2 = row
         return row?.origin
       }, T)
-      .toBe('postgres://db2.internal:6543/shop2')
+      .toBe('postgres://db2.example.com:6543/shop2')
     expect(conn2).toMatchObject({ credential_user: 'app2' })
     expect(Number(conn2.credential_version)).toBe(3)
     // the origin card re-renders the parsed target
     await expect
       .poll(() => page.locator('.card', { hasText: 'Origin database' }).textContent())
-      .toContain('db2.internal')
+      .toContain('db2.example.com')
 
     // ---- bound workers table: a worker deployed with the binding shows up linked + active
     const bw = `hdwd-${sfx}`
@@ -1232,7 +1232,7 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await call('POST', `${base}/hyperdrive`, {
       teamId: team,
       name: delme,
-      origin: 'postgres://db.internal:5432/shop',
+      origin: 'postgres://db.example.com:5432/shop',
       credentials: { user: 'u', password: 'p' },
     })
     const list2 = (await call('GET', `${base}/hyperdrive`)).hyperdrives as Record<string, unknown>[]
@@ -1266,14 +1266,14 @@ describe.skipIf(!run)('storage console browser e2e (r2, queues, hyperdrive)', ()
     await call('POST', `${base}/hyperdrive`, {
       teamId: team,
       name: shared,
-      origin: 'postgres://a.internal:5432/x',
+      origin: 'postgres://a.example.com:5432/x',
       credentials: { user: 'u', password: 'p' },
     })
     await call('POST', '/api/v1/teams', { teamId: `${team}-b`, name: 'SQ B' })
     await call('POST', `${base}/hyperdrive`, {
       teamId: `${team}-b`,
       name: shared,
-      origin: 'postgres://b.internal:5432/y',
+      origin: 'postgres://b.example.com:5432/y',
       credentials: { user: 'u', password: 'p' },
     })
     const amb = await openPage(`/hyperdrive/${shared}`)

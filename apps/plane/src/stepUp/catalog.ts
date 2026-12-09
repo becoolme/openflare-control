@@ -858,6 +858,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   teams: [
     ['teams.create', 'low', 'Create a team', ['POST /api/v1/teams']],
     ['teams.update', 'medium', 'Change team settings and quotas', ['PATCH /api/v1/teams/:teamId']],
+    [
+      'analytics.settings.set',
+      'medium',
+      'Change traffic analytics settings',
+      ['PUT /api/v1/teams/:teamId/analytics/settings'],
+    ],
     ['projects.create', 'low', 'Create a project', ['POST /api/v1/teams/:teamId/projects']],
     [
       'projects.update',

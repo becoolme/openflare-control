@@ -276,6 +276,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.traffic-analytics.references",
+    "layer": "resource-catalog",
+    "resource": "traffic-analytics",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.unsafe-eval.references",
     "layer": "resource-catalog",
     "resource": "unsafe-eval",

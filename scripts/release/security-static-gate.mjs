@@ -308,9 +308,14 @@ const requiredTokens = [
     tokens: ['OF_MAX_WORKER_ENV_ENTRIES', 'OF_MAX_WORKER_ENV_VALUE_BYTES', 'assertWorkerEnvBudget'],
   },
   {
-    file: 'apps/plane/src/admin/workers.ts',
+    file: 'apps/plane/src/admin/workerVersions.ts',
     why: 'version deployment validates the complete worker env namespace before activation',
-    tokens: ['OF_MAX_WORKER_ENV_ENTRIES', 'OF_MAX_WORKER_ENV_VALUE_BYTES', 'OF_WORKER_ENV_LIMIT'],
+    tokens: ['OF_MAX_WORKER_ENV_ENTRIES', 'OF_WORKER_ENV_LIMIT'],
+  },
+  {
+    file: 'apps/plane/src/admin/workerVersionSchemas.ts',
+    why: 'version deployment bounds every worker env value before activation',
+    tokens: ['OF_MAX_WORKER_ENV_VALUE_BYTES', "Buffer.byteLength(value, 'utf8')"],
   },
   {
     file: 'apps/plane/src/mcp/server.ts',
