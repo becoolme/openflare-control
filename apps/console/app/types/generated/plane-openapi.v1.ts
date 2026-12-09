@@ -379,6 +379,13 @@ export type ContainerRollbackPlan = {
   explanation: string
 }
 
+export type ContainerUpload = {
+  uploadId: string
+  sha256: string
+  bytes: number
+  expiresAt: string
+}
+
 export type D1Database = {
   database_id: string
   team_id: string
@@ -453,7 +460,7 @@ export type Hyperdrive = {
 
 export type Identity = {
   login: string
-  authType: 'master' | 'member' | 'api-key'
+  authType: 'master' | 'member' | 'api-key' | 'member-key'
   key?: {
     id: string
     label: string
@@ -484,6 +491,27 @@ export type ListedCertificate = {
   importedAt: string
   updatedAt: string
   renewalDue: boolean
+}
+
+export type MemberApiKey = {
+  id: string
+  login: string
+  label: string
+  prefix: string
+  scopes: Array<string>
+  teams: Array<string> | null
+  createdAt: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  lastUsedAt: string | null
+}
+
+export type MemberApiKeyPolicy = {
+  enabled: boolean
+  maxExpiryDays: number
+  maxKeysPerMember: number
+  updatedAt: string | null
+  updatedBy: string | null
 }
 
 export type NotificationChannel = {
@@ -648,6 +676,7 @@ export type Team = {
     cpuMsMonth: number | null
     workersMax: number | null
     previewsMax?: number | null
+    uploadStorageBytes?: number | null
   }
 }
 

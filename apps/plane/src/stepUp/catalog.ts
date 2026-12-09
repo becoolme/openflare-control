@@ -217,6 +217,24 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
     ],
     ['api_keys.revoke', 'medium', 'Revoke an API key', ['DELETE /api/v1/api-keys/:id']],
     [
+      'member_api_keys.create',
+      'critical',
+      'Create a member API key',
+      ['POST /api/v1/auth/member-api-keys'],
+    ],
+    [
+      'member_api_keys.revoke',
+      'high',
+      'Revoke a member API key',
+      ['DELETE /api/v1/auth/member-api-keys/:id', 'DELETE /api/v1/member-api-keys/:id'],
+    ],
+    [
+      'member_api_keys.policy_update',
+      'critical',
+      'Change the member API key policy',
+      ['PUT /api/v1/member-api-keys/policy'],
+    ],
+    [
       'cli_auth.approve',
       'critical',
       'Approve a CLI browser login (mints an API key)',
@@ -625,6 +643,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   containers: [
     ['containers.create', 'low', 'Create a container service', [`POST ${TEAM}/containers`]],
+    [
+      'containers.upload',
+      'medium',
+      'Upload a container build context',
+      [`POST ${CONTAINER}/uploads`],
+    ],
     [
       'containers.compose.import',
       'low',
