@@ -1,7 +1,7 @@
 # Contract matrix coverage
 
-Plan digest: `6850818d6373510e86f0a65330f7fdaf4ff7b526f7d4dfc5517e40ff8ede6637`
-Definitions digest: `720d985ec6099cb790d08b92edb8fb227742df05ae7163482ce0d6612149870b`
+Plan digest: `f0386fc53cace5b948078f0adad1b3a9ed3ce0d7e193ff89a54bbfc2cccbb373`
+Definitions digest: `9e64755ba34cec1806e4e09920d3a58dd18520165bbdde2918623643712d8ddd`
 
 | model | cases | required pairs | covered pairs | required triples missing |
 | --- | ---: | ---: | ---: | ---: |

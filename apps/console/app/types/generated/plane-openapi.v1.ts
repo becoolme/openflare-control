@@ -513,7 +513,7 @@ export type Hyperdrive = {
 
 export type Identity = {
   login: string
-  authType: 'master' | 'member' | 'api-key'
+  authType: 'master' | 'member' | 'api-key' | 'member-key'
   key?: {
     id: string
     label: string
@@ -544,6 +544,27 @@ export type ListedCertificate = {
   importedAt: string
   updatedAt: string
   renewalDue: boolean
+}
+
+export type MemberApiKey = {
+  id: string
+  login: string
+  label: string
+  prefix: string
+  scopes: Array<string>
+  teams: Array<string> | null
+  createdAt: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  lastUsedAt: string | null
+}
+
+export type MemberApiKeyPolicy = {
+  enabled: boolean
+  maxExpiryDays: number
+  maxKeysPerMember: number
+  updatedAt: string | null
+  updatedBy: string | null
 }
 
 export type NotificationChannel = {

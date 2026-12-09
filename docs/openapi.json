@@ -597,6 +597,7 @@
               "enum": [
                 "admin",
                 "api_key",
+                "member_key",
                 "mcp",
                 "member",
                 "worker_token",
@@ -782,6 +783,339 @@
                       },
                       "required": [
                         "recorded"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/auth/member-api-keys": {
+      "get": {
+        "operationId": "get_auth_member_api_keys",
+        "summary": "List the calling member’s API keys",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MemberApiKey"
+                          }
+                        },
+                        "policy": {
+                          "$ref": "#/components/schemas/MemberApiKeyPolicy"
+                        },
+                        "requiresPassword": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "keys",
+                        "policy",
+                        "requiresPassword"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "post": {
+        "operationId": "post_auth_member_api_keys",
+        "summary": "Create a member API key",
+        "description": "The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password.",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "label": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 80
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "teamIds": {
+                    "maxItems": 32,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                    }
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "*",
+                        "workers:read",
+                        "workers:write",
+                        "kv:read",
+                        "kv:write",
+                        "d1:read",
+                        "d1:write",
+                        "r2:read",
+                        "r2:write",
+                        "queues:read",
+                        "queues:write",
+                        "hyperdrive:read",
+                        "hyperdrive:write",
+                        "workflows:read",
+                        "workflows:write",
+                        "durable-objects:read",
+                        "durable-objects:write",
+                        "domains:read",
+                        "domains:write",
+                        "cells:read",
+                        "cells:write",
+                        "teams:read",
+                        "teams:write",
+                        "backups:read",
+                        "backups:write",
+                        "edge:read",
+                        "edge:write",
+                        "git-deploy:read",
+                        "git-deploy:write",
+                        "assets:read",
+                        "assets:write",
+                        "projects:read",
+                        "projects:write",
+                        "containers:read",
+                        "containers:write",
+                        "browser-run:read",
+                        "browser-run:write",
+                        "notifications:read",
+                        "notifications:write"
+                      ]
+                    }
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "label",
+                  "expiresAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "login": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            },
+                            "prefix": {
+                              "type": "string"
+                            },
+                            "scopes": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "teams": {
+                              "anyOf": [
+                                {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "createdAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "expiresAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "revokedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "lastUsedAt": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "token": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "login",
+                            "label",
+                            "prefix",
+                            "scopes",
+                            "teams",
+                            "createdAt",
+                            "expiresAt",
+                            "revokedAt",
+                            "lastUsedAt",
+                            "token"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/auth/member-api-keys/{id}": {
+      "delete": {
+        "operationId": "delete_auth_member_api_keys_by_id",
+        "summary": "Revoke one of the calling member’s API keys",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "revoked"
                       ]
                     }
                   },
@@ -22929,6 +23263,255 @@
         "x-mcp": true
       }
     },
+    "/api/v1/member-api-keys": {
+      "get": {
+        "operationId": "get_member_api_keys",
+        "summary": "List member API keys",
+        "description": "Master-token administration view; `login` may filter to one member.",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "login",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "keys": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/MemberApiKey"
+                          }
+                        }
+                      },
+                      "required": [
+                        "keys"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/member-api-keys/{id}": {
+      "delete": {
+        "operationId": "delete_member_api_keys_by_id",
+        "summary": "Revoke a member's API key",
+        "tags": [
+          "management"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "revoked": {
+                          "type": "boolean",
+                          "const": true
+                        }
+                      },
+                      "required": [
+                        "revoked"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
+    "/api/v1/member-api-keys/policy": {
+      "get": {
+        "operationId": "get_member_api_keys_policy",
+        "summary": "Read the member API key policy",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "policy": {
+                          "$ref": "#/components/schemas/MemberApiKeyPolicy"
+                        }
+                      },
+                      "required": [
+                        "policy"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      },
+      "put": {
+        "operationId": "put_member_api_keys_policy",
+        "summary": "Update the member API key policy",
+        "tags": [
+          "management"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "maxExpiryDays": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 3650
+                  },
+                  "maxKeysPerMember": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 100
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "policy": {
+                          "$ref": "#/components/schemas/MemberApiKeyPolicy"
+                        }
+                      },
+                      "required": [
+                        "policy"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "x-openflare-scope": [],
+        "x-openflare-scope-check": "master-only",
+        "x-openflare-master-only": true,
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/members": {
       "get": {
         "operationId": "get_members",
@@ -23650,7 +24233,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23686,7 +24269,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23722,7 +24305,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23758,7 +24341,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23794,7 +24377,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23830,7 +24413,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23866,7 +24449,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23902,7 +24485,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23938,7 +24521,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -23979,7 +24562,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -24296,7 +24879,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 17,
+                    "maxItems": 18,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -25380,7 +25963,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25416,7 +25999,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25452,7 +26035,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25488,7 +26071,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25524,7 +26107,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25560,7 +26143,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25596,7 +26179,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25632,7 +26215,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25668,7 +26251,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -25709,7 +26292,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 17,
+                        "maxItems": 18,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26050,7 +26633,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 17,
+                    "maxItems": 18,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -30322,7 +30905,8 @@
             "enum": [
               "master",
               "member",
-              "api-key"
+              "api-key",
+              "member-key"
             ]
           },
           "key": {
@@ -30459,6 +31043,117 @@
           "renewalDue"
         ],
         "description": "Metadata for an imported certificate. Key bytes are never returned."
+      },
+      "MemberApiKey": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "login": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "teams": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "revokedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "label",
+          "prefix",
+          "scopes",
+          "teams",
+          "createdAt",
+          "expiresAt",
+          "revokedAt",
+          "lastUsedAt"
+        ],
+        "description": "Member API key metadata. Only the display prefix is stored and returned; the token hash and plaintext never are."
+      },
+      "MemberApiKeyPolicy": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "maxExpiryDays": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "maxKeysPerMember": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "maxExpiryDays",
+          "maxKeysPerMember",
+          "updatedAt",
+          "updatedBy"
+        ],
+        "description": "Operator policy governing member API keys."
       },
       "NotificationChannel": {
         "type": "object",
