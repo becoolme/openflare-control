@@ -130,6 +130,8 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
         allowed.set(team, (await teamRole(deps, login, team)) !== null)
       }
       alerts = alerts.filter((a) => a.teamId !== null && allowed.get(a.teamId) === true)
+      const keyTeams = c.get('memberApiKey')?.teams
+      if (keyTeams) alerts = alerts.filter((a) => a.teamId !== null && keyTeams.includes(a.teamId))
     }
     alerts.sort((a, b) => b.startedAt - a.startedAt)
     return c.json({ data: { alerts } })
@@ -155,9 +157,15 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       )
     return { admin, login }
   }
-  const visibleTo = async (rule: AlertRule, a: Actor): Promise<'read' | 'write' | null> => {
+  const visibleTo = async (
+    c: Context,
+    rule: AlertRule,
+    a: Actor
+  ): Promise<'read' | 'write' | null> => {
     if (a.admin) return 'write'
     if (!rule.teamId || !a.login) return null
+    const keyTeams = c.get('memberApiKey')?.teams
+    if (keyTeams && !keyTeams.includes(rule.teamId)) return null
     const role = await teamRole(deps, a.login, rule.teamId)
     if (role === null) return null
     return role === 'deployer' ? 'write' : 'read'
@@ -171,6 +179,8 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
       for (const team of new Set(rules.flatMap((r) => (r.teamId ? [r.teamId] : []))))
         roles.set(team, a.login ? await teamRole(deps, a.login, team) : null)
       rules = rules.filter((r) => r.teamId !== null && roles.get(r.teamId) != null)
+      const keyTeams = c.get('memberApiKey')?.teams
+      if (keyTeams) rules = rules.filter((r) => r.teamId !== null && keyTeams.includes(r.teamId))
     }
     return c.json({ data: { rules } })
   })
@@ -178,6 +188,14 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/metrics/alert-rules', async (c) => {
     const a = actor(c)
     const input = parse(alertRuleInput, await readJson(c))
+    const keyTeams = c.get('memberApiKey')?.teams
+    if (!a.admin && input.teamId && keyTeams && !keyTeams.includes(input.teamId)) {
+      throw new OfControlError(
+        403,
+        'Member API key does not include this team',
+        'OF_MEMBER_API_KEY_SCOPE'
+      )
+    }
     if (input.teamId == null) {
       if (!a.admin)
         throw new OfControlError(
@@ -201,7 +219,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
     const a = actor(c)
     const rule = await getAlertRule(deps.pool, c.req.param('ruleId')!)
     if (!rule) throw new OfControlError(404, 'Alert rule not found', 'OF_ALERT_RULE_NOT_FOUND')
-    const level = await visibleTo(rule, a)
+    const level = await visibleTo(c, rule, a)
     if (level === null || (write && level !== 'write')) {
       // Existence of an invisible rule is not leaked: reads and writes both
       // answer 404, matching the rest of the member surface.
