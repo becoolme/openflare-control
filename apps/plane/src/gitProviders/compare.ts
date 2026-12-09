@@ -27,6 +27,12 @@ export interface CompareHttpOptions {
   maxBytes?: number
 }
 
+export interface GitHubJsonResult {
+  status: number
+  /** Parsed body, or null for a non-2xx response or an unreadable body. */
+  body: unknown | null
+}
+
 export interface GitCompareResult {
   /** Repository-relative paths touched, including both sides of a rename. */
   files: string[]
@@ -73,7 +79,12 @@ export function createGitHubAppJwt(
   return `${unsigned}.${base64url(signer.sign(createPrivateKey(privateKey)))}`
 }
 
-async function requestJson(
+/**
+ * One bounded provider JSON request. Callers that only need a successful body
+ * use {@link requestJson}; install-token and contents flows inspect the status
+ * to distinguish a missing branch from an authorization failure.
+ */
+export async function requestJsonWithStatus(
   url: string,
   request: {
     method?: 'GET' | 'POST'
@@ -81,7 +92,7 @@ async function requestJson(
     body?: Record<string, unknown>
   },
   options: CompareHttpOptions
-): Promise<unknown | null> {
+): Promise<GitHubJsonResult | null> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   try {
@@ -101,18 +112,33 @@ async function requestJson(
     })
     if (!response.ok) {
       await response.arrayBuffer().catch(() => undefined)
-      return null
+      return { status: response.status, body: null }
     }
-    return await readBoundedResponseJson(
-      response,
-      options.maxBytes ?? DEFAULT_MAX_BYTES,
-      'compare response'
-    )
+    return {
+      status: response.status,
+      body: await readBoundedResponseJson(
+        response,
+        options.maxBytes ?? DEFAULT_MAX_BYTES,
+        'compare response'
+      ),
+    }
   } catch {
     return null
   } finally {
     clearTimeout(timer)
   }
+}
+
+async function requestJson(
+  url: string,
+  request: {
+    method?: 'GET' | 'POST'
+    headers: Record<string, string>
+    body?: Record<string, unknown>
+  },
+  options: CompareHttpOptions
+): Promise<unknown | null> {
+  return (await requestJsonWithStatus(url, request, options))?.body ?? null
 }
 
 /**
@@ -198,11 +224,7 @@ function compareResult(files: Set<string>, cap: number, truncated = false): GitC
   return { files: [...files], incomplete: truncated || files.size >= cap }
 }
 
-export interface GitHubCompareInput {
-  owner: string
-  name: string
-  base: string
-  head: string
+export interface GitHubAppInstallationInput {
   /** GitHub App id and private key used to mint a scoped installation token. */
   appId: string
   privateKey: string
@@ -211,8 +233,16 @@ export interface GitHubCompareInput {
   now?: () => number
 }
 
-async function githubInstallationToken(
-  input: GitHubCompareInput,
+export interface GitHubCompareInput extends GitHubAppInstallationInput {
+  owner: string
+  name: string
+  base: string
+  head: string
+}
+
+/** Mint a short-lived token scoped to one installation. */
+export async function fetchGitHubInstallationToken(
+  input: GitHubAppInstallationInput,
   options: CompareHttpOptions
 ): Promise<string | null> {
   let jwt: string
@@ -242,7 +272,7 @@ export async function fetchGitHubCompare(
   input: GitHubCompareInput,
   options: CompareHttpOptions = {}
 ): Promise<GitCompareResult | null> {
-  const token = await githubInstallationToken(input, options)
+  const token = await fetchGitHubInstallationToken(input, options)
   if (!token) return null
   const apiBaseUrl = (input.apiBaseUrl ?? 'https://api.github.com').replace(/\/+$/, '')
   const owner = encodeURIComponent(input.owner)

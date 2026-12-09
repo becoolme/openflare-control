@@ -151,7 +151,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
       - name: Unit + Postgres conformance coverage (includes contract-matrix HTTP cases)
         env:
@@ -197,7 +197,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The console e2e boots the real plane in-process, and plane imports
       # the control package — it must be built for the console lane to run it.
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       # the browser e2e serves the built SPA — it must exist before tests run
       - run: pnpm --filter openflare-console build
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium
@@ -304,7 +304,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -365,7 +365,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Write the database_url secret file
@@ -433,7 +433,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Install gVisor (runsc) and register it with dockerd
         run: |
           set -euo pipefail
@@ -525,7 +525,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Export the Pebble API trust root
@@ -620,7 +620,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Write the required compose state
