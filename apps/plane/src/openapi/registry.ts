@@ -39,6 +39,7 @@ import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
+  appPreviewSettingsInput,
   approvePreviewInput,
   previewListQuery,
   previewSettingsInput,
@@ -443,6 +444,10 @@ export const Team = named(
         cpuMsMonth: z.number().nullable(),
         workersMax: z.number().nullable(),
         previewsMax: z.number().nullable().optional(),
+        appPreviewsMax: z
+          .number()
+          .optional()
+          .describe('Concurrent live standalone-app previews for the team; zero disables them.'),
         uploadStorageBytes: z
           .number()
           .nullable()
@@ -1169,6 +1174,30 @@ export const PreviewSettings = named(
   'Pull request preview settings of a repository-bound Worker. Secret values are never returned.'
 )
 
+export const AppPreviewSettings = named(
+  'AppPreviewSettings',
+  z.looseObject({
+    enabled: z.boolean(),
+    ttlSeconds: z.number().int(),
+    idleStopAfterSeconds: z.number().int().nullable(),
+    approvalLabel: z.string().nullable(),
+    accessMode: z.enum(['TOKEN', 'PUBLIC']),
+    instancePreset: z.enum(['lite', 'basic']),
+    portName: z.string().nullable(),
+    volumeMode: z.enum(['NONE', 'EPHEMERAL']),
+    ephemeralVolumeSizeGb: z.number().int(),
+    environment: z.array(
+      z.looseObject({
+        name: z.string(),
+        secret: z.boolean(),
+        value: z.string().optional(),
+      })
+    ),
+    previewDomain: z.string().nullable(),
+  }),
+  'Pull request preview settings of a git-bound standalone app. Secret values are never returned.'
+)
+
 export const Preview = named(
   'Preview',
   z.looseObject({
@@ -1393,7 +1422,8 @@ export const contracts: Record<string, OperationContract> = {
     description:
       '`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. ' +
       '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
-      '`previewsMax` is a hard limit on concurrent live previews. ' +
+      '`previewsMax` is a hard limit on concurrent live previews (Worker and app). ' +
+      '`appPreviewsMax` is the lower app-only cap (zero disables app previews). ' +
       '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
@@ -2291,6 +2321,18 @@ export const contracts: Record<string, OperationContract> = {
       deploymentId: z.string().nullable(),
       preview: Preview.nullable(),
     }),
+  },
+  // ------------------------------------------------ standalone app previews
+  [`GET ${C}/:name/git-deploy/preview-settings`]: {
+    summary: 'Get standalone app preview settings',
+    response: z.looseObject({ settings: AppPreviewSettings }),
+  },
+  [`PUT ${C}/:name/git-deploy/preview-settings`]: {
+    summary: 'Update standalone app preview settings',
+    description:
+      'Disabling previews tears down every live preview of the app. Secret preview variables are write-only and never returned.',
+    body: appPreviewSettingsInput,
+    response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
   },
   'GET /api/v1/image-builds/settings': {
     summary: 'Read image build availability and upload limits',

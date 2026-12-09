@@ -496,6 +496,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs"
     },
     {
@@ -1409,6 +1413,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings"
     },
     {
       "method": "PUT",
@@ -7517,6 +7525,129 @@
       ]
     },
     {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "settings.accessMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["TOKEN", "PUBLIC"]
+          },
+          "values": ["TOKEN", "PUBLIC"]
+        },
+        {
+          "path": "settings.approvalLabel",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "settings.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.ephemeralVolumeSizeGb",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.idleStopAfterSeconds",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.instancePreset",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["lite", "basic"]
+          },
+          "values": ["lite", "basic"]
+        },
+        {
+          "path": "settings.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "settings.previewDomain",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "settings.ttlSeconds",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.volumeMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["NONE", "EPHEMERAL"]
+          },
+          "values": ["NONE", "EPHEMERAL"]
+        }
+      ]
+    },
+    {
       "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}",
       "typed": true,
       "bodyFields": [],
@@ -10750,6 +10881,13 @@
           "defaulted": false
         },
         {
+          "path": "teams[].quotas.appPreviewsMax",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "teams[].quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
@@ -10836,6 +10974,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.appPreviewsMax",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -14408,6 +14553,21 @@
           }
         },
         {
+          "path": "quotas.appPreviewsMax",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 10000,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "quotas.cpuMsMonth",
           "type": "number",
           "optional": true,
@@ -14511,6 +14671,13 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.appPreviewsMax",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
           "defaulted": false
         },
         {
@@ -26641,6 +26808,13 @@
           "defaulted": false
         },
         {
+          "path": "team.quotas.appPreviewsMax",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
           "path": "team.quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
@@ -28259,6 +28433,280 @@
           "type": "number",
           "optional": false,
           "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "accessMode",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["TOKEN", "PUBLIC"]
+          },
+          "values": ["TOKEN", "PUBLIC"]
+        },
+        {
+          "path": "approvalLabel",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 100,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "environment[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "check:custom": true
+          }
+        },
+        {
+          "path": "environment[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "environment[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 8192,
+            "check:custom": true
+          }
+        },
+        {
+          "path": "ephemeralVolumeSizeGb",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 5,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "idleStopAfterSeconds",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 900,
+            "minimumInclusive": true,
+            "maximum": 604800,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "instancePreset",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["lite", "basic"]
+          },
+          "values": ["lite", "basic"]
+        },
+        {
+          "path": "portName",
+          "type": "string",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+          }
+        },
+        {
+          "path": "ttlSeconds",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 3600,
+            "minimumInclusive": true,
+            "maximum": 7776000,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "volumeMode",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["NONE", "EPHEMERAL"]
+          },
+          "values": ["NONE", "EPHEMERAL"]
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "settings.accessMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["TOKEN", "PUBLIC"]
+          },
+          "values": ["TOKEN", "PUBLIC"]
+        },
+        {
+          "path": "settings.approvalLabel",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "settings.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.environment[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "settings.ephemeralVolumeSizeGb",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.idleStopAfterSeconds",
+          "type": "number",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.instancePreset",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["lite", "basic"]
+          },
+          "values": ["lite", "basic"]
+        },
+        {
+          "path": "settings.portName",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "settings.previewDomain",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "settings.ttlSeconds",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "settings.volumeMode",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": ["NONE", "EPHEMERAL"]
+          },
+          "values": ["NONE", "EPHEMERAL"]
+        },
+        {
+          "path": "tornDown",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
           "defaulted": false,
           "constraints": {
             "numberFormat": "safeint",

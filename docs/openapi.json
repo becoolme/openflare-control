@@ -13271,6 +13271,288 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_preview_settings",
+        "summary": "Get standalone app preview settings",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "settings": {
+                          "$ref": "#/components/schemas/AppPreviewSettings"
+                        }
+                      },
+                      "required": [
+                        "settings"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_preview_settings",
+        "summary": "Update standalone app preview settings",
+        "description": "Disabling previews tears down every live preview of the app. Secret preview variables are write-only and never returned.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "ttlSeconds": {
+                    "type": "integer",
+                    "minimum": 3600,
+                    "maximum": 7776000
+                  },
+                  "idleStopAfterSeconds": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 900,
+                        "maximum": 604800
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "approvalLabel": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 100
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "accessMode": {
+                    "type": "string",
+                    "enum": [
+                      "TOKEN",
+                      "PUBLIC"
+                    ]
+                  },
+                  "instancePreset": {
+                    "type": "string",
+                    "enum": [
+                      "lite",
+                      "basic"
+                    ]
+                  },
+                  "portName": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "volumeMode": {
+                    "type": "string",
+                    "enum": [
+                      "NONE",
+                      "EPHEMERAL"
+                    ]
+                  },
+                  "ephemeralVolumeSizeGb": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5
+                  },
+                  "environment": {
+                    "maxItems": 64,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                        },
+                        "secret": {
+                          "type": "boolean"
+                        },
+                        "value": {
+                          "type": "string",
+                          "maxLength": 8192
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "secret"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "settings": {
+                          "$ref": "#/components/schemas/AppPreviewSettings"
+                        },
+                        "tornDown": {
+                          "type": "integer",
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "settings",
+                        "tornDown"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_logs",
@@ -26750,7 +27032,7 @@
       "patch": {
         "operationId": "patch_teams_by_teamId",
         "summary": "Update a team",
-        "description": "`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. `workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). `previewsMax` is a hard limit on concurrent live previews. `uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).",
+        "description": "`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. `workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). `previewsMax` is a hard limit on concurrent live previews (Worker and app). `appPreviewsMax` is the lower app-only cap (zero disables app previews). `uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).",
         "tags": [
           "teams"
         ],
@@ -26810,6 +27092,11 @@
                         ]
                       },
                       "previewsMax": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 10000
+                      },
+                      "appPreviewsMax": {
                         "type": "integer",
                         "minimum": 0,
                         "maximum": 10000
@@ -29888,6 +30175,110 @@
           "lastUsedAt"
         ],
         "description": "Operator API key metadata. The token hash is never returned."
+      },
+      "AppPreviewSettings": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "ttlSeconds": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "idleStopAfterSeconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "approvalLabel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accessMode": {
+            "type": "string",
+            "enum": [
+              "TOKEN",
+              "PUBLIC"
+            ]
+          },
+          "instancePreset": {
+            "type": "string",
+            "enum": [
+              "lite",
+              "basic"
+            ]
+          },
+          "portName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "volumeMode": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "EPHEMERAL"
+            ]
+          },
+          "ephemeralVolumeSizeGb": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "environment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "secret": {
+                  "type": "boolean"
+                },
+                "value": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "secret"
+              ]
+            }
+          },
+          "previewDomain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "ttlSeconds",
+          "idleStopAfterSeconds",
+          "approvalLabel",
+          "accessMode",
+          "instancePreset",
+          "portName",
+          "volumeMode",
+          "ephemeralVolumeSizeGb",
+          "environment",
+          "previewDomain"
+        ],
+        "description": "Pull request preview settings of a git-bound standalone app. Secret values are never returned."
       },
       "AuditEvent": {
         "type": "object",
@@ -34141,6 +34532,9 @@
                   "number",
                   "null"
                 ]
+              },
+              "appPreviewsMax": {
+                "type": "number"
               },
               "uploadStorageBytes": {
                 "type": [

@@ -1,6 +1,6 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
+import { CONTAINER_PORT_NAME_RE, OfControlError } from 'openflare-control'
 import {
   buildEnvironmentDraft,
   readBuildEnvironment,
@@ -8,6 +8,9 @@ import {
   sealBuildEnvironment,
 } from '../gitBuildEnvironment.js'
 import {
+  APP_PREVIEW_INSTANCE_PRESETS,
+  APP_PREVIEW_VOLUME_MODES,
+  DEFAULT_APP_PREVIEW_IDLE_STOP_SECONDS,
   DEFAULT_PREVIEW_TTL_SECONDS,
   PREVIEW_LIVE_SQL,
   PREVIEW_TOKEN_PARAM,
@@ -30,28 +33,51 @@ import {
 } from './context.js'
 import { actorOf } from './standaloneContainers.js'
 
+const approvalLabelInput = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine(
+    (v) =>
+      ![...v].some((ch) => {
+        const code = ch.charCodeAt(0)
+        return code < 32 || code === 127
+      }),
+    'Invalid label'
+  )
+  .nullable()
+
 export const previewSettingsInput = z
   .object({
     enabled: z.boolean().optional(),
     ttlSeconds: z.number().int().min(3600).max(7_776_000).optional(),
-    approvalLabel: z
-      .string()
-      .trim()
-      .min(1)
-      .max(100)
-      .refine(
-        (v) =>
-          ![...v].some((ch) => {
-            const code = ch.charCodeAt(0)
-            return code < 32 || code === 127
-          }),
-        'Invalid label'
-      )
-      .nullable()
-      .optional(),
+    approvalLabel: approvalLabelInput.optional(),
     accessMode: z.enum(['TOKEN', 'PUBLIC']).optional(),
     allowResourceBindings: z.boolean().optional(),
     /** Preview-only runtime variables; secret values may be omitted to keep them. */
+    environment: buildEnvironmentDraft.optional(),
+  })
+  .strict()
+
+/**
+ * Settings for a standalone-app preview. The strict object deliberately omits
+ * the Worker-only `allowResourceBindings` field: an app preview never points at
+ * production resources through it. Secret preview variables use the same
+ * write-only draft shape as the Worker preview settings.
+ */
+export const appPreviewSettingsInput = z
+  .object({
+    enabled: z.boolean().optional(),
+    ttlSeconds: z.number().int().min(3600).max(7_776_000).optional(),
+    /** `null` disables idle stopping. The range matches the design. */
+    idleStopAfterSeconds: z.number().int().min(900).max(604_800).nullable().optional(),
+    approvalLabel: approvalLabelInput.optional(),
+    accessMode: z.enum(['TOKEN', 'PUBLIC']).optional(),
+    instancePreset: z.enum(APP_PREVIEW_INSTANCE_PRESETS).optional(),
+    portName: z.string().regex(CONTAINER_PORT_NAME_RE).nullable().optional(),
+    volumeMode: z.enum(APP_PREVIEW_VOLUME_MODES).optional(),
+    ephemeralVolumeSizeGb: z.number().int().min(1).max(5).optional(),
     environment: buildEnvironmentDraft.optional(),
   })
   .strict()
@@ -79,6 +105,17 @@ function scope(c: { req: { param: (name: string) => string | undefined } }) {
   }
 }
 
+/** Standalone-app preview routes, beside the app git binding surface. */
+export const appGitScope = '/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy'
+
+function appScope(c: { req: { param: (name: string) => string | undefined } }) {
+  return {
+    cell: parse(cellId, c.req.param('cellId')),
+    team: parse(teamId, c.req.param('teamId')),
+    container: parse(workerName, c.req.param('name')),
+  }
+}
+
 /** The production Worker's git binding; previews hang off it. */
 async function bindingFor(
   deps: AdminDeps,
@@ -90,6 +127,26 @@ async function bindingFor(
        join plane_workers w on w.id=b.worker_id
       where w.cluster_id=$1 and w.team_id=$2 and w.name=$3`,
     [params.cell, params.team, params.worker]
+  )
+  if (!row) {
+    throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
+  }
+  return String(row.binding_id)
+}
+
+/** The standalone container's app-target git binding; previews hang off it. */
+async function appBindingFor(
+  deps: AdminDeps,
+  params: { cell: string; team: string; container: string }
+): Promise<string> {
+  const [row] = await rows(
+    deps,
+    `select b.binding_id
+       from plane_git_repositories b
+       join plane_containers c on c.container_id=b.container_id
+      where b.target_type='app'
+        and c.cluster_id=$1 and c.team_id=$2 and c.name=$3 and c.deleted_at is null`,
+    [params.cell, params.team, params.container]
   )
   if (!row) {
     throw new OfControlError(404, 'Git repository binding not found', 'OF_GIT_BINDING_NOT_FOUND')
@@ -118,6 +175,39 @@ function mapSettings(deps: AdminDeps, row: Record<string, unknown> | undefined) 
     approvalLabel: row?.approval_label == null ? null : String(row.approval_label),
     accessMode: row?.access_mode === 'PUBLIC' ? 'PUBLIC' : 'TOKEN',
     allowResourceBindings: row?.allow_resource_bindings === true,
+    environment: environment.map((i) => (i.secret ? { name: i.name, secret: true } : i)),
+    previewDomain,
+  }
+}
+
+/**
+ * App preview settings. A missing row reports the documented defaults; an
+ * existing row with a null `idle_stop_after_seconds` reports `null` because
+ * that is the explicit "idle stopping disabled" value. Secret variables are
+ * reduced to their names before leaving the plane.
+ */
+function mapAppSettings(deps: AdminDeps, row: Record<string, unknown> | undefined) {
+  const environment = readBuildEnvironment(
+    deps.secrets,
+    row?.environment == null ? null : String(row.environment)
+  )
+  const previewDomain = deps.previewDomain ?? deps.defaultWorkerDomain ?? null
+  return {
+    enabled: row?.enabled === true,
+    ttlSeconds: row?.ttl_seconds == null ? DEFAULT_PREVIEW_TTL_SECONDS : Number(row.ttl_seconds),
+    idleStopAfterSeconds:
+      row === undefined
+        ? DEFAULT_APP_PREVIEW_IDLE_STOP_SECONDS
+        : row.idle_stop_after_seconds == null
+          ? null
+          : Number(row.idle_stop_after_seconds),
+    approvalLabel: row?.approval_label == null ? null : String(row.approval_label),
+    accessMode: row?.access_mode === 'PUBLIC' ? 'PUBLIC' : 'TOKEN',
+    instancePreset: row?.instance_preset === 'basic' ? 'basic' : 'lite',
+    portName: row?.port_name == null ? null : String(row.port_name),
+    volumeMode: row?.volume_mode === 'EPHEMERAL' ? 'EPHEMERAL' : 'NONE',
+    ephemeralVolumeSizeGb:
+      row?.ephemeral_volume_size_gb == null ? 1 : Number(row.ephemeral_volume_size_gb),
     environment: environment.map((i) => (i.secret ? { name: i.name, secret: true } : i)),
     previewDomain,
   }
@@ -324,5 +414,102 @@ export function registerGitPreviews(app: Hono, deps: AdminDeps): void {
       previewId,
     ])
     return c.json({ data: { preview: row ? mapPreview(row) : null } })
+  })
+
+  // ------------------------------------------------ standalone app previews
+  const appBase = appGitScope
+
+  app.get(`${appBase}/preview-settings`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const [row] = await rows(deps, 'select * from plane_git_preview_settings where binding_id=$1', [
+      bindingId,
+    ])
+    c.header('Cache-Control', 'no-store')
+    return c.json({ data: { settings: mapAppSettings(deps, row) } })
+  })
+
+  app.put(`${appBase}/preview-settings`, async (c) => {
+    const bindingId = await appBindingFor(deps, appScope(c))
+    const body = parse(appPreviewSettingsInput, await readJson(c, 128 * 1024))
+    let teardownIds: string[] = []
+    let saved: Record<string, unknown> | undefined
+    const client = await deps.pool.connect()
+    try {
+      await client.query('begin')
+      await client.query(
+        'insert into plane_git_preview_settings (binding_id) values ($1) on conflict do nothing',
+        [bindingId]
+      )
+      const current = (
+        await client.query(
+          'select * from plane_git_preview_settings where binding_id=$1 for update',
+          [bindingId]
+        )
+      ).rows[0] as Record<string, unknown>
+      let environment = current.environment == null ? null : String(current.environment)
+      if (body.environment) {
+        const previous = readBuildEnvironment(deps.secrets, environment)
+        environment = sealBuildEnvironment(
+          deps.secrets,
+          resolveBuildEnvironment(body.environment, previous)
+        )
+      }
+      saved = (
+        await client.query(
+          `update plane_git_preview_settings
+              set enabled=coalesce($2, enabled),
+                  ttl_seconds=coalesce($3, ttl_seconds),
+                  approval_label=case when $4::boolean then $5 else approval_label end,
+                  access_mode=coalesce($6, access_mode),
+                  idle_stop_after_seconds=case when $7::boolean then $8 else idle_stop_after_seconds end,
+                  instance_preset=coalesce($9, instance_preset),
+                  port_name=case when $10::boolean then $11 else port_name end,
+                  volume_mode=coalesce($12, volume_mode),
+                  ephemeral_volume_size_gb=coalesce($13, ephemeral_volume_size_gb),
+                  environment=$14,
+                  updated_at=now()
+            where binding_id=$1
+            returning *`,
+          [
+            bindingId,
+            body.enabled ?? null,
+            body.ttlSeconds ?? null,
+            body.approvalLabel !== undefined,
+            body.approvalLabel ?? null,
+            body.accessMode ?? null,
+            body.idleStopAfterSeconds !== undefined,
+            body.idleStopAfterSeconds ?? null,
+            body.instancePreset ?? null,
+            body.portName !== undefined,
+            body.portName ?? null,
+            body.volumeMode ?? null,
+            body.ephemeralVolumeSizeGb ?? null,
+            environment,
+          ]
+        )
+      ).rows[0] as Record<string, unknown>
+      if (saved.enabled !== true) {
+        // Turning previews off removes every live preview of the app.
+        const marked = await client.query(
+          `update plane_git_previews
+              set status='TEARDOWN_PENDING', teardown_status='DELETED', updated_at=now()
+            where binding_id=$1 and status in ${PREVIEW_LIVE_SQL} and status<>'TEARDOWN_PENDING'
+            returning preview_id`,
+          [bindingId]
+        )
+        teardownIds = marked.rows.map((r) => String(r.preview_id))
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => {})
+      throw error
+    } finally {
+      client.release()
+    }
+    if (teardownIds.length) await teardownPreviews(deps, teardownIds)
+    c.header('Cache-Control', 'no-store')
+    return c.json({
+      data: { settings: mapAppSettings(deps, saved), tornDown: teardownIds.length },
+    })
   })
 }

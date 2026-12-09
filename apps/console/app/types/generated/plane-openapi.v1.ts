@@ -58,6 +58,24 @@ export type ApiKey = {
   lastUsedAt: string | null
 }
 
+export type AppPreviewSettings = {
+  enabled: boolean
+  ttlSeconds: number
+  idleStopAfterSeconds: number | null
+  approvalLabel: string | null
+  accessMode: 'TOKEN' | 'PUBLIC'
+  instancePreset: 'lite' | 'basic'
+  portName: string | null
+  volumeMode: 'NONE' | 'EPHEMERAL'
+  ephemeralVolumeSizeGb: number
+  environment: Array<{
+    name: string
+    secret: boolean
+    value?: string
+  }>
+  previewDomain: string | null
+}
+
 export type AuditEvent = {
   id: string
   occurredAt: string
@@ -906,6 +924,7 @@ export type Team = {
     cpuMsMonth: number | null
     workersMax: number | null
     previewsMax?: number | null
+    appPreviewsMax?: number
     uploadStorageBytes?: number | null
   }
 }
