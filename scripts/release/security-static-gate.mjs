@@ -60,9 +60,19 @@ const requiredTokens = [
     tokens: ['assertPreviewVersionAllowed'],
   },
   {
+    file: 'apps/plane/src/admin/workerGuards.ts',
+    why: 'preview Workers are plane-owned and refused by the general Worker routes',
+    tokens: ['export function assertNotPreviewWorker', 'OF_PREVIEW_MANAGED'],
+  },
+  {
     file: 'apps/plane/src/admin/workers.ts',
-    why: 'preview Workers are plane-owned and their name prefix is reserved',
-    tokens: ['assertNotPreviewWorker', 'OF_PREVIEW_MANAGED', 'reserved for previews'],
+    why: 'Worker version and settings routes refuse preview Workers',
+    tokens: ['assertNotPreviewWorker(name)'],
+  },
+  {
+    file: 'apps/plane/src/admin/workerLifecycleRoutes.ts',
+    why: 'Worker create, edit and delete refuse preview Workers and reserve their name prefix',
+    tokens: ['assertNotPreviewWorker(name)', 'assertNotSystemWorker(', 'reserved for previews'],
   },
   {
     file: 'apps/git-runner/lib/gitClone.mjs',

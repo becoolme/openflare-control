@@ -13395,6 +13395,473 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_migrations",
+        "summary": "Plan a cross-cell migration of a standalone container",
+        "description": "Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the `standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool when the container exposes ports), hold a registered edge endpoint when verified hostnames exist, and have no same-name container or source service-binding consumer. The same `callerKey` with the same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no workload; step executors drive the persisted state machine separately.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "targetCellId": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+                  },
+                  "callerKey": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [
+                  "targetCellId",
+                  "callerKey"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        },
+                        "resumed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "migration"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        },
+                        "resumed": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "migration"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_migrations_by_migrationId",
+        "summary": "Get a container migration and its step evidence",
+        "description": "Returns the frozen deployment coordinates, the public TCP plan with the endpoint-diff digest a cutover confirmation must bind to, the current error/conflict summary and every persisted step attempt.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "migrationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        },
+                        "steps": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ContainerMigrationStep"
+                          }
+                        }
+                      },
+                      "required": [
+                        "migration",
+                        "steps"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/confirm-cutover": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_migrations_by_migrationId_confirm_cutover",
+        "summary": "Confirm cutover of a container migration awaiting confirmation",
+        "description": "Enters `cutover` (the point of no return) only from `awaiting-cutover` and only when `endpointDiffDigest` equals the digest of the planned endpoint diff returned by the get operation. When the public TCP address changes, `acknowledgeEndpointChange: true` is also required. The placement transaction itself is executed by the migration driver.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "migrationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "endpointDiffDigest": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  "acknowledgeEndpointChange": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "endpointDiffDigest"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        }
+                      },
+                      "required": [
+                        "migration"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_migrations_by_migrationId_rollback",
+        "summary": "Request rollback of a container migration before cutover",
+        "description": "Transitions the migration to `rolling-back`; the driver then compensates back to the source. 409 `OF_CONTAINER_MIGRATION_INVALID_TRANSITION` once cutover has been entered or the migration is terminal.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "migrationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 1024
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "migration": {
+                          "$ref": "#/components/schemas/ContainerMigration"
+                        }
+                      },
+                      "required": [
+                        "migration"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_public_ports",
@@ -30964,6 +31431,312 @@
           "instance"
         ],
         "additionalProperties": false
+      },
+      "ContainerMigration": {
+        "type": "object",
+        "properties": {
+          "migrationId": {
+            "type": "string"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "environmentId": {
+            "type": "string"
+          },
+          "sourceCellId": {
+            "type": "string"
+          },
+          "targetCellId": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "planned",
+              "quiescing",
+              "moving-data",
+              "deploying",
+              "verifying",
+              "awaiting-cutover",
+              "cutover",
+              "done",
+              "rolling-back",
+              "rolled-back"
+            ]
+          },
+          "deploymentId": {
+            "type": "string"
+          },
+          "imageDigest": {
+            "type": "string"
+          },
+          "specSha256": {
+            "type": "string"
+          },
+          "envSnapshotId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceCommit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "callerKey": {
+            "type": "string"
+          },
+          "publicTcpPlan": {
+            "type": "object",
+            "properties": {}
+          },
+          "endpointDiffDigest": {
+            "type": "string"
+          },
+          "confirmationDigest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceRetainUntil": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceCleanupState": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "retained",
+              "cleaned",
+              "skipped"
+            ]
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "conflict": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retryCount": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "rollbackOriginState": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "planned",
+                  "quiescing",
+                  "moving-data",
+                  "deploying",
+                  "verifying",
+                  "awaiting-cutover",
+                  "cutover",
+                  "done",
+                  "rolling-back",
+                  "rolled-back"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "actorKind": {
+            "type": "string"
+          },
+          "actorId": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "terminalAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "migrationId",
+          "containerId",
+          "containerName",
+          "teamId",
+          "environmentId",
+          "sourceCellId",
+          "targetCellId",
+          "state",
+          "deploymentId",
+          "imageDigest",
+          "specSha256",
+          "envSnapshotId",
+          "sourceCommit",
+          "callerKey",
+          "publicTcpPlan",
+          "endpointDiffDigest",
+          "confirmationDigest",
+          "sourceRetainUntil",
+          "sourceCleanupState",
+          "errorCode",
+          "errorMessage",
+          "conflict",
+          "retryCount",
+          "rollbackOriginState",
+          "actorKind",
+          "actorId",
+          "createdAt",
+          "updatedAt",
+          "terminalAt"
+        ],
+        "description": "One planned or in-flight cross-cell migration of a standalone container, frozen to one deployment. The state machine advances through planned, quiescing, moving-data, deploying, verifying, awaiting-cutover, cutover and done, with rolling-back reachable before cutover."
+      },
+      "ContainerMigrationStep": {
+        "type": "object",
+        "properties": {
+          "stepKey": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "RUNNING",
+              "DONE",
+              "FAILED",
+              "CONFLICT",
+              "SKIPPED",
+              "ROLLED_BACK"
+            ]
+          },
+          "idempotencyKey": {
+            "type": "string"
+          },
+          "cellOpId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publicationCellId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publicationRevision": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "output": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finishedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "stepKey",
+          "attempt",
+          "status",
+          "idempotencyKey",
+          "cellOpId",
+          "publicationCellId",
+          "publicationRevision",
+          "output",
+          "error",
+          "createdAt",
+          "startedAt",
+          "finishedAt"
+        ],
+        "description": "One persisted migration step attempt with its bounded, audit-safe output and error evidence."
       },
       "ContainerPatch": {
         "type": "object",

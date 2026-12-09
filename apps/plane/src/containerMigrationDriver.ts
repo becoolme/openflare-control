@@ -660,6 +660,56 @@ export async function driveContainerMigration(
   return outcome ?? { kind: 'blocked', state: 'planned', stepKey: '', reason: 'not-started' }
 }
 
+/**
+ * Record the operator's cutover confirmation and enter `cutover`. The
+ * confirmation digest binds the exact endpoint diff the operator reviewed;
+ * the caller (the management API) verifies it against the planned diff
+ * before invoking this. Entering `cutover` is the point of no return:
+ * rollback is closed from here and the driver only retries forward.
+ */
+export async function confirmContainerMigrationCutover(
+  store: ContainerMigrationStore,
+  migrationId: string,
+  input: {
+    confirmationDigest: string
+    actorKind?: AuditActorKind
+    actorId?: string
+  }
+): Promise<ContainerMigrationRecord> {
+  return store.withMigrationLock(migrationId, async (runner) =>
+    runner.transaction(async (tx) => {
+      const migration = await tx.getMigrationForUpdate()
+      if (!migration) throw new Error(`container migration not found: ${migrationId}`)
+      assertContainerMigrationTransition(migration.state, 'cutover')
+      const now = new Date()
+      const updated = {
+        ...migration,
+        state: 'cutover' as const,
+        confirmationDigest: input.confirmationDigest,
+        errorCode: null,
+        errorMessage: null,
+        conflict: null,
+        updatedAt: now,
+      }
+      await tx.updateMigration(updated)
+      await tx.appendMigrationEvent(updated, {
+        kind: 'state',
+        state: 'cutover',
+        details: {
+          from: migration.state,
+          to: 'cutover',
+          confirmationDigest: input.confirmationDigest,
+        },
+        actorKind: input.actorKind ?? migration.actorKind,
+        actorId: input.actorId ?? migration.actorId,
+        auditPlatform: true,
+        auditOutcome: 'success',
+      })
+      return updated
+    })
+  )
+}
+
 export async function requestContainerMigrationRollback(
   store: ContainerMigrationStore,
   migrationId: string,

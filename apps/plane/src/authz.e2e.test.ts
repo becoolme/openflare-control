@@ -478,6 +478,61 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('container migrations: containers authorization boundary', () => {
+    const base = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/migapp/migrations`
+    const one = (team: string) => `${base(team)}/mig_any`
+    const createBody = { targetCellId: 'authz-other-cell', callerKey: 'authz-mig-1' }
+    const confirmBody = { endpointDiffDigest: 'a'.repeat(64) }
+    const mutations = (team: string): [string, string, unknown?][] => [
+      ['POST', base(team), createBody],
+      ['POST', one(team) + '/rollback', {}],
+      ['POST', one(team) + '/confirm-cutover', confirmBody],
+    ]
+
+    it('rejects other-team members, viewers, worker tokens and non-write keys on mutations', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-migrations',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['worker-token-a', workerToken],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        for (const [method, path, body] of mutations('authz-a')) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${who} ${method} ${path}`).toBe(403)
+        }
+        // The read is closed to worker tokens and non-container keys too;
+        // team members follow the container read rule and are pinned below.
+      }
+      for (const auth of [workerToken, await key(['workers:write'])]) {
+        expect((await call('GET', one('authz-a'), auth)).status).toBe(403)
+      }
+    })
+
+    it('admits containers-scoped keys, members and the master to the handlers', async () => {
+      // No container named migapp exists in this database, so an admitted
+      // request reaches the handler and answers 404 (or 400 validation),
+      // never the authorizer's 403.
+      const reader = await key(['containers:read', 'containers:write'])
+      expect((await call('GET', one('authz-a'), reader)).status).toBe(404)
+      expect((await call('POST', base('authz-a'), reader, {})).status).toBe(400)
+      expect((await call('POST', one('authz-a') + '/rollback', reader, {})).status).toBe(404)
+      expect(
+        (await call('POST', one('authz-a') + '/confirm-cutover', reader, confirmBody)).status
+      ).toBe(404)
+      // A viewer of the team reads through the container allow-list.
+      expect((await call('GET', one('authz-a'), viewerA)).status).toBe(404)
+      expect((await call('GET', one('authz-a'), admin)).status).toBe(404)
+    })
+  })
+
   describe('notification channels: team-scoped, global is master/key only', () => {
     const teamA = '/api/v1/teams/authz-a/notifications/channels'
     const teamB = '/api/v1/teams/authz-b/notifications/channels'
