@@ -356,6 +356,28 @@ deadline-passed ops that can never be dispatched;
 `browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
 removed before deletion) so the action is observable.
 
+### Container build uploads
+
+Image-build upload intake is disabled unless `PLANE_IMAGE_BUILDS=1`. While
+disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`; no
+build queue or deployment source exists yet.
+
+- `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
+  plane-private object store for gzip-compressed build contexts, separate from
+  static assets and runtime bundles.
+- `PLANE_CONTAINER_UPLOAD_MAX_BYTES` (default `104857600`, 100 MiB): maximum
+  compressed request body. Declared larger lengths are rejected before streaming
+  and the stream is still capped while it is read.
+- `PLANE_CONTAINER_UPLOAD_TTL_MS` (default `86400000`, 24 hours): lifetime of
+  an upload row/object. The retention sweep expires rows in bounded batches and
+  removes their objects plus orphaned upload objects.
+- `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
+  platform-default upload-storage quota. A team's `uploadStorageBytes` quota
+  overrides it; `null` means this default and `0` disables uploads for the team.
+
+The upload bytes are operational data, not static assets. They are not part of
+the asset store and are not exposed through any download endpoint.
+
 ## Cutting a release
 
 1. Land the changes on `main` in the final PR: bump `packages/control`'s

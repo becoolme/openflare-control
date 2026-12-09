@@ -1,5 +1,6 @@
 import { authorizeMember, registerMembers } from './members.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
+import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
 import {
   LEGACY_BASIC_HEADER,
@@ -12,6 +13,7 @@ import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
+import { registerContainerUploads } from './containerUploads.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
@@ -133,6 +135,8 @@ export function createAdminApp(deps: AdminDeps): Hono {
       if (header.startsWith('Session '))
         await authorizeSession(c, normalizedDeps, header.slice(8).trim())
       else if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
+      else if (/^ofp_[0-9a-f]{48}$/.test(token))
+        await authorizeMemberApiKey(c, normalizedDeps, token)
       else if (/^ofw_[0-9a-f]{64}$/.test(token))
         await authorizeWorkerToken(c, normalizedDeps, token)
       else await authorizeMember(c, normalizedDeps, header)
@@ -166,6 +170,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerDoAlarmService(app, normalizedDeps)
   registerContainers(app, normalizedDeps)
   registerStandaloneContainers(app, normalizedDeps)
+  registerContainerUploads(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)
@@ -178,6 +183,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerVolumeBackups(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
+  registerMemberApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
   registerAuthSessions(app, normalizedDeps)
   registerMfa(app, normalizedDeps)

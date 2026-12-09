@@ -28,6 +28,14 @@ export const patchTeamInput = z
         workersMax: z.number().int().min(0).max(2_147_483_647).nullable().optional(),
         /** Concurrent pull request previews (live preview Workers) per team. */
         previewsMax: z.number().int().min(0).max(10_000).optional(),
+        /** Compressed build-context bytes retained across all uploads. Null uses the platform default; zero disables uploads. */
+        uploadStorageBytes: z
+          .number()
+          .int()
+          .min(0)
+          .max(Number.MAX_SAFE_INTEGER)
+          .nullable()
+          .optional(),
       })
       .strict()
       .optional(),
@@ -38,7 +46,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/teams', async (c) => {
     const list = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max,
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.upload_storage_bytes,
               (select count(*)::int from plane_workers w where w.team_id=t.team_id) as workers
          from plane_teams t left join plane_team_quotas q using (team_id)
         order by t.team_id`
@@ -74,7 +82,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     }
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.upload_storage_bytes
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
       [body.teamId]
@@ -86,7 +94,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/teams/:teamId', async (c) => {
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max,
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.upload_storage_bytes,
               (select count(*)::int from plane_workers w where w.team_id=t.team_id) as workers
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
@@ -114,16 +122,20 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
         // cannot use coalesce like the other fields: an omitted value keeps
         // the stored limit, while an explicit null clears it.
         const workersMaxProvided = Object.hasOwn(body.quotas, 'workersMax')
+        const uploadStorageBytesProvided = Object.hasOwn(body.quotas, 'uploadStorageBytes')
         await client.query(
-          `insert into plane_team_quotas (team_id, requests_month, cpu_ms_month, workers_max, previews_max)
+          `insert into plane_team_quotas
+             (team_id, requests_month, cpu_ms_month, workers_max, previews_max, upload_storage_bytes)
            values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000),
                    case when $6::boolean then $4::integer else 100 end,
-                   coalesce($5::integer,10))
+                   coalesce($5::integer,10),
+                   case when $8::boolean then $7::bigint else null end)
            on conflict (team_id) do update set
              requests_month=coalesce($2, plane_team_quotas.requests_month),
              cpu_ms_month=coalesce($3, plane_team_quotas.cpu_ms_month),
              workers_max=case when $6::boolean then $4::integer else plane_team_quotas.workers_max end,
-             previews_max=coalesce($5, plane_team_quotas.previews_max)`,
+             previews_max=coalesce($5, plane_team_quotas.previews_max),
+             upload_storage_bytes=case when $8::boolean then $7::bigint else plane_team_quotas.upload_storage_bytes end`,
           [
             id,
             body.quotas.requestsMonth ?? null,
@@ -131,6 +143,8 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
             body.quotas.workersMax ?? null,
             body.quotas.previewsMax ?? null,
             workersMaxProvided,
+            body.quotas.uploadStorageBytes ?? null,
+            uploadStorageBytesProvided,
           ]
         )
       }
@@ -143,7 +157,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
     }
     const [team] = await rows(
       deps,
-      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max
+      `select t.*, q.requests_month, q.cpu_ms_month, q.workers_max, q.previews_max, q.upload_storage_bytes
          from plane_teams t left join plane_team_quotas q using (team_id)
         where t.team_id=$1`,
       [id]
