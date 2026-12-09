@@ -151,6 +151,7 @@ export type Container = {
   template: {
     id: string
     major: string
+    passwordEnv: string | null
     connection: {
       internal: string
       public: string | null
@@ -385,6 +386,16 @@ export type ContainerRollbackPlan = {
   mode: 'in-place' | 'redeploy-pinned' | 're-pull-digest' | 'rebuild-from-commit' | null
   reason: string | null
   explanation: string
+}
+
+export type ContainerSecretReveal = {
+  name: string
+  value: string
+  connection: {
+    internal: string
+    public: string | null
+    cli: string
+  } | null
 }
 
 export type ContainerUpload = {

@@ -497,6 +497,7 @@
             "services[].container.template.connection.public",
             "services[].container.template.id",
             "services[].container.template.major",
+            "services[].container.template.passwordEnv",
             "services[].container.updatedAt",
             "services[].deployment.active",
             "services[].deployment.cause",
@@ -843,7 +844,8 @@
             "containers[].template.connection.internal",
             "containers[].template.connection.public",
             "containers[].template.id",
-            "containers[].template.major"
+            "containers[].template.major",
+            "containers[].template.passwordEnv"
           ],
           "owner": "containers",
           "basis": {
@@ -871,7 +873,8 @@
             "container.template.connection.internal",
             "container.template.connection.public",
             "container.template.id",
-            "container.template.major"
+            "container.template.major",
+            "container.template.passwordEnv"
           ],
           "owner": "containers",
           "basis": {
@@ -922,7 +925,8 @@
             "container.template.connection.internal",
             "container.template.connection.public",
             "container.template.id",
-            "container.template.major"
+            "container.template.major",
+            "container.template.passwordEnv"
           ],
           "owner": "containers",
           "basis": {
@@ -978,6 +982,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.passwordEnv",
             "generatedSecrets[].name",
             "generatedSecrets[].value"
           ],
@@ -1007,7 +1012,8 @@
             "container.template.connection.internal",
             "container.template.connection.public",
             "container.template.id",
-            "container.template.major"
+            "container.template.major",
+            "container.template.passwordEnv"
           ],
           "owner": "containers",
           "basis": {
@@ -1244,6 +1250,7 @@
             "container.template.connection.public",
             "container.template.id",
             "container.template.major",
+            "container.template.passwordEnv",
             "container.updatedAt",
             "deployment.active",
             "deployment.buildId",
@@ -1429,6 +1436,32 @@
         }
       ],
       "file": "container-rollback.v1.json"
+    },
+    {
+      "schemaVersion": 1,
+      "id": "container-secret-reveal",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
+          "fields": [
+            "connection.cli",
+            "connection.internal",
+            "connection.public",
+            "name",
+            "value"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered ContainerSecretReveal response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/standaloneContainers.e2e.test.ts reveals a template password after step-up, compares it with the creation-time generated secret and connection strings, checks authorization, non-template/cross-team 404 behavior, cache-control and audit metadata without the value."
+        }
+      ],
+      "file": "container-secret-reveal.v1.json"
     },
     {
       "schemaVersion": 1,
@@ -237666,6 +237699,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "1b2bcc3bd1d241fa3acea67207f1c49a8687a3e26a6e020b8dc58cfe1e81dad8",
-  "planDigest": "242b67767dc5e5375e71a4f89e2624c2fce201bc37124cf6aae5e3b9e51977d3"
+  "definitionsDigest": "f68fc481cb39bab6fbe71054a19ed0b10acfc297efc9f3b853ee0480934bf590",
+  "planDigest": "790d6732b846951b96870b4dcbba4c0685216f5f0c57cbba924b6c9eccc72c81"
 }

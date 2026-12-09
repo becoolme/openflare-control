@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 155,
+  "scopedTeamRouteCount": 156,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -919,6 +919,16 @@
         "cellId",
         "teamId",
         "name"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name",
+        "key"
       ]
     },
     {

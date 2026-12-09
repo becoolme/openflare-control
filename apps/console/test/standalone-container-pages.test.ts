@@ -33,6 +33,7 @@ let templateCatalog: unknown = null
 let buildSettings: unknown = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
 // `/apps/new` opens the image form only once a source is chosen.
 let routeQuery: Record<string, string> = {}
+let principalKind: 'admin' | 'member' | null = 'admin'
 
 const container = {
   name: 'api',
@@ -55,6 +56,7 @@ beforeEach(() => {
   templateCatalog = null
   buildSettings = { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
   routeQuery = { team: 'team-1', source: 'image' }
+  principalKind = 'admin'
   for (const [name, value] of Object.entries({
     computed,
     ref,
@@ -70,6 +72,14 @@ beforeEach(() => {
       has: (k: string) => k === 'standaloneContainers' && hasStandalone,
     }),
     useCopy: () => ({ copy }),
+    useConsoleAuth: () => ({
+      principal: ref(principalKind ? { kind: principalKind, login: 'test-user' } : null),
+      legacyBasicAuth: ref(false),
+      enrollmentRequired: ref(false),
+      loaded: ref(true),
+      refresh: vi.fn(),
+      signOut: vi.fn(),
+    }),
     useTeamSelection: () => ({
       activeTeam: ref('team-1'),
       teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
@@ -297,7 +307,7 @@ const catalog = {
 }
 
 describe('new container from a template', () => {
-  it('posts the template body and shows the password once', async () => {
+  it('posts the template body and shows the generated password', async () => {
     templateCatalog = catalog
     api.mockImplementation(async (_path: string, opts?: { method?: string }) =>
       opts?.method === 'POST'
@@ -387,6 +397,7 @@ describe('public TCP access card', () => {
     template: {
       id: 'postgres',
       major: '18',
+      passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://postgres:***@db.internal:5432/app',
         public: null,
@@ -407,6 +418,47 @@ describe('public TCP access card', () => {
     const w = mountCard(db)
     expect(w.get('[data-connection-card]').text()).toContain('postgres://postgres:***@db.internal')
     expect(w.get('[data-internal-port="pg"]').text()).toContain('db.internal:5432')
+  })
+
+  it('reveals the template password on demand and hides it again', async () => {
+    const revealed = {
+      name: 'POSTGRES_PASSWORD',
+      value: 'pw123',
+      connection: {
+        internal: 'postgres://postgres:pw123@db.internal:5432/app',
+        public: 'postgres://postgres:pw123@203.0.113.10:20100/app?sslmode=prefer',
+        cli: 'psql "postgres://postgres:pw123@db.internal:5432/app"',
+      },
+    }
+    api.mockImplementation(async (path: string) => {
+      if (path.endsWith('/secrets/POSTGRES_PASSWORD/reveal')) return revealed
+      return {}
+    })
+    const w = mountCard(db)
+    const toggle = w.get('[data-test="toggle-password"]')
+    expect(toggle.text()).toBe('Show')
+    await toggle.trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${base}/secrets/POSTGRES_PASSWORD/reveal`, { method: 'POST' })
+    expect(w.get('[data-revealed-password]').text()).toContain('pw123')
+    expect(w.get('[data-connection="internal"]').text()).toContain('postgres:pw123@db.internal')
+    expect(w.get('[data-connection="public"]').text()).toContain('postgres:pw123@203.0.113.10')
+    expect(w.get('[data-connection="cli"]').text()).toContain('psql "postgres://postgres:pw123')
+    await w.get('[data-revealed-password] button').trigger('click')
+    expect(copy).toHaveBeenCalledWith('pw123')
+
+    await w.get('[data-test="toggle-password"]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-revealed-password]').exists()).toBe(false)
+    expect(w.get('[data-connection="internal"]').text()).toContain('postgres://postgres:***@')
+    expect(api).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the password reveal control for a member principal', () => {
+    principalKind = 'member'
+    const w = mountCard(db)
+    expect(w.find('[data-test="toggle-password"]').exists()).toBe(false)
+    expect(w.get('[data-connection-card]').text()).toContain('password is masked')
   })
 
   it('requires confirmation before opening to the internet', async () => {

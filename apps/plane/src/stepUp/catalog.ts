@@ -472,6 +472,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Read container files or dump its database (mediated exec) and read the output',
       [`POST ${CONTAINER}/exec`, `GET ${CONTAINER}/exec/:execId`],
     ],
+    [
+      'containers.secret.reveal',
+      'critical',
+      'Reveal a template database password',
+      [`POST ${CONTAINER}/secrets/:key/reveal`],
+    ],
   ],
   workers: [
     ['workers.create', 'low', 'Create a worker', [`POST ${CELL}/workers`]],

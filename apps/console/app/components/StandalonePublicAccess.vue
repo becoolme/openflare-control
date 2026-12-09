@@ -7,6 +7,7 @@ import {
   type ContainerPort,
   type ContainerPublicPort,
   type StandaloneContainer,
+  type TemplateConnection,
 } from '~/utils/standaloneContainers'
 /**
  * Connection info (template containers) and public TCP exposure
@@ -20,6 +21,8 @@ const emit = defineEmits<{ changed: [] }>()
 const { caps } = useCellCapabilities()
 const { copy } = useCopy()
 const action = useAction()
+const revealAction = useAction()
+const auth = useConsoleAuth()
 
 const ports = computed<ContainerPort[]>(
   () =>
@@ -39,6 +42,44 @@ const cellServes = computed(
     !!caps.value?.standaloneContainersPublicTcp || exposed.value.some((p) => p.status === 'ACTIVE')
 )
 const connection = computed(() => props.container.template?.connection ?? null)
+
+interface RevealedSecret {
+  name: string
+  value: string
+  connection: TemplateConnection | null
+}
+const revealed = ref<RevealedSecret | null>(null)
+const passwordEnv = computed(() => props.container.template?.passwordEnv ?? null)
+const canReveal = computed(
+  () =>
+    !!passwordEnv.value &&
+    (auth.legacyBasicAuth.value === true || auth.principal.value?.kind === 'admin')
+)
+const shownConnection = computed(() =>
+  revealed.value ? revealed.value.connection : connection.value
+)
+watch(
+  () => props.container,
+  () => {
+    revealed.value = null
+  }
+)
+async function toggleReveal() {
+  if (revealed.value) {
+    revealed.value = null
+    return
+  }
+  const key = passwordEnv.value
+  if (!key) return
+  const result = await revealAction.run(
+    () =>
+      consoleApi<RevealedSecret>(`${props.apiPath}/secrets/${encodeURIComponent(key)}/reveal`, {
+        method: 'POST',
+      }),
+    { silent: true }
+  )
+  if (result !== undefined) revealed.value = result
+}
 
 /* ---------- expose / edit dialog ---------- */
 interface Editing {
@@ -131,41 +172,68 @@ function listenerLabel(p: ContainerPublicPort): string {
     <div class="ch-h">
       <span class="t">Connection</span>
       <span class="muted" style="font-size: 12px"
-        >{{ container.template?.id }} {{ container.template?.major }} · password is masked</span
+        >{{ container.template?.id }} {{ container.template?.major }} ·
+        {{ revealed ? 'password is visible' : 'password is masked' }}</span
+      >
+      <UiButton
+        v-if="canReveal"
+        variant="secondary"
+        size="sm"
+        data-test="toggle-password"
+        :loading="revealAction.pending.value"
+        @click="toggleReveal"
+        >{{ revealed ? 'Hide' : 'Show' }}</UiButton
       >
     </div>
-    <div class="sc-kv">
-      <div>
+    <div v-if="shownConnection" class="sc-kv">
+      <div v-if="revealed" data-revealed-password>
+        <span class="muted">Password</span>
+        <span class="spa-val"
+          ><span class="mono">{{ revealed.value }}</span
+          ><UiButton variant="secondary" size="sm" @click="copy(revealed.value)"
+            >Copy</UiButton
+          ></span
+        >
+      </div>
+      <div data-connection="internal">
         <span class="muted">Internal</span>
         <span class="spa-val"
-          ><span class="mono">{{ connection.internal }}</span
-          ><UiButton variant="secondary" size="sm" @click="copy(connection.internal)"
+          ><span class="mono">{{ shownConnection.internal }}</span
+          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.internal)"
             >Copy</UiButton
           ></span
         >
       </div>
-      <div v-if="connection.public" data-connection="public">
+      <div v-if="shownConnection.public" data-connection="public">
         <span class="muted">Public</span>
         <span class="spa-val"
-          ><span class="mono">{{ connection.public }}</span
-          ><UiButton variant="secondary" size="sm" @click="copy(connection.public)"
+          ><span class="mono">{{ shownConnection.public }}</span
+          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.public)"
             >Copy</UiButton
           ></span
         >
       </div>
-      <div>
+      <div data-connection="cli">
         <span class="muted">CLI</span>
         <span class="spa-val"
-          ><span class="mono">{{ connection.cli }}</span
-          ><UiButton variant="secondary" size="sm" @click="copy(connection.cli)"
+          ><span class="mono">{{ shownConnection.cli }}</span
+          ><UiButton variant="secondary" size="sm" @click="copy(shownConnection.cli)"
             >Copy</UiButton
           ></span
         >
       </div>
     </div>
+    <UiBanner v-if="revealAction.error.value" tone="err" icon="warn" style="margin-top: 10px">{{
+      revealAction.error.value
+    }}</UiBanner>
     <p class="muted" style="font-size: 12px; margin: 8px 0 0">
-      Replace <span class="mono">***</span> with the password shown at creation. Forgot it? Set a
-      new value for the password secret in Variables and redeploy.
+      <template v-if="!revealed">
+        Replace <span class="mono">***</span> with the generated password. Use Show when you need it
+        again; revealing it is confirmed and recorded in the audit log.
+      </template>
+      <template v-else
+        >Copy what you need, then hide the password. It is not stored in the browser.</template
+      >
     </p>
   </section>
 

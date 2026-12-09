@@ -105,6 +105,7 @@
         "services[].container.template.connection.public",
         "services[].container.template.id",
         "services[].container.template.major",
+        "services[].container.template.passwordEnv",
         "services[].container.updatedAt",
         "services[].deployment.active",
         "services[].deployment.cause",
