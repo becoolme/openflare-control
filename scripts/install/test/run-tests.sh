@@ -653,6 +653,31 @@ EOF
     return 1
   }
 
+  # The preflight disk-quota probe is the only source of the desired quota
+  # flag; a flip must be detected even though no OPENFLARE_* input set it.
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=1
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'disk-quota enable needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'enforce-disk-quota: 0 -> 1'* ]] || {
+    test_fail "disk-quota change missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_ENFORCE_DISK_QUOTA=1
+EOF
+  host_change_backup_plan
+  assert_eq 0 "$HOST_CHANGE_BACKUP_REQUIRED" 'unchanged disk quota needs no backup' || return 1
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'disk-quota disable needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'enforce-disk-quota: 1 -> 0'* ]] || {
+    test_fail "disk-quota disable missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+
   # A fresh enable has no live standalone volumes to protect and must not
   # block the first reconfigure on backup readiness.
   cat >"$OPENFLARE_ENV_FILE" <<'EOF'
