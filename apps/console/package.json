@@ -28,6 +28,7 @@
     "@vitejs/plugin-vue": "^6.0.1",
     "@vue/test-utils": "^2.4.6",
     "codemirror": "^6.0.2",
+    "fflate": "0.8.2",
     "happy-dom": "^20.0.0",
     "nuxt": "^4.6.4",
     "pg": "^8.13.0",

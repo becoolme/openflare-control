@@ -22,6 +22,8 @@ import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
 import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 // @ts-expect-error -- same
 import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
+// @ts-expect-error -- same
+import { MemoryContainerUploadStore } from '../../plane/src/containerUploadStore.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
 /** The console admin password (`CONSOLE_AUTH_PASSWORD`). The plane checks it
@@ -76,7 +78,7 @@ export async function bootHarness(
     gitCatalogUrl: string
     gitRunnerToken: string
   },
-  options: { legacyBasicAuth?: boolean; consolePublicOrigin?: boolean } = {}
+  options: { legacyBasicAuth?: boolean; consolePublicOrigin?: boolean; imageBuilds?: boolean } = {}
 ): Promise<Harness> {
   // Passkeys bind to CONSOLE_PUBLIC_ORIGIN, so the console port must be
   // known before the plane is configured.
@@ -109,6 +111,17 @@ export async function bootHarness(
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',
+    ...(options.imageBuilds
+      ? {
+          containerUploadStore: new MemoryContainerUploadStore(),
+          imageBuilds: {
+            enabled: true,
+            uploadMaxBytes: 1024 * 1024,
+            uploadTtlMs: 60_000,
+            uploadStorageBytes: 8 * 1024 * 1024,
+          },
+        }
+      : {}),
     ...(consoleOrigin ? { consolePublicOrigin: consoleOrigin } : {}),
   })
   // PLANE_WRITE_DELAY_MS (tests only, unset in CI): inject latency into the
