@@ -1,0 +1,412 @@
+import { describe, expect, it } from 'vitest'
+import {
+  driveContainerMigrationOnce,
+  requestContainerMigrationRollback,
+  type ContainerMigrationEventInput,
+  type ContainerMigrationRecord,
+  type ContainerMigrationStepExecutors,
+  type ContainerMigrationStepRecord,
+  type ContainerMigrationStore,
+  type ContainerMigrationTransaction,
+} from './containerMigrationDriver.js'
+import {
+  assertContainerMigrationTransition,
+  canTransitionContainerMigration,
+  ContainerMigrationTransitionError,
+  nextContainerMigrationState,
+  type ContainerMigrationState,
+} from './containerMigrationState.js'
+
+function clone<T>(value: T): T {
+  return structuredClone(value)
+}
+
+class MemoryTransaction implements ContainerMigrationTransaction {
+  constructor(private readonly store: MemoryStore) {}
+
+  async getMigrationForUpdate(): Promise<ContainerMigrationRecord | null> {
+    return clone(this.store.migration)
+  }
+
+  async latestStep(stepKey: string): Promise<ContainerMigrationStepRecord | null> {
+    const steps = this.store.steps
+      .filter((step) => step.stepKey === stepKey)
+      .sort((a, b) => b.attempt - a.attempt)
+    return steps[0] ? clone(steps[0]) : null
+  }
+
+  async insertStepAttempt(step: ContainerMigrationStepRecord): Promise<void> {
+    this.store.steps.push(clone(step))
+  }
+
+  async updateStepAttempt(
+    stepKey: string,
+    attempt: number,
+    patch: {
+      status: ContainerMigrationStepRecord['status']
+      output?: ContainerMigrationStepRecord['output']
+      error?: ContainerMigrationStepRecord['error']
+      cellOpId?: string | null
+      publicationCellId?: string | null
+      publicationRevision?: number | null
+      finished: boolean
+    }
+  ): Promise<void> {
+    const step = this.store.steps.find(
+      (entry) => entry.stepKey === stepKey && entry.attempt === attempt
+    )
+    if (!step) throw new Error('step missing')
+    step.status = patch.status
+    step.output = patch.output ?? null
+    step.error = patch.error ?? null
+    step.cellOpId = patch.cellOpId ?? null
+    step.publicationCellId = patch.publicationCellId ?? null
+    step.publicationRevision = patch.publicationRevision ?? null
+    step.finishedAt = patch.finished ? new Date() : null
+  }
+
+  async updateMigration(migration: ContainerMigrationRecord): Promise<void> {
+    if (this.store.failNextMigrationUpdate) {
+      this.store.failNextMigrationUpdate = false
+      throw new Error('simulated crash before transition commit')
+    }
+    this.store.migration = clone(migration)
+  }
+
+  async appendMigrationEvent(
+    migration: ContainerMigrationRecord,
+    event: ContainerMigrationEventInput
+  ): Promise<void> {
+    this.store.events.push({ migrationId: migration.migrationId, event: clone(event) })
+  }
+}
+
+class MemoryStore implements ContainerMigrationStore {
+  readonly steps: ContainerMigrationStepRecord[] = []
+  readonly events: { migrationId: string; event: ContainerMigrationEventInput }[] = []
+  failNextMigrationUpdate = false
+
+  constructor(public migration: ContainerMigrationRecord) {}
+
+  async withMigrationLock<T>(
+    migrationId: string,
+    fn: (runner: {
+      transaction<TX>(fn: (tx: ContainerMigrationTransaction) => Promise<TX>): Promise<TX>
+    }) => Promise<T>
+  ): Promise<T> {
+    if (migrationId !== this.migration.migrationId) throw new Error('migration missing')
+    return fn({
+      transaction: async (callback) => {
+        const snapshot = {
+          migration: clone(this.migration),
+          steps: clone(this.steps),
+          events: clone(this.events),
+        }
+        try {
+          return await callback(new MemoryTransaction(this))
+        } catch (error) {
+          this.migration = snapshot.migration
+          this.steps.splice(0, this.steps.length, ...snapshot.steps)
+          this.events.splice(0, this.events.length, ...snapshot.events)
+          throw error
+        }
+      },
+    })
+  }
+}
+
+function migrationFixture(state: ContainerMigrationState = 'planned'): ContainerMigrationRecord {
+  const now = new Date('2026-01-01T00:00:00.000Z')
+  return {
+    migrationId: 'mig_test',
+    containerId: 'ctr_test',
+    teamId: 'team_test',
+    environmentId: 'env_test',
+    sourceCellId: 'cell_source',
+    targetCellId: 'cell_target',
+    state,
+    deploymentId: 'dep_test',
+    imageDigest: 'a'.repeat(64),
+    specSha256: 'b'.repeat(64),
+    envSnapshotId: 'snap_test',
+    sourceCommit: null,
+    callerKey: 'caller-test',
+    publicTcpPlan: {},
+    confirmationDigest: null,
+    sourceRetainUntil: null,
+    sourceCleanupState: 'pending',
+    errorCode: null,
+    errorMessage: null,
+    conflict: null,
+    retryCount: 0,
+    rollbackOriginState: null,
+    actorKind: 'member',
+    actorId: 'operator',
+    createdAt: now,
+    updatedAt: now,
+    terminalAt: null,
+  }
+}
+
+const executableStates = [
+  'planned',
+  'quiescing',
+  'moving-data',
+  'deploying',
+  'verifying',
+  'awaiting-cutover',
+  'cutover',
+  'rolling-back',
+] as const satisfies readonly ContainerMigrationState[]
+
+const forwardStates = executableStates.filter((state) => state !== 'rolling-back')
+
+interface ExecutorLedger {
+  invocations: { state: ContainerMigrationState; idempotencyKey: string }[]
+  sideEffects: Map<string, { output: Record<string, unknown> }>
+}
+
+function recordingExecutors(ledger: ExecutorLedger): ContainerMigrationStepExecutors {
+  const executors: ContainerMigrationStepExecutors = {}
+  for (const state of executableStates) {
+    executors[state] = (context) => {
+      ledger.invocations.push({ state, idempotencyKey: context.idempotencyKey })
+      if (!ledger.sideEffects.has(context.idempotencyKey)) {
+        ledger.sideEffects.set(context.idempotencyKey, {
+          output: { state, stepKey: context.stepKey },
+        })
+      }
+      return {
+        status: 'DONE',
+        output: ledger.sideEffects.get(context.idempotencyKey)?.output,
+      }
+    }
+  }
+  return executors
+}
+
+function newLedger(): ExecutorLedger {
+  return { invocations: [], sideEffects: new Map() }
+}
+
+describe('container migration state machine', () => {
+  it('accepts exactly the forward path and pre-cutover rollback edges', () => {
+    const path = [
+      'planned',
+      'quiescing',
+      'moving-data',
+      'deploying',
+      'verifying',
+      'awaiting-cutover',
+      'cutover',
+      'done',
+    ] as const satisfies readonly ContainerMigrationState[]
+    for (let index = 0; index < path.length - 1; index += 1) {
+      expect(canTransitionContainerMigration(path[index]!, path[index + 1]!)).toBe(true)
+    }
+    for (const origin of path.slice(0, -2)) {
+      expect(canTransitionContainerMigration(origin, 'rolling-back')).toBe(true)
+    }
+    expect(canTransitionContainerMigration('rolling-back', 'rolled-back')).toBe(true)
+  })
+
+  it.each([
+    ['planned', 'moving-data'],
+    ['quiescing', 'planned'],
+    ['deploying', 'done'],
+    ['awaiting-cutover', 'done'],
+    ['cutover', 'rolling-back'],
+    ['done', 'rolling-back'],
+    ['rolling-back', 'planned'],
+    ['rolled-back', 'rolling-back'],
+    ['planned', 'planned'],
+  ] as const)('rejects invalid transition %s → %s', (from, to) => {
+    expect(canTransitionContainerMigration(from, to)).toBe(false)
+    expect(() => assertContainerMigrationTransition(from, to)).toThrow(
+      ContainerMigrationTransitionError
+    )
+  })
+})
+
+describe('container migration driver', () => {
+  for (const [stateIndex, crashState] of forwardStates.entries()) {
+    it(`resumes ${crashState} after a crash before the transition commit`, async () => {
+      const store = new MemoryStore(migrationFixture())
+      const ledger = newLedger()
+      let executors = recordingExecutors(ledger)
+
+      for (let index = 0; index < stateIndex; index += 1) {
+        const outcome = await driveContainerMigrationOnce(store, 'mig_test', executors)
+        expect(outcome.kind).toBe('advanced')
+      }
+
+      store.failNextMigrationUpdate = true
+      await expect(driveContainerMigrationOnce(store, 'mig_test', executors)).rejects.toThrow(
+        'simulated crash before transition commit'
+      )
+      expect(store.migration.state).toBe(crashState)
+      expect(store.steps.find((step) => step.stepKey === crashState)?.status).toBe('RUNNING')
+
+      executors = recordingExecutors(ledger)
+      const resumed = await driveContainerMigrationOnce(store, 'mig_test', executors)
+      expect(resumed).toMatchObject({
+        kind: 'advanced',
+        from: crashState,
+        to: nextContainerMigrationState(crashState),
+      })
+
+      const invocations = ledger.invocations.filter((entry) => entry.state === crashState)
+      expect(invocations).toHaveLength(2)
+      expect(new Set(invocations.map((entry) => entry.idempotencyKey)).size).toBe(1)
+      const idempotencyKey = invocations[0]?.idempotencyKey
+      expect(idempotencyKey).toBe(`mig_test:${crashState}:1`)
+      expect(ledger.sideEffects.has(idempotencyKey!)).toBe(true)
+      expect(store.steps.filter((step) => step.stepKey === crashState)).toHaveLength(1)
+      expect(store.steps[0]?.status).toBe('DONE')
+    })
+  }
+
+  it('keeps one idempotency key while a step is pending', async () => {
+    const store = new MemoryStore(migrationFixture())
+    const keys: string[] = []
+    let calls = 0
+    const executors: ContainerMigrationStepExecutors = {
+      planned: (context) => {
+        keys.push(context.idempotencyKey)
+        calls += 1
+        return calls === 1
+          ? { status: 'PENDING', output: { waiting: true } }
+          : { status: 'DONE', output: { waiting: false } }
+      },
+    }
+
+    const pending = await driveContainerMigrationOnce(store, 'mig_test', executors)
+    expect(pending).toMatchObject({ kind: 'pending', stepKey: 'planned', attempt: 1 })
+    const done = await driveContainerMigrationOnce(store, 'mig_test', executors)
+    expect(done).toMatchObject({ kind: 'advanced', from: 'planned', to: 'quiescing' })
+    expect(keys).toEqual(['mig_test:planned:1', 'mig_test:planned:1'])
+    expect(store.steps).toHaveLength(1)
+    expect(store.steps[0]?.status).toBe('DONE')
+  })
+
+  it('records a retryable failure and retries as a new attempt after backoff', async () => {
+    const store = new MemoryStore(migrationFixture())
+    let calls = 0
+    const executors: ContainerMigrationStepExecutors = {
+      planned: (context) => {
+        calls += 1
+        if (calls === 1) {
+          return {
+            status: 'FAILED',
+            error: { code: 'SOURCE_BUSY', message: 'source busy', retryable: true },
+          }
+        }
+        return { status: 'DONE', output: { attempt: context.attempt } }
+      },
+    }
+
+    const failed = await driveContainerMigrationOnce(store, 'mig_test', executors, {
+      retryBackoffMs: 60_000,
+    })
+    expect(failed).toMatchObject({ kind: 'failed', retryable: true, attempt: 1 })
+    expect(store.migration.retryCount).toBe(1)
+    expect(store.steps[0]?.status).toBe('FAILED')
+
+    const waiting = await driveContainerMigrationOnce(store, 'mig_test', executors, {
+      retryBackoffMs: 60_000,
+    })
+    expect(waiting.kind).toBe('waiting')
+
+    const first = store.steps[0]
+    if (first) first.finishedAt = new Date(Date.now() - 120_000)
+    const retried = await driveContainerMigrationOnce(store, 'mig_test', executors, {
+      retryBackoffMs: 60_000,
+    })
+    expect(retried).toMatchObject({ kind: 'advanced', attempt: 2 })
+    expect(store.steps).toHaveLength(2)
+    expect(store.steps.map((step) => step.idempotencyKey)).toEqual([
+      'mig_test:planned:1',
+      'mig_test:planned:2',
+    ])
+    expect(store.migration.errorCode).toBeNull()
+  })
+
+  it('stops a non-retryable failure instead of looping forever', async () => {
+    const store = new MemoryStore(migrationFixture())
+    const executors: ContainerMigrationStepExecutors = {
+      planned: () => ({
+        status: 'FAILED',
+        error: { code: 'BAD_INPUT', message: 'bad input', retryable: false },
+      }),
+    }
+    const failed = await driveContainerMigrationOnce(store, 'mig_test', executors)
+    expect(failed).toMatchObject({ kind: 'failed', retryable: false })
+    const blocked = await driveContainerMigrationOnce(store, 'mig_test', executors)
+    expect(blocked).toMatchObject({ kind: 'blocked', reason: 'BAD_INPUT' })
+    expect(store.steps).toHaveLength(1)
+  })
+
+  it('writes step and state audit events for one committed transition', async () => {
+    const store = new MemoryStore(migrationFixture())
+    const outcome = await driveContainerMigrationOnce(
+      store,
+      'mig_test',
+      recordingExecutors(newLedger())
+    )
+    expect(outcome.kind).toBe('advanced')
+
+    const stepEvents = store.events.filter((entry) => entry.event.kind === 'step')
+    expect(stepEvents.map((entry) => entry.event.status)).toEqual(['RUNNING', 'DONE'])
+    const stateEvents = store.events.filter((entry) => entry.event.kind === 'state')
+    expect(stateEvents).toHaveLength(1)
+    expect(stateEvents[0]?.event).toMatchObject({
+      state: 'quiescing',
+      auditPlatform: true,
+      auditOutcome: 'success',
+      actorKind: 'system',
+      actorId: 'container-migration-driver',
+    })
+    expect(stateEvents[0]?.event.details).toMatchObject({
+      from: 'planned',
+      to: 'quiescing',
+      stepKey: 'planned',
+      attempt: 1,
+    })
+  })
+
+  it('rolls back from a pre-cutover state and drives rolling-back to rolled-back', async () => {
+    const store = new MemoryStore(migrationFixture('verifying'))
+    const rolledBack = await requestContainerMigrationRollback(store, 'mig_test', {
+      reason: 'operator requested rollback',
+      actorKind: 'system',
+      actorId: 'container-migration-driver',
+    })
+    expect(rolledBack.state).toBe('rolling-back')
+    expect(rolledBack.rollbackOriginState).toBe('verifying')
+    expect(store.events.at(-1)?.event).toMatchObject({
+      kind: 'state',
+      state: 'rolling-back',
+      auditPlatform: true,
+    })
+
+    const outcome = await driveContainerMigrationOnce(
+      store,
+      'mig_test',
+      recordingExecutors(newLedger())
+    )
+    expect(outcome).toMatchObject({ kind: 'advanced', from: 'rolling-back', to: 'rolled-back' })
+    expect(store.migration.state).toBe('rolled-back')
+    expect(store.migration.terminalAt).not.toBeNull()
+  })
+
+  it.each(['cutover', 'done', 'rolling-back', 'rolled-back'] as const)(
+    'rejects rollback once rollback is closed from %s',
+    async (state) => {
+      const store = new MemoryStore(migrationFixture(state))
+      await expect(requestContainerMigrationRollback(store, 'mig_test')).rejects.toThrow(
+        ContainerMigrationTransitionError
+      )
+      expect(store.migration.state).toBe(state)
+    }
+  )
+})

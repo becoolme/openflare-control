@@ -1914,6 +1914,149 @@ $$;
 alter table plane_container_deployments
   add column if not exists pre_deploy_backups jsonb not null default '[]'::jsonb;
 
+-- Migration rows freeze the container/deployment coordinates they need and
+-- intentionally use plain identifiers rather than foreign keys: history must
+-- survive later deployment pruning or removal of the migrated container.
+create table if not exists plane_container_migrations (
+  migration_id text primary key check (length(migration_id) between 1 and 128),
+  container_id text not null,
+  team_id text not null,
+  environment_id text not null,
+  source_cell_id text not null,
+  target_cell_id text not null,
+  state text not null default 'planned'
+    check (state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover','cutover','done','rolling-back','rolled-back')),
+  deployment_id text not null,
+  image_digest text not null check (image_digest ~ '^[0-9a-f]{64}$'),
+  spec_sha256 text not null check (spec_sha256 ~ '^[0-9a-f]{64}$'),
+  env_snapshot_id text,
+  source_commit text check (source_commit is null or length(source_commit) <= 512),
+  caller_key text not null check (length(caller_key) between 1 and 255),
+  public_tcp_plan jsonb not null default '{}'::jsonb check (jsonb_typeof(public_tcp_plan) = 'object'),
+  confirmation_digest text check (confirmation_digest is null or confirmation_digest ~ '^[0-9a-f]{64}$'),
+  source_retain_until timestamptz,
+  source_cleanup_state text not null default 'pending'
+    check (source_cleanup_state in ('pending','retained','cleaned','skipped')),
+  error_code text check (error_code is null or error_code ~ '^[A-Z][A-Z0-9_]{0,127}$'),
+  error_message text check (error_message is null or length(error_message) <= 1024),
+  conflict jsonb check (conflict is null or jsonb_typeof(conflict) = 'object'),
+  retry_count integer not null default 0 check (retry_count >= 0),
+  rollback_origin_state text check (
+    rollback_origin_state is null
+    or rollback_origin_state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover')
+  ),
+  actor_kind text not null default 'system',
+  actor_id text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  terminal_at timestamptz,
+  check (source_cell_id <> target_cell_id),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (
+    (state in ('done','rolled-back') and terminal_at is not null)
+    or (state not in ('done','rolled-back') and terminal_at is null)
+  )
+);
+create unique index if not exists plane_container_migrations_one_active
+  on plane_container_migrations(container_id)
+  where state not in ('done','rolled-back');
+create unique index if not exists plane_container_migrations_caller_key
+  on plane_container_migrations(team_id, container_id, caller_key);
+create index if not exists plane_container_migrations_team_created
+  on plane_container_migrations(team_id, created_at desc);
+create index if not exists plane_container_migrations_cells
+  on plane_container_migrations(source_cell_id, target_cell_id, state);
+
+create or replace function plane_container_migrations_state_guard() returns trigger
+language plpgsql as $$
+begin
+  if new.state = old.state then
+    return new;
+  end if;
+  if (old.state = 'planned' and new.state = 'quiescing')
+     or (old.state = 'quiescing' and new.state = 'moving-data')
+     or (old.state = 'moving-data' and new.state = 'deploying')
+     or (old.state = 'deploying' and new.state = 'verifying')
+     or (old.state = 'verifying' and new.state = 'awaiting-cutover')
+     or (old.state = 'awaiting-cutover' and new.state = 'cutover')
+     or (old.state = 'cutover' and new.state = 'done')
+     or (old.state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover')
+         and new.state = 'rolling-back')
+     or (old.state = 'rolling-back' and new.state = 'rolled-back') then
+    return new;
+  end if;
+  raise exception 'invalid container migration transition: % -> %', old.state, new.state using errcode = '23514';
+end
+$$;
+drop trigger if exists plane_container_migrations_state_guard on plane_container_migrations;
+create trigger plane_container_migrations_state_guard before update of state on plane_container_migrations
+  for each row execute function plane_container_migrations_state_guard();
+
+create table if not exists plane_container_migration_steps (
+  migration_id text not null references plane_container_migrations(migration_id) on delete cascade,
+  step_key text not null check (length(step_key) between 1 and 128),
+  attempt integer not null check (attempt >= 1),
+  input_hash text not null check (input_hash ~ '^[0-9a-f]{64}$'),
+  input jsonb not null check (jsonb_typeof(input) = 'object'),
+  status text not null default 'PENDING'
+    check (status in ('PENDING','RUNNING','DONE','FAILED','CONFLICT','SKIPPED','ROLLED_BACK')),
+  idempotency_key text not null check (length(idempotency_key) between 1 and 512),
+  cell_op_id text check (cell_op_id is null or length(cell_op_id) <= 255),
+  publication_cell_id text check (publication_cell_id is null or length(publication_cell_id) <= 255),
+  publication_revision bigint check (publication_revision is null or publication_revision >= 1),
+  output jsonb check (output is null or jsonb_typeof(output) = 'object'),
+  error jsonb check (error is null or jsonb_typeof(error) = 'object'),
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz,
+  primary key (migration_id, step_key, attempt),
+  check (
+    (status in ('DONE','FAILED','CONFLICT','SKIPPED','ROLLED_BACK') and finished_at is not null)
+    or (status in ('PENDING','RUNNING') and finished_at is null)
+  )
+);
+create unique index if not exists plane_container_migration_steps_idempotency
+  on plane_container_migration_steps(idempotency_key);
+create index if not exists plane_container_migration_steps_migration
+  on plane_container_migration_steps(migration_id, step_key, attempt desc);
+
+create table if not exists plane_container_migration_events (
+  event_id bigserial primary key,
+  migration_id text not null references plane_container_migrations(migration_id) on delete cascade,
+  kind text not null check (kind in ('state','step')),
+  state text check (
+    state is null
+    or state in ('planned','quiescing','moving-data','deploying','verifying','awaiting-cutover','cutover','done','rolling-back','rolled-back')
+  ),
+  step_key text check (step_key is null or length(step_key) between 1 and 128),
+  attempt integer check (attempt is null or attempt >= 1),
+  status text check (
+    status is null
+    or status in ('PENDING','RUNNING','DONE','FAILED','CONFLICT','SKIPPED','ROLLED_BACK')
+  ),
+  actor_kind text not null default 'system',
+  actor_id text not null default '',
+  details jsonb not null default '{}'::jsonb check (jsonb_typeof(details) = 'object'),
+  created_at timestamptz not null default now(),
+  check (actor_kind in ('admin','api_key','member_key','mcp','member','worker_token','cell','git_runner','system')),
+  check (
+    (kind = 'state' and state is not null and step_key is null and attempt is null and status is null)
+    or (kind = 'step' and state is null and step_key is not null and attempt is not null and status is not null)
+  )
+);
+create index if not exists plane_container_migration_events_migration
+  on plane_container_migration_events(migration_id, event_id);
+
+create or replace function plane_container_migration_events_guard() returns trigger
+language plpgsql as $$
+begin
+  raise exception 'plane_container_migration_events is append-only' using errcode = '42501';
+end
+$$;
+drop trigger if exists plane_container_migration_events_immutable on plane_container_migration_events;
+create trigger plane_container_migration_events_immutable before update or delete on plane_container_migration_events
+  for each row execute function plane_container_migration_events_guard();
+
 
 -- Compressed build-context uploads (image build pipeline §9.1). Rows are
 -- team/cell/name scoped but deliberately do not reference plane_containers:
