@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { createServer as createNetServer } from 'node:net'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -8,6 +9,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JobStore } from '../lib/jobs.mjs'
 import { RELEASE_EVIDENCE_GATE } from '../lib/registry.mjs'
+import { advisoryFeedSigningBytes } from 'openflare-advisory-feed'
 
 const serverPath = fileURLToPath(new URL('../server.mjs', import.meta.url))
 const TOKEN = 'test-token-with-at-least-32-characters'
@@ -37,6 +39,8 @@ async function startServer(t, { stateDir, envFile, repoDir, extraEnv = {} } = {}
       UPDATER_PORT: String(port),
       OPENFLARE_UPDATER_TOKEN: TOKEN,
       OPENFLARE_STATE_DIR: state,
+      OPENFLARE_ADVISORY_FEED_ENABLED: '0',
+      ...extraEnv,
       ...(envFile ? { OPENFLARE_ENV_FILE: envFile } : {}),
       OPENFLARE_REPO_DIR: repo,
       ...extraEnv,
@@ -332,6 +336,53 @@ test('status is null for self-refresh when no job ever recorded it', async (t) =
   const status = await api(base, 'GET', '/v1/status', {})
   assert.equal(status.status, 200)
   assert.equal(status.body.data.updaterSelfRefresh, null)
+})
+
+test('status surfaces signed advisories with the release that fixes them', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const publicDer = publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const keyId = 'status-test-key'
+  const now = Date.now()
+  const payload = {
+    schemaVersion: 1,
+    revision: 4,
+    issuedAt: new Date(now - 60_000).toISOString(),
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+    advisories: [
+      {
+        id: 'OF-2026-0042',
+        title: 'Upgrade required',
+        summary: 'A remote issue affects this release.',
+        severity: 'critical',
+        announce: 'none',
+        affects: '*',
+        fixedIn: 'v0.11.2',
+      },
+    ],
+  }
+  const unsigned = { schemaVersion: 1, algorithm: 'ed25519', keyId, payload }
+  const envelope = {
+    ...unsigned,
+    signature: sign(null, advisoryFeedSigningBytes(unsigned), privateKey).toString('base64url'),
+  }
+  const stateDir = await mkdtemp(join(tmpdir(), 'openflare-updater-advisory-state-'))
+  await writeFile(
+    join(stateDir, 'advisory-feed.json'),
+    JSON.stringify({ revision: 4, envelope, fetchedAt: new Date(now).toISOString() }),
+    { mode: 0o600 }
+  )
+  const { base } = await startServer(t, {
+    stateDir,
+    extraEnv: {
+      OPENFLARE_ADVISORY_FEED_ENABLED: '1',
+      OPENFLARE_ADVISORY_FEED_URL: 'https://advisories.invalid/feed.json',
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: JSON.stringify({ [keyId]: publicDer }),
+    },
+  })
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.body.data.advisoryFeed.status, 'ok')
+  assert.equal(status.body.data.advisories[0].id, 'OF-2026-0042')
+  assert.equal(status.body.data.advisories[0].fixedIn, 'v0.11.2')
 })
 
 test('update channel defaults to stable and switches through a confirmed durable env write', async (t) => {

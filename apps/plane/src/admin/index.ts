@@ -18,6 +18,7 @@ import { OfControlError } from 'openflare-control'
 import {
   DEFAULT_RESERVED_WORKER_LABELS,
   type AdminDeps,
+  adminTokenValue,
   normalizeBaseDomain,
   normalizeReservedWorkerLabels,
   isAdminToken,
@@ -29,6 +30,7 @@ import { registerFlagship } from './flagship.js'
 import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
+import { registerCertificates } from './certificates.js'
 import { registerLogs } from './logs.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
@@ -52,6 +54,8 @@ import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
 import { registerStepUp } from './stepUp.js'
+import { stepUpMiddleware } from '../stepUp/enforce.js'
+import { registerSystemAdvisories } from './systemAdvisories.js'
 import {
   OPENAPI_PATH,
   buildOpenApiDocument,
@@ -87,7 +91,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // No cell-token fallback: main.ts refuses to boot without a distinct
   // PLANE_ADMIN_TOKEN, so an absent adminToken means a test wired the app
   // directly — fail closed rather than widen the management surface.
-  const expected = normalizedDeps.adminToken ?? ''
+  const expected = adminTokenValue(normalizedDeps)
   // Audit first, so it observes the authorizers' 401/403 verdicts too.
   app.use(
     '/api/v1/*',
@@ -135,6 +139,10 @@ export function createAdminApp(deps: AdminDeps): Hono {
     }
     await next()
   })
+  // Step-up: after authentication (the principal is known) and after route
+  // matching (Hono resolves every handler up front, so the catalog action of
+  // the matched route is known here), before any handler runs.
+  app.use('/api/v1/*', stepUpMiddleware(normalizedDeps.pool))
 
   registerCells(app, normalizedDeps)
   registerMembers(app, normalizedDeps)
@@ -147,6 +155,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerEnvironments(app, normalizedDeps)
   registerProjects(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
+  registerCertificates(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)
@@ -174,6 +183,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerMfa(app, normalizedDeps)
   registerAudit(app, normalizedDeps)
   registerStepUp(app, normalizedDeps)
+  registerSystemAdvisories(app, normalizedDeps)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member
   // credential may read it). Built lazily from the final route table.

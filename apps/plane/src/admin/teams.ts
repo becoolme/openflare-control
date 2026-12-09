@@ -20,9 +20,12 @@ export const patchTeamInput = z
     allowMemberContainerDeploy: z.boolean().optional(),
     quotas: z
       .object({
+        /** Advisory monthly request threshold, used for usage reporting. */
         requestsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+        /** Advisory monthly CPU threshold, used for usage reporting. */
         cpuMsMonth: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
-        workersMax: z.number().int().min(0).max(2_147_483_647).optional(),
+        /** Hard Worker limit for the team. `null` means unlimited. */
+        workersMax: z.number().int().min(0).max(2_147_483_647).nullable().optional(),
         /** Concurrent pull request previews (live preview Workers) per team. */
         previewsMax: z.number().int().min(0).max(10_000).optional(),
       })
@@ -107,13 +110,19 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
       )
       if (upd.rowCount === 0) throw new OfControlError(404, 'Team not found')
       if (body.quotas) {
+        // `workersMax` is nullable and `null` is meaningful (unlimited), so it
+        // cannot use coalesce like the other fields: an omitted value keeps
+        // the stored limit, while an explicit null clears it.
+        const workersMaxProvided = Object.hasOwn(body.quotas, 'workersMax')
         await client.query(
           `insert into plane_team_quotas (team_id, requests_month, cpu_ms_month, workers_max, previews_max)
-           values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000), coalesce($4::integer,100), coalesce($5::integer,10))
+           values ($1, coalesce($2::bigint,100000000), coalesce($3::bigint,3600000000),
+                   case when $6::boolean then $4::integer else 100 end,
+                   coalesce($5::integer,10))
            on conflict (team_id) do update set
              requests_month=coalesce($2, plane_team_quotas.requests_month),
              cpu_ms_month=coalesce($3, plane_team_quotas.cpu_ms_month),
-             workers_max=coalesce($4, plane_team_quotas.workers_max),
+             workers_max=case when $6::boolean then $4::integer else plane_team_quotas.workers_max end,
              previews_max=coalesce($5, plane_team_quotas.previews_max)`,
           [
             id,
@@ -121,6 +130,7 @@ export function registerTeams(app: Hono, deps: AdminDeps): void {
             body.quotas.cpuMsMonth ?? null,
             body.quotas.workersMax ?? null,
             body.quotas.previewsMax ?? null,
+            workersMaxProvided,
           ]
         )
       }

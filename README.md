@@ -46,6 +46,7 @@ vars) for compatibility with existing cells and must not be renamed casually.
 | `apps/console`     | Web console: generated Nuxt SPA + same-origin API proxy service ([docs/console.md](docs/console.md))                     |
 | `deploy/k8s`       | Kustomize base, components and an example overlay for one cell                                                           |
 | `scripts`          | Render/invariant gate (`of-k8s-check`), image build, pinned workerd fetch, sanitization and sync gates                   |
+| `integrations`     | Thin agent plugin manifests (remote MCP endpoint and metadata) published from this repository                            |
 | `docs`             | Architecture, Kubernetes, API, operations, conformance and migration notes                                               |
 
 ## Try it: the whole platform in one command
@@ -76,6 +77,30 @@ suffix to the compose `worker-dns` container on loopback, and that container
 answers `127.0.0.1`. It is not a general resolver and does not affect other
 domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
 for ports, verification, removal and custom-domain setup.
+
+### Developer CLI vs operator CLI
+
+`of` (in [becoolme/openflare](https://github.com/becoolme/openflare)) is the
+developer CLI. It runs on your laptop, embeds a local runtime and deploys
+workers; it never drives a production server.
+
+`ofctl` is the operator CLI for a self-hosted Docker all-in-one server. It is
+released by this repository, under the same release tag and the same signing
+as the images, and runs as root on the server it manages. It installs the
+stack, reports status, starts/stops services, streams logs, delegates upgrades
+to the updater and removes the stack:
+
+```sh
+curl -fsSL <stable-url>/install | sh   # installs ofctl, then runs ofctl install
+sudo ofctl status
+sudo ofctl upgrade
+```
+
+The historical `install.sh` asset remains as a compatibility shim: it forwards
+`doctor`, `status`, `start`, `stop`, `restart`, `logs`, `upgrade` and
+`uninstall` to `ofctl`, and a flag-only invocation still runs the install
+flow. See [operations](docs/operations.md#operator-cli-ofctl) and
+[upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
 
 Two or three minutes later:
 
@@ -139,9 +164,10 @@ linux/amd64 …` first, then compose uses the local images) or build for
   — which needs the sibling openflare checkout (`OPENFLARE_DIR`) and the
   pinned workerd binary (`node scripts/of-fetch-workerd.mjs --arch linux-x64`).
   CI exercises that path on every PR so it cannot rot.
-- The **plane-only** compose (`docker-compose.yml`) is a control-plane
-  smoke test without a cell — snapshots are signed but nothing executes
-  them. Prefer the all-in-one for evaluation.
+- The **plane-only** compose (`docker-compose.yml`) is a development and
+  smoke-test stack without a cell — snapshots are signed but nothing executes
+  them. It requires `POSTGRES_PASSWORD` and ships no database credential.
+  Prefer the all-in-one for evaluation.
 
 ## Deploy on Kubernetes
 

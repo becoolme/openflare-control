@@ -18,14 +18,16 @@ state can be produced and inspected over HTTP.
   pull credential issued by `POST /api/v1/cells/:cellId/token`.
 - Every response is `Cache-Control: no-store`.
 - Success: `{"data": ...}`.
-- Typed failure: `{"data":null,"error":{"code":"...","message":"..."}}`
+- Typed failure: `{"data":null,"error":{"code":"...","message":"..."},"errorId":"err_..."}`
   (`400` invalid body, `401` token, `404` unknown resource, `409` conflict,
-  `413` size, `500` opaque fault).
+  `413` size, `500` opaque fault). The plane-owned `errorId` identifies the
+  structured error report operators can find in the plane logs.
 - JSON bodies are capped at 1 MiB; bundles at `PLANE_MAX_BUNDLE_BYTES`
   (default 128 MiB).
 
-For MCP clients, the plane also exposes an OAuth-protected two-tool
-(`search`/`execute`) endpoint at `/mcp`; see [mcp.md](mcp.md).
+For MCP clients, the plane also exposes an OAuth-protected meta-tool endpoint
+(`search`, `execute` and `access-request`) plus versioned task guides at `/mcp`;
+see [mcp.md](mcp.md).
 
 ## OpenAPI document
 
@@ -130,7 +132,7 @@ Both routes use `/api/v1/cells/{cell}/teams/{team}/workers/{name}` and allow sco
 - `start` is inclusive and `end` exclusive. Entries are assigned by meter window start for requests and cell report timestamp for CPU. A window that straddles midnight belongs to one month. `asOf` bounds observations for the current month.
 - `requests` and `cpuMs` contain `used`, the current `limit`, and the first and last reported sample times. Counters are decimal strings to preserve precision. Missing input returns null. Tenant CPU deltas across pods are summed before rounding to milliseconds. Gaps count only the usage actually reported.
 - `currentWorkers` counts the team's current catalog entries across cells, including when viewing an older month. `workers` breaks down observed traffic by cell and Worker. `subrequests` contains the kinds published by the meter. Per-resource IDs and individual Worker CPU require additional runtime instrumentation.
-- For comparable measures, `status` is `below`, `near` (at least 80%), `at_limit`, or `over`. Missing measurements or limits have a null status. Historical request and CPU totals have no threshold status because old quota settings are not versioned. Thresholds are advisory and compute no charges.
+- For comparable measures, `status` is `below`, `near` (at least 80%), `at_limit`, or `over`. Missing measurements or limits have a null status. Historical request and CPU totals have no threshold status because old quota settings are not versioned. The request and CPU thresholds are advisory and compute no charges; `workersMax` and `previewsMax` are enforced limits.
 - The metrics sweep preserves each team's CPU delta, cell and sample timestamp when it expires a raw pod report. These accounting rows survive raw retention and are removed on team deletion. Reports already purged before upgrade cannot be reconstructed. Replayed windows contribute once.
 
 ### Resource metric history
@@ -241,6 +243,45 @@ unaffected. The admin token and API keys are
 not asked for a second factor. See
 [security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
 
+#### Step-up
+
+A verified console session can be asked to confirm its second factor again
+before a protected action. The policy chooses, per catalog action, `off`,
+`grace` (a confirmation within the last `graceMinutes`, 1–60, default 5,
+covers it) or `always` (each request needs its own confirmation).
+
+| Method | Path                           | Request or result                                                                                               |
+| ------ | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/step-up/actions` | the action catalog by category: `id`, `label`, `risk`, `recommended`, `alwaysProtected`                         |
+| GET    | `/api/v1/auth/step-up/policy`  | `{preset, requireEnrollment, signInRequired, graceMinutes, memberBearerAllowed, actions, updatedAt, updatedBy}` |
+| PUT    | `/api/v1/auth/step-up/policy`  | `{preset}` to reset every action, or a partial update of the fields above; always protected, audited            |
+
+The policy routes need the master token or the admin's console session
+(`403 OF_STEP_UP_MASTER_ONLY` otherwise); always-protected actions cannot be
+set to `off` (`400 OF_STEP_UP_ALWAYS_PROTECTED`). With no policy stored the
+`recommended` preset applies; it protects CLI login approval, API key
+creation and MCP consent among others.
+
+A request that needs a confirmation gets `403 OF_STEP_UP_REQUIRED` with
+`action`, `label`, `mode`, `resource` and `methods` (`passkey`, `totp`,
+`recovery`; empty when the credential cannot confirm, such as a member's
+`ofm_` credential unless `memberBearerAllowed`). Confirm with
+`POST /api/v1/auth/verify` and `{purpose: "step_up", action, resource}` plus
+a proof as above; a passkey answers a challenge from
+`POST /api/v1/auth/verify/options` asked with the same purpose, action and
+resource. The session keeps its token. For an `always` action the answer
+carries `stepUpToken` (`ofsu_…`): send it once as `x-openflare-step-up` on
+the retried request, within two minutes; it is bound to the session, the
+action and the request path. The console does all of this through its
+"Confirm it's you" dialog. The master token, API keys, worker tokens and MCP
+calls are not asked.
+
+With `requireEnrollment` (`admin` or `everyone`), a session whose principal
+has no factor can only manage its sessions and enroll one; anything else is
+`403 OF_ENROLLMENT_REQUIRED`, and `GET /api/v1/auth/session` reports
+`enrollmentRequired: true`. See
+[security/authorization-inventory.md](security/authorization-inventory.md#step-up).
+
 ### Operator API keys and scopes
 
 `GET/POST /api/v1/api-keys` and `PATCH/DELETE /api/v1/api-keys/{id}` manage
@@ -347,6 +388,10 @@ keys hold no team memberships, so a key broad enough to pass its
 
 `GET /api/v1/audit-events` (master token only) lists audit events newest first, filtered by `since`, `until`, `team`, `action` (exact or `prefix.*`), `actor` (`kind:id`, kind, or id), `actorKind`, `resource` (`kind` or `kind:id`) and `outcome`, paginated with `limit` (max 1000) and `cursor` (`data.nextCursor`); `format=csv|json` streams an export of every match. `POST /api/v1/audit-events {action, outcome?, actorId?, sourceIp?, details?}` records console-side events (`console.*` / `update.*` only). Every `/api/v1` response carries `x-request-id`. See [security/audit-log.md](security/audit-log.md).
 
+### Release advisories
+
+`GET /api/v1/system/advisories` evaluates the signed release-advisory feed against the installed version and optional image digests and returns `status: "ok" | "unavailable"`, the accepted feed metadata and affecting advisories. `POST`/`DELETE /api/v1/system/advisories/:id/dismiss` record or clear an acknowledgement for the acting administrator only. A stale, expired or invalid feed is neutral and never blocks other operations; see [security/release-advisories.md](security/release-advisories.md).
+
 ### Cells
 
 | Method | Path                                   | Purpose                                                                                               |
@@ -382,8 +427,14 @@ content-digest `version` so pollers skip unchanged tables. See
 | GET/POST         | `/api/v1/teams`          | list/create teams (default quota row)           |
 | GET/PATCH/DELETE | `/api/v1/teams/{teamId}` | read/update plan+quotas; delete only when empty |
 
-Quota fields: `requestsMonth`, `cpuMsMonth`, `workersMax`, `previewsMax`
-(concurrent live pull request previews per team, default 10).
+Quota fields: `requestsMonth` and `cpuMsMonth` are advisory monthly usage
+thresholds for reporting and notifications and never reject a request.
+`workersMax` is a hard limit on the team's Worker catalog across cells
+(default 100; `null` means unlimited), enforced on every Worker creation path,
+including previews and platform-managed Workers. A direct create that would
+exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`; a preview is marked
+`QUOTA_BLOCKED` instead. `previewsMax` is a hard limit on concurrent live pull
+request previews per team (default 10).
 
 ### Workers and versions
 
@@ -470,7 +521,8 @@ the host enables the optional shared upper tier (`[cacheUpper]` +
 tiers.
 
 `vars` accepts strings and JSON values. Strings stay worker-scoped and are
-served through `render-inputs`. Non-strings become version-scoped `jsonVars`.
+served through `render-inputs`. Non-strings become version-scoped `jsonVars`,
+held to the JSON variable limits below (400 on violation).
 Activation requires the cell to explicitly advertise `jsonBindings: true`.
 The pinned cell can store candidates in the plane and rejects activation before publication. Tail consumers must be
 existing workers of the same team and cell; the two tail channels cannot
@@ -549,6 +601,15 @@ sending logs. An interrupted output-limit capture is marked truncated and its
 partial streams are withheld. Each stage stores up to 4 MiB after redaction.
 `PLANE_LOG_RETENTION_DAYS` controls expiry. Older jobs can have only legacy
 events or build tails. Failed log delivery leaves those channels available.
+
+`GET /jobs/{id}` also returns `commitStatuses` (one row per forge status target
+with its delivery `status`, attempts and last error) and
+`commitStatusSummary` counts, so a provider outage that is still retrying is
+visible next to the deployment events.
+
+Changed-file routing for monorepos records `SKIPPED` jobs in this history. See
+`docs/git-monorepo-routing.md` for `rootDirectory`, `watchPaths`, root build
+inputs, the compare-API fallback and the `[redeploy-all]` commit tag.
 
 ### Pull request previews
 
@@ -704,9 +765,11 @@ catalog mutation.
 | DELETE         | `.../hostnames/{hostname}`           | remove a hostname                                                         |
 | POST           | `.../hostnames/{hostname}/tls-check` | on-demand TLS probe of a verified custom hostname                         |
 
-**TLS verification lifecycle.** Once a custom hostname is DNS-verified, the plane actively probes it: it resolves the hostname (optionally through `PLANE_TLS_PROBE_DNS_SERVERS`), opens a TLS handshake to port 443 with the hostname as SNI, validates the certificate chain (system roots plus the optional `PLANE_TLS_PROBE_CA_FILE` bundle for private/staging ACME) and verifies the certificate actually covers the hostname. The probe distinguishes the edge serving its fallback certificate — the unambiguous "ACME issuance has not completed" signal — from expired, name-mismatched and untrusted certificates, DNS failures, refused/timed-out connections and TLS-layer errors. Worker detail hostnames carry the verdict as `tlsStatus` (`PENDING`/`ACTIVE`/`FAILED`), `tlsError` (the probe's factual error string), `tlsErrorKind` (`dns`/`connect`/`timeout`/`tls`/`no-cert`/`cert-expired`/`cert-mismatch`/`cert-untrusted`/`other`), `tlsCheckedAt`, `certExpiresAt` and `tlsStale` (true when the sweep is overdue by more than 3× its interval). A hostname never probed serializes none of these fields — untested is the absence of a verdict, never a claim. `PENDING` means the hostname was verified inside `PLANE_TLS_PROBE_PENDING_MS` (default 30 minutes) and issuance is still expected; past that window the same observations become `FAILED`. The background sweep re-probes verified custom hostnames every `PLANE_TLS_PROBE_INTERVAL_MS` (default 10 minutes; `0` disables the sweep for deployments where the plane cannot reach its own edge, e.g. NAT without hairpinning — the console then honestly shows hostnames as untested). The on-demand endpoint returns the persisted verdict when it is fresh and otherwise probes synchronously, persisting the result; it answers 409 for managed hostnames (covered by the platform wildcard — there is no per-hostname lifecycle) and for unverified hostnames (the edge never routes them, so there is nothing to probe). **Vantage-point honesty:** the probe runs from the plane, so `ACTIVE` proves the edge serves a valid certificate for the hostname as seen from inside the deployment network — it does not by itself prove public reachability end-to-end, and `connect`/`timeout` failures can reflect the plane's own egress rather than the edge. Operators should read failure remediation hints with that in mind.
+**TLS verification lifecycle.** Once a custom hostname is DNS-verified, the plane actively probes it: it resolves the hostname (optionally through `PLANE_TLS_PROBE_DNS_SERVERS`), opens a TLS handshake to port 443 with the hostname as SNI, validates the certificate chain (system roots plus the optional `PLANE_TLS_PROBE_CA_FILE` bundle for private/staging ACME) and verifies the certificate actually covers the hostname. The probe distinguishes the edge serving its fallback certificate — the unambiguous "ACME issuance has not completed" signal — from expired, name-mismatched and untrusted certificates, DNS failures, refused/timed-out connections and TLS-layer errors. Worker detail hostnames carry the verdict as `tlsStatus` (`PENDING`/`ACTIVE`/`FAILED`), `tlsError` (the probe's factual error string), `tlsErrorKind` (`dns`/`connect`/`timeout`/`tls`/`no-cert`/`cert-expired`/`cert-mismatch`/`cert-untrusted`/`other`), `tlsCheckedAt`, `certExpiresAt`, `tlsActionRequired`, `tlsNextRetryAt` and `tlsStale` (true when the sweep is overdue by more than 3× its interval). A hostname never probed serializes none of these fields — untested is the absence of a verdict, never a claim. `PENDING` means the hostname was verified inside `PLANE_TLS_PROBE_PENDING_MS` (default 30 minutes) and issuance is still expected; past that window the same observations become `FAILED`. The background sweep re-probes verified custom hostnames every `PLANE_TLS_PROBE_INTERVAL_MS` (default 10 minutes; `0` disables the sweep for deployments where the plane cannot reach its own edge, e.g. NAT without hairpinning — the console then honestly shows hostnames as untested). The on-demand endpoint returns the persisted verdict when it is fresh and not actionable; otherwise it probes synchronously, persisting the result, so an operator-visible "retry now" really runs a new handshake; it answers 409 for managed hostnames (covered by the platform wildcard — there is no per-hostname lifecycle) and for unverified hostnames (the edge never routes them, so there is nothing to probe). Probe execution is tri-state at the persistence boundary: a completed handshake persists `ACTIVE`/`PENDING`/`FAILED`, while an inconclusive failure returns 503 `OF_TLS_CHECK_UNKNOWN` and leaves every stored field unchanged. Inconclusive covers probe-runner errors and failures local to the plane: resolver timeouts, SERVFAIL/refused answers and `EAI_*` lookup errors, and local network errors such as `ENETUNREACH`/`ENETDOWN`/`EADDRNOTAVAIL`. NXDOMAIN/no-data answers, certificate and TLS errors, and remote connection failures remain verdicts. The sweep, manual retry and post-deploy audits share one PostgreSQL advisory lock per hostname, because the first handshake is also what triggers exact-host ACME issuance at the edge. The lock is taken with a non-blocking try-lock and the whole critical section (re-read, probe, update, notification) runs on the connection that holds it, so contention never parks pool connections: a manual retry that finds the lock held answers 409 `OF_TLS_CHECK_IN_PROGRESS` (the running check persists its verdict shortly), and the sweep and post-deploy audits skip that hostname for this round. Inside the lock, a hostname whose stored verdict is younger than 30 seconds is not probed again, even when that verdict is actionable; the manual endpoint returns it with `cached: true`. **Vantage-point honesty:** the probe runs from the plane, so `ACTIVE` proves the edge serves a valid certificate for the hostname as seen from inside the deployment network — it does not by itself prove public reachability end-to-end, and `connect`/`timeout` failures can reflect the plane's own egress rather than the edge. Operators should read failure remediation hints with that in mind.
 
-**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
+Standalone container custom domains use the same verdict fields and the same sweep. `POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check` is the manual retry endpoint. Container create, redeploy and rollback responses are decided by the workload deployment transaction only; afterwards the plane asynchronously probes every verified custom domain of the container and records the resulting tri-state evidence object as `tlsAudit` on the immutable deployment row. Post-deploy audits run through a process-wide queue (at most two at a time, and never two for the same container); a newer audit request for a container still waiting in the queue replaces the older one, and a hostname whose lock is held elsewhere is recorded as `UNKNOWN` (skipped). Routing, DNS or certificate failure can therefore mark the domain and audit as requiring action, but cannot roll back an otherwise healthy workload deployment.
+
+**Version-scoped JSON variables.** Admin clients can call `POST .../json-vars` with the active `baseVersionId`, the complete `jsonVars` object, and optional `activate` (default true). Each key accepts an object, array, number, boolean or null up to 16 KiB of serialized UTF-8, nested at most 64 arrays/objects deep, with finite numbers only and well-formed UTF-16 in every string and key (no lone surrogates). These limits keep values within what the runtime's JSON parser accepts; the same checks apply to non-string `vars` and to the `jsonVars` patch on `deploy-source`, and a violation returns 400 before anything is stored. Omit a key to remove it. Text variables and secrets have their own endpoints. The plane copies the original bundle and version settings, reads the latest text variables under the Worker lock, validates names and storage references, and returns `{versionId, activated, revision}`. Use `activate:false` to save a candidate with a null revision. Concurrent edits based on an obsolete selection return 409. Selecting a version with JSON values on a cell with a missing or false `jsonBindings` bit returns `409 OF_CELL_CAPABILITY_MISSING`. Removing all JSON values can restore a compatible version.
 
 **Compatibility policy.** Authenticated `GET /api/v1/worker-compatibility` returns `data: {workerdVersion, maxDate, maxFlags, flags, conflicts}`. Each conflict is a pair of mutually exclusive flag names. The ceiling follows the workerd release pinned by this plane. Worker defaults require a valid calendar date. Source deployments validate the effective settings before storing the bundle, including when staging a candidate. Version creation and activation also validate the settings. Policy violations return 422 with `OF_COMPATIBILITY_DATE_INVALID`, `OF_COMPATIBILITY_FLAGS_LIMIT`, `OF_COMPATIBILITY_FLAG_UNSUPPORTED` or `COMPAT_FLAG_CONFLICT`. A rejected activation preserves the current selection.
 
@@ -733,6 +796,19 @@ The reference plane encrypts secret values in Postgres with AES-256-GCM
 Values written before encryption are re-sealed on their first read. The port
 still keeps values out of `desired` and out of secret-name reads; only
 `render-inputs` reveals them.
+
+**Imported ACME certificates.** `POST /api/v1/certificates/import` accepts a
+Traefik `acme.json` document as the raw request body, with optional
+`?dryRun=1` and repeated `hostname=` (or one comma-separated `hostnames=`)
+parameters for names that are being configured but have no stored row yet.
+Valid entries that cover a configured hostname are stored; the response
+separates `imported`, `skipped` and `invalid` entries with safe reasons, and
+never echoes key material. `GET /api/v1/certificates` lists metadata only.
+Both routes are master-token-only. Imported private keys are sealed with
+`PLANE_SECRETS_KEY`; the `tls-materializer` loads the certificates into
+Traefik's file provider and removes them when they enter the renewal takeover
+window (`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`, default 7), so the normal resolvers
+renew before expiry. See [acme-json-import.md](acme-json-import.md).
 
 ### Bundles
 
@@ -941,6 +1017,43 @@ that no ACTIVE declaration owns returns `404`. Instance ids are the engine
 class-dir file stems — stable for the instance lifetime but not
 machine-minted resource ids.
 
+### User-defined metric alert rules
+
+`GET/POST /api/v1/metrics/alert-rules` and `PATCH/DELETE
+/api/v1/metrics/alert-rules/{ruleId}` manage threshold rules over any metrics
+bucket, alongside the compile-time built-ins (`disk_full`, `mem_low`,
+`container_mem`, `cell_silent`). A rule tests a metric — or the ratio
+`metric / denominatorMetric` — against `comparison`/`threshold` sustained for
+`forMs`. Rules are evaluated on every metrics maintenance round
+(`PLANE_METRICS_MAINTAIN_MS`, default 300000 ms) with the same one-minute slot
+semantics as the built-ins: every one-minute slot in the window must breach. `match` pins series labels, `groupBy` fans the evaluation out into
+one independently-firing subject per label combination, and `rate: true`
+tests the per-second difference of a counter instead of its level (counter
+resets carry no rate and never produce negative spikes).
+
+Scoping: platform-global rules (`teamId: null`) need the master admin token.
+Team rules are written by team deployers, are limited to the `container` and
+`tenant` buckets, and have the team label forced into `match` server-side so
+a member can neither escape to another team nor evaluate cell-wide. Members
+read their own teams' rules, the admin token reads all of them, and API keys
+are refused like the rest of the metrics surface. Rule identity —
+`bucket`/`metric`/`denominatorMetric` — is immutable after creation (`400`);
+delete and recreate the rule to change what it measures. Invisible rules
+answer `404` so their existence does not leak across teams.
+
+Firing and resolution emit the `alert.firing` / `alert.resolved`
+notification events; disabling or deleting a rule resolves its open alerts
+on the next evaluation round.
+
+Limits: a team holds at most 50 rules (platform-global rules count as one
+scope); creating one more answers `409 OF_ALERT_RULE_LIMIT`. One rule yields
+at most 200 subjects per round, and one round evaluates at most 5000 subjects
+across all rules within a 5-second budget, starting at a rotating rule so the
+same rules are not always the ones skipped. A rule that throws, is truncated
+at its subject cap or is skipped for budget is logged and keeps its previous
+alert state for that round instead of resolving; the built-in alerts are
+evaluated regardless.
+
 ### Workers Cache purge
 
 `POST /api/v1/cells/{cell}/teams/{team}/cache/purge` invalidates Workers Cache
@@ -1116,6 +1229,14 @@ Because SQL generation expands input data, a CSV below the input cap can still
 produce an over-cap artifact; that typed failure (`OF_D1_CSV_SQL_TOO_LARGE`)
 means chunk the input rather than bypassing the cap.
 
+### Mediated standalone-container exec
+
+`POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec` starts a mediated read-only exec operation; `GET .../exec` lists the 50 most recent operations without their output and `GET .../exec/{execId}` returns one operation's status and output. The request body is a fixed command template (`{"type":"readFile","path":"/..."}`, `{"type":"listDirectory","path":"/..."}` or `{"type":"postgresDump","database":"...","user":"..."}`), optional `replica` (0–7) and optional `timeoutMs` (1–120 seconds). There is intentionally no shell string or arbitrary argv. Cells opt in with `[standalone] exec = true`; cell-init rendering is a runtime-pin follow-up because old runners reject unknown config keys.
+
+The plane authorizes the normal containers resource (`containers:write` for creation, read scopes for status; team deployers only when member container deploys are enabled), requires the cell `containerExec` capability, enforces per-container/per-cell active-operation limits, writes a generic `CONTAINER_EXEC` cell op, and audits `container.exec`. Results are plane-mediated only: stdout/stderr are base64, capped at 512 KiB/64 KiB, and carry exact byte counts plus truncation flags. A non-zero `exitCode` is still `DONE` because it is truthful command output; mediation/transport failures are `FAILED`, and undelivered operations become `EXPIRED` at the op deadline.
+
+Paths are absolute normalized paths and reject traversal, shell metacharacters, `/proc`, `/sys`, `/dev` and `/run/secrets`. Output can contain sensitive application data (including database contents for `postgresDump`), just like container logs; scope API keys accordingly. Starting an operation and reading its output are the `containers.exec` step-up action. An operation row, including its output, is deleted together with its cell op when op retention prunes it.
+
 ### Operations
 
 | Method   | Path                                         | Purpose                                                                                                                            |
@@ -1209,7 +1330,7 @@ HTTP** with a real Postgres behind it:
 
 ```sh
 PLANE_ADMIN_TOKEN=... PLANE_SIGNING_SECRET=... PLANE_SECRETS_KEY=... \
-  CONSOLE_AUTH_PASSWORD=... docker compose up -d --build
+  CONSOLE_AUTH_PASSWORD=... POSTGRES_PASSWORD=... docker compose up -d --build
 PLANE_ADMIN_TOKEN=... PLANE_SECRETS_KEY=... CONSOLE_AUTH_PASSWORD=... \
   pnpm test:e2e:docker
 ```
@@ -1309,10 +1430,13 @@ failed publication never leaves a half-applied binding edit.
   omits result bodies; fetch the op itself for the bounded whitelisted result.
 
 The runner token is stored encrypted in `plane_secrets`, never as a plaintext
-Worker var. Tokens necessarily exist in the PENDING op payload because the
-loopback cell executor must pass them to tenant ingress, but the control plane
-removes `payload.token` when the cell acknowledges the terminal op. Op API
-responses do not expose op payloads at all.
+Worker var. The token necessarily exists in the PENDING op payload because the
+loopback cell executor must pass it to tenant ingress, so the stored field is
+sealed with the same secrets key. The plane decrypts it only in the
+authenticated cell-op pull response, removes `payload.token` when the cell
+acknowledges the terminal op, and scrubs it from an expired unacknowledged op
+on the next retention pass. Caller-selected `expiresAt` values are capped at
+five minutes. Op API responses do not expose op payloads at all.
 
 Browser Run quick actions are navigation-capable code execution against a
 tenant browser session and can reach anything the cell network can reach. They

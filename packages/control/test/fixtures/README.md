@@ -5,6 +5,13 @@ the periodic `cell-report`, and the `CONTAINER_VOLUME_BACKUP` upload channel
 (`volume-backup-{start,complete}-body.json`, `volume-backup-ack-{done,failed}.json`,
 fed through the real handlers in `apps/plane/src/volumeBackups.e2e.test.ts`).
 
+`limits.json` and `capabilities.json` are the numeric bounds and
+`AckCapabilities` wire names shared by both sides. Until OpenFlare publishes the
+same files under `fixtures/of-wire/`, the gate derives them from
+`snapshot-protocol/src/compute_desired.rs` and `cell-controller/src/ack.rs` at
+the pinned revision. `runtimeContract.test.ts` maps every control constant and
+capability bit onto them, so changing only one side fails CI.
+
 **The runtime owns this contract.** Do not edit these files locally. CI checks
 out the exact OpenFlare commit in [`OPENFLARE_CONTRACT_REV`](../../../../OPENFLARE_CONTRACT_REV)
 and runs:
@@ -19,5 +26,5 @@ To bump the dependency, check out the intended OpenFlare revision and pull it:
 OPENFLARE_DIR=../openflare pnpm run sync:openflare-contract
 ```
 
-That updates both the fixtures and the pin. The comparison is JSON-value based,
+That updates the fixtures and the pin. The comparison is JSON-value based,
 so Prettier formatting here does not fight the upstream layout.

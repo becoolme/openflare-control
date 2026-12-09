@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, isMaster, parse, readJson } from './context.js'
+import { type AdminDeps, parse, readJson, requireMasterToken } from './context.js'
 import { auditHint } from '../audit.js'
 
 /**
@@ -46,13 +46,12 @@ const exchangeInput = z
 
 export function registerCliAuth(app: Hono, deps: AdminDeps): void {
   app.post('/api/v1/cli-auth/approve', async (c) => {
-    if (!isMaster(c)) {
-      throw new OfControlError(
-        403,
-        'CLI login approval requires the master admin token',
-        'OF_CLI_AUTH_MASTER_ONLY'
-      )
-    }
+    requireMasterToken(
+      c,
+      deps,
+      'OF_CLI_AUTH_MASTER_ONLY',
+      'CLI login approval requires the master admin token'
+    )
     const body = parse(approveInput, await readJson(c))
     const code = b64url(randomBytes(32))
     // Rows outlive their code so a reopened approval link stays refused.
@@ -63,10 +62,12 @@ export function registerCliAuth(app: Hono, deps: AdminDeps): void {
     )
     // Each `of login` run has a fresh PKCE challenge, so one challenge is
     // approved at most once: reopening the link after approving is refused.
+    // The unique index on `challenge` makes this safe under concurrency: a
+    // second approval waits for the first insert and then inserts nothing.
     const { rowCount } = await deps.pool.query(
       `insert into plane_cli_auth_codes (code_hash,challenge,label,expires_at)
-       select $1,$2,$3, now() + make_interval(secs => $4)
-        where not exists (select 1 from plane_cli_auth_codes where challenge=$2)`,
+       values ($1,$2,$3, now() + make_interval(secs => $4))
+       on conflict (challenge) do nothing`,
       [sha256hex(code), body.challenge, body.label, CODE_TTL_SECONDS]
     )
     auditHint(c, { resourceKind: 'cli_auth', details: { label: body.label } })

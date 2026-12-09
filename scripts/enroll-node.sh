@@ -37,9 +37,12 @@ command -v python3 >/dev/null || die "python3 is required for JSON assembly"
 
 api() {
   local method="$1" path="$2" body="${3:-}"
-  local args=(-fsS -X "$method" -H "authorization: Bearer ${ADMIN}" -H 'content-type: application/json')
+  # The bearer token goes to curl on stdin (`-H @-`, curl 7.55+), never in
+  # argv: process arguments are readable by every local user through `ps`
+  # and /proc/<pid>/cmdline.
+  local args=(-fsS -X "$method" -H @- -H 'content-type: application/json')
   [ -n "$body" ] && args+=(-d "$body")
-  curl "${args[@]}" "${PLANE_URL}${path}"
+  printf 'authorization: Bearer %s\n' "$ADMIN" | curl "${args[@]}" "${PLANE_URL}${path}"
 }
 
 json_endpoints="$(python3 - "$@" <<'PY'

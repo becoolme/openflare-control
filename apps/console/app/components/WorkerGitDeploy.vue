@@ -32,6 +32,7 @@ const connectionId = defineModel<string>('connectionId', { default: '' })
 const repository = defineModel<string>('repository', { required: true })
 const branch = defineModel<string>('branch', { required: true })
 const rootDirectory = defineModel<string>('rootDirectory', { required: true })
+const watchPaths = defineModel<string>('watchPaths', { default: '' })
 const installCommand = defineModel<string>('installCommand', { required: true })
 const buildCommand = defineModel<string>('buildCommand', { required: true })
 
@@ -295,6 +296,10 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           <span class="muted">Branch</span><span class="mono">{{ binding.branch }}</span>
           <span class="muted">Root directory</span
           ><span class="mono">{{ binding.rootDirectory }}</span>
+          <span class="muted">Watch paths</span
+          ><span class="mono" style="word-break: break-all">{{
+            binding.watchPaths?.length ? binding.watchPaths.join(', ') : '—'
+          }}</span>
           <span class="muted">Install command</span
           ><span class="mono" style="word-break: break-all">{{
             binding.installCommand ?? '—'
@@ -364,6 +369,10 @@ const initiallyLoading = computed(() => props.loading && !props.binding && !prop
           <label class="control-field">
             <span class="muted">Root directory</span>
             <input v-model="rootDirectory" placeholder="." class="mono" />
+          </label>
+          <label class="control-field">
+            <span class="muted">Watch paths</span>
+            <input v-model="watchPaths" placeholder="packages/shared/**, docs/**" class="mono" />
           </label>
           <label class="control-field">
             <span class="muted">Install command</span>

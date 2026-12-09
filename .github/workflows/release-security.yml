@@ -34,6 +34,7 @@ jobs:
       - run: pnpm format:check
       - run: pnpm check:version
       - run: pnpm run typecheck
+      - run: pnpm --filter openflare-advisory-feed test
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test
@@ -62,7 +63,7 @@ jobs:
       - run: pnpm check:config-inventory
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
-      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q
+      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
 
   static-invariants:
     runs-on: ubuntu-24.04
@@ -137,6 +138,45 @@ jobs:
           src/adminRoutes.test.ts
           src/backup.e2e.test.ts
           src/edgeMultiServer.e2e.test.ts
+      # Exercise the same OAuth/MCP flow once through the compiled plane over
+      # real HTTP, as a post-deploy smoke test rather than an in-process
+      # router test. The client registration created by the smoke test is test
+      # data in the disposable Postgres service; its grant is revoked before
+      # the script exits.
+      - name: Run post-deploy MCP OAuth smoke test
+        env:
+          PLANE_ADMIN_TOKEN: smoke-admin-token-0123456789abcdef012345
+          PLANE_SIGNING_SECRET: smoke-signing-secret-0123456789abcdef01
+          PLANE_SECRETS_KEY: smoke-secrets-key-0123456789abcdef012
+        run: |
+          tmpdir="$(mktemp -d)"
+          export PORT=18787
+          export PLANE_ASSET_DIR="$tmpdir/assets"
+          export PLANE_BROWSER_ARTIFACT_DIR="$tmpdir/browser-artifacts"
+          export PLANE_D1_TRANSFER_ARTIFACT_DIR="$tmpdir/d1-transfer-artifacts"
+          export PLANE_METRICS_DIR="$tmpdir/metrics"
+          node apps/plane/dist/main.js >"$tmpdir/plane.log" 2>&1 &
+          pid=$!
+          cleanup() {
+            kill "$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            rm -rf "$tmpdir"
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18787/.well-known/oauth-authorization-server >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" != 1 ]; then
+            cat "$tmpdir/plane.log"
+            exit 1
+          fi
+          export OPENFLARE_MCP_SMOKE_CREDENTIAL="$PLANE_ADMIN_TOKEN"
+          node scripts/mcp-oauth-smoke.mjs --base-url http://127.0.0.1:18787
 
   execution-and-proxy-isolation:
     runs-on: ubuntu-24.04
@@ -158,6 +198,7 @@ jobs:
       # release operations only, token authentication, bounded JSON, digest
       # evidence, no arbitrary shell/compose input, bounded subprocess output,
       # and deadlines for wedged children.
+      - run: pnpm --filter openflare-advisory-feed test
       - run: pnpm --filter openflare-updater test
       # Backup artifacts contain the control-plane database and state. These
       # tests pin archive naming, encryption, redaction, retention and exact

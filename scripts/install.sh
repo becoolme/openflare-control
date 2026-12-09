@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# OpenFlare one-click installer (M2 foundation scaffold).
+# OpenFlare installer entrypoint and compatibility shim.
+#
+# `ofctl` is the operator CLI. This script still runs the historical flag-only
+# install flow, and forwards recognised subcommands (status, start, stop,
+# restart, logs, upgrade, uninstall, doctor, repair-updater) to ofctl.
 
 set -Eeuo pipefail
 IFS=$'\n\t'
@@ -46,7 +50,7 @@ if [[ -z $INSTALLER_LIB_DIR || ! -d $INSTALLER_LIB_DIR ]]; then
   exit 69
 fi
 
-for installer_module in core args validation preflight network cloudflare release sigstore config renderer compose doctor flow; do
+for installer_module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
   installer_module_file="$INSTALLER_LIB_DIR/$installer_module.sh"
   if [[ ! -f $installer_module_file ]]; then
     printf 'error[E_INSTALLER_PACKAGE]: missing installer module: %s\n' "$installer_module_file" >&2

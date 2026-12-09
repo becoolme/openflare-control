@@ -15,12 +15,18 @@
  * Secret values never reach the table: request bodies are never read, and
  * every `details` object passes `sanitizeDetails`.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { Context, MiddlewareHandler } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import type { Pool } from 'pg'
 import { looksLikeCredential, REDACTED, sanitizeJson } from './redaction.js'
+import {
+  inboundParentRequestId,
+  logPlaneEvent,
+  mergeObservabilityContext,
+  newRequestId,
+} from './observability.js'
 
 export const AUDIT_ACTOR_KINDS = [
   'admin',
@@ -90,6 +96,7 @@ declare module 'hono' {
     auditPool?: Pool
     auditTrustProxy?: boolean
     requestId?: string
+    parentRequestId?: string
   }
 }
 
@@ -154,15 +161,19 @@ export async function insertAuditEvent(db: Queryable, event: AuditEvent): Promis
 
 // ---------------------------------------------------------- request context
 
-const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
-
 export function requestIdOf(c: Context): string {
   const existing = c.get('requestId')
   if (existing) return existing
-  const inbound = c.req.header('x-request-id')
-  const id = inbound && REQUEST_ID.test(inbound) ? inbound : randomBytes(12).toString('hex')
+  const id = newRequestId()
+  const parentRequestId = inboundParentRequestId(c)
   c.set('requestId', id)
+  if (parentRequestId) c.set('parentRequestId', parentRequestId)
+  mergeObservabilityContext({ requestId: id, parentRequestId })
   return id
+}
+
+export function parentRequestIdOf(c: Context): string | undefined {
+  return c.get('parentRequestId') ?? inboundParentRequestId(c)
 }
 
 function unbracket(ip: string): string {
@@ -189,6 +200,12 @@ export function requestIp(
 function auditViaOf(c: Context): AuditVia | undefined {
   const via = (c.env as { auditVia?: AuditVia } | undefined)?.auditVia
   return via && via.kind === 'mcp' ? via : undefined
+}
+
+/** Whether this is an MCP `execute` call into the management app. The marker
+ * travels in the in-process env argument, which no HTTP client can set. */
+export function viaMcp(c: Context): boolean {
+  return auditViaOf(c) !== undefined
 }
 
 /** Who is acting: the authorizer's verdict, then the authenticated context
@@ -430,13 +447,14 @@ export class FailureBudget {
   private used = 0
   constructor(
     private readonly limit: number,
-    private readonly windowMs: number
+    private readonly windowMs: number,
+    private readonly label = 'credential-failure'
   ) {}
   take(now = Date.now()): boolean {
     if (now - this.windowStart >= this.windowMs) {
       if (this.used > this.limit)
         console.warn(
-          `[openflare-plane] audit: ${this.used - this.limit} credential-failure events suppressed`
+          `[openflare-plane] audit: ${this.used - this.limit} ${this.label} events suppressed`
         )
       this.windowStart = now
       this.used = 0
@@ -567,10 +585,10 @@ export function auditMiddleware(options: AuditMiddlewareOptions): MiddlewareHand
     try {
       await recordFromMiddleware(c, options, status, failed ? thrown : c.error, budget)
     } catch (error) {
-      console.error(
-        '[openflare-plane] audit write failed:',
-        error instanceof Error ? error.message : error
-      )
+      logPlaneEvent('error', 'audit write failed', {
+        context: { requestId: requestIdOf(c), parentRequestId: parentRequestIdOf(c) },
+        details: { error: error instanceof Error ? error.message : String(error) },
+      })
     }
     if (failed) throw thrown
   }
@@ -617,6 +635,7 @@ async function recordFromMiddleware(
         reason,
         method,
         route: template ?? path,
+        ...(parentRequestIdOf(c) ? { parentRequestId: parentRequestIdOf(c) } : {}),
         ...(via ? { via: via.principal, principal: `${actor.kind}:${actor.id}` } : {}),
       },
     })
@@ -659,6 +678,7 @@ async function recordFromMiddleware(
       method,
       route: template ?? path,
       status,
+      ...(parentRequestIdOf(c) ? { parentRequestId: parentRequestIdOf(c) } : {}),
       ...(errorCode ? { errorCode } : {}),
       ...('claimed' in actor && actor.claimed ? { unverifiedActor: true } : {}),
       ...viaDetails,

@@ -78,6 +78,9 @@ installer_cleanup() {
 }
 
 installer_init_core() {
+  if [[ ${INSTALLER_CORE_READY:-0} == 1 ]]; then
+    return 0
+  fi
   if ! command -v mktemp >/dev/null 2>&1; then
     printf 'error[E_PREFLIGHT]: mktemp is required\n' >&2
     exit "$INSTALLER_EXIT_UNAVAILABLE"
@@ -89,6 +92,7 @@ installer_init_core() {
   chmod 700 "$INSTALLER_TMPDIR"
   trap installer_cleanup EXIT
   trap 'installer_err_trap $? $LINENO' ERR
+  INSTALLER_CORE_READY=1
 }
 
 command_exists() {

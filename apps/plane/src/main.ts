@@ -7,12 +7,14 @@ import { createApp } from './routes.js'
 import { DirBundleStore } from './bundleStore.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
+import { parseCertificateTakeoverDays } from './certificateStore.js'
 import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
+import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
@@ -26,6 +28,7 @@ import {
   logNotify,
   pgAlertStateStore,
 } from './metrics/alerts.js'
+import { evaluateUserRules } from './metrics/userRules.js'
 import {
   DEFAULT_TLS_PROBE_INTERVAL_MS,
   DEFAULT_TLS_PROBE_PENDING_MS,
@@ -43,6 +46,8 @@ import {
   DEFAULT_CERT_EXPIRY_WARN_DAYS,
 } from './notifications/evaluators.js'
 import { startNotificationLoop, type NotificationsConfig } from './notifications/outbox.js'
+import { createErrorExporter } from './errorExporter.js'
+import { logPlaneEvent, reportError, runWithJobContext } from './observability.js'
 import { isIP } from 'node:net'
 import { readFileSync } from 'node:fs'
 
@@ -358,6 +363,7 @@ if (secretsKey.length < 32) {
 const metrics = openMetrics(process.env)
 const tlsProbeSettings = parseTlsProbeConfig()
 const secrets = createSecretsCipher(secretsKey)
+const certificateTakeoverDays = parseCertificateTakeoverDays()
 
 function intEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name]
@@ -367,6 +373,44 @@ function intEnv(name: string, fallback: number, min: number, max: number): numbe
   }
   return value
 }
+
+const recordErrorExportOverflow = (total: number): void => {
+  try {
+    metrics.write('host', [
+      {
+        metric: 'plane_error_export_overflow_total',
+        kind: 'gauge',
+        labels: { cell: 'plane', node: 'plane' },
+        ts: Date.now(),
+        value: total,
+      },
+    ])
+  } catch (error) {
+    logPlaneEvent('warn', 'error export overflow metric write failed', {
+      details: { error: error instanceof Error ? error.message : String(error) },
+    })
+  }
+}
+const errorExporter = createErrorExporter({
+  sinkUrl: process.env.PLANE_ERROR_EXPORT_URL,
+  maxQueue: intEnv('PLANE_ERROR_EXPORT_QUEUE_MAX', 100, 1, 10_000),
+  timeoutMs: intEnv('PLANE_ERROR_EXPORT_TIMEOUT_MS', 5_000, 100, 30_000),
+  onOverflow: recordErrorExportOverflow,
+})
+const structuredLog = (msg: string, extra?: object): void => {
+  logPlaneEvent('info', msg, extra ? { details: extra as Record<string, unknown> } : {})
+}
+
+const runPlaneJob = async <T>(jobName: string, work: () => Promise<T>): Promise<T | undefined> =>
+  runWithJobContext(jobName, async () => {
+    try {
+      return await work()
+    } catch (error) {
+      reportError(error, { exporter: errorExporter })
+      return undefined
+    }
+  })
+
 // Notifications: SMTP is optional (email channels are refused without it);
 // plain-http webhook targets are a test/dev escape hatch only.
 const notificationsConfig: NotificationsConfig = {
@@ -381,8 +425,10 @@ const certExpiryWarnDays = intEnv(
   1,
   90
 )
+const advisories = new AdvisoryService(pool, advisoryConfigFromEnv())
 const app = createApp({
   metrics,
+  errorExporter,
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
   defaultWorkerDomain: process.env.PLANE_DEFAULT_WORKER_DOMAIN,
@@ -406,6 +452,7 @@ const app = createApp({
   // Worker secrets get an independent at-rest key: rotating
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.
   secrets,
+  certificateTakeoverDays,
   notifications: notificationsConfig,
   assetStore,
   browserRunArtifactStore,
@@ -421,6 +468,9 @@ const app = createApp({
   backupToken: backupToken || undefined,
   backupDir,
   backupAgeRecipients,
+  preDeployBackupTimeoutMs: process.env.PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS
+    ? Number(process.env.PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS)
+    : undefined,
   trustProxy: process.env.PLANE_TRUST_PROXY === '1' || process.env.PLANE_MCP_TRUST_PROXY === '1',
   tlsVerification: {
     probe: probeHostnameTls,
@@ -429,6 +479,7 @@ const app = createApp({
     intervalMs: tlsProbeSettings.intervalMs,
   },
   mcp: parseMcpConfig(),
+  advisories,
 })
 
 console.log(`openflare-plane listening on :${port}`)
@@ -439,6 +490,7 @@ console.log(
     `sweep=${retention.sweepMs}ms`
 )
 const server = serve({ fetch: app.fetch, port })
+advisories.start()
 
 // Rollup and retention for the sqlite metrics store. The first round runs from
 // a timer after boot, and every round yields to the event loop between steps.
@@ -462,10 +514,12 @@ const metricsRunner = startMetricsRunner({
         logNotify(event)
         await notifyAlert(event)
       },
-      alertConfigFromEnv(process.env)
+      alertConfigFromEnv(process.env),
+      () => evaluateUserRules(metrics, pool, Date.now())
     )
   },
-  log: (msg, extra) => console.log(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
+  log: structuredLog,
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
 })
 
 // Plane's own machine, written to the host bucket as node=plane. Off by
@@ -475,22 +529,23 @@ const hostSampler =
     ? startHostSampler(metrics, {
         mounts: ['/', metricsDir(process.env)],
         log: (msg, extra) =>
-          console.error(`[openflare-plane] ${msg}`, extra ? JSON.stringify(extra) : ''),
+          logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
+        reportError: (error) => reportError(error, { exporter: errorExporter }),
       })
     : undefined
 
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
-    void pruneRetention(
-      pool,
-      store,
-      retention,
-      assetStore,
-      browserRunArtifactStore,
-      d1TransferArtifactStore
-    ).catch((error) => {
-      console.error('[openflare-plane] retention sweep failed:', error)
-    })
+    void runPlaneJob('retention-sweep', () =>
+      pruneRetention(
+        pool,
+        store,
+        retention,
+        assetStore,
+        browserRunArtifactStore,
+        d1TransferArtifactStore
+      )
+    )
   }, retention.sweepMs)
   timer.unref()
 }
@@ -502,18 +557,18 @@ const previewSweepMs = Number(process.env.PLANE_PREVIEW_SWEEP_INTERVAL_MS ?? 5 *
 if (Number.isFinite(previewSweepMs) && previewSweepMs > 0) {
   const timer = setInterval(
     () => {
-      void sweepPreviews({ pool, signing })
-        .then((report) => {
-          if (report.marked || report.tornDown || report.failed) {
-            console.log(
-              `[openflare-plane] preview sweep: marked=${report.marked} ` +
-                `tornDown=${report.tornDown} failed=${report.failed}`
-            )
-          }
-        })
-        .catch((error) => {
-          console.error('[openflare-plane] preview sweep failed:', error)
-        })
+      void runPlaneJob('preview-sweep', async () => {
+        const report = await sweepPreviews({ pool, signing })
+        if (report.marked || report.tornDown || report.failed) {
+          logPlaneEvent('info', 'preview sweep', {
+            details: {
+              marked: report.marked,
+              tornDown: report.tornDown,
+              failed: report.failed,
+            },
+          })
+        }
+      })
     },
     Math.max(previewSweepMs, 10_000)
   )
@@ -531,20 +586,24 @@ if (tlsProbeSettings.intervalMs > 0) {
     probe: probeHostnameTls,
     probeConfig: tlsProbeSettings.probeConfig,
     pendingWindowMs: tlsProbeSettings.pendingWindowMs,
+    intervalMs: tlsProbeSettings.intervalMs,
   }
   const sweep = () =>
-    runTlsVerificationSweep(sweepDeps)
-      .then((report) => {
-        if (report.scanned > 0) {
-          console.log(
-            `[openflare-plane] tls verification sweep: probed=${report.scanned} ` +
-              `active=${report.active} pending=${report.pending} failed=${report.failed}`
-          )
-        }
-      })
-      .catch((error) => {
-        console.error('[openflare-plane] tls verification sweep failed:', error)
-      })
+    runPlaneJob('tls-verification-sweep', async () => {
+      const report = await runTlsVerificationSweep(sweepDeps)
+      if (report.scanned > 0) {
+        logPlaneEvent('info', 'tls verification sweep', {
+          details: {
+            probed: report.scanned,
+            active: report.active,
+            pending: report.pending,
+            failed: report.failed,
+            unknown: report.unknown,
+            skipped: report.skipped,
+          },
+        })
+      }
+    })
   const warmup = setTimeout(() => void sweep(), 30_000)
   warmup.unref()
   const timer = setInterval(() => void sweep(), tlsProbeSettings.intervalMs)
@@ -574,17 +633,16 @@ if (heartbeatMs > 0) {
           renewCellPublicationIfDue(tx, { now: new Date(), signing })
         )
         .catch((error) => {
-          console.error(`[openflare-plane] renewal failed for ${row.cluster_id}:`, error)
+          reportError(error, {
+            exporter: errorExporter,
+            context: { principalType: 'cell', principalId: row.cluster_id },
+          })
         })
     }
   }
-  void republish().catch((error) => {
-    console.error('[openflare-plane] initial renewal sweep failed:', error)
-  })
+  void runPlaneJob('publication-renewal', republish)
   const beat = setInterval(() => {
-    void republish().catch((error) => {
-      console.error('[openflare-plane] renewal sweep failed:', error)
-    })
+    void runPlaneJob('publication-renewal', republish)
   }, heartbeatMs)
   beat.unref()
 }
@@ -598,7 +656,8 @@ const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS
 const jobSweeper = startJobSweeper({
   pool,
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
-  log: (msg) => console.log(`[openflare-plane] ${msg}`),
+  log: (msg) => logPlaneEvent('info', msg),
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
   volumeBackups: { pool, secrets, backupAgeRecipients },
 })
 // Notification outbox delivery plus the periodic state checks (certificate
@@ -607,18 +666,25 @@ const notificationLoop =
   notificationsIntervalMs > 0
     ? startNotificationLoop(
         { pool, secrets, notifications: notificationsConfig },
-        notificationsIntervalMs
+        notificationsIntervalMs,
+        undefined,
+        (error) => reportError(error, { exporter: errorExporter })
       )
     : null
 if (notificationsCheckMs > 0) {
-  const check = async (): Promise<void> => {
-    await checkCertificateExpiry(pool, certExpiryWarnDays).catch((error) => {
-      console.error('[openflare-plane] certificate expiry check failed:', error)
-    })
-    await checkQuotaThresholds(pool).catch((error) => {
-      console.error('[openflare-plane] quota threshold check failed:', error)
-    })
-  }
+  const check = (): Promise<void> =>
+    runPlaneJob('notification-state-checks', async () => {
+      try {
+        await checkCertificateExpiry(pool, certExpiryWarnDays)
+      } catch (error) {
+        reportError(error, { exporter: errorExporter })
+      }
+      try {
+        await checkQuotaThresholds(pool)
+      } catch (error) {
+        reportError(error, { exporter: errorExporter })
+      }
+    }).then(() => undefined)
   const warmup = setTimeout(() => void check(), 60_000)
   warmup.unref()
   const timer = setInterval(() => void check(), notificationsCheckMs)
@@ -628,6 +694,9 @@ console.log(
   `notifications: delivery=${notificationsIntervalMs}ms checks=${notificationsCheckMs}ms ` +
     `smtp=${notificationsConfig.smtp ? 'configured' : 'off'}`
 )
+logPlaneEvent('info', 'error export configuration', {
+  details: { configured: Boolean(process.env.PLANE_ERROR_EXPORT_URL?.trim()), queue: 'bounded' },
+})
 
 let shuttingDown = false
 const shutdown = async (signal: string): Promise<void> => {
@@ -651,8 +720,10 @@ const shutdown = async (signal: string): Promise<void> => {
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
   jobSweeper.stop()
+  advisories.stop()
   await metricsRunner.stop()
   await notificationLoop?.stop()
+  await errorExporter.stop()
   await pool.end()
   metrics.close()
   process.exit(0)

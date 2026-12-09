@@ -3,7 +3,7 @@ import { storeCellReport } from './resourceHistory.js'
 import type { MetricsStore } from './metrics/store.js'
 import { Hono, type Context } from 'hono'
 import { z } from 'zod'
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import {
   OfControlError,
   bundleKeyFor,
@@ -36,6 +36,7 @@ import {
   browserRunArtifactRef,
   contentTypeMatchesAction,
 } from './browserRunArtifacts.js'
+import { browserRunPayloadForCell } from './browserRunPayload.js'
 import {
   D1_TRANSFER_ARTIFACT_ID_SHAPE,
   D1_TRANSFER_BYTES_HEADER,
@@ -58,8 +59,14 @@ import {
   BACKUP_LEGACY_LEASE_MS,
   expireStaleBackupJobs,
 } from './backupLeases.js'
+import { enqueueBackupJob } from './backupEnqueue.js'
 import { mapBackupSettings } from './admin/volumeBackups.js'
 import { VOLUME_BACKUP_OP_KIND } from './volumeBackups.js'
+import {
+  CONTAINER_EXEC_OP_KIND,
+  expireContainerExecs,
+  parseContainerExecDoneResult,
+} from './containerExec.js'
 import {
   applyVolumeBackupAck,
   auditVolumeBackupDone,
@@ -69,6 +76,14 @@ import {
   volumeBackupDoneRef,
 } from './cellVolumeBackups.js'
 import { enqueueNotification } from './notifications/outbox.js'
+import {
+  errorIdentityMiddleware,
+  reportError,
+  requestContextFromHono,
+  requestObservabilityMiddleware,
+  type ErrorExportQueue,
+} from './observability.js'
+import { StepUpRequiredError } from './stepUp/enforce.js'
 
 const meterBatchSchema = z
   .object({
@@ -137,6 +152,7 @@ export interface AppDeps {
   pool: Pool
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  errorExporter?: ErrorExportQueue
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
   adminToken?: string
@@ -175,18 +191,25 @@ export interface AppDeps {
   assetStore?: import('./assetStore.js').AssetStore
   /** Optional GitHub webhook secret. Undefined disables the fixed webhook path. */
   githubWebhookSecret?: string
+  /** Compare-API fallback settings for changed-file routing (tests inject fetch). */
+  gitCompare?: import('./gitPushChangedFiles.js').PushCompareDeps
   /** Scoped backup-runner credential for /api/internal/backup. */
   backupToken?: string
   /** Read-only mount of the shared backup directory (artifact downloads). */
   backupDir?: string
   /** age recipients container volume archives are sealed to. */
   backupAgeRecipients?: readonly string[]
+  /** How long a deploy waits for its pre-deploy volume backups before
+      failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
+  preDeployBackupTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */
+  advisories?: import('./advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses. */
   trustProxy?: boolean
   /** Tag → digest resolution for standalone container images. Defaults to
@@ -202,6 +225,8 @@ export interface AppDeps {
     pendingWindowMs: number
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
   /** MCP/OAuth endpoint settings. Enabled by default in main.ts. */
   mcp?: Partial<McpOauthConfig>
 }
@@ -325,20 +350,54 @@ function parsePromotionResult(
   return { epoch, lsn, writerAddr }
 }
 
-function errorResponse(c: Context, error: unknown): Response {
+function isForeignKeyViolation(error: unknown): boolean {
+  return (
+    typeof error === 'object' && error !== null && (error as { code?: unknown }).code === '23503'
+  )
+}
+
+export function errorResponse(c: Context, error: unknown, exporter?: ErrorExportQueue): Response {
+  const report = reportError(error, { exporter, context: requestContextFromHono(c) })
   if (error instanceof OfControlError) {
     return c.json(
       {
         data: null,
-        error: { code: error.errorCode ?? 'REQUEST_REJECTED', message: error.message },
+        error: {
+          code: error.errorCode ?? 'REQUEST_REJECTED',
+          message: error.message,
+          ...(error instanceof StepUpRequiredError ? error.responseFields : {}),
+        },
+        errorId: report.errorId,
       },
       error.status as 400
     )
   }
-  // Unknown failures are a server fault: log the name/message (never the
-  // request body or headers) and keep the response opaque.
-  console.error('[openflare-plane] unhandled request error:', error)
-  return c.json({ data: null, error: { code: 'INTERNAL_ERROR', message: 'internal error' } }, 500)
+  if (isForeignKeyViolation(error)) {
+    const pg = error as { constraint?: unknown; table?: unknown }
+    console.warn('[openflare-plane] foreign key conflict:', {
+      constraint: typeof pg.constraint === 'string' ? pg.constraint : null,
+      table: typeof pg.table === 'string' ? pg.table : null,
+    })
+    return c.json(
+      {
+        data: null,
+        error: {
+          code: 'OF_RESOURCE_REFERENCED',
+          message: 'Resource is still referenced; delete dependent resources first or retry',
+        },
+        errorId: report.errorId,
+      },
+      409
+    )
+  }
+  return c.json(
+    {
+      data: null,
+      error: { code: 'INTERNAL_ERROR', message: 'internal error' },
+      errorId: report.errorId,
+    },
+    500
+  )
 }
 
 async function readJson(c: Context, maxBytes: number): Promise<unknown> {
@@ -353,16 +412,23 @@ async function readJson(c: Context, maxBytes: number): Promise<unknown> {
 export function createApp(deps: AppDeps): Hono {
   const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
   const adminApp = createAdminApp({ ...deps, gitRunnerToken })
+  const respondError = (c: Context, error: unknown): Response =>
+    errorResponse(c, error, deps.errorExporter)
   // The public application has the typed-error boundary. MCP execute gets its
   // own tiny boundary because it calls the management app in-process instead
   // of passing through the public router first.
   const managementExecutor = new Hono()
-  managementExecutor.onError((error, c) => errorResponse(c, error))
+  managementExecutor.use('*', requestObservabilityMiddleware())
+  managementExecutor.use('*', errorIdentityMiddleware({ exporter: deps.errorExporter }))
+  managementExecutor.onError((error, c) => respondError(c, error))
+  managementExecutor.notFound((c) => respondError(c, new OfControlError(404, 'Not found')))
   managementExecutor.route('/', adminApp)
   const app = new Hono()
+  app.use('*', requestObservabilityMiddleware())
+  app.use('*', errorIdentityMiddleware({ exporter: deps.errorExporter }))
   // Every typed rejection (auth, schema, store) keeps its status instead of
-  // turning into a 500 in Hono's default handler.
-  app.onError((error, c) => errorResponse(c, error))
+  app.onError((error, c) => respondError(c, error))
+  app.notFound((c) => respondError(c, new OfControlError(404, 'Not found')))
   app.use('/api/internal/clusters/:clusterId/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     await next()
@@ -410,21 +476,13 @@ export function createApp(deps: AppDeps): Hono {
   app.post('/api/internal/backup/jobs', async (c) => {
     const body = backupJobCreateSchema.safeParse(await readJson(c, MAX_BODY).catch(() => ({})))
     if (!body.success) throw new OfControlError(400, 'Invalid backup job request')
-    // A dead runner's job must not hold the serialization slot forever.
-    await expireStaleBackupJobs(deps.pool)
-    const busy = await deps.pool.query(
-      "select id from plane_backup_jobs where status in ('pending','running') limit 1"
-    )
-    if (busy.rows.length > 0) {
-      throw new OfControlError(409, 'A backup job is already active', 'OF_BACKUP_BUSY')
-    }
-    const id = randomBytes(13).toString('hex')
-    await deps.pool.query('insert into plane_backup_jobs (id, kind, status) values ($1,$2,$3)', [
-      id,
-      body.data.kind ?? 'scheduled',
-      'pending',
-    ])
-    return c.json({ data: { id } }, 201)
+    // The insert is the single-flight check: race with the operator surface is
+    // decided by the one-active unique index, not by a separate read.
+    const job = await enqueueBackupJob(deps.pool, {
+      kind: body.data.kind ?? 'scheduled',
+      busyMessage: 'A backup job is already active',
+    })
+    return c.json({ data: { id: job.id } }, 201)
   })
 
   app.post('/api/internal/backup/jobs/claim', async (c) => {
@@ -683,6 +741,7 @@ export function createApp(deps: AppDeps): Hono {
     handler: createPreviewHandler({
       ...(previewDomain ? { previewDomain } : {}),
       ...(deps.reservedWorkerLabels ? { reservedWorkerLabels: deps.reservedWorkerLabels } : {}),
+      ...(deps.consolePublicOrigin ? { consoleBaseUrl: deps.consolePublicOrigin } : {}),
       secrets: deps.secrets,
     }),
     teardown: (ids: string[]) =>
@@ -692,6 +751,7 @@ export function createApp(deps: AppDeps): Hono {
     pool: deps.pool,
     webhookSecret: resolveGitHubWebhookSecret(deps.githubWebhookSecret),
     previews,
+    ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
   })
   // Self-hosted forges: one route per provider, keyed by connection id. The
   // all-in-one Traefik template exposes these exact POST paths on the same
@@ -702,6 +762,7 @@ export function createApp(deps: AppDeps): Hono {
         pool: deps.pool,
         secrets: deps.secrets,
         previews,
+        ...(deps.gitCompare ? { compare: deps.gitCompare } : {}),
       })
     }
   }
@@ -766,7 +827,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.body(JSON.stringify(envelope), 200, headers)
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -808,7 +869,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -825,7 +886,7 @@ export function createApp(deps: AppDeps): Hono {
       c.header('Cache-Control', 'no-store')
       return c.json(mount)
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -835,7 +896,7 @@ export function createApp(deps: AppDeps): Hono {
       const inputs = await collectRenderInputs(deps.pool, cellId, deps.secrets)
       return c.body(JSON.stringify(inputs), 200, { 'Content-Type': 'application/json' })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -895,7 +956,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.body(bytes, 200, { 'Content-Type': 'application/octet-stream' })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -932,7 +993,7 @@ export function createApp(deps: AppDeps): Hono {
       if (!bytes) throw new OfControlError(404, 'Not found')
       return c.body(new Uint8Array(bytes).buffer, 200, { 'Content-Type': 'application/json' })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -986,7 +1047,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       throw new OfControlError(404, 'Not found')
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1016,7 +1077,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1090,7 +1151,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.json({ data: { acked, malformed, published } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1119,7 +1180,7 @@ export function createApp(deps: AppDeps): Hono {
       )
       return c.json({ data: { accepted: true } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1194,7 +1255,7 @@ export function createApp(deps: AppDeps): Hono {
       })
       return c.json({ data: result })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1202,12 +1263,13 @@ export function createApp(deps: AppDeps): Hono {
     app,
     deps,
     (c) => auth(c, deps),
-    (c, error) => errorResponse(c, error)
+    (c, error) => respondError(c, error)
   )
 
   app.get('/api/internal/clusters/:clusterId/of/cell-ops', async (c) => {
     try {
       const cellId = await auth(c, deps)
+      await expireContainerExecs(deps.pool)
       const { rows } = await deps.pool.query(
         `select id, seq, worker_id, resource_key, kind, payload, expires_at
            from plane_cell_ops
@@ -1226,6 +1288,14 @@ export function createApp(deps: AppDeps): Hono {
           [volumeOps]
         )
       }
+      const execOps = rows.filter((r) => r.kind === CONTAINER_EXEC_OP_KIND).map((r) => r.id)
+      if (execOps.length) {
+        await deps.pool.query(
+          `update plane_container_execs set status='RUNNING', started_at=coalesce(started_at, now())
+            where op_id = any($1::text[]) and status='PENDING'`,
+          [execOps]
+        )
+      }
       return c.json({
         data: {
           ops: rows.map((r) => ({
@@ -1234,13 +1304,13 @@ export function createApp(deps: AppDeps): Hono {
             kind: r.kind,
             workerId: r.worker_id ?? '',
             resourceKey: r.resource_key ?? '',
-            payload: r.payload,
+            payload: browserRunPayloadForCell(deps.secrets, r.kind, r.payload),
             expiresAt: r.expires_at ? Math.floor(new Date(r.expires_at).getTime() / 1000) : null,
           })),
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1351,7 +1421,7 @@ export function createApp(deps: AppDeps): Hono {
       )
       return c.json({ data: { opId, sha256: digest, bytes: uploaded.bytes } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1497,7 +1567,7 @@ export function createApp(deps: AppDeps): Hono {
         data: { opId, artifactId: uploaded.artifactId, sha256: digest, bytes: uploaded.bytes },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1543,7 +1613,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1630,6 +1700,16 @@ export function createApp(deps: AppDeps): Hono {
           malformed++
           continue
         }
+        // Mediated exec output is inline, so DONE is accepted only with the
+        // strict bounded result shape. A malformed result must never reach
+        // the team-facing operation row.
+        const isContainerExec = pendingLifecycle?.kind === CONTAINER_EXEC_OP_KIND
+        const execDone =
+          isContainerExec && status === 'DONE' ? parseContainerExecDoneResult(ack.result) : null
+        if (isContainerExec && status === 'DONE' && !execDone) {
+          malformed++
+          continue
+        }
         let volumeFailure: Record<string, unknown> | null = null
         const written = await withAdvisoryLocks(deps, lifecycleKeys, async (lockClient) => {
           const tx = lockClient
@@ -1698,6 +1778,27 @@ export function createApp(deps: AppDeps): Hono {
                 volumeRef,
                 volumeAckError(ack.error, ack.result)
               )
+            }
+            if (done?.kind === CONTAINER_EXEC_OP_KIND) {
+              const updated = await tx.query(
+                `update plane_container_execs
+                    set status=$2,
+                        result=case when $2='DONE' then $3::jsonb else null end,
+                        error=$4,
+                        started_at=coalesce(started_at, now()),
+                        finished_at=now()
+                  where op_id=$1 and status in ('PENDING','RUNNING')`,
+                [
+                  done.id,
+                  status,
+                  status === 'DONE' ? JSON.stringify(execDone) : null,
+                  typeof ack.error === 'string' ? ack.error.slice(0, 2048) : null,
+                ]
+              )
+              if (updated.rowCount !== 1) {
+                await tx.query('rollback')
+                return -1
+              }
             }
             if (done?.kind === 'R2_PROXY_DETACH') {
               const {
@@ -1833,7 +1934,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       return c.json({ data: { acked, malformed } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1893,7 +1994,7 @@ export function createApp(deps: AppDeps): Hono {
         : 0
       return c.json({ data: { accepted, dropped: records.length - accepted } })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1928,7 +2029,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -1948,7 +2049,7 @@ export function createApp(deps: AppDeps): Hono {
       )
       return c.json({ data: result })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 
@@ -2008,7 +2109,7 @@ export function createApp(deps: AppDeps): Hono {
         },
       })
     } catch (error) {
-      return errorResponse(c, error)
+      return respondError(c, error)
     }
   })
 

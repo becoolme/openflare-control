@@ -3,6 +3,7 @@ import type { Hono } from 'hono'
 import { z } from 'zod'
 import { buildRuntimeBundle, bundleKeyFor, OfControlError } from 'openflare-control'
 import { mutateCellAndPublish } from '../publish.js'
+import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 import {
   BROWSER_RUN_RUNNER_NAME,
   BROWSER_RUN_TOKEN_VAR,
@@ -13,6 +14,7 @@ import {
   browserRunArtifactRef,
   DEFAULT_BROWSER_RUN_ARTIFACT_MAX_BYTES,
 } from '../browserRunArtifacts.js'
+import { MAX_BROWSER_RUN_EXPIRY_SECONDS, sealBrowserRunToken } from '../browserRunPayload.js'
 import {
   type AdminDeps,
   claimHostname,
@@ -376,6 +378,11 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
         ),
       },
       async (client, tx) => {
+        await lockTeamWorkerQuota(client, team)
+        const existingPlacement = await client.query('select 1 from plane_workers where id=$1', [
+          id,
+        ])
+        if ((existingPlacement.rowCount ?? 0) === 0) await assertTeamWorkerQuota(client, team)
         await client.query(
           `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date)
            values ($1,$2,$3,$4,$5,$6)
@@ -593,6 +600,7 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
     if (!(QUICK_ACTIONS as readonly string[]).includes(action)) {
       throw new OfControlError(400, 'Unsupported Browser Run action')
     }
+    const nowSeconds = Math.floor(Date.now() / 1000)
     const body = parse(
       z
         .object({
@@ -623,7 +631,10 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
                 return false
               }
             }, 'url must be http or https'),
-          expiresAt: opExpiresAt,
+          expiresAt: opExpiresAt.refine(
+            (value) => value === undefined || value <= nowSeconds + MAX_BROWSER_RUN_EXPIRY_SECONDS,
+            { message: `expiresAt must be at most ${MAX_BROWSER_RUN_EXPIRY_SECONDS} seconds away` }
+          ),
         })
         .strict(),
       await readJson(c, 256 * 1024)
@@ -670,11 +681,18 @@ export function registerBrowserRun(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(409, 'Browser Run runner host is missing; reprovision it')
 
     const opId = randomUUID()
-    const expiresAt = body.expiresAt ?? Math.floor(Date.now() / 1000) + 45
+    const expiresAt = body.expiresAt ?? nowSeconds + 45
     await deps.pool.query(
       `insert into plane_cell_ops (id, cell_id, worker_id, resource_key, kind, payload, expires_at)
        values ($1,$2,$3,$4,'BROWSER_RUN',$5,to_timestamp($6::double precision))`,
-      [opId, cell, id, host, { host, action, input: body.input, token }, expiresAt]
+      [
+        opId,
+        cell,
+        id,
+        host,
+        { host, action, input: body.input, token: sealBrowserRunToken(deps.secrets, token) },
+        expiresAt,
+      ]
     )
     return c.json({ data: { opId, channel: 'cell', action, runner: id } }, 202)
   })

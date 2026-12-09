@@ -194,14 +194,14 @@ external database.
 
 ## Ports
 
-| Service                 | Default                                        |
-| ----------------------- | ---------------------------------------------- |
-| traefik (profile `tls`) | `0.0.0.0:80/443` (`OF_TLS_BIND`)               |
-| console                 | `127.0.0.1:8788` (`CONSOLE_BIND`)              |
-| plane                   | `127.0.0.1:8787` (`PLANE_BIND`)                |
-| of-host ingress         | `127.0.0.1:8080` (`OF_BIND` + `OF_PORT`)       |
-| worker-dns              | `127.0.0.1:15353` udp/tcp (`WORKERS_DNS_PORT`) |
-| postgres                | unpublished (internal only)                    |
+| Service                 | Default                                                                                                                             |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| traefik (profile `tls`) | `0.0.0.0:80/443` (`OF_TLS_BIND`; the installer writes the host's primary local IPv4 instead when Standalone containers are enabled) |
+| console                 | `127.0.0.1:8788` (`CONSOLE_BIND`)                                                                                                   |
+| plane                   | `127.0.0.1:8787` (`PLANE_BIND`)                                                                                                     |
+| of-host ingress         | `127.0.0.1:8080` (`OF_BIND` + `OF_PORT`)                                                                                            |
+| worker-dns              | `127.0.0.1:15353` udp/tcp (`WORKERS_DNS_PORT`)                                                                                      |
+| postgres                | unpublished (internal only)                                                                                                         |
 
 ## Local worker hostnames
 
