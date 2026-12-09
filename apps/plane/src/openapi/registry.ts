@@ -2031,6 +2031,16 @@ export const contracts: Record<string, OperationContract> = {
       preview: Preview.nullable(),
     }),
   },
+  'GET /api/v1/image-builds/settings': {
+    summary: 'Read image build availability and upload limits',
+    description:
+      'Reports whether the plane accepts build contexts and build-backed deployments. A disabled plane refuses uploads with `409 OF_IMAGE_BUILDS_DISABLED`.',
+    response: z.looseObject({
+      enabled: z.boolean(),
+      maxUploadBytes: z.number().int().positive(),
+      uploadTtlMs: z.number().int().positive(),
+    }),
+  },
   'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads': {
     summary: 'Upload a compressed container build context',
     description:

@@ -155,6 +155,9 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     )
     const base = `**/api/v1/cells/${cellId}/teams/${team}/containers`
     const posted: unknown[] = []
+    await page.route('**/api/v1/image-builds/settings', (route) =>
+      route.fulfill(json({ enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }))
+    )
     await page.route(`**/api/v1/cells/${cellId}/teams/${team}/container-templates`, (route) =>
       route.fulfill(
         json({
@@ -372,6 +375,13 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     // Sources that exist today get a card.
     expect(await chooser.locator('[data-source]').count()).toBe(2)
     await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
+    // The upload source is CLI-only: its card carries the command, not a link.
+    const upload = chooser.locator('[data-upload-card]')
+    await expect.poll(() => upload.count(), T).toBe(1)
+    await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')
+    await expect
+      .poll(() => upload.locator('[data-upload-command]').innerText(), T)
+      .toBe(`of apps deploy --cell ${cellId} --team ${team} .`)
     await chooser.locator('[data-source="image"]').click()
     await page.waitForURL((u) => u.searchParams.get('source') === 'image', T)
     // The form opens on the template catalog; a custom image is one click away.

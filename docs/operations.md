@@ -385,7 +385,9 @@ removed before deletion) so the action is observable.
 
 Image-build upload intake is disabled unless `PLANE_IMAGE_BUILDS=1`. While
 disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`; no
-build queue or deployment source exists yet.
+build queue or deployment source exists yet. `GET /api/v1/image-builds/settings`
+reports the same flag and the configured upload limits so the console and the
+CLI can show the disabled state before packing a context.
 
 - `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
   plane-private object store for gzip-compressed build contexts, separate from

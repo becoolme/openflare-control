@@ -724,6 +724,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/image-builds/settings"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/member-api-keys"
     },
     {
@@ -9858,6 +9862,47 @@
           "optional": false,
           "nullable": false,
           "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/image-builds/settings",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "maxUploadBytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
+        },
+        {
+          "path": "uploadTtlMs",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
         }
       ]
     },

@@ -769,6 +769,27 @@ export function templatesApiPath(cell: string, teamId: string): string {
   return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/container-templates`
 }
 
+/* ---------- image builds (local upload source) ---------- */
+
+/** Plane-wide build availability and the upload limits it enforces. */
+export interface ImageBuildSettings {
+  enabled: boolean
+  maxUploadBytes: number
+  uploadTtlMs: number
+}
+
+export const IMAGE_BUILD_SETTINGS_PATH = '/api/v1/image-builds/settings'
+
+/** CLI command shown on New app. `of apps deploy` packs `path`, uploads it,
+ *  builds and deploys against the selected cell and team. */
+export function appUploadCommand(cell: string, teamId: string, path = '.'): string {
+  const parts = ['of apps deploy']
+  if (cell) parts.push('--cell', cell)
+  if (teamId) parts.push('--team', teamId)
+  parts.push(path)
+  return parts.join(' ')
+}
+
 /* ---------- compose import ---------- */
 
 export interface ComposeIssue {

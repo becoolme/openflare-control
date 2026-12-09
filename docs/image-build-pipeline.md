@@ -597,6 +597,27 @@ Rules:
 - The upload is audited as `container.upload.create` with the SHA-256, byte
   count and expiry. The bytes are never included in the audit event.
 
+### 9.1.1 Build availability
+
+`GET /api/v1/image-builds/settings` reports the plane-wide build flag and the
+upload limits before a client packs a context:
+
+```json
+{
+  "data": {
+    "enabled": false,
+    "maxUploadBytes": 104857600,
+    "uploadTtlMs": 86400000
+  }
+}
+```
+
+`enabled` is the same gate as `PLANE_IMAGE_BUILDS`; when it is false, uploads
+and upload-backed deployments return `409 OF_IMAGE_BUILDS_DISABLED`. The route
+is a read of the container resource (`containers:read` or `containers:write`).
+The console uses it on **New app** to show the `of apps deploy` command for the
+selected cell and team and to explain the disabled state.
+
 ### 9.2 Deploy from an upload
 
 ```http

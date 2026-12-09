@@ -474,6 +474,20 @@ export function staticScopeRequirement(
   if (cellPath && segments[4] === 'containers' && (method === 'GET' || method === 'HEAD'))
     return anyOf(['containers:read', 'containers:write', 'cells:read'])
 
+  // Build availability and upload limits are part of the container resource
+  // even though the route is plane-wide: the same keys that may upload read
+  // the limits they must stay under.
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 4 &&
+    segments[0] === 'api' &&
+    segments[1] === 'v1' &&
+    segments[2] === 'image-builds' &&
+    segments[3] === 'settings'
+  ) {
+    return anyOf(['containers:read', 'containers:write'])
+  }
+
   // The machine-readable API description is documentation of the surface,
   // not a resource: any authenticated key may read it. Exact path only.
   if (
