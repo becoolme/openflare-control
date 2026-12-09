@@ -1319,30 +1319,7 @@
       ]
     },
     "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments": {
-      "body": [
-        "args[]",
-        "args[]",
-        "command[]",
-        "command[]",
-        "env[].name",
-        "env[].value",
-        "healthCheck.intervalSecs",
-        "healthCheck.kind",
-        "healthCheck.path",
-        "healthCheck.portName",
-        "healthCheck.retries",
-        "healthCheck.startPeriodSecs",
-        "healthCheck.timeoutSecs",
-        "image",
-        "imageCredentialRef",
-        "instance",
-        "ports[].containerPort",
-        "ports[].name",
-        "ports[].protocol",
-        "readonlyRootfs",
-        "replicas",
-        "restartPolicy"
-      ],
+      "body": [],
       "response": [
         "container.activeDeploymentId",
         "container.cellId",

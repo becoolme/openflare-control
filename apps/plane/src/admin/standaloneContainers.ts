@@ -9,6 +9,7 @@
  * the request instead of silently not running.
  */
 import type { Context, Hono } from 'hono'
+import { DOCKERFILE_STRATEGY_VERSION } from 'openflare-app-build'
 import { recordAudit } from '../audit.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -51,17 +52,23 @@ import {
   type ContainerSpec,
   type CreateContainerInput,
   assertContainerSpec,
+  containerImageRef,
   createContainerInput,
   domainEntry,
   envName,
   envValue,
   httpPortNames,
   patchContainerInput,
+  type PatchContainerInput,
   publicSpec,
   specFromCreate,
   specFromPatch,
   tcpPortNames,
 } from '../containerSpec.js'
+import {
+  CONTAINER_UPLOAD_BUILD_GRACE_MS,
+  CONTAINER_UPLOAD_ID_SHAPE,
+} from '../containerUploadStore.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
@@ -149,6 +156,7 @@ const CONTAINER_METRICS = [
 
 const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
 const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
+const newBuildId = () => 'bld_' + randomBytes(12).toString('hex')
 const newVolumeId = () => 'vol_' + randomBytes(10).toString('hex')
 const newEnvSnapshotId = () => 'env_' + randomBytes(10).toString('hex')
 
@@ -216,6 +224,53 @@ export const composeDeployInput = z
   })
   .strict()
 export type ComposeDeployInput = z.infer<typeof composeDeployInput>
+
+const dockerfilePath = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(
+    (value) =>
+      !value.includes('\u0000') &&
+      !value.startsWith('/') &&
+      !/^[A-Za-z]:/.test(value) &&
+      !value.split('/').includes('..'),
+    'dockerfile must be a relative path inside the build context'
+  )
+
+const buildArgName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+const buildArgValue = z
+  .string()
+  .refine((value) => Buffer.byteLength(value) <= 4096, 'build argument value too large')
+  .refine((value) => !value.includes('\u0000'), 'NUL in build argument value')
+const buildArgs = z
+  .record(buildArgName, buildArgValue)
+  .refine((value) => Object.keys(value).length <= 32, 'too many build arguments')
+  .refine(
+    (value) => Buffer.byteLength(JSON.stringify(value)) <= 65_536,
+    'build arguments too large'
+  )
+
+export const containerUploadBuildSourceInput = z
+  .object({
+    upload: z.string().min(1).max(128),
+    dockerfile: dockerfilePath.default('Dockerfile'),
+    target: z
+      .string()
+      .regex(/^[A-Za-z0-9_.-]{1,128}$/)
+      .optional(),
+    buildArgs: buildArgs.default({}),
+  })
+  .strict()
+export type ContainerUploadBuildSourceInput = z.infer<typeof containerUploadBuildSourceInput>
+
+const uploadDeploymentInput = z.object({ source: containerUploadBuildSourceInput }).strict()
+
+export const containerDeploymentInput = z.union([
+  patchContainerInput.extend({ image: containerImageRef }),
+  uploadDeploymentInput,
+])
+export type ContainerDeploymentInput = z.infer<typeof containerDeploymentInput>
 
 export const updatePublicPortInput = z
   .object({
@@ -1506,14 +1561,195 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
   })
 
-  // ---------------------------------------------------------------- update
-  async function deployFromPatch(c: Context, cause: string, action: string) {
+  async function deployFromUpload(c: Context, source: ContainerUploadBuildSourceInput) {
+    if (deps.imageBuilds?.enabled !== true) {
+      throw new OfControlError(
+        409,
+        'Image builds are disabled on this control plane',
+        'OF_IMAGE_BUILDS_DISABLED'
+      )
+    }
     const {
       cellId: cell,
       teamId: team,
       name,
     } = c.req.param() as { cellId: string; teamId: string; name: string }
-    const patch = parse(patchContainerInput, await readJsonOrEmpty(c))
+    const client = await deps.pool.connect()
+    let outcome: { deployment: Row; build: Row; upload: Row } | null = null
+    try {
+      await client.query('begin')
+      await containerLock(team, cell, name)(client)
+      await assertCapability(client, cell)
+      const row = await loadContainer(client, team, cell, name, true)
+      const containerId = s(row.container_id)
+
+      if (!CONTAINER_UPLOAD_ID_SHAPE.test(source.upload)) {
+        throw new OfControlError(
+          404,
+          'Build context upload not found',
+          'OF_BUILD_CONTEXT_NOT_FOUND'
+        )
+      }
+      const uploadRows = await client.query(
+        `select upload_id, sha256, bytes, storage_key, status, expires_at
+           from plane_container_uploads
+          where upload_id=$1 and team_id=$2 and cell_id=$3 and container_name=$4
+          for update`,
+        [source.upload, team, cell, name]
+      )
+      const upload = uploadRows.rows[0] as Row | undefined
+      if (!upload) {
+        throw new OfControlError(
+          404,
+          'Build context upload not found',
+          'OF_BUILD_CONTEXT_NOT_FOUND'
+        )
+      }
+      if (
+        s(upload.status) === 'EXPIRED' ||
+        new Date(String(upload.expires_at)).getTime() <= Date.now()
+      ) {
+        throw new OfControlError(
+          410,
+          'Build context upload has expired',
+          'OF_BUILD_CONTEXT_EXPIRED'
+        )
+      }
+
+      const superseded = await client.query(
+        `update plane_image_builds
+            set status='SUPERSEDED', finished_at=now(), updated_at=now()
+          where container_id=$1 and status='QUEUED'
+          returning build_id, deployment_id`,
+        [containerId]
+      )
+      const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
+      if (supersededDeploymentIds.length > 0) {
+        await client.query(
+          `update plane_container_deployments
+              set status='SUPERSEDED', finished_at=coalesce(finished_at, now()),
+                  spec=coalesce(spec, $2::jsonb)
+            where deployment_id = any($1::text[]) and status='BUILDING'`,
+          [supersededDeploymentIds, row.spec == null ? null : JSON.stringify(row.spec)]
+        )
+      }
+
+      const deploymentId = newDeploymentId()
+      const buildId = newBuildId()
+      await client.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
+         values ($1,$2,null,'DEPLOY',$3,'BUILDING','upload',$4)`,
+        [deploymentId, containerId, actorOf(c), s(upload.sha256)]
+      )
+      const buildRows = await client.query(
+        `insert into plane_image_builds
+           (build_id, team_id, cell_id, container_id, deployment_id,
+            strategy, strategy_version, dockerfile_path, target, build_args,
+            source_kind, source_ref, source_bytes, status)
+         values ($1,$2,$3,$4,$5,'dockerfile',$6,$7,$8,$9,'upload',$10,$11,'QUEUED')
+         returning *`,
+        [
+          buildId,
+          team,
+          cell,
+          containerId,
+          deploymentId,
+          DOCKERFILE_STRATEGY_VERSION,
+          source.dockerfile,
+          source.target ?? null,
+          JSON.stringify(source.buildArgs),
+          s(upload.sha256),
+          Number(upload.bytes),
+        ]
+      )
+      const deploymentRows = await client.query(
+        `update plane_container_deployments
+            set build_id=$2
+          where deployment_id=$1
+          returning *`,
+        [deploymentId, buildId]
+      )
+      const uploadRowsUpdated = await client.query(
+        `update plane_container_uploads
+            set used_at=now(),
+                expires_at=greatest(
+                  expires_at,
+                  now() + ($2::bigint * interval '1 millisecond')
+                )
+          where upload_id=$1
+          returning upload_id, sha256, bytes, expires_at`,
+        [source.upload, CONTAINER_UPLOAD_BUILD_GRACE_MS]
+      )
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.build.enqueue',
+        targetKind: 'container.build',
+        targetId: buildId,
+        detail: {
+          containerId,
+          containerName: name,
+          deploymentId,
+          buildId,
+          uploadId: source.upload,
+          sha256: s(upload.sha256),
+          bytes: Number(upload.bytes),
+          strategy: 'dockerfile',
+          strategyVersion: DOCKERFILE_STRATEGY_VERSION,
+          dockerfilePath: source.dockerfile,
+          target: source.target ?? null,
+          buildArgCount: Object.keys(source.buildArgs).length,
+          supersededBuildIds: superseded.rows.map((build) => s(build.build_id)),
+        },
+      })
+      outcome = {
+        deployment: deploymentRows.rows[0] as Row,
+        build: buildRows.rows[0] as Row,
+        upload: uploadRowsUpdated.rows[0] as Row,
+      }
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    if (!outcome) throw new OfControlError(500, 'Image build enqueue did not round-trip')
+    const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
+    const build = outcome.build
+    return {
+      container,
+      deployment: mapDeployment(outcome.deployment, container.activeDeploymentId),
+      build: {
+        buildId: s(build.build_id),
+        status: s(build.status),
+        strategy: s(build.strategy),
+        strategyVersion: s(build.strategy_version),
+        dockerfilePath: s(build.dockerfile_path),
+        target: build.target == null ? null : s(build.target),
+        buildArgs: (build.build_args as Record<string, string> | null) ?? {},
+        sourceKind: s(build.source_kind),
+        sourceRef: s(build.source_ref),
+        sourceBytes: Number(build.source_bytes),
+        expiresAt: iso(outcome.upload.expires_at),
+      },
+      revision: null,
+    }
+  }
+
+  // ---------------------------------------------------------------- update
+  async function deployFromPatch(
+    c: Context,
+    cause: string,
+    action: string,
+    input?: PatchContainerInput
+  ) {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+    } = c.req.param() as { cellId: string; teamId: string; name: string }
+    const patch = input ?? parse(patchContainerInput, await readJsonOrEmpty(c))
     const current = await loadContainer(deps, team, cell, name)
     const currentSpec = current.spec as ContainerSpec | null
     if (
@@ -1563,9 +1799,13 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   )
 
   // ----------------------------------------------------------- deployments
-  app.post(`${base}/:name/deployments`, async (c) =>
-    c.json({ data: await deployFromPatch(c, 'DEPLOY', 'container.deploy') }, 201)
-  )
+  app.post(`${base}/:name/deployments`, async (c) => {
+    const body = parse(containerDeploymentInput, await readJsonOrEmpty(c))
+    if ('source' in body) {
+      return c.json({ data: await deployFromUpload(c, body.source) }, 202)
+    }
+    return c.json({ data: await deployFromPatch(c, 'DEPLOY', 'container.deploy', body) }, 201)
+  })
 
   app.get(`${base}/:name/deployments`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()

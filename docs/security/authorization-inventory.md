@@ -522,6 +522,27 @@ disabled state before attempting an upload. It needs `containers:read` or
 `containers:write`, and members reach it through the container allow-list.
 Pinned by `containerUploads.e2e.test.ts`.
 
+## Upload-backed container deployments
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments` is the
+existing container deployment route and keeps the existing container boundary:
+API keys need `containers:write`; members must be `deployer` members of the
+team in the URL with `allow_member_container_deploy` enabled; worker tokens are
+not admitted. When the JSON body carries `source.upload`, the route enqueues a
+build instead of activating an image. Authorization runs before upload lookup,
+and the upload id is then resolved only inside the team, cell and container
+name from the URL. Unknown or foreign upload ids are
+`404 OF_BUILD_CONTEXT_NOT_FOUND`; expired contexts are
+`410 OF_BUILD_CONTEXT_EXPIRED`.
+
+The enqueue route is closed with `409 OF_IMAGE_BUILDS_DISABLED` unless
+`PLANE_IMAGE_BUILDS=1`, and still requires the cell `standaloneContainers`
+capability before any build row is written. A successful enqueue is audited as
+`container.build.enqueue` with build, deployment, upload digest, strategy and
+supersede metadata. Negative authorization cases are pinned by
+`authz.e2e.test.ts`; enqueue behavior is pinned by
+`containerUploads.e2e.test.ts`.
+
 ## Container upload detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview`

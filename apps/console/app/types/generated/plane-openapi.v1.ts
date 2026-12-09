@@ -164,6 +164,30 @@ export type Container = {
   updatedAt: string | null
 }
 
+export type ContainerBuild = {
+  buildId: string
+  status:
+    | 'QUEUED'
+    | 'PREPARING'
+    | 'BUILDING'
+    | 'PUSHING'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'CANCELED'
+    | 'SUPERSEDED'
+  strategy: string
+  strategyVersion: string
+  dockerfilePath: string
+  target: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  sourceKind: 'upload'
+  sourceRef: string
+  sourceBytes: number
+  expiresAt: string
+}
+
 export type ContainerDeployment = {
   deploymentId: string
   cause: string

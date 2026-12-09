@@ -19,7 +19,11 @@ import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
 import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
-import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import {
+  containerDeploymentInput,
+  exposePublicPortInput,
+  updatePublicPortInput,
+} from '../admin/standaloneContainers.js'
 import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
 import { composeDeployInput, composeImportInput } from '../admin/standaloneContainers.js'
 import { containerExecInput } from '../containerExec.js'
@@ -824,6 +828,33 @@ export const ContainerUpload = named(
     expiresAt: z.string(),
   }),
   'A short-lived compressed build-context upload. Context bytes are never returned.'
+)
+
+export const ContainerBuild = named(
+  'ContainerBuild',
+  z.looseObject({
+    buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
+    status: z.enum([
+      'QUEUED',
+      'PREPARING',
+      'BUILDING',
+      'PUSHING',
+      'SUCCEEDED',
+      'FAILED',
+      'CANCELED',
+      'SUPERSEDED',
+    ]),
+    strategy: z.string(),
+    strategyVersion: z.string(),
+    dockerfilePath: z.string(),
+    target: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    sourceKind: z.enum(['upload']),
+    sourceRef: z.string().regex(/^[0-9a-f]{64}$/),
+    sourceBytes: z.number().int().nonnegative(),
+    expiresAt: z.string().describe('Expiry of the referenced build-context upload.'),
+  }),
+  'A queued or running image build. The response shape is currently returned when the build is enqueued.'
 )
 
 export const ContainerDeployment = named(
@@ -2383,13 +2414,17 @@ export const contracts: Record<string, OperationContract> = {
     response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
   },
   [`POST ${C}/:name/deployments`]: {
-    summary: 'Redeploy a container, optionally with a spec change',
-    body: patchContainerInput,
-    bodyOptional: true,
+    summary: 'Deploy a container from an image or enqueue an upload-backed build',
+    description:
+      'Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. ' +
+      'An upload source creates a BUILDING deployment and a QUEUED dockerfile build without changing the active deployment, then returns 202.',
+    body: containerDeploymentInput,
     status: 201,
+    alsoStatus: [202],
     response: z.looseObject({
       container: Container,
       deployment: ContainerDeployment,
+      build: ContainerBuild.optional(),
       revision,
     }),
   },

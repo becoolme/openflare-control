@@ -12177,7 +12177,8 @@
       },
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deployments",
-        "summary": "Redeploy a container, optionally with a spec change",
+        "summary": "Deploy a container from an image or enqueue an upload-backed build",
+        "description": "Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. An upload source creates a BUILDING deployment and a QUEUED dockerfile build without changing the active deployment, then returns 202.",
         "tags": [
           "cells",
           "teams",
@@ -12210,11 +12211,264 @@
           }
         ],
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ContainerPatch"
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "image": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 512
+                      },
+                      "imageCredentialRef": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "command": {
+                        "anyOf": [
+                          {
+                            "maxItems": 64,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 4096
+                            }
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "args": {
+                        "anyOf": [
+                          {
+                            "maxItems": 64,
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "maxLength": 4096
+                            }
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "env": {
+                        "maxItems": 128,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "value"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "ports": {
+                        "minItems": 1,
+                        "maxItems": 16,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string",
+                              "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                            },
+                            "containerPort": {
+                              "type": "integer",
+                              "minimum": 1,
+                              "maximum": 65535
+                            },
+                            "protocol": {
+                              "type": "string",
+                              "enum": [
+                                "http",
+                                "tcp"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "containerPort"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "instance": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "vcpuMicros": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "memoryMib": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "diskMb": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "vcpuMicros",
+                              "memoryMib",
+                              "diskMb"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "replicas": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 8
+                      },
+                      "healthCheck": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "http",
+                                  "tcp"
+                                ]
+                              },
+                              "portName": {
+                                "type": "string",
+                                "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+                              },
+                              "path": {
+                                "type": "string",
+                                "maxLength": 1024,
+                                "pattern": "^\\/[\\x21-\\x7e]*$"
+                              },
+                              "intervalSecs": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 300
+                              },
+                              "timeoutSecs": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 60
+                              },
+                              "retries": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": 10
+                              },
+                              "startPeriodSecs": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 600
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "portName"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "restartPolicy": {
+                        "type": "string",
+                        "enum": [
+                          "always",
+                          "onFailure"
+                        ]
+                      },
+                      "readonlyRootfs": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "image"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "source": {
+                        "type": "object",
+                        "properties": {
+                          "upload": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 128
+                          },
+                          "dockerfile": {
+                            "default": "Dockerfile",
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 256
+                          },
+                          "target": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                          },
+                          "buildArgs": {
+                            "default": {},
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                            },
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "upload"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "source"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               }
             }
           }
@@ -12235,6 +12489,55 @@
                         },
                         "deployment": {
                           "$ref": "#/components/schemas/ContainerDeployment"
+                        },
+                        "build": {
+                          "$ref": "#/components/schemas/ContainerBuild"
+                        },
+                        "revision": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "container",
+                        "deployment",
+                        "revision"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "container": {
+                          "$ref": "#/components/schemas/Container"
+                        },
+                        "deployment": {
+                          "$ref": "#/components/schemas/ContainerDeployment"
+                        },
+                        "build": {
+                          "$ref": "#/components/schemas/ContainerBuild"
                         },
                         "revision": {
                           "anyOf": [
@@ -29686,6 +29989,84 @@
           "createdAt",
           "updatedAt"
         ]
+      },
+      "ContainerBuild": {
+        "type": "object",
+        "properties": {
+          "buildId": {
+            "type": "string",
+            "pattern": "^bld_[0-9a-f]{24}$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "QUEUED",
+              "PREPARING",
+              "BUILDING",
+              "PUSHING",
+              "SUCCEEDED",
+              "FAILED",
+              "CANCELED",
+              "SUPERSEDED"
+            ]
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "strategyVersion": {
+            "type": "string"
+          },
+          "dockerfilePath": {
+            "type": "string"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildArgs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": [
+              "upload"
+            ]
+          },
+          "sourceRef": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "sourceBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "buildId",
+          "status",
+          "strategy",
+          "strategyVersion",
+          "dockerfilePath",
+          "target",
+          "buildArgs",
+          "sourceKind",
+          "sourceRef",
+          "sourceBytes",
+          "expiresAt"
+        ],
+        "description": "A queued or running image build. The response shape is currently returned when the build is enqueued."
       },
       "ContainerDeployment": {
         "type": "object",

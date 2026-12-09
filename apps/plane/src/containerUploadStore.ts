@@ -17,6 +17,7 @@ export const CONTAINER_UPLOAD_ID_SHAPE = /^upl_[0-9a-f]{24}$/
 export const DEFAULT_CONTAINER_UPLOAD_MAX_BYTES = 100 * 1024 * 1024
 export const DEFAULT_CONTAINER_UPLOAD_TTL_MS = 24 * 60 * 60 * 1000
 export const DEFAULT_CONTAINER_UPLOAD_STORAGE_BYTES = 5 * 1024 * 1024 * 1024
+export const CONTAINER_UPLOAD_BUILD_GRACE_MS = 15 * 60 * 1000
 
 export class ContainerUploadTooLargeError extends Error {
   constructor() {
@@ -217,6 +218,22 @@ async function expireBatch(
 ): Promise<{ upload_id: string; storage_key: string }[]> {
   await client.query('begin')
   try {
+    await client.query(
+      `update plane_container_uploads u
+          set expires_at = now() + ($1::bigint * interval '1 millisecond')
+        where u.status = 'READY' and u.expires_at <= now()
+          and exists (
+            select 1
+              from plane_image_builds b
+              join plane_containers c on c.container_id = b.container_id
+             where b.team_id = u.team_id
+               and b.cell_id = u.cell_id
+               and c.name = u.container_name
+               and b.source_ref = u.sha256
+               and b.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+          )`,
+      [CONTAINER_UPLOAD_BUILD_GRACE_MS]
+    )
     const selected = await client.query<{ upload_id: string; storage_key: string }>(
       `select upload_id, storage_key from plane_container_uploads
         where status = 'READY' and expires_at <= now()
