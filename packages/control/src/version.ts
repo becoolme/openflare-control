@@ -3,4 +3,4 @@
  * rewrites this constant from packages/control/package.json, which is the
  * single source of truth for the release tag.
  */
-export const OPENFLARE_VERSION = '0.12.1'
+export const OPENFLARE_VERSION = '0.13.0'
