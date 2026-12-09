@@ -1417,6 +1417,21 @@
       ],
       "responseCoverage": [
         {
+          "operation": "GET /api/v1/image-builds/settings",
+          "method": "GET",
+          "path": "/api/v1/image-builds/settings",
+          "fields": [
+            "enabled",
+            "maxUploadBytes",
+            "uploadTtlMs"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts reads the endpoint with image builds enabled and disabled and checks the configured upload limits; the anonymous request is refused and a containers:read key is admitted."
+        },
+        {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
           "method": "POST",
           "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
@@ -237562,6 +237577,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "e4403e8e2300d238aef4bc8840e44dad913f17af9ccf5eef338f7676321ebf87",
-  "planDigest": "647af68aa45e6aec251dd1e91d38c0b814d10d72a4c766e5aa0b8b61956d8a6b"
+  "definitionsDigest": "dcc30a4f35525d35767b2d388ce497072e3b7e958226ece74f9a514de77ea0aa",
+  "planDigest": "898c0404a3f1102a1d2a6fca29f91a1b272619b36cb33975f597941dece0eb69"
 }
