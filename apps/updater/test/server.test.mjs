@@ -6,7 +6,7 @@ import { createServer as createNetServer } from 'node:net'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JobStore } from '../lib/jobs.mjs'
 import { RELEASE_EVIDENCE_GATE } from '../lib/registry.mjs'
 import { advisoryFeedSigningBytes } from 'openflare-advisory-feed'
@@ -43,6 +43,7 @@ async function startServer(t, { stateDir, envFile, repoDir, extraEnv = {} } = {}
       ...extraEnv,
       ...(envFile ? { OPENFLARE_ENV_FILE: envFile } : {}),
       OPENFLARE_REPO_DIR: repo,
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -103,6 +104,40 @@ async function seedInterruptedJob(stateDir, targetVersion = 'v9.9.9') {
   await store.save(job)
   return job
 }
+
+test('a timed-out GHCR release query releases the update start mutex', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const repoDir = join(state, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  await writeFile(
+    join(repoDir, 'docker-compose.all-in-one.yml'),
+    'image: x:${OPENFLARE_IMAGE_TAG:-v1.0.0}\n'
+  )
+  const hangingGhcr = fileURLToPath(new URL('./fixtures/hang-ghcr-fetch.mjs', import.meta.url))
+  const { base } = await startServer(t, {
+    stateDir: state,
+    envFile,
+    repoDir,
+    extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(hangingGhcr).href}` },
+  })
+
+  const update = await api(base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v1.1.0', confirmTarget: 'v1.1.0' },
+  })
+  assert.equal(update.status, 502)
+  assert.equal(update.body.error.code, 'REGISTRY_TIMEOUT')
+
+  // If the mutex survived the failed registry query, this unrelated mutating
+  // endpoint would fail with JOB_ALREADY_RUNNING. Its success proves the
+  // finally path ran even though the GHCR request never answered.
+  const mutation = await api(base, 'POST', '/v1/update-channel', {
+    body: { channel: 'rc', confirmChannel: 'rc' },
+  })
+  assert.equal(mutation.status, 200)
+  assert.equal(mutation.body.data.updateChannel.channel, 'rc')
+})
 
 test('an unresolved interrupted newest job blocks POST /v1/update with 409', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))

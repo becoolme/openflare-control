@@ -552,6 +552,15 @@
       "fingerprint": "hyperdriveOrigin.ts:b2804f4aa3e85d4f:1"
     },
     {
+      "file": "internal/backupRoutes.ts",
+      "line": 215,
+      "column": 9,
+      "hash": "0aac0bf59fdfb8bc",
+      "enclosing": "<anonymous>",
+      "occurrence": 1,
+      "fingerprint": "internal/backupRoutes.ts:0aac0bf59fdfb8bc:1"
+    },
+    {
       "file": "mcp/catalog.ts",
       "line": 162,
       "column": 7,
@@ -1003,16 +1012,7 @@
     },
     {
       "file": "routes.ts",
-      "line": 600,
-      "column": 9,
-      "hash": "0aac0bf59fdfb8bc",
-      "enclosing": "<anonymous>",
-      "occurrence": 1,
-      "fingerprint": "routes.ts:0aac0bf59fdfb8bc:1"
-    },
-    {
-      "file": "routes.ts",
-      "line": 1036,
+      "line": 757,
       "column": 11,
       "hash": "bf29573c5995f5dc",
       "enclosing": "<anonymous>",
