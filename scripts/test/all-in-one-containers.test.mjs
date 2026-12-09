@@ -610,6 +610,10 @@ test(
       '/run/openflare/public-tcp-status',
     ])
     assert.deepEqual(mounts('of-tcp-ingress'), {
+      // Accepted public TCP connections splice to the runner's per-port unix
+      // sockets. Without this shared read-only mount the listener reports
+      // listening but every upstream connect fails with ENOENT.
+      '/run/openflare/containers': { source: 'cell-standalone-sockets', ro: true },
       '/run/openflare/public-tcp': { source: 'cell-standalone-public-tcp', ro: true },
       '/run/openflare/public-tcp-status': {
         source: 'cell-standalone-public-tcp-status',
