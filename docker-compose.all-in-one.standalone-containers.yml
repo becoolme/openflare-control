@@ -128,7 +128,7 @@ services:
   of-container-runner:
     <<: *of-cell-standalone
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.12.1}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.13.0}}
     network_mode: host
     cap_add: ['NET_ADMIN']
     group_add:
@@ -174,7 +174,7 @@ services:
   of-container-gateway:
     <<: *of-cell-standalone
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.12.1}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.13.0}}
     network_mode: host
     cap_drop: ['ALL']
     cap_add: ['NET_BIND_SERVICE']
@@ -199,7 +199,7 @@ services:
   of-tcp-ingress:
     <<: *of-cell-standalone
     profiles: ['containers']
-    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.12.1}}
+    image: ${OPENFLARE_CONTAINER_AGENT_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-container-agent:${OPENFLARE_IMAGE_TAG:-v0.13.0}}
     network_mode: host
     cap_drop: ['ALL']
     security_opt: ['no-new-privileges:true']
