@@ -191,4 +191,9 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   margin-top: 18px;
 }
+@media (max-width: 900px) {
+  .advisories {
+    margin: 12px 16px 0;
+  }
+}
 </style>

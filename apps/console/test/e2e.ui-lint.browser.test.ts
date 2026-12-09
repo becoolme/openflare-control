@@ -78,6 +78,36 @@ describe.skipIf(!run)('ui lint crawl', () => {
       name: 'lint-h',
       origin: 'postgres://db.example.com:5432/shop',
     })
+    // Alerts: one custom rule plus firing/resolved alerts, so the alerts page
+    // and the firing-alert banner (on every page) render with real content.
+    const rule = await api(h.consolePort, 'POST', '/api/v1/metrics/alert-rules', {
+      name: 'Lint memory high',
+      teamId: team,
+      bucket: 'container',
+      metric: 'memory_bytes',
+      denominatorMetric: 'memory_max_bytes',
+      groupBy: ['container_id', 'instance'],
+      comparison: 'gt',
+      threshold: 0.9,
+      forMs: 600_000,
+    })
+    const ruleId = (rule.body as unknown as { data: { rule: { ruleId: string } } }).data.rule.ruleId
+    await h.pool.query(
+      `insert into plane_metric_alerts (rule, subject, team_id, state, started_at, detail) values
+         ($1, 'container_id=lint-web-${sfx},instance=cell-a/i-0123456789abcdef', $2, 'firing', now() - interval '1 hour', $3::jsonb),
+         ('disk_full', 'host:${cellId}/node-a:/var/lib/openflare', null, 'resolved', now() - interval '1 day', '{"ratio":0.93,"threshold":0.9}')
+       on conflict do nothing`,
+      [
+        `user:${ruleId}`,
+        team,
+        JSON.stringify({
+          ruleName: 'Lint memory high',
+          denominatorMetric: 'memory_max_bytes',
+          value: 0.97,
+          threshold: 0.9,
+        }),
+      ]
+    )
     if (OUT) mkdirSync(OUT, { recursive: true })
   }, 120_000)
 

@@ -416,6 +416,8 @@ p.pnl-sub {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px 14px;
+  /* A field with a hint must not stretch its row-mates' inputs out of line. */
+  align-items: start;
 }
 .pnl-grid > .span-all {
   grid-column: 1 / -1;
