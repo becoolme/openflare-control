@@ -45,6 +45,8 @@ const consoleOnlyTypes = {
     'GitInstallationAccountType',
     'GitInstallationInfo',
     'GitProviderId',
+    'GitTargetType',
+    'GitTargetInfo',
     'GitRepositoryBindingInfo',
     'GitDeploymentBuildLogTail',
     'GitDeploymentJobMetadata',
