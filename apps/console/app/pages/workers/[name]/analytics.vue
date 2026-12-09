@@ -263,7 +263,7 @@ const rangeLabel = computed(
   gap: 6px;
 }
 .ta-chip {
-  border: 1px solid var(--line, #2a2a2a);
+  border: 1px solid var(--b1);
   border-radius: 999px;
   padding: 2px 8px;
   font-size: 11.5px;
