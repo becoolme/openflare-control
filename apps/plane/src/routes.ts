@@ -202,6 +202,15 @@ export interface AppDeps {
   browserRunArtifactStore?: import('./browserRunArtifacts.js').BrowserRunArtifactStore
   d1TransferArtifactStore?: import('./d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  /** Short-lived compressed build-context object bytes. */
+  containerUploadStore?: import('./containerUploadStore.js').ContainerUploadStore
+  /** Image-build feature flag and upload-intake limits. Disabled when absent. */
+  imageBuilds?: {
+    enabled?: boolean
+    uploadMaxBytes?: number
+    uploadTtlMs?: number
+    uploadStorageBytes?: number
+  }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
   /** Signed release-advisory feed; undefined leaves the route with a neutral 503. */

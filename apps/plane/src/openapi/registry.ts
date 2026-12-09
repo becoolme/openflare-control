@@ -428,6 +428,13 @@ export const Team = named(
         cpuMsMonth: z.number().nullable(),
         workersMax: z.number().nullable(),
         previewsMax: z.number().nullable().optional(),
+        uploadStorageBytes: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Compressed build-context bytes retained across uploads; null uses the platform default, zero disables uploads.'
+          ),
       })
       .optional(),
   })
@@ -687,6 +694,17 @@ export const Container = named(
     createdAt: timestamp,
     updatedAt: timestamp,
   })
+)
+
+export const ContainerUpload = named(
+  'ContainerUpload',
+  z.looseObject({
+    uploadId: z.string().regex(/^upl_[0-9a-f]{24}$/),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    bytes: z.number().int().nonnegative(),
+    expiresAt: z.string(),
+  }),
+  'A short-lived compressed build-context upload. Context bytes are never returned.'
 )
 
 export const ContainerDeployment = named(
@@ -960,6 +978,8 @@ export interface OperationContract {
   query?: z.ZodObject
   /** JSON request body, validated by the handler with exactly this schema. */
   body?: z.ZodType
+  /** Non-JSON streaming request body. */
+  rawBody?: { contentType: string; description?: string }
   /** The handler accepts an empty body (`readJsonOrEmpty`). */
   bodyOptional?: boolean
   /** The `data` member of the success envelope. */
@@ -1139,7 +1159,8 @@ export const contracts: Record<string, OperationContract> = {
     description:
       '`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. ' +
       '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
-      '`previewsMax` is a hard limit on concurrent live previews.',
+      '`previewsMax` is a hard limit on concurrent live previews. ' +
+      '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -2009,6 +2030,17 @@ export const contracts: Record<string, OperationContract> = {
       deploymentId: z.string().nullable(),
       preview: Preview.nullable(),
     }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads': {
+    summary: 'Upload a compressed container build context',
+    description:
+      'Accepts a gzip-compressed tar stream. The plane stores it in the short-lived build-context object store under a server-minted key; this slice does not yet enqueue builds.',
+    rawBody: {
+      contentType: 'application/gzip',
+      description: 'gzip-compressed tar build context, capped by the plane upload limit',
+    },
+    status: 201,
+    response: ContainerUpload,
   },
   // ----------------------------------------------------------- containers
   [`GET ${C}`]: {

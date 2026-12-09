@@ -17,6 +17,7 @@ import type { AssetStore } from './assetStore.js'
 import { pruneAssets } from './assetRetention.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
+import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -87,6 +88,8 @@ export interface RetentionReport {
   assetObjectsDeleted: number
   browserArtifactsDeleted: number
   d1TransferArtifactsDeleted: number
+  containerUploadsDeleted: number
+  containerUploadObjectsDeleted: number
   publicationsDeleted: number
   publicationsTruncated: boolean
   auditEventsDeleted: number
@@ -165,7 +168,8 @@ export async function pruneRetention(
   cfg: RetentionConfig,
   assets?: AssetStore,
   browserArtifacts?: BrowserRunArtifactStore,
-  d1TransferArtifacts?: D1TransferArtifactStore
+  d1TransferArtifacts?: D1TransferArtifactStore,
+  containerUploads?: ContainerUploadStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
   // Dead console sessions carry no audit value of their own (sign-in,
@@ -301,6 +305,9 @@ export async function pruneRetention(
   const d1TransferArtifactsDeleted = d1TransferArtifacts
     ? await pruneD1TransferArtifacts(pool, d1TransferArtifacts)
     : 0
+  const containerUploadsResult = containerUploads
+    ? await pruneContainerUploads(pool, containerUploads)
+    : { expiredUploads: 0, objectsDeleted: 0 }
   return {
     logsDeleted,
     gitStageLogsDeleted,
@@ -316,6 +323,8 @@ export async function pruneRetention(
     assetObjectsDeleted: assetsResult.objectsDeleted,
     browserArtifactsDeleted,
     d1TransferArtifactsDeleted,
+    containerUploadsDeleted: containerUploadsResult.expiredUploads,
+    containerUploadObjectsDeleted: containerUploadsResult.objectsDeleted,
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
     auditEventsDeleted,

@@ -379,6 +379,13 @@ export type ContainerRollbackPlan = {
   explanation: string
 }
 
+export type ContainerUpload = {
+  uploadId: string
+  sha256: string
+  bytes: number
+  expiresAt: string
+}
+
 export type D1Database = {
   database_id: string
   team_id: string
@@ -729,6 +736,7 @@ export type Team = {
     cpuMsMonth: number | null
     workersMax: number | null
     previewsMax?: number | null
+    uploadStorageBytes?: number | null
   }
 }
 

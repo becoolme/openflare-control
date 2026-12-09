@@ -209,6 +209,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}"
@@ -930,6 +931,7 @@
       "queue-message": ["queues"],
       "queue-response": ["queues"],
       "container-public-tcp-typed": ["containers"],
+      "container-upload-intake": ["containers", "teams"],
       "container-rollback": ["containers"],
       "compose-import-typed": ["containers"],
       "container-exec": ["containers"],

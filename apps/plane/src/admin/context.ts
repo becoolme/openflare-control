@@ -65,6 +65,16 @@ export interface AdminDeps {
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
   d1TransferArtifactStore?: import('../d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  /** Short-lived compressed build-context object bytes. */
+  containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
+  /** Image-build feature flag and upload-intake limits. Disabled when absent. */
+  imageBuilds?: {
+    enabled?: boolean
+    uploadMaxBytes?: number
+    uploadTtlMs?: number
+    /** Platform default for team `uploadStorageBytes`; null in the quota row uses this. */
+    uploadStorageBytes?: number
+  }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
   /** Signed release-advisory feed. Absent in tests that do not exercise it;
@@ -374,6 +384,12 @@ export const mapTeam = (r: Row) => ({
           ...(r.previews_max === undefined
             ? {}
             : { previewsMax: r.previews_max == null ? null : n(r.previews_max) }),
+          ...(r.upload_storage_bytes === undefined
+            ? {}
+            : {
+                uploadStorageBytes:
+                  r.upload_storage_bytes == null ? null : n(r.upload_storage_bytes),
+              }),
         },
       }),
 })
