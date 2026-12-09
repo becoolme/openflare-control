@@ -202,7 +202,24 @@ function operation(method: string, path: string, defs: Record<string, Json>): Js
             },
           },
         }
-      : {}),
+      : contract?.rawBody
+        ? {
+            requestBody: {
+              required: true,
+              content: {
+                [contract.rawBody.contentType]: {
+                  schema: {
+                    type: 'string',
+                    format: 'binary',
+                    ...(contract.rawBody.description
+                      ? { description: contract.rawBody.description }
+                      : {}),
+                  },
+                },
+              },
+            },
+          }
+        : {}),
     responses,
     security: isPublic
       ? []

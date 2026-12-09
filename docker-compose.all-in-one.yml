@@ -84,6 +84,7 @@ services:
       DATABASE_URL_FILE: /run/secrets/database_url
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
+      PLANE_CONTAINER_UPLOAD_DIR: /data/container-uploads
       # SQLite metrics store. Deliberately not part of the backup set: it is
       # derived, high-churn telemetry (backup-runner mounts only bundles and
       # assets), and it rebuilds from fresh cell reports after a restore.
@@ -148,6 +149,7 @@ services:
       # root-owned /app and every asset upload fails with EACCES.
       - 'plane-assets:/data/assets'
       - 'plane-browser-artifacts:/data/browser-artifacts'
+      - 'plane-container-uploads:/data/container-uploads'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
       # Backup artifacts are written by backup-runner; the plane only streams
       # them for GET /api/v1/backups/:id/download, so it reads the same volume
@@ -1041,6 +1043,7 @@ volumes:
   plane-bundles:
   plane-assets:
   plane-browser-artifacts:
+  plane-container-uploads:
   plane-metrics:
   cell-run:
   cell-config:
