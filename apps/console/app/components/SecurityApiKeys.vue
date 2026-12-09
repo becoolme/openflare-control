@@ -315,7 +315,7 @@ const teamText = (key: MemberApiKey) =>
 }
 .key-limits {
   padding: 10px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--b1);
   border-radius: 8px;
 }
 .checks {
