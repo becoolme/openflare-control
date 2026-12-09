@@ -87,6 +87,9 @@ const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]>
   ['DELETE', /^\/api\/v1\/auth\/sessions\/[^/]+$/],
   ['POST', /^\/api\/v1\/auth\/sessions\/revoke-others$/],
   ['POST', /^\/api\/v1\/auth\/sign-out$/],
+  ['GET', /^\/api\/v1\/auth\/member-api-keys$/],
+  ['POST', /^\/api\/v1\/auth\/member-api-keys$/],
+  ['DELETE', /^\/api\/v1\/auth\/member-api-keys\/[0-9a-f]{16}$/],
   ['POST', /^\/api\/v1\/auth\/verify$/],
   ['POST', /^\/api\/v1\/auth\/verify\/options$/],
   ['GET', /^\/api\/v1\/auth\/mfa$/],
@@ -263,6 +266,25 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
         },
       })
     }
+    const memberKey = c.get('memberApiKey')
+    if (memberKey) {
+      return c.json({
+        data: {
+          login: `member-key:${memberKey.login}`,
+          authType: 'member-key',
+          key: {
+            id: memberKey.id,
+            label: memberKey.label,
+            prefix: memberKey.prefix,
+            scopes: memberKey.scopes,
+            teams: memberKey.teams,
+            createdAt: memberKey.createdAt,
+            expiresAt: memberKey.expiresAt,
+            lastUsedAt: memberKey.lastUsedAt,
+          },
+        },
+      })
+    }
     const member = c.get('member')
     if (member) return c.json({ data: { login: member.login, authType: 'member' } })
     return c.json({ data: { login: 'admin', authType: 'master' } })
@@ -279,6 +301,16 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       'select team_id as "teamId",role from plane_team_members where login=$1 order by team_id',
       [c.get('member')?.login ?? null]
     )
+    const memberKey = c.get('memberApiKey')
+    if (memberKey?.teams) {
+      const included = new Set(memberKey.teams)
+      return c.json({
+        data: {
+          workers: workers.filter((worker) => included.has(String(worker.teamId))),
+          teams: teams.filter((team) => included.has(String(team.teamId))),
+        },
+      })
+    }
     return c.json({ data: { workers, teams } })
   })
   app.get(base, async (c) => {
@@ -333,9 +365,21 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       [c.req.param('login')]
     )
     if (!account) throw new OfControlError(404, 'Member not found')
+    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
+      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+      [account.login]
+    )
     const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
-    if (revoked) auditHint(c, { details: { sessionsRevoked: revoked } })
-    return c.json({ data: { login: account.login } })
+    if (revoked || memberApiKeysRevoked)
+      auditHint(c, {
+        details: {
+          ...(revoked ? { sessionsRevoked: revoked } : {}),
+          ...(memberApiKeysRevoked ? { memberApiKeysRevoked } : {}),
+        },
+      })
+    return c.json({
+      data: { login: account.login, memberApiKeysRevoked: memberApiKeysRevoked ?? 0 },
+    })
   })
   app.put(grantPath, async (c) => {
     const body = parse(z.object({ role: roleSchema }).strict(), await readJson(c))

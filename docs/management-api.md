@@ -52,7 +52,7 @@ stable `/api/v1` operation. The running plane serves the same bytes at
   The `master-only` operations, mainly `/api/v1/api-keys*` and cell/node
   administration, also carry `x-openflare-master-only: true`. Their `security`
   lists only the `adminToken` scheme. Other operations accept `adminToken` or
-  `apiKey` (`ofk_…`).
+  `apiKey` (`ofk_…`). Member API keys (`ofp_…`) use the same resource scope vocabulary but remain constrained to the owning member's current teams and roles.
 
 - **Exclusions.** Only `/api/v1` is described, so `/api/internal/*` is out:
   that covers the cell API ([api.md](api.md)) and the git-runner queue
@@ -68,8 +68,8 @@ stable `/api/v1` operation. The running plane serves the same bytes at
 
 - **Auth decision.** `GET /api/v1/openapi.json` sits behind the normal
   `/api/v1` authentication rather than being public, the same as the surface
-  it describes. The master token, a console member credential and any valid
-  API key can read it, however narrow the key's scopes (as with
+  it describes. The master token, a console member credential, a valid member API key and any valid
+  operator API key can read it, however narrow the key's scopes (as with
   `/api/v1/identity`). Per-worker `ofw_` tokens cannot. The document holds no
   tenant data. It is still gated because it maps the whole admin surface of a
   deployment, including operator-only routes, and an anonymous caller has no
@@ -236,9 +236,8 @@ too. Confirming the factor also revokes the member's MCP OAuth tokens and
 unredeemed codes made from the credential, and removing the factor (by the
 member or a master reset) revokes them again and makes the credential usable
 once more. Before a member turns on two-factor authentication, scripts that
-use its `ofm_` credential need another credential from the master admin: the
-narrowest that does the job, a worker token (`ofw_`) for one worker or an API
-key (`ofk_`) limited to the scopes needed. Members without a factor are
+use its `ofm_` credential can move to a member API key (`ofp_`) created by the
+member in the console security settings. Members without a factor are
 unaffected. The admin token and API keys are
 not asked for a second factor. See
 [security/authorization-inventory.md](security/authorization-inventory.md#second-factor).
@@ -299,6 +298,43 @@ of `<resource>:read` and `<resource>:write` scopes for `workers`, `kv`, `d1`,
 access. The scope each operation needs is published per operation in the
 [OpenAPI document](#openapi-document) as `x-openflare-scope`. Write does not imply read.
 
+### Member API keys
+
+Member API keys are personal automation credentials with the `ofp_` prefix
+(48 lowercase hex characters after it). A member creates them under console
+security settings; they are not console sign-in credentials, are not accepted
+for MCP OAuth authorization, and cannot use `/api/v1/auth/*` or any
+credential-issuing/master-only route. Creation requires a verified member
+console session: `aal=2` when the member has a second factor (including any
+step-up required by policy), or the current member credential in the request
+body when it has none.
+
+| Method | Path                                | Purpose                                                                         |
+| ------ | ----------------------------------- | ------------------------------------------------------------------------------- |
+| GET    | `/api/v1/auth/member-api-keys`      | list the calling member's keys, policy and whether password re-auth is required |
+| POST   | `/api/v1/auth/member-api-keys`      | create a key; plaintext `token` is returned once                                |
+| DELETE | `/api/v1/auth/member-api-keys/{id}` | revoke one of the calling member's keys                                         |
+| GET    | `/api/v1/member-api-keys`           | master-only list, optional `login` filter                                       |
+| DELETE | `/api/v1/member-api-keys/{id}`      | master-only revocation                                                          |
+| GET    | `/api/v1/member-api-keys/policy`    | master-only policy read                                                         |
+| PUT    | `/api/v1/member-api-keys/policy`    | master-only policy update: `enabled`, `maxExpiryDays`, `maxKeysPerMember`       |
+
+Create input is `{label, expiresAt, teamIds?, scopes?, password?}`. Expiry is
+required and capped by the operator policy (90 days by default); active keys
+per member are capped (10 by default). `teamIds` may narrow the key to teams
+the member currently belongs to; `scopes` uses the operator-key
+`<resource>:read|write` vocabulary and defaults to `*`. The plane stores only
+the SHA-256 hash and a display prefix.
+
+Authorization is evaluated on every request as: the member's current
+teams/roles, intersected with the key's team subset, intersected with the
+key's scopes. Team removal, demotion, member revocation, key revocation,
+expiry, or disabling the feature in policy therefore takes effect immediately.
+Resetting a member's second factor also revokes that member's keys. Creation
+is audited as `member_api_key.create`, revocation as `member_api_key.revoke`,
+and key refusals carry only the key id/prefix in audit details; the
+`auth.member_api_key.created` notification records the same non-secret metadata.
+
 Ordinary management endpoints are classified by resource path and HTTP method.
 Asynchronous data operations are different because submission is always POST
 and completion is always read through a GET. For those endpoints the stored
@@ -357,7 +393,7 @@ server-side.
 
 `GET /api/v1/identity` reports who the caller is, by credential kind. Every
 response carries `login` — the principal's display identity — and `authType`
-(`master`, `member` or `api-key`) for consumers that need more than a display
+(`master`, `member`, `api-key` or `member-key`) for consumers that need more than a display
 string:
 
 - Master token: `{login: "admin", authType: "master"}`.
@@ -365,7 +401,9 @@ string:
 - Scoped API key: `{login: "api-key:<label>", authType: "api-key", key: {...}}`
   where `key` is the caller's own row minus the hash — `id`, `label`,
   `scopes`, `createdAt`, `expiresAt` and `lastUsedAt`, the same shape the
-  master-only key-management listing returns. `lastUsedAt` is the value at
+  master-only key-management listing returns.
+- Member API key: `{login: "member-key:<login>", authType: "member-key", key: {...}}`
+  with that key's id, label, prefix, scopes, team subset and timestamps. `lastUsedAt` is the value at
   authentication time, so it predates the introspection request itself.
 
 The composite `api-key:<label>` display identity cannot collide with `admin`

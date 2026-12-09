@@ -1568,6 +1568,10 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
       mcpGrantsRevoked: await revokeMemberCredentialGrants(db, login),
     }))
     const sessionsRevoked = await revokePrincipalSessions(deps, 'member', login)
+    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
+      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+      [login]
+    )
     await recordAudit(c, {
       action: 'auth.mfa.reset',
       resourceKind: 'member',
@@ -1578,6 +1582,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
         recoveryCodes: cleared.recoveryCodes,
         sessionsRevoked,
         mcpGrantsRevoked,
+        memberApiKeysRevoked: memberApiKeysRevoked ?? 0,
       },
     })
     if (cleared.totp || cleared.passkeys > 0)
@@ -1595,6 +1600,7 @@ export function registerMfa(app: Hono, deps: AdminDeps): void {
         passkeysRemoved: cleared.passkeys,
         recoveryCodesDeleted: cleared.recoveryCodes,
         sessionsRevoked,
+        memberApiKeysRevoked: memberApiKeysRevoked ?? 0,
       },
     })
   })
