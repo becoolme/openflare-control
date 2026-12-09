@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { RunnerError } from '../lib/errors.mjs'
+import { RunnerError, isValidForgeBaseUrl, validateGitDeploymentJob } from 'openflare-runner-core'
 import { isSafeCloneRemote } from '../lib/gitClone.mjs'
-import { isValidForgeBaseUrl, validateGitDeploymentJob } from '../lib/job.mjs'
 import { PlaneClient } from '../lib/planeClient.mjs'
 import {
   forgeBasicCredential,

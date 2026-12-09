@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { PlaneApiError, RunnerError } from '../lib/errors.mjs'
-import { CANCELED_ERROR_CODE, LEASE_LOST_ERROR_CODE, LeaseSupervisor } from '../lib/supervision.mjs'
+import {
+  PlaneApiError,
+  RunnerError,
+  CANCELED_ERROR_CODE,
+  LEASE_LOST_ERROR_CODE,
+  LeaseSupervisor,
+} from 'openflare-runner-core'
 import { flushAsync, manualClock, memoryLogger, planeJobDto, testDeploymentId } from './helpers.mjs'
 
 const T0 = 1_700_000_000_000

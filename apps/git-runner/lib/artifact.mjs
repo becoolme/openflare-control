@@ -1,4 +1,4 @@
-import { RunnerError } from './errors.mjs'
+import { RunnerError } from 'openflare-runner-core'
 
 /**
  * Strict reader-side validation for the openflare-artifact schema v1. This

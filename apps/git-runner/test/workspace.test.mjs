@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { chownTree, WorkspaceManager } from '../lib/workspace.mjs'
+import { chownTree, WorkspaceManager } from 'openflare-runner-core'
 import { testDeploymentId } from './helpers.mjs'
 
 test('workspace creates private per-job repo/artifact/home directories and cleanup removes all content', async () => {
