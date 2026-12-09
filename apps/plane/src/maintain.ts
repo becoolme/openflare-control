@@ -57,6 +57,7 @@ try {
       `expiredD1=${report.expiredD1OpsDeleted} expiredCell=${report.expiredCellOpsDeleted} ` +
       `browserRunTokens=${report.browserRunTokensScrubbed} ` +
       `publications=${report.publicationsDeleted} audit=${report.auditEventsDeleted}` +
+      ` trafficMinute=${report.trafficMinuteDeleted} trafficDay=${report.trafficDayDeleted}` +
       (report.publicationsTruncated ? ' (publication budget reached, run again)' : '')
   )
   // One sqlite metrics round (rollup + retention + series cleanup). It may
