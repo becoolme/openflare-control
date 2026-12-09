@@ -2,11 +2,13 @@
  * Team build quotas (docs/image-build-pipeline.md §13.1).
  *
  * A nullable quota column means the platform default; zero disables the
- * dimension. Enqueue is the admission point, and claim re-checks concurrency
- * so a row left over by a lost runner cannot start a third build for a team
- * whose configured concurrency is lower. Monthly usage is always derived from
- * terminal build rows, never from a mutable counter, so it survives a plane
- * restart and a lost replica.
+ * dimension. Enqueue is the admission point and counts every non-terminal
+ * build. Claim re-checks concurrency against builds a runner already holds
+ * (QUEUED rows excluded, since the build being claimed is one of them), so a
+ * team whose concurrency was lowered after admission cannot start more
+ * builds than the new limit. Monthly usage is always derived from terminal
+ * build rows, never from a mutable counter, so it survives a plane restart
+ * and a lost replica.
  */
 import type { PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
@@ -21,6 +23,7 @@ export const ESTIMATED_BUILD_BYTES_PER_MINUTE = 10 * 1024 * 1024
 export const BUILD_QUOTA_CODE = 'OF_BUILD_QUOTA_EXCEEDED'
 
 const NON_TERMINAL = "('QUEUED','PREPARING','BUILDING','PUSHING')"
+const CLAIMED = "('PREPARING','BUILDING','PUSHING')"
 const TERMINAL = "('SUCCEEDED','FAILED','CANCELED','SUPERSEDED')"
 
 export type BuildQuotaDimension = 'buildConcurrency' | 'buildsMonth' | 'buildMinutesMonth'
@@ -32,7 +35,10 @@ export interface BuildQuotaLimits {
 }
 
 export interface BuildQuotaUsage {
+  /** Every non-terminal build, queued or running (enqueue admission). */
   activeBuilds: number
+  /** Non-terminal builds a runner has claimed (claim admission). */
+  runningBuilds: number
   buildsThisMonth: number
   minutesThisMonth: number
 }
@@ -103,15 +109,19 @@ export function evaluateBuildEnqueueQuota(
   return allow(limits.minutesMonth, usage.minutesThisMonth, estimatedMinutes)
 }
 
-/** Claim only moves an already-admitted build, so it checks concurrency alone. */
+/**
+ * Claim only moves an already-admitted build, so it checks concurrency alone.
+ * `runningBuilds` must exclude QUEUED rows: the build being claimed is still
+ * queued, and enqueue admission already bounded the queued + running total.
+ */
 export function evaluateBuildClaimQuota(
   limits: BuildQuotaLimits,
-  activeBuilds: number
+  runningBuilds: number
 ): BuildQuotaDecision {
-  if (limits.concurrency === 0 || activeBuilds >= limits.concurrency) {
-    return deny('buildConcurrency', limits.concurrency, activeBuilds)
+  if (limits.concurrency === 0 || runningBuilds >= limits.concurrency) {
+    return deny('buildConcurrency', limits.concurrency, runningBuilds)
   }
-  return allow(limits.concurrency, activeBuilds)
+  return allow(limits.concurrency, runningBuilds)
 }
 
 function quotaMessage(decision: BuildQuotaDecision): string {
@@ -151,9 +161,11 @@ function monthBounds(now = new Date()): { start: Date; end: Date } {
 
 /**
  * Read limits and usage in one snapshot. Active builds count every
- * non-terminal row; monthly counters use terminal rows whose `finished_at`
- * falls in the current UTC month. Unclaimed terminal rows use `created_at` as
- * the start so a superseded queued build still contributes a bounded amount.
+ * non-terminal row and running builds count claimed non-terminal rows; monthly
+ * counters use terminal rows whose `finished_at` falls in the current UTC
+ * month. Minutes count only claimed execution time (`claimed_at` to
+ * `finished_at`): a build superseded or canceled while still queued never ran,
+ * so time spent waiting for a runner is not charged as build minutes.
  */
 export async function readTeamBuildQuota(
   client: PoolClient,
@@ -169,13 +181,17 @@ export async function readTeamBuildQuota(
               where b.team_id=$1 and b.status in ${NON_TERMINAL}) as active_builds,
             (select count(*)::int
                from plane_image_builds b
+              where b.team_id=$1 and b.status in ${CLAIMED}) as running_builds,
+            (select count(*)::int
+               from plane_image_builds b
               where b.team_id=$1 and b.status in ${TERMINAL}
                 and b.finished_at >= $2 and b.finished_at < $3) as builds_this_month,
             (select coalesce(sum(greatest(0,
                       ceil(extract(epoch from
-                        (b.finished_at - coalesce(b.claimed_at, b.created_at))) / 60))),0)::bigint
+                        (b.finished_at - b.claimed_at)) / 60))),0)::bigint
                from plane_image_builds b
               where b.team_id=$1 and b.status in ${TERMINAL}
+                and b.claimed_at is not null
                 and b.finished_at >= $2 and b.finished_at < $3) as minutes_this_month
        from (select $1::text as team_id) t
        left join plane_team_quotas q on q.team_id=t.team_id`,
@@ -185,6 +201,7 @@ export async function readTeamBuildQuota(
     | (BuildQuotaRow & {
         configured?: boolean
         active_builds?: unknown
+        running_builds?: unknown
         builds_this_month?: unknown
         minutes_this_month?: unknown
       })
@@ -193,6 +210,7 @@ export async function readTeamBuildQuota(
     limits: effectiveBuildQuotaLimits(row?.configured === false ? undefined : row),
     usage: {
       activeBuilds: Number(row?.active_builds ?? 0),
+      runningBuilds: Number(row?.running_builds ?? 0),
       buildsThisMonth: Number(row?.builds_this_month ?? 0),
       minutesThisMonth: Number(row?.minutes_this_month ?? 0),
     },
@@ -221,7 +239,7 @@ export async function assertBuildClaimQuota(
 ): Promise<BuildQuotaLimits> {
   await lockTeamBuildQuota(client, teamId)
   const { limits, usage } = await readTeamBuildQuota(client, teamId)
-  const decision = evaluateBuildClaimQuota(limits, usage.activeBuilds)
+  const decision = evaluateBuildClaimQuota(limits, usage.runningBuilds)
   if (!decision.allowed) throw buildQuotaError(decision)
   return limits
 }

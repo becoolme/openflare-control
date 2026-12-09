@@ -17,9 +17,12 @@ const defaults = {
 }
 
 const usage = (
-  overrides: Partial<Record<'activeBuilds' | 'buildsThisMonth' | 'minutesThisMonth', number>> = {}
+  overrides: Partial<
+    Record<'activeBuilds' | 'runningBuilds' | 'buildsThisMonth' | 'minutesThisMonth', number>
+  > = {}
 ) => ({
   activeBuilds: 0,
+  runningBuilds: 0,
   buildsThisMonth: 0,
   minutesThisMonth: 0,
   ...overrides,

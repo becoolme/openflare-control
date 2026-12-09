@@ -415,8 +415,10 @@ default and `0` disables builds for that team:
   `BUILDING`, `PUSHING`) admitted at once.
 - `buildsMonth` (default `500`): terminal builds finished in the current UTC
   month.
-- `buildMinutesMonth` (default `1000`): minute usage from terminal build rows
-  plus one estimated minute per 10 MiB of compressed context at enqueue.
+- `buildMinutesMonth` (default `1000`): claimed execution minutes
+  (`claimed_at` to `finished_at`) of terminal build rows, plus one estimated
+  minute per 10 MiB of compressed context at enqueue. A build superseded or
+  canceled before a runner claimed it uses no minutes.
 
 Monthly usage is derived from terminal build rows on every request, so it
 survives a plane restart and a lost replica. An over-quota enqueue returns

@@ -14,6 +14,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore, pruneContainerUploads } from './containerUploadStore.js'
+import { assertBuildClaimQuota, readTeamBuildQuota } from './imageBuildQuotas.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -694,6 +695,28 @@ maybe('container upload intake e2e', () => {
       [concurrentBuildTeam]
     )
     expect(active.rows[0].n).toBe(1)
+
+    // A team whose admitted queue is full can still claim its queued build:
+    // claim counts builds a runner holds, not the queued build itself.
+    const accepted = first.status === 202 ? first : second
+    const acceptedBuildId = accepted.body.data.deployment.buildId
+    const claimClient = await pool.connect()
+    try {
+      await claimClient.query('begin')
+      await expect(assertBuildClaimQuota(claimClient, concurrentBuildTeam)).resolves.toMatchObject({
+        concurrency: 1,
+      })
+      await claimClient.query(
+        `update plane_image_builds set status='BUILDING', claimed_at=now() where build_id=$1`,
+        [acceptedBuildId]
+      )
+      await expect(assertBuildClaimQuota(claimClient, concurrentBuildTeam)).rejects.toMatchObject({
+        errorCode: 'OF_BUILD_QUOTA_EXCEEDED',
+      })
+    } finally {
+      await claimClient.query('rollback')
+      claimClient.release()
+    }
   })
 
   it('derives monthly build usage from terminal rows and survives a plane restart', async () => {
@@ -778,6 +801,23 @@ maybe('container upload intake e2e', () => {
     )
     expect(disabled.status).toBe(429)
     expect(disabled.body.error.message).toContain('buildConcurrency (0/0')
+
+    // A build canceled before any runner claimed it never ran, so its queue
+    // wait is not charged as build minutes (it still counts as a build).
+    await pool.query(
+      `update plane_image_builds
+          set status='CANCELED', created_at=now() - interval '30 minutes',
+              finished_at=now(), updated_at=now()
+        where build_id=$1`,
+      [allowed.body.data.deployment.buildId]
+    )
+    const quotaClient = await pool.connect()
+    try {
+      const { usage } = await readTeamBuildQuota(quotaClient, monthlyBuildTeam)
+      expect(usage).toMatchObject({ buildsThisMonth: 2, minutesThisMonth: 2, runningBuilds: 0 })
+    } finally {
+      quotaClient.release()
+    }
   })
 
   it('refuses unknown, cross-team, expired, incapable-cell and disabled-plane build enqueues', async () => {
