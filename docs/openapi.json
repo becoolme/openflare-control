@@ -4136,7 +4136,8 @@
                                 "enum": [
                                   "manual",
                                   "scheduled",
-                                  "pre-deploy"
+                                  "pre-deploy",
+                                  "host-change"
                                 ]
                               },
                               "status": {
@@ -32080,7 +32081,8 @@
             "enum": [
               "manual",
               "scheduled",
-              "pre-deploy"
+              "pre-deploy",
+              "host-change"
             ]
           },
           "status": {

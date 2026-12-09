@@ -2489,7 +2489,7 @@ create table if not exists plane_volume_backups (
   volume_name text not null default '',
   container_name text not null default '',
   op_id text,
-  kind text not null check (kind in ('manual','scheduled','pre-deploy')),
+  kind text not null check (kind in ('manual','scheduled','pre-deploy','host-change')),
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
@@ -2513,17 +2513,18 @@ alter table plane_volume_backups
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
 alter table plane_volume_backups add column if not exists protected_by text;
 -- The original table shipped with manual/scheduled only; widen the check
--- in place so existing installs accept pre-deploy backups on next boot.
--- Skip the drop/rebuild when the current definition already includes the
--- new value (the fresh-install inline constraint does), so a normal boot
--- does not take an ACCESS EXCLUSIVE lock and table scan for nothing.
+-- in place so existing installs accept pre-deploy and host-change backups on
+-- next boot. Skip the drop/rebuild when the current definition already
+-- includes the newest value (the fresh-install inline constraint does), so a
+-- normal boot does not take an ACCESS EXCLUSIVE lock and table scan for
+-- nothing.
 do $$
 begin
   if exists (
     select 1 from pg_constraint
      where conname = 'plane_volume_backups_kind_check'
        and connamespace = current_schema()::regnamespace
-       and pg_get_constraintdef(oid) not like '%pre-deploy%'
+       and pg_get_constraintdef(oid) not like '%host-change%'
   ) then
     alter table plane_volume_backups drop constraint plane_volume_backups_kind_check;
   end if;
@@ -2533,7 +2534,7 @@ begin
        and connamespace = current_schema()::regnamespace
   ) then
     alter table plane_volume_backups add constraint plane_volume_backups_kind_check
-      check (kind in ('manual','scheduled','pre-deploy'));
+      check (kind in ('manual','scheduled','pre-deploy','host-change'));
   end if;
 end $$;
 create index if not exists plane_volume_backups_protected

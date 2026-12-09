@@ -20,7 +20,7 @@
  * This script is the regression fence for source-level invariants that are
  * cheap to check exactly.
  */
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -182,12 +182,17 @@ const requiredTokens = [
   {
     file: 'apps/plane/src/routes.ts',
     why: 'internal cell, edge, and backup channels have independent bearer boundaries',
+    tokens: ['plane_edge_tokens', 'registerInternalCellRoutes', 'registerInternalBackupRoutes'],
+  },
+  {
+    file: 'apps/plane/src/internal/cellRoutes.ts',
+    why: 'the cell-controller channel keeps a per-cell constant-time bearer boundary',
     tokens: [
       'plane_cell_tokens',
-      'plane_edge_tokens',
-      'registerInternalBackupRoutes',
-      'OF_CELL_MISMATCH',
+      "c.req.param('clusterId')",
       'timingSafeEqual',
+      'Invalid cell controller token',
+      'OF_CELL_MISMATCH',
     ],
   },
   {
@@ -202,7 +207,7 @@ const requiredTokens = [
     ],
   },
   {
-    file: 'apps/plane/src/routes.ts',
+    file: 'apps/plane/src/internal/cellRoutes.ts',
     why: 'cell meter ingest cannot attribute usage to workers outside the reporting cell placement history',
     tokens: [
       'plane_worker_placements',
@@ -349,7 +354,7 @@ const requiredTokens = [
     ],
   },
   {
-    file: 'apps/git-runner/lib/process.mjs',
+    file: 'packages/runner-core/src/process.mjs',
     why: 'runner subprocesses are argv-based, shell-free, time-bounded, and output-capped',
     tokens: ['shell: false', 'maxOutputBytes', 'timeoutMs', 'SIGKILL'],
   },
@@ -585,8 +590,10 @@ export function scanReleaseSecurity(root = repoRoot) {
     }
   }
 
-  for (const base of ['apps', 'packages/control/src']) {
-    for (const file of walk(join(root, base))) {
+  for (const base of ['apps', 'packages/control/src', 'packages/runner-core/src']) {
+    const basePath = join(root, base)
+    if (!existsSync(basePath)) continue
+    for (const file of walk(basePath)) {
       const rel = relative(root, file)
       const text = readFileSync(file, 'utf8')
       for (const finding of forbiddenFindings(rel, text)) problems.push(`${rel}: ${finding}`)

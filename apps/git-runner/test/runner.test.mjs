@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { UnimplementedArtifactPipeline } from '../lib/artifactPipeline.mjs'
-import { RunnerError } from '../lib/errors.mjs'
-import { Redactor } from '../lib/redaction.mjs'
+import { RunnerError, Redactor } from 'openflare-runner-core'
 import { GitProviderRegistry } from '../lib/providers/index.mjs'
 import { GitRunnerService, previewOfJob } from '../lib/runner.mjs'
 import {

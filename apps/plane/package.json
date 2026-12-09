@@ -37,6 +37,7 @@
     "@types/node": "^22.10.0",
     "@types/pg": "^8.11.10",
     "@vitest/coverage-v8": "^3.2.7",
+    "openflare-runner-core": "workspace:*",
     "tsx": "^4.19.0",
     "typescript": "^5.7.2",
     "vitest": "^3.0.0"

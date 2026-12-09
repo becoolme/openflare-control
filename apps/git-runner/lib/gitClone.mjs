@@ -1,9 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolvesUnderPrivateNetworkPolicy, systemDnsLookup } from './egressGuard.mjs'
-import { conciseText, RunnerError } from './errors.mjs'
-import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from './job.mjs'
-
+import {
+  conciseText,
+  RunnerError,
+  isValidCommitSha,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+} from 'openflare-runner-core'
 /**
  * Minimal host git environment. In particular, global/system credential
  * helpers are disabled and no runner control-plane environment is inherited.
@@ -211,7 +215,7 @@ export function gitHubCloneSource(owner, repo, installationToken) {
 /** Clone exact commits with shell-free git invocations. */
 export class GitCloner {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> }, gitBinary?: string, timeoutMs?: number, redactor?: { add(secret: unknown): void, redact(input: unknown): string }, readFileImpl?: (path: string) => Promise<string>, dnsLookup?: import('./egressGuard.mjs').DnsLookup }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, gitBinary?: string, timeoutMs?: number, redactor?: { add(secret: unknown): void, redact(input: unknown): string }, readFileImpl?: (path: string) => Promise<string>, dnsLookup?: import('./egressGuard.mjs').DnsLookup }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -229,8 +233,8 @@ export class GitCloner {
    * @param {Record<string, string>} env child environment
    * @param {string} step runner step
    * @param {AbortSignal} [signal] runner shutdown signal
-   * @param {import('./stageLogs.mjs').RecordOutput} [recordOutput]
-   * @returns {Promise<import('./process.mjs').ProcessResult>}
+   * @param {import('openflare-runner-core').RecordOutput} [recordOutput]
+   * @returns {Promise<import('openflare-runner-core').ProcessResult>}
    */
   async runGit(label, args, env, step, signal, recordOutput) {
     let result
@@ -287,7 +291,7 @@ export class GitCloner {
    * that ref is fetched instead of the bare sha. The checked-out commit is
    * still verified against `commitSha`; a head that moved fails closed.
    *
-   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, source?: import('./providers/index.mjs').GitCloneSource, fetchRef?: string, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput }} input
+   * @param {{ owner: string, repo: string, commitSha: string, destination: string, homeDir: string, installationToken: string, source?: import('./providers/index.mjs').GitCloneSource, fetchRef?: string, hostEnv?: Record<string, string | undefined>, signal?: AbortSignal, recordOutput?: import('openflare-runner-core').RecordOutput }} input
    * @returns {Promise<void>}
    */
   async cloneExactCommit(input) {

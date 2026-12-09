@@ -35,6 +35,7 @@ jobs:
       - run: pnpm check:version
       - run: pnpm run typecheck
       - run: pnpm --filter openflare-advisory-feed test
+      - run: pnpm --filter openflare-runner-core test
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test

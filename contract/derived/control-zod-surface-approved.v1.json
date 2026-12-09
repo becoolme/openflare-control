@@ -5026,9 +5026,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
           },
-          "values": ["manual", "scheduled", "pre-deploy"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
         },
         {
           "path": "volumes[].lastBackup.objectKey",
@@ -5388,9 +5388,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
           },
-          "values": ["manual", "scheduled", "pre-deploy"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
         },
         {
           "path": "backups[].objectKey",
@@ -15461,9 +15461,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
           },
-          "values": ["manual", "scheduled", "pre-deploy"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
         },
         {
           "path": "backup.objectKey",
@@ -25154,9 +25154,9 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled", "pre-deploy"]
+            "values": ["manual", "scheduled", "pre-deploy", "host-change"]
           },
-          "values": ["manual", "scheduled", "pre-deploy"]
+          "values": ["manual", "scheduled", "pre-deploy", "host-change"]
         },
         {
           "path": "backup.objectKey",

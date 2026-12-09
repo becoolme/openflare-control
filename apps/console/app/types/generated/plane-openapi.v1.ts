@@ -749,7 +749,7 @@ export type VolumeBackup = {
   volumeName: string
   containerName: string
   opId: string | null
-  kind: 'manual' | 'scheduled' | 'pre-deploy'
+  kind: 'manual' | 'scheduled' | 'pre-deploy' | 'host-change'
   status: 'PENDING' | 'RUNNING' | 'UPLOADING' | 'DONE' | 'FAILED' | 'EXPIRED'
   destinationId: string | null
   objectKey: string | null

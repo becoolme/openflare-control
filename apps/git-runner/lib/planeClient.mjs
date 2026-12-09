@@ -1,4 +1,4 @@
-import { conciseText, PlaneApiError } from './errors.mjs'
+import { conciseText, PlaneApiError } from 'openflare-runner-core'
 import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
 /**

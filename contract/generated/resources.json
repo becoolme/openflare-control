@@ -6715,7 +6715,12 @@
         }
       ],
       "bindings": [],
-      "runtime": [],
+      "runtime": [
+        {
+          "variant": "Json",
+          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#JsonBinding"
+        }
+      ],
       "runtimeSchemas": [
         "openflare:snapshot-protocol/src/compute_desired.rs#WorkerDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#PreviewDesired",
