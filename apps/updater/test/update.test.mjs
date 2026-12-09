@@ -113,12 +113,13 @@ function requirementsText({ extraEnv = [], requiredFiles = [], reconcileRequired
   )}\n`
 }
 
-function deploymentEnv(configRoot, envFile, { pinTag = 'v0.7.4' } = {}) {
+function deploymentEnv(configRoot, envFile, { pinTag = 'v0.7.4', ofctlPath = null } = {}) {
   return [
     '# authoritative external deployment configuration',
     `OPENFLARE_IMAGE_TAG=${pinTag}`,
     `OPENFLARE_CONFIG_ROOT=${configRoot}`,
     `OPENFLARE_ENV_FILE=${envFile}`,
+    ...(ofctlPath ? [`OPENFLARE_OFCTL_PATH=${ofctlPath}`] : []),
     'POSTGRES_PASSWORD=postgres-secret',
     'REDIS_PASSWORD=redis-secret',
     'OF_CACHE_PURGE_TOKEN=purge-token-secret',
@@ -141,6 +142,7 @@ async function makeDeployment({
   requirements = requirementsText(),
   reconcileScript = true,
   pinTag = 'v0.7.4',
+  ofctlPath = null,
 } = {}) {
   const repo = await mkdtemp(join(tmpdir(), 'openflare-update-repo-'))
   const configRoot = await mkdtemp(join(tmpdir(), 'openflare-update-config-'))
@@ -155,7 +157,9 @@ async function makeDeployment({
       '// fixture; performUpdate mocks its execution\n'
     )
   }
-  await writeFile(envFile, deploymentEnv(configRoot, envFile, { pinTag }), { mode: 0o600 })
+  await writeFile(envFile, deploymentEnv(configRoot, envFile, { pinTag, ofctlPath }), {
+    mode: 0o600,
+  })
   const initialDigestLines = [
     ...new Set(existingServices.map((service) => fixtureImage(service, 'v0.7.4'))),
   ].map((image) => {
@@ -490,6 +494,14 @@ function makeExecMock(
       return { stdout: 'sha256:beefbeefbeef\n', stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'run') {
+      if (args.at(-1) === '/app/lib/ofctlRefreshHelper.mjs') {
+        const env = args.filter((arg, index) => args[index - 1] === '-e')
+        const target = env.find((entry) => entry.startsWith('OPENFLARE_OFCTL_TARGET='))
+        return {
+          stdout: `ofctl: replaced with ${target?.split('=')[1] ?? 'unknown'} (sha256:${'a'.repeat(64)})\n`,
+          stderr: '',
+        }
+      }
       return { stdout: 'helper-container-id\n', stderr: '' }
     }
     if (cmd === 'docker' && (args[0] === 'stop' || args[0] === 'rm')) {
@@ -878,7 +890,12 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   // cannot strand it between stop and create. The helper runs the updater
   // image's own selfRefreshHelper entrypoint so the compose recreate is
   // driven — and its outcome evidenced — from outside the dying container.
-  const helper = calls.find((call) => call.cmd === 'docker' && call.args[0] === 'run')
+  const helper = calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.includes('/app/lib/selfRefreshHelper.mjs')
+  )
   assert.ok(helper, 'expected a detached docker run helper')
   const hargs = helper.args
   assert.ok(hargs.includes('-d'))
@@ -926,6 +943,48 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     'updater self-refresh happens after the core release train converges'
   )
 
+  // The host CLI is refreshed by its own one-shot helper from the target
+  // updater image. The running updater may have been created by an older
+  // compose file without a CLI mount, so the helper supplies the dedicated
+  // mount itself.
+  const ofctlHelper = calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+  )
+  assert.ok(ofctlHelper, 'expected a one-shot ofctl refresh helper')
+  assert.equal(ofctlHelper.timeoutMs, 300_000, 'ofctl download+verification is bounded')
+  assert.ok(ofctlHelper.args.includes('--rm'))
+  assert.equal(ofctlHelper.args[ofctlHelper.args.indexOf('--entrypoint') + 1], 'node')
+  const ofctlVolumes = ofctlHelper.args.flatMap((arg, index) =>
+    arg === '-v' ? [ofctlHelper.args[index + 1]] : []
+  )
+  assert.ok(
+    ofctlVolumes.includes('/usr/local/bin:/run/openflare-ofctl'),
+    'the default install directory is mounted for exactly this replacement'
+  )
+  assert.ok(ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`))
+  const ofctlEnv = (name) =>
+    ofctlHelper.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
+  assert.equal(ofctlEnv('OPENFLARE_OFCTL_TARGET'), 'v0.8.0')
+  assert.equal(ofctlEnv('OPENFLARE_OFCTL_MOUNT'), '/run/openflare-ofctl')
+  assert.equal(ofctlEnv('OPENFLARE_OFCTL_DESTINATION'), 'ofctl')
+  assert.equal(
+    ofctlEnv('OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS'),
+    null,
+    'the unsigned-evidence hatch never reaches the root-executed CLI replacement'
+  )
+  assert.equal(ofctlHelper.args.at(-2), fixtureImage('updater', 'v0.8.0'))
+  assert.ok(
+    finished.log.some((line) => line.includes('ofctl: replaced with v0.8.0')),
+    'the verified replacement is visible in the job log'
+  )
+  assert.ok(
+    calls.indexOf(ofctlHelper) < calls.indexOf(helper),
+    'the CLI is refreshed from the converged target image before the updater self-refresh'
+  )
+
   // Git runs as root inside the container against a host-owned checkout; every
   // invocation must carry the per-repo safe.directory override.
   const gitCalls = calls.filter((call) => call.cmd === 'git')
@@ -933,6 +992,59 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   for (const call of gitCalls) {
     assert.deepEqual(call.args.slice(0, 2), ['-c', `safe.directory=${repo}`])
   }
+})
+
+test('an ofctl replacement failure is logged without failing the successful upgrade', async () => {
+  const deployment = await makeDeployment({ ofctlPath: '/opt/openflare/bin/ofctl' })
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    stateDir: state,
+  })
+  const execTextImpl = async (cmd, args, options = {}) => {
+    if (cmd === 'docker' && args[0] === 'run' && args.includes('/app/lib/ofctlRefreshHelper.mjs')) {
+      assert.ok(
+        args.includes('/opt/openflare/bin:/run/openflare-ofctl'),
+        'the env-recorded CLI directory is the only writable host mount'
+      )
+      const error = new Error(
+        'docker run ofctl helper failed (exit 1): ofctl: replacement failed: OFCTL_CHECKSUM_MISMATCH: refusing to replace the installed CLI'
+      )
+      error.code = 1
+      error.stderr = 'ofctl: replacement failed: OFCTL_CHECKSUM_MISMATCH'
+      throw error
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+
+  await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'SUCCEEDED', 'the platform update result is not rewritten')
+  assert.ok(
+    finished.log.some(
+      (line) =>
+        line.includes('ofctl: replacement failed') &&
+        line.includes('OFCTL_CHECKSUM_MISMATCH') &&
+        line.includes("stale-release notice in 'ofctl upgrade'")
+    ),
+    'the failed CLI replacement is explicit in the job log and names the fallback'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
 })
 
 test('preflight pulls a missing pull-only git-builder image before digest evidence capture', async () => {
@@ -1856,7 +1968,12 @@ test('the self-refresh pending state is durable before the helper container star
   })
   let jobFileAtHelperStart = null
   const execTextImpl = async (cmd, args, options = {}) => {
-    if (cmd === 'docker' && args[0] === 'run' && jobFileAtHelperStart === null) {
+    if (
+      cmd === 'docker' &&
+      args[0] === 'run' &&
+      args.includes('/app/lib/selfRefreshHelper.mjs') &&
+      jobFileAtHelperStart === null
+    ) {
       jobFileAtHelperStart = JSON.parse(
         await readFile(join(state, 'jobs', `${job.id}.json`), 'utf8')
       )

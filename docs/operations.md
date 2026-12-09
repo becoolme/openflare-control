@@ -133,6 +133,14 @@ drive an installation pinned to a different release, except for `upgrade`,
 `doctor` and `status`. To manage a differently pinned installation, run the
 `ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
 
+A successful upgrade also replaces the installed CLI with the target release's
+`ofctl` asset after verifying its published sha256 and sigstore signature with
+the pinned verifier. The destination is the installer-recorded
+`OPENFLARE_OFCTL_PATH` (default `/usr/local/bin/ofctl`), replaced atomically
+through a dedicated mount. If that step fails, the upgrade still succeeds, the
+job log records why, and the mismatch notice from `ofctl upgrade` remains the
+manual fallback.
+
 ### Appendix: raw Compose invocations
 
 `ofctl` exists so operators do not have to reconstruct this by hand. The exact

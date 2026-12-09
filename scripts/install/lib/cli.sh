@@ -806,7 +806,7 @@ ofctl_cmd_upgrade() {
   if [[ -n $cli ]]; then
     actual=$("$cli" --version 2>/dev/null || true)
     if [[ -n $actual && $actual != "$target" ]]; then
-      log_warn "installed ofctl reports $actual but the installation is now $target; replace /usr/local/bin/ofctl with the $target release asset (verify its sha256 first)"
+      log_warn "installed ofctl reports $actual but the installation is now $target; the updater could not replace it automatically (see the job log). Replace $cli with the $target release asset (verify its sha256 first)"
     fi
   fi
 }
