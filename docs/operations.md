@@ -121,6 +121,7 @@ sudo ofctl install --non-interactive --config answers.env
 | `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                           |
 | `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                        |
 | `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                         |
+| `ofctl rollback [--to TAG]`                        | Delegates to the updater's operator-triggered rollback job. Reads its read-only admission preview, starts and streams the job, and exits non-zero on refusal or failure. `--to` must equal the recorded previous release; `--dry-run` runs the same preview.           |
 | `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                               |
 | `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                             |
 | `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                               |
@@ -148,8 +149,8 @@ invocations without changing the host. Non-TTY input or `--json` never implies
 
 A release-packaged `ofctl` carries exactly one release tag. It refuses to
 drive an installation pinned to a different release, except for `upgrade`,
-`doctor` and `status`. To manage a differently pinned installation, run the
-`ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
+`rollback`, `doctor` and `status`. To manage a differently pinned installation,
+run the `ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
 
 A successful upgrade also replaces the installed CLI with the target release's
 `ofctl` asset after verifying its published sha256 and sigstore signature with
@@ -349,7 +350,7 @@ reset by the admin with `DELETE /api/v1/members/:login/mfa` instead.
 
 ## Retention
 
-The plane keeps three kinds of operator data, each with a deployment-level
+The plane keeps several kinds of operator data, each with a deployment-level
 window (set these in the plane's Deployment/env):
 
 | Env                            | Default         | Data                                                                                                                                                                     |
@@ -360,6 +361,8 @@ window (set these in the plane's Deployment/env):
 | `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                          |
 | `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                                                     |
 | `PLANE_AUDIT_RETENTION_DAYS`   | `365`           | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                          |
+| `PLANE_TRAFFIC_MINUTE_HOURS`   | `48`            | per-hostname traffic minute buckets; max `720`, `0` keeps them forever                                                                                                   |
+| `PLANE_TRAFFIC_DAY_DAYS`       | `400`           | per-hostname traffic daily rollups; max `3650`, `0` keeps them forever                                                                                                   |
 | `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                                                               |
 
 The plane runs the sweep in-process (unref'd timer). The same policy is

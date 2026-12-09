@@ -28,6 +28,7 @@ const tabs = computed(() => [
   { label: 'Bindings', name: 'workers-name-bindings', path: '/bindings' },
   { label: 'Files', name: 'workers-name-files', path: '/files' },
   { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
+  { label: 'Analytics', name: 'workers-name-analytics', path: '/analytics' },
   // Only when the active version declares `[[containers]]` and the cell runs them.
   ...(has('containers') && declaredContainerClasses(detail.value).length > 0
     ? [{ label: 'Containers', name: 'workers-name-containers', path: '/containers' }]

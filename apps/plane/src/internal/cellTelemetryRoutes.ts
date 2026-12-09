@@ -4,6 +4,8 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { cellReportSchema } from '../cellReport.js'
 import { containerStatusPushSchema, storeContainerStatus } from '../containerStatus.js'
+import { trafficReportSchema } from '../traffic/schema.js'
+import { ingestTraffic } from '../traffic/store.js'
 import type { Pool } from 'pg'
 import { withAdvisoryLocks } from '../admin/context.js'
 import { readJson } from '../requestJson.js'
@@ -171,6 +173,41 @@ export function registerCellTelemetryRoutes(
           pods: report.pods.length,
         },
       })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  // Per-hostname traffic snapshots from the cell runtime. The runtime counts
+  // completed requests in memory, exports read-and-delete minute buckets and
+  // retries on transport failure; every table here is written by replacing
+  // the bucket, so a retry cannot double-count.
+  app.post('/api/internal/clusters/:clusterId/of/traffic', async (c) => {
+    try {
+      const cellId = await auth(c, deps)
+      const parsed = trafficReportSchema.safeParse(await readJson(c, 8 * 1024 * 1024))
+      if (!parsed.success) {
+        const path = parsed.error.issues[0]?.path.join('.') ?? 'body'
+        throw new OfControlError(400, `Invalid traffic report: ${path}`)
+      }
+      const report = parsed.data
+      if (report.cellId !== cellId) {
+        throw new OfControlError(
+          403,
+          'traffic report cellId does not match the authenticated cell',
+          'OF_CELL_MISMATCH'
+        )
+      }
+      const now = Date.now()
+      const tooFarAhead = report.windows.find((window) => window.bucketStartMs > now + 5 * 60_000)
+      if (tooFarAhead) {
+        throw new OfControlError(
+          400,
+          `Invalid traffic report: bucket ${tooFarAhead.bucketStartMs} is in the future`
+        )
+      }
+      const stored = await ingestTraffic(deps.pool, cellId, report)
+      return c.json({ data: stored })
     } catch (error) {
       return respondError(c, error)
     }

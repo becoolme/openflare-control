@@ -5954,6 +5954,82 @@
       ]
     },
     {
+      "id": "traffic-analytics",
+      "owner": "traffic-analytics",
+      "api": [
+        {
+          "key": "GET /api/v1/teams/{teamId}/analytics",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/teams/{teamId}/analytics/settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/teams/{teamId}/analytics/settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "traffic-analytics",
+          "source": "contract/definitions/traffic-analytics.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.below-min",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.min",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.null",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.omit",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.wrong-type",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.invalid-choice",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.null",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.omit",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.wrong-type",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.above-max-length",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.below-min-length",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.max-length",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.min-length",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.null",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.omit",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.pattern-negative",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.wrong-type",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.below-min",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.min",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.null",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.omit",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.wrong-type",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.above-max",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.below-min",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.max",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.min",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.null",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.omit",
+        "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.above-max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.below-min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.max-length",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.min-length",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.null",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.wrong-type",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.topPathsEnabled.null",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.topPathsEnabled.omit",
+        "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.topPathsEnabled.wrong-type"
+      ]
+    },
+    {
       "id": "unsafe-eval",
       "owner": "unsafe-eval",
       "api": [],

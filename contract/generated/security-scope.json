@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 152,
+  "scopedTeamRouteCount": 155,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -650,6 +650,20 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "scopes": [
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/teams/{teamId}/notifications/channels",
       "scopes": [
         "teamId"
@@ -1289,6 +1303,13 @@
         "teamId",
         "name",
         "key"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "scopes": [
+        "teamId"
       ]
     },
     {

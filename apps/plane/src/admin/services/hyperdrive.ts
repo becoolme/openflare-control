@@ -1,7 +1,9 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError, hyperdriveResourceId } from 'openflare-control'
+import { isIP } from 'node:net'
 import { parseTcpOrigin } from '../../hyperdriveOrigin.js'
+import { blockedEgressHost, normalizeHostname, unbracketIpLiteral } from '../../outboundUrl.js'
 import {
   type AdminDeps,
   assertOriginNoCredentials,
@@ -49,6 +51,28 @@ export const createHyperdriveInput = z
   })
   .strict()
 
+function isClusterOrUnqualifiedHost(host: string): boolean {
+  const lower = normalizeHostname(host)
+  if (!lower) return true
+  if (isIP(unbracketIpLiteral(lower)) !== 0) return false
+  if (
+    lower.endsWith('.svc') ||
+    lower.endsWith('.svc.cluster.local') ||
+    lower.endsWith('.cluster.local')
+  ) {
+    return true
+  }
+  // Reject bare single-label names (e.g. `postgres`, `redis`) that only resolve inside Docker/K8s.
+  return !lower.includes('.')
+}
+
+function assertPublicHyperdriveHost(host: string): void {
+  if (process.env.OF_ALLOW_PRIVATE_PG_ORIGIN === '1') return
+  if (blockedEgressHost(host, 'public') || isClusterOrUnqualifiedHost(host)) {
+    throw new OfControlError(400, 'Hyperdrive origin host is not allowed by the egress policy')
+  }
+}
+
 export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/hyperdrive', async (c) => {
     const team = c.req.query('teamId')
@@ -72,6 +96,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     if (!originShape.ok) {
       throw new OfControlError(400, originShape.error)
     }
+    await assertPublicHyperdriveHost(originShape.parts.host)
     const id = generatedId(`${cell}:${body.teamId}:hyperdrive:${body.name}`)
     await requireTeam(deps, body.teamId)
     const inserted = await deps.pool.query(
@@ -195,6 +220,7 @@ export function registerHyperdriveService(app: Hono, deps: AdminDeps): void {
     if (!connectionShape.ok) {
       throw new OfControlError(400, connectionShape.error)
     }
+    await assertPublicHyperdriveHost(connectionShape.parts.host)
     const hyperdriveId = parse(resourceId, c.req.param('hyperdriveId'))
     const updated = await deps.pool.query(
       `update plane_hyperdrives

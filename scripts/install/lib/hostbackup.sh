@@ -55,7 +55,10 @@ host_change_backup_plan() {
   if [[ -z $HOST_CHANGE_DESIRED_ALLOW_RUNC ]]; then
     HOST_CHANGE_DESIRED_ALLOW_RUNC=$(host_change_backup_allow_runc_default "$HOST_CHANGE_DESIRED_RUNTIME")
   fi
-  HOST_CHANGE_DESIRED_DISK_QUOTA=${OPENFLARE_STANDALONE_ENFORCE_DISK_QUOTA:-$HOST_CHANGE_CURRENT_DISK_QUOTA}
+  # Preflight's disk-quota probe sets INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA
+  # and write_env_configuration persists exactly that value, so compare
+  # against the same expression the env file will receive.
+  HOST_CHANGE_DESIRED_DISK_QUOTA=${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}
 
   if [[ $HOST_CHANGE_CURRENT_ENABLED != 1 ]]; then
     return 0

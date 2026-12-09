@@ -3,7 +3,7 @@
 #
 # `ofctl` is the operator CLI. This script still runs the historical flag-only
 # install flow, and forwards recognised subcommands (status, start, stop,
-# restart, logs, upgrade, uninstall, doctor, repair-updater) to ofctl.
+# restart, logs, upgrade, rollback, uninstall, doctor, repair-updater) to ofctl.
 
 set -Eeuo pipefail
 IFS=$'\n\t'

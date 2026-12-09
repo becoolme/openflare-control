@@ -5661,6 +5661,198 @@
     },
     {
       "schemaVersion": 1,
+      "id": "traffic-analytics",
+      "version": 1,
+      "owner": "traffic-analytics",
+      "operations": [
+        {
+          "id": "traffic.analytics.read",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/analytics",
+          "source": "traffic/routes.ts#registerTrafficRoutes",
+          "input": [],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/traffic/schema.test.ts",
+            "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"
+          ],
+          "description": "Per-hostname traffic analytics with minute/hour/day buckets, top paths and countries. The query validator bounds the range and Top N; the e2e suite ingests real snapshots through the authenticated cell endpoint and reads the management API."
+        },
+        {
+          "id": "traffic.settings.read",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/analytics/settings",
+          "source": "traffic/routes.ts#registerTrafficRoutes",
+          "input": [],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"
+          ],
+          "description": "Per-project Top Paths opt-in listing."
+        },
+        {
+          "id": "traffic.settings.write",
+          "method": "PUT",
+          "path": "/api/v1/teams/{teamId}/analytics/settings",
+          "source": "traffic/routes.ts#registerTrafficRoutes",
+          "input": [],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": [
+            "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"
+          ],
+          "description": "Turns Top Paths on or off for one project. Off deletes the stored path rows in the same transaction."
+        }
+      ],
+      "inputCoverage": [
+        {
+          "operation": "traffic.settings.write",
+          "method": "PUT",
+          "path": "/api/v1/teams/{teamId}/analytics/settings",
+          "io": "body",
+          "fields": [
+            "projectId",
+            "topPathsEnabled"
+          ],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod body schema in traffic/schema.ts; the e2e suite drives both values through the real HTTP route."
+        },
+        {
+          "operation": "traffic.analytics.read",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/analytics",
+          "io": "query",
+          "fields": [
+            "hostname",
+            "from",
+            "to",
+            "granularity",
+            "top"
+          ],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production query zod schema in traffic/schema.ts, reused by the handler and the OpenAPI registry; apps/plane/src/traffic/schema.test.ts covers the Top N and granularity bounds."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "traffic.analytics.read",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/analytics",
+          "fields": [
+            "teamId",
+            "hostname",
+            "from",
+            "to",
+            "granularity",
+            "approximate",
+            "topPathsEnabled",
+            "totals.requests",
+            "totals.bytesIn",
+            "totals.bytesOut",
+            "totals.visitors",
+            "totals.requestsByStatus.1xx",
+            "totals.requestsByStatus.2xx",
+            "totals.requestsByStatus.3xx",
+            "totals.requestsByStatus.4xx",
+            "totals.requestsByStatus.5xx",
+            "totals.requestsByMethod.GET",
+            "totals.requestsByMethod.HEAD",
+            "totals.requestsByMethod.POST",
+            "totals.requestsByMethod.PUT",
+            "totals.requestsByMethod.PATCH",
+            "totals.requestsByMethod.DELETE",
+            "totals.requestsByMethod.OPTIONS",
+            "totals.requestsByMethod.OTHER",
+            "points[].t",
+            "points[].requests",
+            "points[].bytesIn",
+            "points[].bytesOut",
+            "points[].visitors",
+            "points[].status.1xx",
+            "points[].status.2xx",
+            "points[].status.3xx",
+            "points[].status.4xx",
+            "points[].status.5xx",
+            "points[].methods.GET",
+            "points[].methods.HEAD",
+            "points[].methods.POST",
+            "points[].methods.PUT",
+            "points[].methods.PATCH",
+            "points[].methods.DELETE",
+            "points[].methods.OPTIONS",
+            "points[].methods.OTHER",
+            "points[].approximate",
+            "hosts[].hostname",
+            "hosts[].requests",
+            "hosts[].bytesIn",
+            "hosts[].bytesOut",
+            "hosts[].visitors",
+            "hosts[].approximate",
+            "topPaths[].path",
+            "topPaths[].requests",
+            "topPaths[].bytesOut",
+            "topCountries[].country",
+            "topCountries[].requests"
+          ],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema in traffic/routes.ts/openapi registry; apps/plane/src/traffic/trafficAnalytics.e2e.test.ts ingests snapshots through the authenticated cell route and asserts the management readback."
+        },
+        {
+          "operation": "traffic.settings.read",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}/analytics/settings",
+          "fields": [
+            "teamId",
+            "projects[].projectId",
+            "projects[].projectName",
+            "projects[].topPathsEnabled",
+            "projects[].updatedAt"
+          ],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema; the e2e suite reads the settings surface after opt-in."
+        },
+        {
+          "operation": "traffic.settings.write",
+          "method": "PUT",
+          "path": "/api/v1/teams/{teamId}/analytics/settings",
+          "fields": [
+            "deletedPaths",
+            "setting.projectId",
+            "setting.projectName",
+            "setting.topPathsEnabled",
+            "setting.updatedAt"
+          ],
+          "owner": "traffic-analytics",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered response schema; the e2e suite opts in, opts out and asserts deleted paths."
+        }
+      ],
+      "file": "traffic-analytics.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "volume-backups",
       "version": 1,
       "owner": "backups",
@@ -6853,6 +7045,52 @@
       "description": "Clears an acknowledgement for the acting administrator."
     },
     {
+      "id": "traffic.analytics.read",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics",
+      "source": "traffic/routes.ts#registerTrafficRoutes",
+      "input": [],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/traffic/schema.test.ts",
+        "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"
+      ],
+      "description": "Per-hostname traffic analytics with minute/hour/day buckets, top paths and countries. The query validator bounds the range and Top N; the e2e suite ingests real snapshots through the authenticated cell endpoint and reads the management API."
+    },
+    {
+      "id": "traffic.settings.read",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "source": "traffic/routes.ts#registerTrafficRoutes",
+      "input": [],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"
+      ],
+      "description": "Per-project Top Paths opt-in listing."
+    },
+    {
+      "id": "traffic.settings.write",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "source": "traffic/routes.ts#registerTrafficRoutes",
+      "input": [],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"
+      ],
+      "description": "Turns Top Paths on or off for one project. Off deletes the stored path rows in the same transaction."
+    },
+    {
       "id": "backups.settings.get",
       "method": "GET",
       "path": "/api/v1/backups/settings",
@@ -6997,7 +7235,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2925,
+    "generatedCases": 2964,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -45843,6 +46081,1387 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "from",
+      "derivedField": {
+        "path": "from",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "from",
+      "derivedField": {
+        "path": "from",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "from",
+      "derivedField": {
+        "path": "from",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "from",
+      "derivedField": {
+        "path": "from",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.from.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "from",
+      "derivedField": {
+        "path": "from",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "granularity",
+      "derivedField": {
+        "path": "granularity",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "minute",
+            "hour",
+            "day"
+          ]
+        },
+        "values": [
+          "minute",
+          "hour",
+          "day"
+        ]
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "granularity",
+      "derivedField": {
+        "path": "granularity",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "minute",
+            "hour",
+            "day"
+          ]
+        },
+        "values": [
+          "minute",
+          "hour",
+          "day"
+        ]
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "granularity",
+      "derivedField": {
+        "path": "granularity",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "minute",
+            "hour",
+            "day"
+          ]
+        },
+        "values": [
+          "minute",
+          "hour",
+          "day"
+        ]
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.granularity.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "granularity",
+      "derivedField": {
+        "path": "granularity",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "minute",
+            "hour",
+            "day"
+          ]
+        },
+        "values": [
+          "minute",
+          "hour",
+          "day"
+        ]
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "aa",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "aaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.hostname.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "hostname",
+      "derivedField": {
+        "path": "hostname",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 253,
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "to",
+      "derivedField": {
+        "path": "to",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "to",
+      "derivedField": {
+        "path": "to",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "to",
+      "derivedField": {
+        "path": "to",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "to",
+      "derivedField": {
+        "path": "to",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.to.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "to",
+      "derivedField": {
+        "path": "to",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "top",
+      "derivedField": {
+        "path": "top",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 10,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 50,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 51,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "top",
+      "derivedField": {
+        "path": "top",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 10,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 50,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "top",
+      "derivedField": {
+        "path": "top",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 10,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 50,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 50
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 50
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "top",
+      "derivedField": {
+        "path": "top",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 10,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 50,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "top",
+      "derivedField": {
+        "path": "top",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 10,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 50,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "top",
+      "derivedField": {
+        "path": "top",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 10,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 50,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": 10
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.GET_api_v1_teams_teamId_analytics.query.top.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-query",
+      "operationKey": "GET /api/v1/teams/{teamId}/analytics",
+      "operationPart": "query",
+      "path": "top",
+      "derivedField": {
+        "path": "top",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": 10,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 50,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "from": 0,
+        "granularity": "minute",
+        "hostname": "aaa",
+        "to": 0,
+        "top": 1
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -232653,6 +234272,400 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "projectId",
+      "derivedField": {
+        "path": "projectId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "projectId",
+      "derivedField": {
+        "path": "projectId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "projectId",
+      "derivedField": {
+        "path": "projectId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "projectId",
+      "derivedField": {
+        "path": "projectId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "projectId",
+      "derivedField": {
+        "path": "projectId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "projectId",
+      "derivedField": {
+        "path": "projectId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.projectId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "projectId",
+      "derivedField": {
+        "path": "projectId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.topPathsEnabled.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "topPathsEnabled",
+      "derivedField": {
+        "path": "topPathsEnabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.topPathsEnabled.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "topPathsEnabled",
+      "derivedField": {
+        "path": "topPathsEnabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_teams_teamId_analytics_settings.body.topPathsEnabled.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/teams/{teamId}/analytics/settings",
+      "operationPart": "body",
+      "path": "topPathsEnabled",
+      "derivedField": {
+        "path": "topPathsEnabled",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "projectId": "valid",
+        "topPathsEnabled": true
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "email-smtp-restrictions",
       "binding": "send-email",
       "layer": "binding-smoke-real-workerd",
@@ -235602,6 +237615,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "55283fd00a8a42e753a98d1a4c6047e4abe862a40088df63757d8033305b216b",
-  "planDigest": "55a845bb6f73d02c12e1480b990b5d17607d8fcd0262a6d509e1d1e800c5f777"
+  "definitionsDigest": "9f7caae3ba76f6003e3a3cf3774cfeaa138cced54ccf99bf548b4ab0e7612518",
+  "planDigest": "a53f4fb6fc6a93830d57a5735898ae62f31d4a01960bf018b89ff260b3ca165d"
 }

@@ -654,6 +654,31 @@ EOF
     return 1
   }
 
+  # The preflight disk-quota probe is the only source of the desired quota
+  # flag; a flip must be detected even though no OPENFLARE_* input set it.
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=1
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'disk-quota enable needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'enforce-disk-quota: 0 -> 1'* ]] || {
+    test_fail "disk-quota change missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_ENFORCE_DISK_QUOTA=1
+EOF
+  host_change_backup_plan
+  assert_eq 0 "$HOST_CHANGE_BACKUP_REQUIRED" 'unchanged disk quota needs no backup' || return 1
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'disk-quota disable needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'enforce-disk-quota: 1 -> 0'* ]] || {
+    test_fail "disk-quota disable missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+
   # A fresh enable has no live standalone volumes to protect and must not
   # block the first reconfigure on backup readiness.
   cat >"$OPENFLARE_ENV_FILE" <<'EOF'
@@ -6468,6 +6493,14 @@ test_ofctl_version_and_shim_dispatch() {
     test_fail 'status is not recognised as an ofctl subcommand'
     return 1
   fi
+  if ! installer_ofctl_subcommand upgrade; then
+    test_fail 'upgrade is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand rollback; then
+    test_fail 'rollback is not recognised as an ofctl subcommand'
+    return 1
+  fi
   if ! installer_ofctl_subcommand config; then
     test_fail 'config is not recognised as an ofctl subcommand'
     return 1
@@ -6741,6 +6774,197 @@ test_ofctl_upgrade_delegates_to_updater() {
       OFCTL_POLL_INTERVAL=0
       ofctl_cmd_upgrade --to v1.2.4 --config-root "$2/config" --env-file "$2/config/.env"
     ' _ "$INSTALLER_ROOT" "$root"
+}
+
+test_ofctl_rollback_delegates_to_updater() {
+  test_begin 'ofctl rollback previews admission and streams the updater rollback job'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-rollback)
+  local ofctl_test_root=$root
+  local counter="$root/status-count" post_body="$root/post-body" out
+  : >"$counter"
+  out=$(
+    INSTALLER_DRY_RUN=0
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'GET /v1/rollback')
+          printf '{"data":{"targetVersion":"v1.2.2","fromVersion":"v1.2.3","sourceJobId":"job-update"}}'
+          ;;
+        'POST /v1/rollback')
+          printf '%s' "$3" >"$OFCTL_TEST_POST_BODY"
+          printf '{"data":{"job":{"id":"job-rb","status":"QUEUED","targetVersion":"v1.2.2"}}}'
+          ;;
+        'GET /v1/jobs/job-rb')
+          local count
+          count=$(wc -l <"$OFCTL_TEST_COUNTER" 2>/dev/null || printf 0)
+          if [[ $count -eq 0 ]]; then
+            printf '{"data":{"job":{"id":"job-rb","status":"RUNNING","step":"rollback"}}}'
+          else
+            printf '{"data":{"job":{"id":"job-rb","status":"SUCCEEDED","step":"done"}}}'
+          fi
+          printf 'x\n' >>"$OFCTL_TEST_COUNTER"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    OFCTL_TEST_COUNTER=$counter
+    OFCTL_TEST_POST_BODY=$post_body
+    ofctl_cmd_rollback --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'rollback v1.2.2: RUNNING (rollback)'* || $out != *'rollback v1.2.2 succeeded'* ]]; then
+    test_fail "rollback did not stream the updater job: $out"
+    return 1
+  fi
+  assert_eq '{"targetVersion":"v1.2.2","confirmTarget":"v1.2.2"}' \
+    "$(cat "$post_body" 2>/dev/null || printf '')" \
+    'rollback did not confirm the previewed target' || return 1
+  rm -f -- "$root/config/.install.lock"
+
+  # A refused preview is the same refusal a real run would show. It exits 69
+  # (unavailable) and never starts a job.
+  rollback_refusal() {
+    INSTALLER_DRY_RUN=0
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      [[ $1 == GET && $2 == /v1/rollback ]] || return 1
+      printf '{"error":{"code":"ROLLBACK_UNAVAILABLE","message":"no succeeded update job is recorded"}}'
+      return 1
+    }
+    ofctl_cmd_rollback --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  }
+  local refusal_err="$TEST_TMP/rollback-refusal.err" rc=0
+  ( trap - EXIT; rollback_refusal ) >/dev/null 2>"$refusal_err" || rc=$?
+  assert_eq 69 "$rc" 'a refused rollback exits unavailable' || return 1
+  grep -Fq 'no succeeded update job is recorded' "$refusal_err" || {
+    test_fail "the refusal did not reach stderr: $(cat "$refusal_err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
+
+  # A rollback job that ends FAILED makes the command exit non-zero.
+  rollback_failed() {
+    INSTALLER_DRY_RUN=0
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'GET /v1/rollback')
+          printf '{"data":{"targetVersion":"v1.2.2","fromVersion":"v1.2.3","sourceJobId":"job-update"}}'
+          ;;
+        'POST /v1/rollback')
+          printf '{"data":{"job":{"id":"job-rb-failed","status":"QUEUED"}}}'
+          ;;
+        'GET /v1/jobs/job-rb-failed')
+          printf '{"data":{"job":{"id":"job-rb-failed","status":"FAILED","step":"rollback","error":"fixture rollback failed"}}}'
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_rollback --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  }
+  local failure_err="$TEST_TMP/rollback-failure.err" failure_rc=0
+  ( trap - EXIT; rollback_failed ) >/dev/null 2>"$failure_err" || failure_rc=$?
+  assert_eq 69 "$failure_rc" 'a failed rollback job exits non-zero' || return 1
+  grep -Fq 'E_ROLLBACK_FAILED' "$failure_err" || {
+    test_fail "a failed rollback job did not report E_ROLLBACK_FAILED: $(cat "$failure_err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
+
+  # --dry-run performs the same read-only preview and prints the planned
+  # action without starting a job.
+  local dry_post="$root/dry-post" dry_out=''
+  dry_out=$(
+    exec 2>&1
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'GET /v1/rollback')
+          printf '{"data":{"targetVersion":"v1.2.2","fromVersion":"v1.2.3","sourceJobId":"job-update"}}'
+          ;;
+        *)
+          printf 'called\n' >"$OFCTL_TEST_DRY_POST"
+          return 1
+          ;;
+      esac
+    }
+    OFCTL_TEST_DRY_POST=$dry_post
+    ofctl_cmd_rollback --dry-run --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $dry_out != *'dry-run: would start the updater rollback job from v1.2.3 to v1.2.2 and stream it to completion'* ]]; then
+    test_fail "rollback --dry-run did not print the planned action: $dry_out"
+    return 1
+  fi
+  [[ ! -e $dry_post ]] || {
+    test_fail 'rollback --dry-run started a job'
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
+
+  # --dry-run repeats the target refusal and a refused preview.
+  rollback_dry_refusal() {
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      printf '{"data":{"targetVersion":"v1.2.2","fromVersion":"v1.2.3","sourceJobId":"job-update"}}'
+    }
+    ofctl_cmd_rollback --dry-run --to v9.9.9 \
+      --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  }
+  local dry_refusal_err="$TEST_TMP/rollback-dry-refusal.err" dry_refusal_rc=0
+  ( trap - EXIT; rollback_dry_refusal ) >/dev/null 2>"$dry_refusal_err" || dry_refusal_rc=$?
+  assert_eq 65 "$dry_refusal_rc" 'a dry-run arbitrary target exits as invalid input' || return 1
+  grep -Fq 'the only admitted rollback target is v1.2.2' "$dry_refusal_err" || {
+    test_fail "rollback --dry-run did not repeat the target refusal: $(cat "$dry_refusal_err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
+
+  rollback_dry_preview_refusal() {
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      printf '{"error":{"code":"ROLLBACK_REQUIRES_BACKUP","message":"refusing to roll back: the plane schema moved"}}'
+      return 1
+    }
+    ofctl_cmd_rollback --dry-run \
+      --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  }
+  local dry_preview_err="$TEST_TMP/rollback-dry-preview.err" dry_preview_rc=0
+  ( trap - EXIT; rollback_dry_preview_refusal ) >/dev/null 2>"$dry_preview_err" || dry_preview_rc=$?
+  assert_eq 69 "$dry_preview_rc" 'a dry-run admission refusal exits unavailable' || return 1
+  grep -Fq 'the plane schema moved' "$dry_preview_err" || {
+    test_fail "rollback --dry-run did not repeat the admission refusal: $(cat "$dry_preview_err")"
+    return 1
+  }
+  rm -f -- "$root/config/.install.lock"
+
+  # Without the updater profile the command refuses before any job request.
+  local disabled_root
+  disabled_root=$(test_ofctl_fixture_installation ofctl-rollback-disabled)
+  sed -e 's/^OPENFLARE_ENABLE_UPDATER=.*/OPENFLARE_ENABLE_UPDATER=0/' \
+    -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls/' \
+    "$disabled_root/config/.env" >"$disabled_root/config/.env.next"
+  mv -f "$disabled_root/config/.env.next" "$disabled_root/config/.env"
+  chmod 600 "$disabled_root/config/.env"
+  local disabled_err="$TEST_TMP/rollback-disabled.err" disabled_rc=0
+  (
+    trap - EXIT
+    ofctl_updater_request() { printf 'called\n'; return 1; }
+    ofctl_cmd_rollback --dry-run \
+      --config-root "$disabled_root/config" --env-file "$disabled_root/config/.env"
+  ) >/dev/null 2>"$disabled_err" || disabled_rc=$?
+  assert_eq 65 "$disabled_rc" 'rollback without the updater profile exits as invalid input' || return 1
+  grep -Fq 'E_UPDATER_DISABLED' "$disabled_err" || {
+    test_fail "rollback without the updater profile did not refuse: $(cat "$disabled_err")"
+    return 1
+  }
 }
 
 test_ofctl_json_field_parsing() {
@@ -7450,6 +7674,7 @@ main() {
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_upgrade_delegates_to_updater
+  test_ofctl_rollback_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
   test_acme_json_import_inputs
 
