@@ -3,6 +3,12 @@
   "policy": "every conditional test gate must have an exact owner/environment/reason record; adding a gate without a record fails CI",
   "records": [
     {
+      "file": "apps/console/test/build-context-upload.test.ts",
+      "owner": "console",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database plus real Console proxy and plane upload routes; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/console/test/console-controls.browser.test.ts",
       "owner": "console",
       "environment": "browser-e2e",
