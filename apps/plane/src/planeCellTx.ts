@@ -23,12 +23,10 @@ import {
   type OfStoreHostname,
   type OfStorePublication,
   type OfStorePublicationDetail,
-  type OfStoreVersion,
   type OfStandaloneState,
   type OfStandaloneContainerView,
 } from 'openflare-control'
 import { CONTAINER_TOMBSTONE_RETENTION_MS, type ContainerSpec } from './containerSpec.js'
-import { workerEnvRef } from './workerEnvRefs.js'
 import { quotaNeeds } from './workerLimits.js'
 import { claimHostname, normalizeHostname } from './hostnames.js'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
@@ -36,6 +34,7 @@ import {
   createPlaneCellPublication,
   type CreatePlaneCellPublicationInput,
 } from './planeCellPublication.js'
+import { buildPlaneCellView } from './planeCellView.js'
 
 /** Ledger rule for MIGRATIONS_APPLY acks: the cell executes migrations in
  * payload order and stops at the first failure, so only the reported prefix of
@@ -1195,213 +1194,7 @@ class PlaneCellTx {
   }
 
   async cellView(): Promise<readonly OfCellWorkerView[]> {
-    const rows = await this.rows(
-      `select w.*, v.row as version_row,v.created_at as version_created_at,v.kv_binding_routes,v.r2_binding_routes,c.capabilities
-       from plane_workers w join plane_cells c on c.cluster_id=w.cluster_id
-       join plane_versions v on v.worker_id = w.id and v.version_id = w.active_version_id
-       where w.cluster_id=$1 and w.runtime='OF' and w.status='ACTIVE'`,
-      [this.clusterId]
-    )
-    /* Env keys are worker-level hot state: a var/secret written through the
-     * console must reach the worker without a redeploy, so every row becomes
-     * a binding declaration here (values resolve per-generation through the
-     * render inputs). Write-side validation (config.ts) already guarantees
-     * the key is a valid binding name and cannot collide with a
-     * version-declared binding, jsonVar, versionMetadata or workflow name;
-     * the name check below is belt-and-braces for rows that predate it. */
-    const envKeys = new Map<string, { vars: string[]; secrets: string[] }>()
-    for (const [table, field] of [
-      ['plane_vars', 'vars'],
-      ['plane_secrets', 'secrets'],
-    ] as const) {
-      const keyRows = await this.rows(
-        `select worker_id, key from ${table} where worker_id in
-           (select id from plane_workers where cluster_id=$1)`,
-        [this.clusterId]
-      )
-      for (const row of keyRows) {
-        const wid = String(row.worker_id)
-        const entry = envKeys.get(wid) ?? { vars: [], secrets: [] }
-        entry[field].push(String(row.key))
-        envKeys.set(wid, entry)
-      }
-    }
-    const d1Writers = new Map<string, { epoch: number; addr: string | null; insights: boolean }>()
-    const d1Rows = await this.rows(
-      `select database_id, writer_epoch, writer_addr, query_insights from plane_d1_databases where cluster_id=$1`,
-      [this.clusterId]
-    )
-    for (const row of d1Rows) {
-      d1Writers.set(String(row.database_id), {
-        epoch: Number(row.writer_epoch ?? 1),
-        addr: row.writer_addr == null ? null : String(row.writer_addr),
-        insights: row.query_insights === true,
-      })
-    }
-    // SERVICE bindings to a same-environment standalone container become
-    // CONTAINER_SERVICE (admission already refused cross-environment ones).
-    const containerTargets = new Map<string, string>()
-    for (const row of await this.rows(
-      `select container_id, team_id, environment_id, name from plane_containers
-        where cluster_id=$1 and deleted_at is null and status='ACTIVE'
-          and active_deployment_id is not null`,
-      [this.clusterId]
-    ))
-      containerTargets.set(
-        `${String(row.environment_id)}\u0000${String(row.team_id)}:${String(row.name)}`,
-        String(row.container_id)
-      )
-    const hydrateBindings = (
-      workerId: string,
-      environmentId: string | null,
-      bindings: readonly OfBindingRecord[],
-      kvRoutes: Record<string, string>,
-      r2Routes: Record<string, string>
-    ): OfBindingRecord[] =>
-      bindings.map((binding) => {
-        if (binding.type === 'SERVICE' && environmentId) {
-          const containerId = containerTargets.get(`${environmentId}\u0000${binding.resourceId}`)
-          if (containerId) {
-            const entrypoint = (binding as { entrypoint?: unknown }).entrypoint
-            return {
-              type: 'CONTAINER_SERVICE',
-              name: binding.name,
-              resourceId: containerId,
-              permissionRead: binding.permissionRead,
-              permissionWrite: binding.permissionWrite,
-              ...(typeof entrypoint === 'string' && entrypoint ? { portName: entrypoint } : {}),
-            }
-          }
-        }
-        if (binding.type === 'VAR' || binding.type === 'SECRET')
-          return { ...binding, resourceId: workerEnvRef(workerId, binding.resourceId) }
-        if (binding.type === 'KV' && Object.hasOwn(kvRoutes, binding.resourceId))
-          return { ...binding, resourceId: kvRoutes[binding.resourceId]! }
-        if (binding.type === 'R2' && Object.hasOwn(r2Routes, binding.resourceId))
-          return { ...binding, resourceId: r2Routes[binding.resourceId]! }
-        if (binding.type !== 'D1') return binding
-        const writer = d1Writers.get(binding.resourceId)
-        if (!writer) return binding
-        return {
-          ...binding,
-          epoch: writer.epoch,
-          ...(writer.addr ? { writerAddr: writer.addr } : {}),
-          ...(writer.insights ? { queryInsights: true } : {}),
-        }
-      })
-    const out: OfCellWorkerView[] = []
-    for (const r of rows) {
-      const version = r.version_row as OfStoreVersion
-      // Cover previously selected versions and capabilities lost on downgrade.
-      // Preserve the last accepted snapshot until the operator removes the unsupported binding.
-      if (
-        Object.keys(version.jsonVars ?? {}).length &&
-        (r.capabilities as OfCellCapabilities | null)?.jsonBindings !== true
-      )
-        throw new OfControlError(
-          409,
-          `Worker ${r.id} requires cell capability jsonBindings`,
-          'OF_CELL_CAPABILITY_MISSING'
-        )
-      const hostnames = await this.rows(
-        `select hostname from plane_hostnames where worker_id=$1 and status='VERIFIED' and route_enabled`,
-        [r.id as string]
-      )
-      const workflows = await this.rows(
-        `select name, binding, class_name, unique_key, limits_steps, service_worker_id,
-                success_retention_ms, error_retention_ms, concurrency_limit
-           from plane_workflows
-          where worker_id=$1 and binding is not null and unique_key is not null
-          order by name`,
-        [r.id as string]
-      )
-      const doClasses = await this.rows(
-        `select class_name, unique_key, enable_sql, transfer_from_worker_id
-           from plane_do_classes
-          where worker_id=$1 order by class_name`,
-        [r.id as string]
-      )
-      const declared = new Set(
-        (version.bindings ?? [])
-          .map((b) => b.name)
-          .filter((n): n is string => typeof n === 'string')
-      )
-      const env = envKeys.get(r.id as string)
-      const synthesized: OfBindingRecord[] = []
-      for (const key of env?.vars ?? []) {
-        if (!declared.has(key))
-          synthesized.push({
-            type: 'VAR',
-            name: key,
-            resourceId: key,
-            permissionRead: true,
-            permissionWrite: true,
-          })
-      }
-      for (const key of env?.secrets ?? []) {
-        if (!declared.has(key))
-          synthesized.push({
-            type: 'SECRET',
-            name: key,
-            resourceId: key,
-            permissionRead: true,
-            permissionWrite: true,
-          })
-      }
-      out.push({
-        workerId: r.id as string,
-        teamId: r.team_id as string,
-        name: r.name as string,
-        versionId: r.active_version_id as string,
-        tag: version.tag ?? '',
-        artifactDigest: version.bundleSha256,
-        compatibilityDate: version.compatibilityDate,
-        compatibilityFlags: version.compatibilityFlags,
-        bindings: hydrateBindings(
-          String(r.id),
-          (r.environment_id as string | null) ?? null,
-          [...(version.bindings ?? []), ...synthesized],
-          r.kv_binding_routes as Record<string, string>,
-          r.r2_binding_routes as Record<string, string>
-        ),
-        hostnames: hostnames.map((h) => h.hostname as string),
-        crons: version.crons,
-        queueConsumers: version.queueConsumers ?? [],
-        workflows: workflows.map((w) => ({
-          name: String(w.name),
-          binding: String(w.binding),
-          className: String(w.class_name),
-          uniqueKey: String(w.unique_key),
-          limitsSteps: w.limits_steps == null ? null : Number(w.limits_steps),
-          successRetentionMs:
-            w.success_retention_ms == null ? null : Number(w.success_retention_ms),
-          errorRetentionMs: w.error_retention_ms == null ? null : Number(w.error_retention_ms),
-          concurrencyLimit: w.concurrency_limit == null ? null : Number(w.concurrency_limit),
-          serviceWorkerId: (w.service_worker_id as string | null) ?? null,
-        })),
-        durableObjectClasses: doClasses.map((c) => ({
-          className: String(c.class_name),
-          uniqueKey: String(c.unique_key),
-          enableSql: c.enable_sql === true,
-          ...(c.transfer_from_worker_id
-            ? { transferFromWorkerId: String(c.transfer_from_worker_id) }
-            : {}),
-        })),
-        tailConsumers: version.tailConsumers ?? [],
-        streamingTailConsumers: version.streamingTailConsumers ?? [],
-        versionMetadata: version.versionMetadata ?? null,
-        observability: version.observability ?? null,
-        cache: version.cache ?? null,
-        jsonVars: version.jsonVars ?? null,
-        quotas: version.quotas,
-        assetsRouting: version.assetsRouting ?? null,
-        assetsRunWorkerFirst: version.assetsRunWorkerFirst ?? [],
-        assetsBasePath: version.assetsBasePath ?? null,
-        ...(version.containers?.length ? { containers: version.containers } : {}),
-        changedAt: r.version_created_at as Date,
-      } as OfCellWorkerView)
-    }
-    return out
+    return buildPlaneCellView(this.client, this.clusterId)
   }
 
   async createPublication(input: CreatePlaneCellPublicationInput): Promise<OfStorePublication> {
