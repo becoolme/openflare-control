@@ -171,10 +171,11 @@ export function standaloneSettings(env = process.env, containers = containersSet
 // address tenants dial (the host's public IP or a DNS name). Off = no
 // [standalone.public_tcp] table, so cell-controller reports no
 // standaloneContainersPublicTcp capability and the plane allocates nothing.
+// The installer persists `off` when the operator opts out; treat that as off.
 // Mirrors cell-controller's own validation so a bad value fails in cell-init.
 export function publicTcpSettings(env = process.env) {
   const address = (env.OF_STANDALONE_PUBLIC_TCP_ADDRESS ?? '').trim()
-  if (address === '') return null
+  if (address === '' || address === 'off') return null
   const hostName =
     address.length <= 253 &&
     /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/.test(
