@@ -774,6 +774,11 @@ test_standalone_public_tcp_inputs_and_env() {
   assert_eq 203.0.113.10 "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" 'address flag parsing' || return 1
   assert_eq 21000-21099 "$OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS" 'ports = form parsing' || return 1
   assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-0}" 'address marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --enable-containers --enable-standalone-containers \
+    --standalone-public-tcp-address off --
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" 'off opt-out flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-0}" 'off opt-out marked explicit' || return 1
 
   set_valid_inputs
   use_isolated_install_paths standalone-public-tcp
@@ -784,7 +789,7 @@ test_standalone_public_tcp_inputs_and_env() {
   local bad
   for bad in 'http://203.0.113.10' '203.0.113.10:5432' 'a b' '-bad.example'; do
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=$bad
-    expect_failure_with 'must be an IP address or host name' validate_input_configuration || return 1
+    expect_failure_with 'must be an IP address, host name or off' validate_input_configuration || return 1
   done
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=db.example.com
   for bad in 20000 80-90 30000-20000 20000-70000; do
@@ -809,6 +814,228 @@ test_standalone_public_tcp_inputs_and_env() {
   content=$(render_env_content)
   if printf '%s\n' "$content" | grep -Eq '^OF_STANDALONE_PUBLIC_TCP_'; then
     test_fail 'public TCP keys rendered while it is off'
+    return 1
+  fi
+  set_valid_inputs
+}
+
+test_standalone_public_tcp_default_and_opt_out() {
+  test_begin 'standalone public TCP: default-on with the detected IPv4, off opt-out, reconfigure preserve and NAT guard'
+  local content out
+
+  # Fresh install, Standalone enabled, no flag: advertise the detected public
+  # IPv4 and the default pool.
+  set_valid_inputs
+  reset_tracked_input_marks
+  use_isolated_install_paths standalone-public-tcp-default
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { [[ $1 == 8.8.8.8 ]]; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq 8.8.8.8 "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'fresh install defaults public TCP to the detected public IPv4' || return 1
+  assert_eq 20000-20999 "$OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS" \
+    'fresh install keeps the default port pool' || return 1
+  validate_input_configuration
+  collect_or_generate_secrets
+  INSTALLER_DOCKER_SOCKET_GID=998
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_ADDRESS=8.8.8.8' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999' || return 1
+  unset -f ipv4_address_is_local
+
+  # Unacknowledged NAT / split horizon: the resolved address is not local and
+  # the operator did not supply it, so public TCP stays off and says why.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-nat
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=198.51.100.20
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { return 1; }
+  out="$TEST_TMP/standalone-public-tcp-nat.err"
+  resolve_standalone_public_tcp_or_die 2>"$out"
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'unacknowledged NAT leaves public TCP off' || return 1
+  grep -Fq 'public TCP stays off' "$out" || {
+    test_fail "NAT guard did not explain why public TCP stayed off: $(cat "$out")"
+    return 1
+  }
+
+  # The same non-local address is advertised only when the operator supplied it
+  # explicitly, which is the existing NAT acknowledgement.
+  INSTALLER_PUBLIC_IPV4_SOURCE=explicit
+  resolve_standalone_public_tcp_or_die
+  assert_eq 198.51.100.20 "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'explicit public IPv4 acknowledges NAT and is advertised' || return 1
+  unset -f ipv4_address_is_local
+
+  # An explicit address always wins over the detected default.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-explicit
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=db.example.com
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=203.0.113.10
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { return 0; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq db.example.com "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'explicit address is not replaced by the detected default' || return 1
+  unset -f ipv4_address_is_local
+
+  # Explicit opt-out is validated, kept as `off`, persisted, and not overridden
+  # by an explicit public IPv4.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-off
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=off
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_PUBLIC_IPV4_SOURCE=explicit
+  resolve_standalone_public_tcp_or_die
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'off opt-out is not overridden by an explicit public IPv4' || return 1
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_ADDRESS=off' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999' || return 1
+
+  # Standalone disabled: off is harmless, a real address still fails, and no
+  # public TCP keys are rendered.
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  validate_input_configuration
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^OF_STANDALONE_PUBLIC_TCP_'; then
+    test_fail 'public TCP keys rendered while Standalone is disabled'
+    return 1
+  fi
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+  INSTALLER_RECONFIGURE=0
+  expect_failure_with 'requires --enable-standalone-containers' validate_input_configuration || return 1
+
+  # Reconfigure keeps a stored opt-out instead of turning the default back on.
+  set_valid_inputs
+  reset_tracked_input_marks
+  use_isolated_install_paths standalone-public-tcp-reconfigure
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_VERSION=v1.2.3
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_PUBLIC_TCP_ADDRESS=off
+OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+EOF
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=0
+  OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  OPENFLARE_PUBLIC_IPV4=203.0.113.10
+  INSTALLER_PUBLIC_IPV4_SOURCE=explicit
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure loads the stored opt-out' || return 1
+  ipv4_address_is_local() { return 0; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure does not turn a stored opt-out back on' || return 1
+  unset -f ipv4_address_is_local
+
+  # Reconfigure on an existing install with an empty stored address stays off.
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_VERSION=v1.2.3
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  reconfigure_load_existing_nonsecrets
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure loads an empty stored address' || return 1
+  resolve_standalone_public_tcp_or_die
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure does not default an empty address on' || return 1
+
+  # A plain installer rerun on an existing installation is not a fresh install,
+  # so it also keeps the empty stored state instead of enabling the pool.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-existing
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf 'OPENFLARE_VERSION=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { return 0; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'an existing installation is not changed silently' || return 1
+  unset -f ipv4_address_is_local
+
+  set_valid_inputs
+}
+
+test_install_summary_reports_standalone_public_tcp() {
+  test_begin 'install summary reports the standalone public TCP address, pool and firewall reminder'
+  set_valid_inputs
+  INTEGRATION_GAPS=()
+  OPENFLARE_CONSOLE_HOST=console.example.com
+  OPENFLARE_WORKER_BASE_DOMAIN=example.com
+  OPENFLARE_ENV_FILE="$TEST_TMP/summary.env"
+  INSTALLER_DNS_CHECK_SKIPPED=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=21000-21099
+  local out
+  out=$(print_install_summary)
+  printf '%s\n' "$out" | grep -Fq \
+    'Public TCP: 203.0.113.10 ports 21000-21099 (allow this TCP range in the host firewall / cloud security group)' || {
+    test_fail "summary lacks the public TCP address, pool and firewall reminder: $out"
+    return 1
+  }
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=off
+  out=$(print_install_summary)
+  printf '%s\n' "$out" | grep -Fq \
+    'Public TCP: off (enable with install.sh --reconfigure --standalone-public-tcp-address <address>)' || {
+    test_fail "summary lacks the disable hint: $out"
+    return 1
+  }
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  out=$(print_install_summary)
+  if printf '%s\n' "$out" | grep -Fq 'Public TCP'; then
+    test_fail "summary mentions public TCP while Standalone is disabled: $out"
     return 1
   fi
   set_valid_inputs
@@ -5422,6 +5649,28 @@ test_doctor_cli_parsing() {
   INSTALLER_DOCTOR=0
 }
 
+test_doctor_reports_standalone_public_tcp() {
+  test_begin 'doctor reports standalone public TCP state and the firewall reminder'
+  doctor_test_fixture doctor-standalone-tcp
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\nOF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10\nOF_STANDALONE_PUBLIC_TCP_PORTS=21000-21099\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "standalone public TCP doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  standalone-tcp +public TCP 203.0.113.10 ports 21000-21099 \(allow this TCP range in the host firewall / cloud security group\)' || return 1
+
+  doctor_test_fixture doctor-standalone-tcp-off
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\nOF_STANDALONE_PUBLIC_TCP_ADDRESS=off\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "standalone public TCP opt-out exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  standalone-tcp +public TCP off \(operator opt-out\)' || return 1
+
+  doctor_test_fixture doctor-standalone-tcp-empty
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "standalone public TCP off exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^WARN  standalone-tcp +public TCP is off' || return 1
+  doctor_test_expect_line 'standalone-public-tcp-address <address>' || return 1
+}
+
 test_doctor_healthy_install_passes() {
   test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
   doctor_test_fixture doctor-healthy
@@ -6234,6 +6483,8 @@ main() {
   test_containers_preflight_fails_closed
   test_standalone_containers_inputs_env_and_compose
   test_standalone_public_tcp_inputs_and_env
+  test_standalone_public_tcp_default_and_opt_out
+  test_install_summary_reports_standalone_public_tcp
   test_containers_enable_on_existing_install
   test_containers_disable_guard
   test_reconfigure_fallback_and_precedence
@@ -6287,6 +6538,7 @@ main() {
   test_repair_updater
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
+  test_doctor_reports_standalone_public_tcp
   test_doctor_failures_exit_nonzero
   test_doctor_warnings_and_missing_env
   test_compose_wait_state_machine
