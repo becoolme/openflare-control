@@ -2536,6 +2536,12 @@ order by t.team_id,r.sampled_at,r.cell_id on conflict do nothing;
 -- builds a pull request. Preview-only environment values are sealed with the
 -- plane secrets cipher and are the ONLY runtime values a preview receives;
 -- the production Worker's vars and secrets are never copied.
+--
+-- The same row serves Worker and standalone-app bindings. App-only cost
+-- controls live here too; the settings API validates them per target kind so
+-- an app update cannot set Worker-only fields and a Worker update cannot set
+-- app-only fields. `idle_stop_after_seconds` is nullable: a newly created row
+-- defaults to 24 hours, while an explicit null disables idle stopping.
 create table if not exists plane_git_preview_settings (
   binding_id text primary key references plane_git_repositories(binding_id) on delete cascade,
   enabled boolean not null default false,
@@ -2545,12 +2551,51 @@ create table if not exists plane_git_preview_settings (
   ),
   access_mode text not null default 'TOKEN' check (access_mode in ('TOKEN','PUBLIC')),
   allow_resource_bindings boolean not null default false,
+  idle_stop_after_seconds integer default 86400 check (
+    idle_stop_after_seconds is null
+    or idle_stop_after_seconds between 900 and 604800
+  ),
+  instance_preset text not null default 'lite' check (instance_preset in ('lite','basic')),
+  port_name text check (
+    port_name is null or port_name ~ '^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$'
+  ),
+  volume_mode text not null default 'NONE' check (volume_mode in ('NONE','EPHEMERAL')),
+  ephemeral_volume_size_gb integer not null default 1 check (
+    ephemeral_volume_size_gb between 1 and 5
+  ),
   environment text check (environment is null or environment like 'enc:v1:%'),
   updated_at timestamptz not null default now()
 );
+alter table plane_git_preview_settings
+  add column if not exists idle_stop_after_seconds integer default 86400 check (
+    idle_stop_after_seconds is null
+    or idle_stop_after_seconds between 900 and 604800
+  );
+alter table plane_git_preview_settings
+  add column if not exists instance_preset text not null default 'lite' check (
+    instance_preset in ('lite','basic')
+  );
+alter table plane_git_preview_settings
+  add column if not exists port_name text check (
+    port_name is null or port_name ~ '^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$'
+  );
+alter table plane_git_preview_settings
+  add column if not exists volume_mode text not null default 'NONE' check (
+    volume_mode in ('NONE','EPHEMERAL')
+  );
+alter table plane_git_preview_settings
+  add column if not exists ephemeral_volume_size_gb integer not null default 1 check (
+    ephemeral_volume_size_gb between 1 and 5
+  );
 
 alter table plane_team_quotas
   add column if not exists previews_max integer not null default 10 check (previews_max >= 0);
+-- App previews are capped separately and lower than the combined preview cap:
+-- a container consumes memory, disk and image storage continuously.
+alter table plane_team_quotas
+  add column if not exists app_previews_max integer not null default 3 check (
+    app_previews_max >= 0
+  );
 
 -- Image-build upload intake quota. NULL means the plane's platform default;
 -- zero disables build-context uploads for the team.
@@ -2559,12 +2604,18 @@ alter table plane_team_quotas
 
 -- One row per pull request preview lifetime. Terminal rows (CLOSED, EXPIRED,
 -- DELETED, ORPHANED) are kept for history; at most one live row exists per
--- (binding, pull request). The preview Worker and its hostname are removed at
--- teardown, so neither is a foreign key here.
+-- (binding, pull request). The preview Worker/container and its hostname are
+-- removed at teardown, so neither is a foreign key here.
+--
+-- `target_type` distinguishes the existing Worker previews from standalone-app
+-- previews. Worker rows keep the base/preview Worker columns; app rows carry
+-- the production and preview container ids/names, the selected HTTP port, the
+-- hidden preview environment and the last authenticated activity timestamp.
+-- The target-shape check rejects a row with both or neither shape.
 create table if not exists plane_git_previews (
   preview_id text primary key check (preview_id ~ '^[a-z0-9]{26}$'),
   binding_id text references plane_git_repositories(binding_id) on delete set null,
-  base_worker_id text not null,
+  base_worker_id text,
   team_id text not null,
   cell_id text not null,
   provider text not null check (provider ~ '^[a-z][a-z0-9-]{1,31}$'),
@@ -2573,8 +2624,18 @@ create table if not exists plane_git_previews (
   head_branch text check (head_branch is null or length(head_branch) <= 255),
   head_sha text not null check (head_sha ~ '^[0-9a-f]{40}$'),
   approved_sha text check (approved_sha is null or approved_sha ~ '^[0-9a-f]{40}$'),
-  worker_id text not null,
-  worker_name text not null check (worker_name ~ '^pr-[0-9]+--[a-z0-9-]+$'),
+  worker_id text,
+  worker_name text check (worker_name is null or worker_name ~ '^pr-[0-9]+--[a-z0-9-]+$'),
+  target_type text not null default 'worker' check (target_type in ('worker','app')),
+  base_container_id text,
+  base_container_name text,
+  preview_container_id text,
+  preview_container_name text,
+  port_name text check (
+    port_name is null or port_name ~ '^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$'
+  ),
+  hidden_environment_id text,
+  last_activity_at timestamptz,
   hostname text not null,
   access_mode text not null check (access_mode in ('TOKEN','PUBLIC')),
   access_token text check (access_token is null or access_token like 'enc:v1:%'),
@@ -2582,7 +2643,7 @@ create table if not exists plane_git_previews (
     access_token_sha256 is null or access_token_sha256 ~ '^[0-9a-f]{64}$'
   ),
   status text not null check (status in (
-    'AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING',
+    'AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING',
     'CLOSED','EXPIRED','DELETED','ORPHANED'
   )),
   status_reason text check (status_reason is null or length(status_reason) <= 512),
@@ -2593,19 +2654,161 @@ create table if not exists plane_git_previews (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   closed_at timestamptz,
+  constraint plane_git_previews_target_shape_check check (
+    (
+      target_type = 'worker'
+      and base_worker_id is not null
+      and worker_id is not null
+      and worker_name is not null
+      and base_container_id is null
+      and base_container_name is null
+      and preview_container_id is null
+      and preview_container_name is null
+      and port_name is null
+      and hidden_environment_id is null
+      and last_activity_at is null
+    ) or (
+      target_type = 'app'
+      and base_worker_id is null
+      and worker_id is null
+      and worker_name is null
+      and base_container_id is not null
+      and base_container_name is not null
+    )
+  ),
   check ((access_mode = 'TOKEN') = (access_token_sha256 is not null))
 );
+-- Existing databases may have the pre-app Worker shape. Add the target columns
+-- and relax the Worker-only NOT NULLs before the shape check is enforced.
+alter table plane_git_previews add column if not exists target_type text;
+update plane_git_previews set target_type='worker' where target_type is null;
+alter table plane_git_previews alter column target_type set default 'worker';
+alter table plane_git_previews alter column target_type set not null;
+alter table plane_git_previews alter column base_worker_id drop not null;
+alter table plane_git_previews alter column worker_id drop not null;
+alter table plane_git_previews alter column worker_name drop not null;
+alter table plane_git_previews add column if not exists base_container_id text;
+alter table plane_git_previews add column if not exists base_container_name text;
+alter table plane_git_previews add column if not exists preview_container_id text;
+alter table plane_git_previews add column if not exists preview_container_name text;
+alter table plane_git_previews add column if not exists port_name text check (
+  port_name is null or port_name ~ '^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$'
+);
+alter table plane_git_previews add column if not exists hidden_environment_id text;
+alter table plane_git_previews add column if not exists last_activity_at timestamptz;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_previews_target_type_check'
+       and conrelid = 'plane_git_previews'::regclass
+  ) then
+    alter table plane_git_previews
+      add constraint plane_git_previews_target_type_check
+      check (target_type in ('worker','app'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_previews_target_shape_check'
+       and conrelid = 'plane_git_previews'::regclass
+  ) then
+    alter table plane_git_previews
+      add constraint plane_git_previews_target_shape_check check (
+        (
+          target_type = 'worker'
+          and base_worker_id is not null
+          and worker_id is not null
+          and worker_name is not null
+          and base_container_id is null
+          and base_container_name is null
+          and preview_container_id is null
+          and preview_container_name is null
+          and port_name is null
+          and hidden_environment_id is null
+          and last_activity_at is null
+        ) or (
+          target_type = 'app'
+          and base_worker_id is null
+          and worker_id is null
+          and worker_name is null
+          and base_container_id is not null
+          and base_container_name is not null
+        )
+      );
+  end if;
+end
+$$;
+-- `IDLE_STOPPED` is a live, resource-owning app state. Replace the Worker-only
+-- status constraint on an existing database in place.
+do $$
+begin
+  if exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_previews_status_check'
+       and conrelid = 'plane_git_previews'::regclass
+       and pg_get_constraintdef(oid) not like '%IDLE_STOPPED%'
+  ) then
+    alter table plane_git_previews drop constraint plane_git_previews_status_check;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_previews_status_check'
+       and conrelid = 'plane_git_previews'::regclass
+  ) then
+    alter table plane_git_previews
+      add constraint plane_git_previews_status_check
+      check (status in (
+        'AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING',
+        'CLOSED','EXPIRED','DELETED','ORPHANED'
+      ));
+  end if;
+end
+$$;
+-- Live uniqueness and the sweep index cover IDLE_STOPPED because a stopped
+-- preview still owns its record, hostname, image and ephemeral volumes.
+do $$
+begin
+  if exists (
+    select 1 from pg_indexes
+     where schemaname = current_schema()
+       and indexname = 'plane_git_previews_live'
+       and indexdef not like '%IDLE_STOPPED%'
+  ) then
+    drop index plane_git_previews_live;
+  end if;
+  if exists (
+    select 1 from pg_indexes
+     where schemaname = current_schema()
+       and indexname = 'plane_git_previews_live_worker'
+       and indexdef not like '%IDLE_STOPPED%'
+  ) then
+    drop index plane_git_previews_live_worker;
+  end if;
+  if exists (
+    select 1 from pg_indexes
+     where schemaname = current_schema()
+       and indexname = 'plane_git_previews_sweep'
+       and indexdef not like '%IDLE_STOPPED%'
+  ) then
+    drop index plane_git_previews_sweep;
+  end if;
+end
+$$;
 create unique index if not exists plane_git_previews_live
   on plane_git_previews (binding_id, pr_number)
-  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
+  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING');
 create unique index if not exists plane_git_previews_live_worker
   on plane_git_previews (worker_id)
-  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
+  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING');
+create unique index if not exists plane_git_previews_live_app
+  on plane_git_previews (preview_container_id)
+  where target_type='app'
+    and status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING');
 create index if not exists plane_git_previews_team
   on plane_git_previews (team_id, status);
 create index if not exists plane_git_previews_sweep
   on plane_git_previews (expires_at)
-  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','TEARDOWN_PENDING');
+  where status in ('AWAITING_APPROVAL','QUOTA_BLOCKED','BLOCKED','ACTIVE','IDLE_STOPPED','TEARDOWN_PENDING');
 
 -- Commit-status outbox. Deploy state changes enqueue one row per
 -- (provider, repository, commit, context); the oldest pending row is claimed

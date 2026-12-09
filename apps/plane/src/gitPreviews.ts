@@ -43,6 +43,7 @@ export const PREVIEW_LIVE_STATUSES = [
   'QUOTA_BLOCKED',
   'BLOCKED',
   'ACTIVE',
+  'IDLE_STOPPED',
   'TEARDOWN_PENDING',
 ] as const
 export const PREVIEW_TERMINAL_STATUSES = ['CLOSED', 'EXPIRED', 'DELETED', 'ORPHANED'] as const
@@ -52,6 +53,10 @@ export type PreviewTeardownReason = (typeof PREVIEW_TERMINAL_STATUSES)[number]
 
 export const DEFAULT_PREVIEW_TTL_SECONDS = 7 * 24 * 60 * 60
 export const DEFAULT_PREVIEWS_MAX = 10
+export const DEFAULT_APP_PREVIEWS_MAX = 3
+export const DEFAULT_APP_PREVIEW_IDLE_STOP_SECONDS = 24 * 60 * 60
+export const APP_PREVIEW_INSTANCE_PRESETS = ['lite', 'basic'] as const
+export const APP_PREVIEW_VOLUME_MODES = ['NONE', 'EPHEMERAL'] as const
 
 /** Worker-name / hostname-label shape reserved for previews. */
 export const PREVIEW_LABEL = /^pr-[0-9]+--/

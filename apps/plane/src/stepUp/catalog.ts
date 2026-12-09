@@ -693,6 +693,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Change container rollback retention',
       [`PUT ${CONTAINER}/rollback-settings`],
     ],
+    [
+      'containers.git.preview_settings.set',
+      'medium',
+      'Change standalone app preview settings',
+      [`PUT ${CONTAINER}/git-deploy/preview-settings`],
+    ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [
       'containers.var.delete',
