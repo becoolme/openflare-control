@@ -271,7 +271,6 @@ async function submit() {
       </NuxtLink>
       <article
         class="card nc-src nc-upload"
-        :class="{ off: buildsKnown && !buildsEnabled }"
         :data-builds="buildsKnown ? (buildsEnabled ? 'enabled' : 'disabled') : 'loading'"
         data-upload-card
       >
@@ -521,9 +520,6 @@ async function submit() {
 }
 .nc-upload {
   grid-column: 1 / -1;
-}
-.nc-upload.off {
-  opacity: 0.75;
 }
 .nc-upload-top,
 .nc-cmd {
