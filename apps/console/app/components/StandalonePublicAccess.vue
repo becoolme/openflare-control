@@ -251,17 +251,21 @@ function listenerLabel(p: ContainerPublicPort): string {
       editing?.existing ? `Allow-list for ${editing?.portName}` : `Expose ${editing?.portName}`
     }}</template>
     <div v-if="editing" class="dlg-body">
-      <p class="muted" style="font-size: 13px; margin: 0">
-        Only these source addresses can connect. One IP or CIDR per line, e.g.
-        <span class="mono">203.0.113.7/32</span>. Traffic is not encrypted by OpenFlare; use the
-        database's own TLS or a strong password.
+      <p class="dlg-hint">
+        Only these source ranges can connect. Use CIDR notation (address/prefix), one entry per
+        line:
+        <span class="mono">203.0.113.5/32</span> allows one IPv4 address (use
+        <span class="mono">/128</span> for one IPv6 address).
+        <span class="mono">0.0.0.0/0</span> (IPv4) or <span class="mono">::/0</span> (IPv6) allows
+        everyone and requires explicit confirmation. Raw TCP goes straight to your service, with no
+        OpenFlare edge filtering or TLS termination.
       </p>
       <textarea
         v-model="editing.cidrs"
         class="inp mono"
         rows="4"
         aria-label="Allowed CIDRs"
-        placeholder="203.0.113.7/32"
+        placeholder="203.0.113.5/32"
         spellcheck="false"
       />
       <ul v-if="cidrErrors.length" role="alert" class="nc-errs">
@@ -269,12 +273,16 @@ function listenerLabel(p: ContainerPublicPort): string {
       </ul>
       <template v-if="wide">
         <UiBanner tone="warn" icon="warn"
-          ><b>0.0.0.0/0</b> or <b>::/0</b> lets anyone on the internet reach this port and try
-          passwords. The change is recorded in the audit log.</UiBanner
+          ><b>0.0.0.0/0</b> or <b>::/0</b> allows anyone on the internet to connect directly to this
+          service. The change is recorded in the audit log.</UiBanner
         >
         <label class="csf-check"
-          ><input v-model="editing.confirm" type="checkbox" aria-label="Confirm open to internet" />
-          I understand this port will be open to the whole internet</label
+          ><input
+            v-model="editing.confirm"
+            type="checkbox"
+            aria-label="I understand anyone on the internet can connect directly to this port"
+          />
+          I understand anyone on the internet can connect directly to this port</label
         >
       </template>
       <div class="dlg-acts">
