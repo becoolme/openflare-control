@@ -76,7 +76,7 @@ describe.skipIf(!run)('ui lint crawl', () => {
     await api(h.consolePort, 'POST', `${base}/hyperdrive`, {
       teamId: team,
       name: 'lint-h',
-      origin: 'postgres://db.internal:5432/shop',
+      origin: 'postgres://db.example.com:5432/shop',
     })
     if (OUT) mkdirSync(OUT, { recursive: true })
   }, 120_000)

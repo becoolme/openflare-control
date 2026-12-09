@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "id": "traffic-analytics",
+  "version": 1,
+  "owner": "traffic-analytics",
+  "operations": [
+    {
+      "id": "traffic.analytics.read",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics",
+      "source": "traffic/routes.ts#registerTrafficRoutes",
+      "input": [],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/traffic/schema.test.ts",
+        "apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"
+      ],
+      "description": "Per-hostname traffic analytics with minute/hour/day buckets, top paths and countries. The query validator bounds the range and Top N; the e2e suite ingests real snapshots through the authenticated cell endpoint and reads the management API."
+    },
+    {
+      "id": "traffic.settings.read",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "source": "traffic/routes.ts#registerTrafficRoutes",
+      "input": [],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"],
+      "description": "Per-project Top Paths opt-in listing."
+    },
+    {
+      "id": "traffic.settings.write",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "source": "traffic/routes.ts#registerTrafficRoutes",
+      "input": [],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": ["apps/plane/src/traffic/trafficAnalytics.e2e.test.ts"],
+      "description": "Turns Top Paths on or off for one project. Off deletes the stored path rows in the same transaction."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "traffic.settings.write",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "io": "body",
+      "fields": ["projectId", "topPathsEnabled"],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in traffic/schema.ts; the e2e suite drives both values through the real HTTP route."
+    },
+    {
+      "operation": "traffic.analytics.read",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics",
+      "io": "query",
+      "fields": ["hostname", "from", "to", "granularity", "top"],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production query zod schema in traffic/schema.ts, reused by the handler and the OpenAPI registry; apps/plane/src/traffic/schema.test.ts covers the Top N and granularity bounds."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "traffic.analytics.read",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics",
+      "fields": [
+        "teamId",
+        "hostname",
+        "from",
+        "to",
+        "granularity",
+        "approximate",
+        "topPathsEnabled",
+        "totals.requests",
+        "totals.bytesIn",
+        "totals.bytesOut",
+        "totals.visitors",
+        "totals.requestsByStatus.1xx",
+        "totals.requestsByStatus.2xx",
+        "totals.requestsByStatus.3xx",
+        "totals.requestsByStatus.4xx",
+        "totals.requestsByStatus.5xx",
+        "totals.requestsByMethod.GET",
+        "totals.requestsByMethod.HEAD",
+        "totals.requestsByMethod.POST",
+        "totals.requestsByMethod.PUT",
+        "totals.requestsByMethod.PATCH",
+        "totals.requestsByMethod.DELETE",
+        "totals.requestsByMethod.OPTIONS",
+        "totals.requestsByMethod.OTHER",
+        "points[].t",
+        "points[].requests",
+        "points[].bytesIn",
+        "points[].bytesOut",
+        "points[].visitors",
+        "points[].status.1xx",
+        "points[].status.2xx",
+        "points[].status.3xx",
+        "points[].status.4xx",
+        "points[].status.5xx",
+        "points[].methods.GET",
+        "points[].methods.HEAD",
+        "points[].methods.POST",
+        "points[].methods.PUT",
+        "points[].methods.PATCH",
+        "points[].methods.DELETE",
+        "points[].methods.OPTIONS",
+        "points[].methods.OTHER",
+        "points[].approximate",
+        "hosts[].hostname",
+        "hosts[].requests",
+        "hosts[].bytesIn",
+        "hosts[].bytesOut",
+        "hosts[].visitors",
+        "hosts[].approximate",
+        "topPaths[].path",
+        "topPaths[].requests",
+        "topPaths[].bytesOut",
+        "topCountries[].country",
+        "topCountries[].requests"
+      ],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in traffic/routes.ts/openapi registry; apps/plane/src/traffic/trafficAnalytics.e2e.test.ts ingests snapshots through the authenticated cell route and asserts the management readback."
+    },
+    {
+      "operation": "traffic.settings.read",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "fields": [
+        "teamId",
+        "projects[].projectId",
+        "projects[].projectName",
+        "projects[].topPathsEnabled",
+        "projects[].updatedAt"
+      ],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema; the e2e suite reads the settings surface after opt-in."
+    },
+    {
+      "operation": "traffic.settings.write",
+      "method": "PUT",
+      "path": "/api/v1/teams/{teamId}/analytics/settings",
+      "fields": [
+        "deletedPaths",
+        "setting.projectId",
+        "setting.projectName",
+        "setting.topPathsEnabled",
+        "setting.updatedAt"
+      ],
+      "owner": "traffic-analytics",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema; the e2e suite opts in, opts out and asserts deleted paths."
+    }
+  ]
+}

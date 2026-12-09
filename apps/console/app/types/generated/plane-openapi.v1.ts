@@ -740,6 +740,88 @@ export type Team = {
   }
 }
 
+export type TrafficAnalytics = {
+  teamId: string
+  hostname: string | null
+  from: number
+  to: number
+  granularity: 'minute' | 'hour' | 'day'
+  approximate: boolean
+  topPathsEnabled: boolean
+  totals: {
+    requests: number
+    bytesIn: number
+    bytesOut: number
+    visitors: number
+    requestsByStatus: {
+      '1xx': number
+      '2xx': number
+      '3xx': number
+      '4xx': number
+      '5xx': number
+    }
+    requestsByMethod: {
+      GET: number
+      HEAD: number
+      POST: number
+      PUT: number
+      PATCH: number
+      DELETE: number
+      OPTIONS: number
+      OTHER: number
+    }
+  }
+  points: Array<{
+    t: number
+    requests: number
+    bytesIn: number
+    bytesOut: number
+    visitors: number
+    status: {
+      '1xx': number
+      '2xx': number
+      '3xx': number
+      '4xx': number
+      '5xx': number
+    }
+    methods: {
+      GET: number
+      HEAD: number
+      POST: number
+      PUT: number
+      PATCH: number
+      DELETE: number
+      OPTIONS: number
+      OTHER: number
+    }
+    approximate: boolean
+  }>
+  hosts: Array<{
+    hostname: string
+    requests: number
+    bytesIn: number
+    bytesOut: number
+    visitors: number
+    approximate: boolean
+  }>
+  topPaths: Array<{
+    path: string
+    requests: number
+    bytesOut: number
+  }>
+  topCountries: Array<{
+    country: string
+    requests: number
+  }>
+}
+
+export type TrafficAnalyticsSettings = {
+  projectId: string
+  projectName: string
+  topPathsEnabled: boolean
+  updatedAt: string | null
+}
+
 export type VolumeBackup = {
   id: string
   volumeId: string
