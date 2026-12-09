@@ -21,6 +21,10 @@ export const CONTAINER_ROLLBACK_MODES = [
 export type ContainerRollbackMode = (typeof CONTAINER_ROLLBACK_MODES)[number]
 
 export interface ContainerRollbackTarget {
+  /** Deployment lifecycle state. Only an ACTIVE row is a valid rollback target. */
+  status: 'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+  /** False when a pending/corrupt row has no deployable spec. */
+  hasSpec: boolean
   /** False for rows written before deployments froze their full resolved input. */
   frozen: boolean
   /** Bare `sha256:<64 hex>` digest recorded when the deployment was created. */
@@ -39,7 +43,12 @@ export interface ContainerRollbackFacts {
 }
 
 export type ContainerRollbackUnavailableReason =
-  'legacy-deployment' | 'missing-image-digest' | 'image-unavailable' | 'no-rollback-source'
+  | 'deployment-not-active'
+  | 'missing-deployment-spec'
+  | 'legacy-deployment'
+  | 'missing-image-digest'
+  | 'image-unavailable'
+  | 'no-rollback-source'
 
 export interface ContainerRollbackPlan {
   rollbackable: boolean
@@ -62,6 +71,20 @@ export function planContainerRollback(
   target: ContainerRollbackTarget,
   facts: ContainerRollbackFacts
 ): ContainerRollbackPlan {
+  if (target.status !== 'ACTIVE')
+    return {
+      rollbackable: false,
+      mode: null,
+      reason: 'deployment-not-active',
+      explanation: `Deployment status is ${target.status}; only an ACTIVE deployment can be a rollback target.`,
+    }
+  if (!target.hasSpec)
+    return {
+      rollbackable: false,
+      mode: null,
+      reason: 'missing-deployment-spec',
+      explanation: 'This deployment does not contain a deployable spec.',
+    }
   if (!target.frozen)
     return {
       rollbackable: false,

@@ -28921,7 +28921,12 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "BUILDING",
+              "ERROR"
+            ]
           },
           "activeDeploymentId": {
             "type": [
@@ -29177,6 +29182,63 @@
           "active": {
             "type": "boolean"
           },
+          "status": {
+            "type": "string",
+            "enum": [
+              "BUILDING",
+              "ACTIVE",
+              "FAILED",
+              "CANCELED",
+              "SUPERSEDED"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "image",
+              "upload"
+            ]
+          },
+          "sourceRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "message": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "code",
+                  "message"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "freezeState": {
             "type": "string",
             "enum": [
@@ -29203,8 +29265,15 @@
             ]
           },
           "spec": {
-            "type": "object",
-            "properties": {}
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {}
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tlsAudit": {
             "anyOf": [
@@ -29339,6 +29408,11 @@
           "createdBy",
           "createdAt",
           "active",
+          "status",
+          "source",
+          "sourceRef",
+          "buildId",
+          "error",
           "freezeState",
           "imageDigest",
           "envKeys",

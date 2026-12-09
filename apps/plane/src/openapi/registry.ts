@@ -672,7 +672,7 @@ export const Container = named(
     projectName: z.string(),
     environmentName: z.string(),
     environmentId: z.string(),
-    status: z.string(),
+    status: z.enum(['ACTIVE', 'BUILDING', 'ERROR']),
     activeDeploymentId: z.string().nullable(),
     rollbackRetention: z.number().int(),
     spec: z.looseObject({}).nullable(),
@@ -715,11 +715,18 @@ export const ContainerDeployment = named(
     createdBy: z.string().nullable(),
     createdAt: timestamp,
     active: z.boolean(),
+    status: z.enum(['BUILDING', 'ACTIVE', 'FAILED', 'CANCELED', 'SUPERSEDED']),
+    source: z.enum(['image', 'upload']),
+    sourceRef: z.string().nullable(),
+    buildId: z.string().nullable(),
+    error: z
+      .looseObject({ code: z.string().nullable(), message: z.string().nullable() })
+      .nullable(),
     freezeState: z.enum(['legacy', 'frozen']),
     imageDigest: z.string().nullable(),
     envKeys: z.array(z.string()),
     sourceCommit: z.string().nullable(),
-    spec: z.looseObject({}),
+    spec: z.looseObject({}).nullable(),
     tlsAudit: z
       .looseObject({
         version: z.number().int(),
