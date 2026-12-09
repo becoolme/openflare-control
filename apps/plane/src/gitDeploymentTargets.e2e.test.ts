@@ -241,6 +241,7 @@ maybe('git repository binding target generalization', () => {
           await admin.query(`drop database if exists ${database}`)
           break
         } catch {
+          // ignore: the dropped pool may still hold a connection for a moment; retry the drop
           await new Promise((resolve) => setTimeout(resolve, 100))
         }
       }
