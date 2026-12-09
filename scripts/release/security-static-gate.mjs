@@ -207,7 +207,7 @@ const requiredTokens = [
     ],
   },
   {
-    file: 'apps/plane/src/internal/cellRoutes.ts',
+    file: 'apps/plane/src/internal/cellTelemetryRoutes.ts',
     why: 'cell meter ingest cannot attribute usage to workers outside the reporting cell placement history',
     tokens: [
       'plane_worker_placements',
