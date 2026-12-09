@@ -373,20 +373,14 @@ maybe('standalone containers e2e', () => {
         reason: 'deployment-not-active',
       })
 
-      let constraintViolation: unknown = null
-      try {
-        await pool.query(
+      await expect(
+        pool.query(
           `insert into plane_container_deployments
              (deployment_id, container_id, spec, cause, created_by, status, source)
            values ($1,$2,null,'CREATE','test','FAILED','upload')`,
           [`dep_invalid_${suffix}`, pendingContainerId]
         )
-      } catch (error) {
-        constraintViolation = error
-      }
-      expect(String((constraintViolation as Error)?.message)).toContain(
-        'plane_container_deployments_spec_presence'
-      )
+      ).rejects.toThrow('plane_container_deployments_spec_presence')
     } finally {
       await pool.query('delete from plane_containers where container_id = any($1::text[])', [
         [pendingContainerId, failedContainerId],
