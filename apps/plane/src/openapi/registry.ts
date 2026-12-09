@@ -30,6 +30,8 @@ import {
   previewListQuery,
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
+import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
+import { gitDetectionPreviewResponse } from '../appBuildSchemas.js'
 import {
   createNotificationChannelInput,
   patchNotificationChannelInput,
@@ -324,7 +326,7 @@ export const VolumeBackup = named(
     volumeName: z.string(),
     containerName: z.string(),
     opId: z.string().nullable(),
-    kind: z.enum(['manual', 'scheduled', 'pre-deploy']),
+    kind: z.enum(['manual', 'scheduled', 'pre-deploy', 'host-change']),
     status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
     destinationId: z.string().nullable(),
     objectKey: z.string().nullable(),
@@ -863,6 +865,12 @@ export const GitConnection = named(
     bindings: z.number().int().optional(),
   }),
   'A self-hosted forge connection (GitLab, Gitea). The access token is write-only.'
+)
+
+export const GitDetectionPreview = named(
+  'GitDetectionPreview',
+  gitDetectionPreviewResponse,
+  'Clone-free build detection for one GitHub branch and root directory. The plan is advisory; build-time detection is authoritative.'
 )
 
 export const NotificationChannel = named(
@@ -1872,6 +1880,16 @@ export const contracts: Record<string, OperationContract> = {
     description: 'With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
     body: patchGitConnectionInput,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
+  },
+  'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview': {
+    summary: 'Preview app build detection for a GitHub repository',
+    description:
+      'Reads the selected branch tree and the detector allowlist through the GitHub App installation. ' +
+      'No clone, checkout or build job runs; a repository with a Dockerfile also returns its ' +
+      'final-stage `EXPOSE` port as `portHint`. The team must already use the installation through ' +
+      'a repository binding.',
+    query: gitDetectionPreviewQuery,
+    response: GitDetectionPreview,
   },
   // -------------------------------------------------------- notifications
   'GET /api/v1/notifications/event-types': {

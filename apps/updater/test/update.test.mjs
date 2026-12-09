@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../lib/jobs.mjs'
 import { execText as realExecText } from '../lib/proc.mjs'
-import { performUpdate } from '../lib/update.mjs'
+import { performRollback, performUpdate } from '../lib/update.mjs'
 import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
 const baseServices = [
@@ -113,12 +113,13 @@ function requirementsText({ extraEnv = [], requiredFiles = [], reconcileRequired
   )}\n`
 }
 
-function deploymentEnv(configRoot, envFile, { pinTag = 'v0.7.4' } = {}) {
+function deploymentEnv(configRoot, envFile, { pinTag = 'v0.7.4', ofctlPath = null } = {}) {
   return [
     '# authoritative external deployment configuration',
     `OPENFLARE_IMAGE_TAG=${pinTag}`,
     `OPENFLARE_CONFIG_ROOT=${configRoot}`,
     `OPENFLARE_ENV_FILE=${envFile}`,
+    ...(ofctlPath ? [`OPENFLARE_OFCTL_PATH=${ofctlPath}`] : []),
     'POSTGRES_PASSWORD=postgres-secret',
     'REDIS_PASSWORD=redis-secret',
     'OF_CACHE_PURGE_TOKEN=purge-token-secret',
@@ -141,6 +142,7 @@ async function makeDeployment({
   requirements = requirementsText(),
   reconcileScript = true,
   pinTag = 'v0.7.4',
+  ofctlPath = null,
 } = {}) {
   const repo = await mkdtemp(join(tmpdir(), 'openflare-update-repo-'))
   const configRoot = await mkdtemp(join(tmpdir(), 'openflare-update-config-'))
@@ -155,7 +157,9 @@ async function makeDeployment({
       '// fixture; performUpdate mocks its execution\n'
     )
   }
-  await writeFile(envFile, deploymentEnv(configRoot, envFile, { pinTag }), { mode: 0o600 })
+  await writeFile(envFile, deploymentEnv(configRoot, envFile, { pinTag, ofctlPath }), {
+    mode: 0o600,
+  })
   const initialDigestLines = [
     ...new Set(existingServices.map((service) => fixtureImage(service, 'v0.7.4'))),
   ].map((image) => {
@@ -406,7 +410,9 @@ function makeExecMock(
     // tests can model the stranded-pin divergence honestly. Either a single
     // tag for every service or a per-service map for mixed-version states.
     runningVersion = 'v0.7.4',
+    dockerRuntimes = '{"runsc":{},"runc":{}}',
     initiallyMissingImages = [],
+    schemaChanges = [],
   } = {}
 ) {
   const calls = []
@@ -443,6 +449,9 @@ function makeExecMock(
     }
     if (cmd === 'node') {
       return { stdout: 'reconcile fixture ok\n', stderr: '' }
+    }
+    if (cmd === 'docker' && args[0] === 'info' && args.includes('{{json .Runtimes}}')) {
+      return { stdout: `${dockerRuntimes}\n`, stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
       const image = args[2]
@@ -490,6 +499,14 @@ function makeExecMock(
       return { stdout: 'sha256:beefbeefbeef\n', stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'run') {
+      if (args.at(-1) === '/app/lib/ofctlRefreshHelper.mjs') {
+        const env = args.filter((arg, index) => args[index - 1] === '-e')
+        const target = env.find((entry) => entry.startsWith('OPENFLARE_OFCTL_TARGET='))
+        return {
+          stdout: `ofctl: replaced with ${target?.split('=')[1] ?? 'unknown'} (sha256:${'a'.repeat(64)})\n`,
+          stderr: '',
+        }
+      }
       return { stdout: 'helper-container-id\n', stderr: '' }
     }
     if (cmd === 'docker' && (args[0] === 'stop' || args[0] === 'rm')) {
@@ -498,8 +515,17 @@ function makeExecMock(
     if (cmd === 'git') {
       if (args.includes('cat-file')) return { stdout: '', stderr: '' }
       if (args.includes('show')) return { stdout: requirements ?? '', stderr: '' }
+      if (args.includes('diff')) {
+        return {
+          stdout: schemaChanges.length ? `${schemaChanges.join('\n')}\n` : '',
+          stderr: '',
+        }
+      }
       if (args.includes('rev-parse') && args.includes('--is-inside-work-tree')) {
         return { stdout: 'true\n', stderr: '' }
+      }
+      if (args.includes('rev-parse') && args.includes('HEAD')) {
+        return { stdout: `${FIXTURE_TAG_COMMIT}\n`, stderr: '' }
       }
       if (args.includes('rev-parse') && args.some((arg) => arg.includes('^{commit}'))) {
         return { stdout: `${FIXTURE_TAG_COMMIT}\n`, stderr: '' }
@@ -575,6 +601,90 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     pollIntervalMs: 5,
   })
   return { job: await store.get(job.id), mock, state, sigstore }
+}
+
+function fixtureDigestEntries(services, tag) {
+  return [...new Set(services.map((service) => fixtureImage(service, tag)))].map((image) => {
+    const repositoryDigest = `${imageRepositoryForTest(image)}@sha256:${createHash('sha256')
+      .update(image)
+      .digest('hex')}`
+    return {
+      image,
+      repositoryDigest,
+      repositoryDigests: [repositoryDigest],
+      digest: repositoryDigest.slice(repositoryDigest.indexOf('@') + 1),
+    }
+  })
+}
+
+function digestRecordText(entries) {
+  return `${entries.map((entry) => `${entry.image} ${entry.repositoryDigest}`).join('\n')}\n`
+}
+
+/** Seed a completed update job (v0.8.0 from v0.7.4) and drive an
+ *  operator-triggered rollback back to v0.7.4. The deployment env pin is
+ *  v0.8.0, matching what the recorded update left behind. */
+async function runRollback(deployment, { mockOptions = {}, sourceOverrides = {} } = {}) {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-rollback-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const previousDigestEntries = fixtureDigestEntries(existingServices, 'v0.7.4')
+  const source = await store.create('v0.8.0')
+  source.status = 'SUCCEEDED'
+  source.step = 'done'
+  source.finishedAt = new Date().toISOString()
+  source.result = {
+    previousVersion: 'v0.7.4',
+    backupFile: join(state, 'backups', 'source-postgres.sql'),
+    backupEncrypted: true,
+    updatedServices: targetServices.filter((service) => service !== 'updater'),
+    pulledServices: [],
+    verifiedServices: [],
+  }
+  source.imageDigests = {
+    previous: {
+      version: 'v0.7.4',
+      services: existingServices,
+      images: previousDigestEntries.map((entry) => entry.image),
+      entries: previousDigestEntries,
+      file: join(state, 'image-digests', 'source-previous-image-digests.txt'),
+      recordedAt: new Date().toISOString(),
+    },
+  }
+  Object.assign(source, sourceOverrides)
+  await store.save(source)
+
+  // The successful update moved the canonical record forward. A verified
+  // rollback must put the previous release's evidence back.
+  await writeFile(
+    join(deployment.configRoot, 'image-digests.txt'),
+    digestRecordText(fixtureDigestEntries(existingServices, 'v0.8.0'))
+  )
+
+  const job = await store.create('v0.7.4')
+  job.kind = 'rollback'
+  job.fromVersion = 'v0.8.0'
+  job.sourceUpdateJobId = source.id
+  await store.save(job)
+
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    target: 'v0.8.0',
+    stateDir: state,
+    ...mockOptions,
+  })
+  await performRollback(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl: mock.execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+    sourceJob: await store.get(source.id),
+  })
+  return { job: await store.get(job.id), mock, state, source }
 }
 
 test('missing release digest evidence fails preflight before backup, checkout, or env mutation', async () => {
@@ -878,7 +988,12 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   // cannot strand it between stop and create. The helper runs the updater
   // image's own selfRefreshHelper entrypoint so the compose recreate is
   // driven — and its outcome evidenced — from outside the dying container.
-  const helper = calls.find((call) => call.cmd === 'docker' && call.args[0] === 'run')
+  const helper = calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.includes('/app/lib/selfRefreshHelper.mjs')
+  )
   assert.ok(helper, 'expected a detached docker run helper')
   const hargs = helper.args
   assert.ok(hargs.includes('-d'))
@@ -926,6 +1041,48 @@ test('performUpdate uses the external env file, validates requirements, reconcil
     'updater self-refresh happens after the core release train converges'
   )
 
+  // The host CLI is refreshed by its own one-shot helper from the target
+  // updater image. The running updater may have been created by an older
+  // compose file without a CLI mount, so the helper supplies the dedicated
+  // mount itself.
+  const ofctlHelper = calls.find(
+    (call) =>
+      call.cmd === 'docker' &&
+      call.args[0] === 'run' &&
+      call.args.includes('/app/lib/ofctlRefreshHelper.mjs')
+  )
+  assert.ok(ofctlHelper, 'expected a one-shot ofctl refresh helper')
+  assert.equal(ofctlHelper.timeoutMs, 300_000, 'ofctl download+verification is bounded')
+  assert.ok(ofctlHelper.args.includes('--rm'))
+  assert.equal(ofctlHelper.args[ofctlHelper.args.indexOf('--entrypoint') + 1], 'node')
+  const ofctlVolumes = ofctlHelper.args.flatMap((arg, index) =>
+    arg === '-v' ? [ofctlHelper.args[index + 1]] : []
+  )
+  assert.ok(
+    ofctlVolumes.includes('/usr/local/bin:/run/openflare-ofctl'),
+    'the default install directory is mounted for exactly this replacement'
+  )
+  assert.ok(ofctlVolumes.includes(`${configRoot}:${configRoot}:ro`))
+  const ofctlEnv = (name) =>
+    ofctlHelper.args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1) ?? null
+  assert.equal(ofctlEnv('OPENFLARE_OFCTL_TARGET'), 'v0.8.0')
+  assert.equal(ofctlEnv('OPENFLARE_OFCTL_MOUNT'), '/run/openflare-ofctl')
+  assert.equal(ofctlEnv('OPENFLARE_OFCTL_DESTINATION'), 'ofctl')
+  assert.equal(
+    ofctlEnv('OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS'),
+    null,
+    'the unsigned-evidence hatch never reaches the root-executed CLI replacement'
+  )
+  assert.equal(ofctlHelper.args.at(-2), fixtureImage('updater', 'v0.8.0'))
+  assert.ok(
+    finished.log.some((line) => line.includes('ofctl: replaced with v0.8.0')),
+    'the verified replacement is visible in the job log'
+  )
+  assert.ok(
+    calls.indexOf(ofctlHelper) < calls.indexOf(helper),
+    'the CLI is refreshed from the converged target image before the updater self-refresh'
+  )
+
   // Git runs as root inside the container against a host-owned checkout; every
   // invocation must carry the per-repo safe.directory override.
   const gitCalls = calls.filter((call) => call.cmd === 'git')
@@ -933,6 +1090,59 @@ test('performUpdate uses the external env file, validates requirements, reconcil
   for (const call of gitCalls) {
     assert.deepEqual(call.args.slice(0, 2), ['-c', `safe.directory=${repo}`])
   }
+})
+
+test('an ofctl replacement failure is logged without failing the successful upgrade', async () => {
+  const deployment = await makeDeployment({ ofctlPath: '/opt/openflare/bin/ofctl' })
+  const state = await mkdtemp(join(tmpdir(), 'openflare-update-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const job = await store.create('v0.8.0')
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    stateDir: state,
+  })
+  const execTextImpl = async (cmd, args, options = {}) => {
+    if (cmd === 'docker' && args[0] === 'run' && args.includes('/app/lib/ofctlRefreshHelper.mjs')) {
+      assert.ok(
+        args.includes('/opt/openflare/bin:/run/openflare-ofctl'),
+        'the env-recorded CLI directory is the only writable host mount'
+      )
+      const error = new Error(
+        'docker run ofctl helper failed (exit 1): ofctl: replacement failed: OFCTL_CHECKSUM_MISMATCH: refusing to replace the installed CLI'
+      )
+      error.code = 1
+      error.stderr = 'ofctl: replacement failed: OFCTL_CHECKSUM_MISMATCH'
+      throw error
+    }
+    return mock.execTextImpl(cmd, args, options)
+  }
+
+  await performUpdate(job, store, {
+    sigstore: await sharedFixtureCosign(),
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    fetchImpl: releaseDigestFixtureFetchForUrl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+  })
+
+  const finished = await store.get(job.id)
+  assert.equal(finished.status, 'SUCCEEDED', 'the platform update result is not rewritten')
+  assert.ok(
+    finished.log.some(
+      (line) =>
+        line.includes('ofctl: replacement failed') &&
+        line.includes('OFCTL_CHECKSUM_MISMATCH') &&
+        line.includes("stale-release notice in 'ofctl upgrade'")
+    ),
+    'the failed CLI replacement is explicit in the job log and names the fallback'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
 })
 
 test('preflight pulls a missing pull-only git-builder image before digest evidence capture', async () => {
@@ -1856,7 +2066,12 @@ test('the self-refresh pending state is durable before the helper container star
   })
   let jobFileAtHelperStart = null
   const execTextImpl = async (cmd, args, options = {}) => {
-    if (cmd === 'docker' && args[0] === 'run' && jobFileAtHelperStart === null) {
+    if (
+      cmd === 'docker' &&
+      args[0] === 'run' &&
+      args.includes('/app/lib/selfRefreshHelper.mjs') &&
+      jobFileAtHelperStart === null
+    ) {
       jobFileAtHelperStart = JSON.parse(
         await readFile(join(state, 'jobs', `${job.id}.json`), 'utf8')
       )
@@ -2150,6 +2365,80 @@ test('the Containers overlay activates its profile during initial service discov
   assert.equal(serviceConfigCalls[2].env.COMPOSE_PROFILES, 'update,customfuture,containers')
 })
 
+test('shared trust mode refuses upgrades when installer quota proof is missing', async () => {
+  const deployment = await makeDeployment()
+  const env = await readFile(deployment.envFile, 'utf8')
+  await writeFile(
+    deployment.envFile,
+    `${env}OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OPENFLARE_TRUST_MODE=shared
+OF_STANDALONE_RUNTIME=runsc
+`,
+    { mode: 0o600 }
+  )
+  const { job: finished, mock } = await runUpdate(deployment)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /OF_STANDALONE_ENFORCE_DISK_QUOTA=1/)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0,
+    'trust failure happens before checkout'
+  )
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'docker' && call.args.includes('up')).length,
+    0,
+    'trust failure happens before compose mutation'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+})
+
+test('shared trust mode requires runsc in the env file and live dockerd runtime list', async () => {
+  const deployment = await makeDeployment()
+  const env = await readFile(deployment.envFile, 'utf8')
+  const standaloneEnv = `${env}OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OPENFLARE_TRUST_MODE=shared
+OF_STANDALONE_ENFORCE_DISK_QUOTA=1
+`
+  await writeFile(
+    deployment.envFile,
+    `${standaloneEnv}OF_STANDALONE_RUNTIME=runc
+`,
+    { mode: 0o600 }
+  )
+  const runcResult = await runUpdate(deployment)
+  assert.equal(runcResult.job.status, 'FAILED')
+  assert.equal(runcResult.job.step, 'preflight')
+  assert.match(runcResult.job.error, /requires OF_STANDALONE_RUNTIME=runsc/)
+
+  await writeFile(
+    deployment.envFile,
+    `${standaloneEnv}OF_STANDALONE_RUNTIME=runsc
+`,
+    { mode: 0o600 }
+  )
+  const missingRuntimeResult = await runUpdate(deployment, 'v0.8.0', {
+    dockerRuntimes: '{"runc":{}}',
+  })
+  assert.equal(missingRuntimeResult.job.status, 'FAILED')
+  assert.equal(missingRuntimeResult.job.step, 'preflight')
+  assert.match(missingRuntimeResult.job.error, /live Docker runtime list does not include/)
+
+  const successResult = await runUpdate(deployment)
+  assert.equal(successResult.job.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.match(finalEnv, /^OPENFLARE_TRUST_MODE=shared$/m)
+  assert.match(finalEnv, /^OF_STANDALONE_RUNTIME=runsc$/m)
+  assert.match(finalEnv, /^OF_STANDALONE_ENFORCE_DISK_QUOTA=1$/m)
+  const dockerInfoCalls = successResult.mock.calls.filter(
+    (call) =>
+      call.cmd === 'docker' && call.args[0] === 'info' && call.args.includes('{{json .Runtimes}}')
+  )
+  assert.equal(dockerInfoCalls.length, 1, 'shared mode rechecks the live dockerd runtime list')
+})
+
 test('an update to a release without the Containers overlay is refused in preflight', async () => {
   const deployment = await makeDeployment()
   const env = await readFile(deployment.envFile, 'utf8')
@@ -2282,4 +2571,98 @@ test('preflight refuses to mix stable and rc release tracks before mutation', as
     false,
     'no mutating backup starts after the track-mismatch refusal'
   )
+})
+
+test('operator-triggered rollback restores the recorded previous release and digest evidence', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, mock } = await runRollback(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(finished.kind, 'rollback')
+  assert.equal(finished.step, 'done')
+  assert.equal(finished.targetVersion, 'v0.7.4')
+  assert.equal(finished.fromVersion, 'v0.8.0')
+  assert.equal(finished.result.rolledBackFrom, 'v0.8.0')
+  assert.equal(finished.result.backupEncrypted, true)
+  assert.equal(finished.rollback.verified, true)
+  assert.equal(finished.rollback.targetVersion, 'v0.7.4')
+  assert.equal(finished.rollback.digestRecordRestored, true)
+  assert.ok(finished.rollback.verifiedServices.includes('plane'))
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+  const canonical = await readFile(join(deployment.configRoot, 'image-digests.txt'), 'utf8')
+  assert.match(canonical, /openflare-plane:v0\.7\.4/)
+  assert.doesNotMatch(canonical, /openflare-plane:v0\.8\.0/)
+  assert.ok(
+    mock.calls.some(
+      (call) =>
+        call.cmd === 'git' &&
+        call.args.includes('checkout') &&
+        call.args.at(-1) === 'refs/tags/v0.7.4'
+    ),
+    'the deployment checkout moves to the recorded previous release tag'
+  )
+  assert.ok(
+    mock.calls.some((call) => call.cmd === 'node'),
+    'the previous release reconcile hook ran before services were recreated'
+  )
+})
+
+test('a failed operator-triggered rollback leaves a consistent FAILED job record', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, source } = await runRollback(deployment, {
+    mockOptions: { psRows: healthyRows({ failed: ['of-host'] }) },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'rollback')
+  assert.equal(finished.rollback.verified, false)
+  assert.equal(finished.rollback.targetVersion, 'v0.7.4')
+  assert.match(finished.rollback.error, /rollback runtime: services failed convergence: of-host/)
+  assert.match(finished.error, /ROLLBACK FAILED/)
+  assert.match(finished.error, /manual intervention required/)
+  assert.ok(
+    finished.error.includes(source.result.backupFile),
+    'the failed job points at the pre-upgrade backup'
+  )
+  assert.equal(finished.finishedAt !== undefined, true)
+})
+
+test('operator-triggered rollback refuses before mutation when the plane schema moved', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const {
+    job: finished,
+    mock,
+    source,
+  } = await runRollback(deployment, {
+    mockOptions: { schemaChanges: ['apps/plane/src/schema.sql'] },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /database migrations/)
+  assert.match(finished.error, /never restored automatically/)
+  assert.ok(finished.error.includes(source.result.backupFile))
+  assert.equal(
+    mock.calls.some((call) => call.cmd === 'git' && call.args.includes('checkout')),
+    false,
+    'the schema refusal happens before the checkout moves'
+  )
+  assert.equal(
+    mock.calls.some((call) => call.cmd === 'docker' && call.args.includes('up')),
+    false,
+    'no compose mutation happens after the schema refusal'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
+test('operator-triggered rollback refuses a source job whose recorded target does not match', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished } = await runRollback(deployment, {
+    sourceOverrides: { result: { previousVersion: 'v0.6.0' } },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /does not match the recorded update evidence/)
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
 })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { RunnerError } from '../lib/errors.mjs'
+import { RunnerError, validateGitDeploymentJob, Redactor } from 'openflare-runner-core'
 import {
   gitBaseEnvironment,
   gitHubAuthEnvironment,
@@ -8,10 +8,8 @@ import {
   GitCloner,
   isSafeCloneRemote,
 } from '../lib/gitClone.mjs'
-import { validateGitDeploymentJob } from '../lib/job.mjs'
 import { GitHubProvider } from '../lib/providers/github.mjs'
 import { DEFAULT_GIT_PROVIDER, GitProviderRegistry } from '../lib/providers/index.mjs'
-import { Redactor } from '../lib/redaction.mjs'
 import { testCommitSha, testInstallationToken, testJob } from './helpers.mjs'
 
 function githubClientMock() {

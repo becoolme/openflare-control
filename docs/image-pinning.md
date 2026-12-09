@@ -180,7 +180,15 @@ implemented end to end:
    discovery treats a release without a well-formed bundle as incomplete —
    unsigned releases go invisible rather than being silently accepted
    (evidence gate `image-digests-train-v2-sigstore`).
-5. Failure is fatal everywhere. The typed error taxonomy distinguishes a
+5. After the platform converges, the updater also verifies and replaces the
+   installed host `ofctl` from the target tag. The published `ofctl.sha256`
+   is checked first, then the `ofctl.sigstore.json` bundle with the same
+   pinned verifier and exact tag identity. Only after both pass are the bytes
+   atomically renamed over the CLI path from the deployment env
+   (`OPENFLARE_OFCTL_PATH`). The unsigned-evidence escape hatch does not
+   apply to this replacement because the CLI executes as root on the host;
+   a failure is logged and leaves the existing binary in place.
+6. Failure is fatal everywhere else. The typed error taxonomy distinguishes a
    missing bundle asset, a malformed bundle, a wrong signer identity, content
    tampering, verifier unavailability/pin mismatch and commit-binding
    mismatches, because each has a different operator response.
