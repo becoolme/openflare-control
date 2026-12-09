@@ -6,6 +6,10 @@ services:
       PLANE_METRICS_MAINTAIN_MS: '1000'
       PLANE_ALERT_DISK_RATIO: '0.001'
       PLANE_ALERT_DISK_FOR_MS: '60000'
+      # The hyperdrive-pg / contract-pg fixtures are single-label private
+      # hosts, which the default public-egress policy for Hyperdrive and PG
+      # origins rejects. Allow them only in this disposable matrix.
+      OF_ALLOW_PRIVATE_PG_ORIGIN: '1'
   cell-controller:
     entrypoint: ['/bin/sh', '/contract/controller-fixture.sh']
     volumes:
