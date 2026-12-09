@@ -69,6 +69,11 @@ import {
   CONTAINER_UPLOAD_BUILD_GRACE_MS,
   CONTAINER_UPLOAD_ID_SHAPE,
 } from '../containerUploadStore.js'
+import {
+  assertBuildEnqueueQuota,
+  estimateBuildMinutes,
+  lockTeamBuildQuota,
+} from '../imageBuildQuotas.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
@@ -1616,6 +1621,10 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         )
       }
 
+      // Quota admission is per team, not per app: serialize it so two
+      // concurrent enqueues cannot both observe the last free slot. Supersede
+      // first so a replacement for the same app never consumes an extra slot.
+      await lockTeamBuildQuota(client, team)
       const superseded = await client.query(
         `update plane_image_builds
             set status='SUPERSEDED', finished_at=now(), updated_at=now()
@@ -1633,6 +1642,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
           [supersededDeploymentIds, row.spec == null ? null : JSON.stringify(row.spec)]
         )
       }
+      await assertBuildEnqueueQuota(client, team, estimateBuildMinutes(Number(upload.bytes)))
 
       const deploymentId = newDeploymentId()
       const buildId = newBuildId()
