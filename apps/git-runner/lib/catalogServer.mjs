@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { GitHubApiError } from './errors.mjs'
+import { GitHubApiError } from 'openflare-runner-core'
 
 /** @param {import('./githubApp.mjs').GitHubAppClient} github @param {string} runnerToken */
 export function createCatalogServer(github, runnerToken) {

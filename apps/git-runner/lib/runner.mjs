@@ -1,17 +1,21 @@
-import { stageCapture } from './stageLogs.mjs'
-import { join } from 'node:path'
-import { isPreviewFetchRef } from './gitClone.mjs'
-import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
 import {
+  stageCapture,
+  conciseText,
+  failurePayloadForError,
+  PlaneApiError,
+  RunnerError,
   isValidCommitSha,
   validateArtifactDeploymentResult,
   validateGitDeploymentJob,
-} from './job.mjs'
-import { buildLogTailMetadata } from './logTail.mjs'
+  buildLogTailMetadata,
+  CANCELED_ERROR_CODE,
+  LeaseSupervisor,
+  systemClock,
+} from 'openflare-runner-core'
+import { join } from 'node:path'
+import { isPreviewFetchRef } from './gitClone.mjs'
 import { GitHubProvider } from './providers/github.mjs'
 import { GitProviderRegistry } from './providers/index.mjs'
-import { CANCELED_ERROR_CODE, LeaseSupervisor, systemClock } from './supervision.mjs'
-
 /**
  * Preview coordinates the plane attached to a pull request preview job, or
  * null for a regular branch deployment. Only an https URL is used as a commit
@@ -108,10 +112,10 @@ export class GitRunnerService {
    *     verifyDeployment(input: object): Promise<unknown>,
    *   },
    *   workspaceManager: { create(deploymentId: string): Promise<{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> }> },
-   *   redactor: import('./redaction.mjs').Redactor,
+   *   redactor: import('openflare-runner-core').Redactor,
    *   logger: { info(message: string): void, warn(message: string): void, error(message: string): void },
    *   sleep?: (ms: number) => Promise<void>,
-   *   clock?: import('./supervision.mjs').RunnerClock,
+   *   clock?: import('openflare-runner-core').RunnerClock,
    * }} options
    */
   constructor(options) {
@@ -162,7 +166,7 @@ export class GitRunnerService {
     const statusId = String(delivery.statusId)
     // The provider contract only needs repository scope plus its credential
     // source; the delivery row carries exactly those fields.
-    const job = /** @type {import('./job.mjs').GitDeploymentJob} */ ({
+    const job = /** @type {import('openflare-runner-core').GitDeploymentJob} */ ({
       deploymentId: delivery.deploymentId ?? 'commit-status',
       provider: delivery.provider,
       installationId: delivery.installationId ?? null,
@@ -406,7 +410,7 @@ export class GitRunnerService {
     const abortController = new AbortController()
     this.activeAbortController = abortController
     if (this.stopRequested) abortController.abort()
-    /** @type {import('./stageLogs.mjs').RecordOutput} */
+    /** @type {import('openflare-runner-core').RecordOutput} */
     const recordOutput = async (stage, output) => {
       if (
         !this.planeClient.putStageLog ||

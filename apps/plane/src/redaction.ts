@@ -19,8 +19,8 @@
  * (`looksLikeCredential`); notifications (`redactJson`) mask in place so the
  * surrounding text stays readable.
  *
- * The git-runner ships as its own image and keeps a small JS copy of the
- * pattern layer (apps/git-runner/lib/redaction.mjs).
+ * The runners ship as their own images and use the shared JavaScript runner
+ * redactor in packages/runner-core/src/redaction.mjs.
  */
 
 export const REDACTED = '[redacted]'

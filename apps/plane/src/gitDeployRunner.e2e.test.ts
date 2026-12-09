@@ -18,6 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { serve, type ServerType } from '@hono/node-server'
 import { Pool } from 'pg'
 import type { BundleStore } from 'openflare-control'
+import { Redactor, RunnerError, WorkspaceManager } from 'openflare-runner-core'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
@@ -31,15 +32,9 @@ import { PlaneClient } from '../../git-runner/lib/planeClient.mjs'
 // @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
 import { GitArtifactPipeline } from '../../git-runner/lib/artifactPipeline.mjs'
 // @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
-import { WorkspaceManager } from '../../git-runner/lib/workspace.mjs'
-// @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
-import { Redactor } from '../../git-runner/lib/redaction.mjs'
-// @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
 import { writeArtifactFixture } from '../../git-runner/test/artifactFixture.mjs'
 // @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
 import { countLogicalBindingEntries } from '../../git-runner/lib/artifact.mjs'
-// @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
-import { RunnerError } from '../../git-runner/lib/errors.mjs'
 import { testMetricsStore } from './metrics/testing.js'
 
 const url = process.env.DATABASE_URL

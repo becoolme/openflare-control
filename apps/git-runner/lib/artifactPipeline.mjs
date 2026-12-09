@@ -7,9 +7,12 @@ import {
   parseArtifactVerifySummary,
   safeArtifactPayloadPath,
 } from './artifact.mjs'
-import { conciseText, RunnerError, UnimplementedBoundaryError } from './errors.mjs'
-import { maskBuildOutput } from './stageLogs.mjs'
-
+import {
+  conciseText,
+  RunnerError,
+  UnimplementedBoundaryError,
+  maskBuildOutput,
+} from 'openflare-runner-core'
 /**
  * Artifact/deploy boundary contract. This object is the only place allowed to
  * interpret artifact bytes or use plane deployment credentials for artifact
@@ -273,7 +276,7 @@ export class GitArtifactPipeline {
    *   planeClient: import('./planeClient.mjs').PlaneClient,
    *   runnerId: string,
    *   ofBinary: string,
-   *   processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> },
+   *   processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> },
    *   verifyTimeoutMs?: number,
    *   workerBaseDomain?: string | null,
    *   probeMode?: 'public' | 'off',
@@ -374,13 +377,13 @@ export class GitArtifactPipeline {
    * @param {string} artifactDir
    * @param {string} homeDir
    * @param {AbortSignal | undefined} signal
-   * @param {import('./stageLogs.mjs').RecordOutput} [recordOutput]
-   * @param {import('./job.mjs').BuildVariable[]} [buildEnvironment]
+   * @param {import('openflare-runner-core').RecordOutput} [recordOutput]
+   * @param {import('openflare-runner-core').BuildVariable[]} [buildEnvironment]
    * @returns {Promise<import('./artifact.mjs').ArtifactVerifySummary>}
    */
   async executeVerifier(artifactDir, homeDir, signal, recordOutput, buildEnvironment = []) {
     await this.assertVerifierBinary()
-    /** @type {import('./process.mjs').ProcessResult} */
+    /** @type {import('openflare-runner-core').ProcessResult} */
     let result
     try {
       result = await this.processRunner.run(
@@ -457,7 +460,7 @@ export class GitArtifactPipeline {
    * features). Source/repo/commit metadata is never consulted here — the
    * plane job is the only authority for what is being deployed.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, artifactDir: string, homeDir?: string, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput, buildEnvironment?: import('./job.mjs').BuildVariable[] }} input
+   * @param {{ job: import('openflare-runner-core').GitDeploymentJob, artifactDir: string, homeDir?: string, signal?: AbortSignal, recordOutput?: import('openflare-runner-core').RecordOutput, buildEnvironment?: import('openflare-runner-core').BuildVariable[] }} input
    * @returns {Promise<{ manifest: import('./artifact.mjs').ParsedArtifactManifest, artifactDigest: string, bundleDigest: string }>}
    */
   async validateArtifact(input) {
@@ -533,7 +536,7 @@ export class GitArtifactPipeline {
    * Every staged byte set is inert and garbage-collectable: nothing here can
    * activate anything.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, artifactDir: string, validated: { manifest: import('./artifact.mjs').ParsedArtifactManifest, artifactDigest: string, bundleDigest: string }, signal?: AbortSignal }} input
+   * @param {{ job: import('openflare-runner-core').GitDeploymentJob, artifactDir: string, validated: { manifest: import('./artifact.mjs').ParsedArtifactManifest, artifactDigest: string, bundleDigest: string }, signal?: AbortSignal }} input
    * @returns {Promise<{ validated: { manifest: import('./artifact.mjs').ParsedArtifactManifest, artifactDigest: string, bundleDigest: string }, resolution: Record<string, unknown>, manifest: import('./artifact.mjs').ParsedArtifactManifest, uploads: { bundleBytes: number, assetObjects: number, assetManifestBytes: number } }>}
    */
   async uploadArtifact(input) {
@@ -670,7 +673,7 @@ export class GitArtifactPipeline {
    * still resolve to the already-created version through the plane's
    * content-keyed conflict path.
    *
-   * @param {import('./job.mjs').GitDeploymentJob} job
+   * @param {import('openflare-runner-core').GitDeploymentJob} job
    * @returns {string}
    */
   versionIdForJob(job) {
@@ -686,7 +689,7 @@ export class GitArtifactPipeline {
    * is still prompt — the caller checks the signal before invocation and this
    * method re-checks it before composing the request.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, uploaded: { manifest: import('./artifact.mjs').ParsedArtifactManifest, validated: { artifactDigest: string }, resolution: Record<string, unknown> }, signal?: AbortSignal }} input
+   * @param {{ job: import('openflare-runner-core').GitDeploymentJob, uploaded: { manifest: import('./artifact.mjs').ParsedArtifactManifest, validated: { artifactDigest: string }, resolution: Record<string, unknown> }, signal?: AbortSignal }} input
    * @returns {Promise<{ versionId: string, artifactDigest: string, planeRevision: number, metadata: Record<string, unknown> }>}
    */
   async deployArtifact(input) {
@@ -819,7 +822,7 @@ export class GitArtifactPipeline {
    * never succeed), the result says that just as explicitly; neither record
    * ever claims reachability.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, deployed: { versionId: string, artifactDigest: string, planeRevision: number }, signal?: AbortSignal }} input
+   * @param {{ job: import('openflare-runner-core').GitDeploymentJob, deployed: { versionId: string, artifactDigest: string, planeRevision: number }, signal?: AbortSignal }} input
    * @returns {Promise<Record<string, unknown>>}
    */
   async verifyDeployment(input) {

@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { failurePayloadForError, RunnerError } from '../lib/errors.mjs'
-import { Redactor } from '../lib/redaction.mjs'
+import { failurePayloadForError, RunnerError, Redactor } from 'openflare-runner-core'
 import { testInstallationToken, testToken } from './helpers.mjs'
 
 test('redacts registered secrets, GitHub tokens, JWTs, credential URLs, and bearer headers', () => {

@@ -2,19 +2,15 @@ import { GitArtifactPipeline } from './lib/artifactPipeline.mjs'
 import { createCatalogServer } from './lib/catalogServer.mjs'
 import { loadConfig } from './lib/config.mjs'
 import { DockerBuildExecutor } from './lib/dockerBuild.mjs'
-import { conciseText } from './lib/errors.mjs'
+import { conciseText, SpawnProcessRunner, Redactor, WorkspaceManager } from 'openflare-runner-core'
 import { GitCloner } from './lib/gitClone.mjs'
 import { GitHubAppClient } from './lib/githubApp.mjs'
 import { createConsoleLogger } from './lib/logger.mjs'
 import { PlaneClient } from './lib/planeClient.mjs'
-import { SpawnProcessRunner } from './lib/process.mjs'
 import { GiteaProvider, GitLabProvider } from './lib/providers/forge.mjs'
 import { GitHubProvider } from './lib/providers/github.mjs'
 import { GitProviderRegistry } from './lib/providers/index.mjs'
-import { Redactor } from './lib/redaction.mjs'
 import { GitRunnerService } from './lib/runner.mjs'
-import { WorkspaceManager } from './lib/workspace.mjs'
-
 const redactor = new Redactor()
 const fallbackLogger = createConsoleLogger(redactor)
 

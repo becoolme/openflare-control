@@ -133,7 +133,11 @@ importers:
         specifier: ^3.1.0
         version: 3.3.14(typescript@5.9.3)
 
-  apps/git-runner: {}
+  apps/git-runner:
+    dependencies:
+      openflare-runner-core:
+        specifier: workspace:*
+        version: link:../../packages/runner-core
 
   apps/plane:
     dependencies:
@@ -177,6 +181,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^3.2.7
         version: 3.2.7(vitest@3.2.7(@types/node@22.20.5)(happy-dom@20.14.6)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1))
+      openflare-runner-core:
+        specifier: workspace:*
+        version: link:../../packages/runner-core
       tsx:
         specifier: ^4.19.0
         version: 4.23.15
@@ -228,6 +235,12 @@ importers:
       vitest:
         specifier: ^3.0.0
         version: 3.2.7(@types/node@22.20.5)(happy-dom@20.14.6)(jiti@2.7.0)(lightningcss@1.33.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/runner-core:
+    devDependencies:
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
 
 packages:
 
