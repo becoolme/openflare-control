@@ -398,7 +398,7 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     await page.context().close()
   })
 
-  it('a template creates a database and shows its password once', async () => {
+  it('a template creates a database and shows its generated password', async () => {
     const page = await openPage('/apps/new?source=image')
     const posted = await mockStandalone(page)
     await page.reload({ waitUntil: 'domcontentloaded' })

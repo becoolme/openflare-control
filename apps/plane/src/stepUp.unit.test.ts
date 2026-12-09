@@ -130,6 +130,17 @@ describe('step-up action catalog', () => {
     expect(
       stepUpActionForRoute('POST', '/api/v1/cells/:cellId/teams/:teamId/containers/:name/exec')?.id
     ).toBe('containers.exec')
+    expect(
+      stepUpActionForRoute(
+        'POST',
+        '/api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key/reveal'
+      )
+    ).toMatchObject({
+      id: 'containers.secret.reveal',
+      category: 'sensitive_reads',
+      mutation: false,
+      recommended: 'grace',
+    })
   })
 
   it('binds only registered routes, each to exactly one action', () => {

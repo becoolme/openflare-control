@@ -14195,6 +14195,91 @@
         "x-mcp": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_secrets_by_key_reveal",
+        "summary": "Reveal a template-generated database password",
+        "description": "Sensitive read expressed as POST so it is never cached or prefetched. Only the password environment variable of a container created from a template is served; every other secret answers 404. The response carries the plaintext password and connection strings rendered with it.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerSecretReveal"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true,
+        "x-mcp": false
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads": {
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_uploads",
@@ -29419,6 +29504,12 @@
                   "major": {
                     "type": "string"
                   },
+                  "passwordEnv": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "connection": {
                     "anyOf": [
                       {
@@ -29452,6 +29543,7 @@
                 "required": [
                   "id",
                   "major",
+                  "passwordEnv",
                   "connection"
                 ]
               },
@@ -30782,6 +30874,52 @@
           "reason",
           "explanation"
         ]
+      },
+      "ContainerSecretReveal": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "connection": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "internal": {
+                    "type": "string"
+                  },
+                  "public": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "cli": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "internal",
+                  "public",
+                  "cli"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "connection"
+        ],
+        "description": "On-demand reveal of a platform-generated template database password. This response carries secret material and is never cached."
       },
       "ContainerUpload": {
         "type": "object",

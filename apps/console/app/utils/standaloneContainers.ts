@@ -121,7 +121,12 @@ export interface StandaloneContainer {
   /** Public TCP exposures (containers-public-tcp-design); absent on older planes. */
   publicPorts?: ContainerPublicPort[]
   /** Set when created from a template; `connection` masks the password. */
-  template?: { id: string; major: string; connection: TemplateConnection | null } | null
+  template?: {
+    id: string
+    major: string
+    passwordEnv?: string | null
+    connection: TemplateConnection | null
+  } | null
 }
 
 export interface ContainerPublicPort {

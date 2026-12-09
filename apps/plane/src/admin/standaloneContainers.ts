@@ -74,6 +74,7 @@ import {
 import { composeRevision, composeRevisionMatches } from '../composeRevision.js'
 import {
   assertTemplateImage,
+  containerTemplate,
   createFromTemplateInput,
   expandTemplate,
   templateCatalogEntry,
@@ -448,6 +449,7 @@ function mapContainer(
         : {
             id: s(r.template_id),
             major: s(r.template_major),
+            passwordEnv: containerTemplate(s(r.template_id))?.passwordSecret ?? null,
             ...(migration ? { migration } : {}),
             connection: spec
               ? templateConnectionOf(s(r.template_id), s(r.name), spec, mappedPorts)
@@ -1897,6 +1899,48 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const row = await loadContainer(deps, team, cell, name)
     const keys = await secretKeys(deps, s(row.container_id))
     return c.json({ data: { keys: keys.map((x) => s(x.key)) } })
+  })
+
+  app.post(`${base}/:name/secrets/:key/reveal`, async (c) => {
+    const { cellId: cell, teamId: team, name, key } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const templateId = row.template_id == null ? null : s(row.template_id)
+    const template = templateId ? containerTemplate(templateId) : undefined
+    if (!template || key !== template.passwordSecret) throw notFound()
+    const [secret] = await rows(
+      deps,
+      'select value from plane_container_secrets where container_id=$1 and key=$2',
+      [row.container_id, key]
+    )
+    if (!secret) throw notFound()
+    const spec = row.spec as ContainerSpec | null
+    const id = s(row.container_id)
+    const runtime = await containerRuntimeOf(deps, [id])
+    const ports = await publicPortsOf(deps, [id])
+    const pool = publicTcpCapabilityOf(await cellCapabilities(deps, cell))
+    const mappedPorts = (ports.get(id) ?? []).map((port) =>
+      mapPublicPort(port, pool, runtime.get(id) ?? null)
+    )
+    const value = deps.secrets.decrypt(s(secret.value))
+    await recordAudit(
+      c,
+      {
+        action: 'container.secret.reveal',
+        teamId: team,
+        resourceKind: 'container',
+        resourceId: id,
+        details: { containerName: name, secretName: key },
+      },
+      deps.pool
+    )
+    c.header('cache-control', 'no-store')
+    return c.json({
+      data: {
+        name: key,
+        value,
+        connection: spec ? templateConnectionOf(template.id, name, spec, mappedPorts, value) : null,
+      },
+    })
   })
 
   app.put(`${base}/:name/secrets/:key`, async (c) => {

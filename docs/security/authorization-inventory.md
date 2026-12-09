@@ -543,6 +543,32 @@ step-up action (sensitive reads, Recommended `grace`). Every start is audited
 as `container.exec` with the command template. Pinned by
 `containerExec.e2e.test.ts` and `stepUp.unit.test.ts`.
 
+## Template database password reveal
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/secrets/:key/reveal`
+is a sensitive read expressed as POST so browsers never cache or prefetch the
+secret. Because it sits under the container route template, the existing
+scope matrix already classifies it as `containers:write`; API keys without
+that scope receive 403. Members follow the same container allow-list as other
+writes: only a `deployer` of the team in the URL, and only while the team's
+`allow_member_container_deploy` is enabled. Viewer members and worker tokens
+receive 403.
+
+The handler serves only the platform-generated password of a container that
+still carries `template_id`, and only when `:key` equals that template's
+`password.env`. Non-template containers, user-created secrets, other keys and
+cross-team containers all answer 404 without confirming which part mismatched.
+The response is the one secret value plus connection strings rendered with it,
+marked `cache-control: no-store`; ordinary list/detail responses continue to
+mask the password.
+
+The route is the `containers.secret.reveal` step-up action (sensitive reads,
+Recommended `grace`). A successful reveal is audited as
+`container.secret.reveal` with the actor, team, container id/name and secret
+name only; the value never appears in audit details, logs, notifications or
+error messages. Pinned by `standaloneContainers.e2e.test.ts` and
+`stepUp.unit.test.ts`.
+
 ## Adding a route
 
 - Put the resource name as a literal segment in the template, e.g.

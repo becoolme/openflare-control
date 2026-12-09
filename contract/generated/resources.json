@@ -1100,6 +1100,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}/reveal",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1214,6 +1219,11 @@
           "repo": "control",
           "id": "container-rollback",
           "source": "contract/definitions/container-rollback.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-secret-reveal",
+          "source": "contract/definitions/container-secret-reveal.v1.json"
         },
         {
           "repo": "control",

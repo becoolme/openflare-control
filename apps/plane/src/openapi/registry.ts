@@ -757,6 +757,25 @@ export const ContainerPublicPort = named(
   'Raw TCP exposure of a container tcp port on the cell public address (no TLS).'
 )
 
+const TemplateConnection = z.looseObject({
+  internal: z.string(),
+  public: z.string().nullable(),
+  cli: z.string(),
+})
+
+export const ContainerSecretReveal = named(
+  'ContainerSecretReveal',
+  z.looseObject({
+    name: z.string().describe('Template password environment variable name.'),
+    value: z.string().describe('The decrypted platform-generated password.'),
+    connection: TemplateConnection.nullable().describe(
+      'Connection strings rendered with the real password.'
+    ),
+  }),
+  'On-demand reveal of a platform-generated template database password. ' +
+    'This response carries secret material and is never cached.'
+)
+
 export const Container = named(
   'Container',
   z.looseObject({
@@ -777,10 +796,15 @@ export const Container = named(
       .looseObject({
         id: z.string(),
         major: z.string(),
-        connection: z
-          .looseObject({ internal: z.string(), public: z.string().nullable(), cli: z.string() })
+        passwordEnv: z
+          .string()
           .nullable()
-          .describe('Connection strings with the password masked.'),
+          .describe(
+            'Environment variable name of the platform-generated password; metadata only, never its value.'
+          ),
+        connection: TemplateConnection.nullable().describe(
+          'Connection strings with the password masked.'
+        ),
       })
       .nullable()
       .describe('Set when the container was created from a template.'),
@@ -2287,6 +2311,13 @@ export const contracts: Record<string, OperationContract> = {
   [`GET ${C}/:name`]: {
     summary: 'Get a standalone container',
     response: z.looseObject({ container: Container }),
+  },
+
+  [`POST ${C}/:name/secrets/:key/reveal`]: {
+    summary: 'Reveal a template-generated database password',
+    description:
+      'Sensitive read expressed as POST so it is never cached or prefetched. Only the password environment variable of a container created from a template is served; every other secret answers 404. The response carries the plaintext password and connection strings rendered with it.',
+    response: ContainerSecretReveal,
   },
   [`PATCH ${C}/:name`]: {
     summary: 'Update a standalone container (creates a deployment)',

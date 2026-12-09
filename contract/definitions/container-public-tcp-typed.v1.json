@@ -93,7 +93,8 @@
         "containers[].template.connection.internal",
         "containers[].template.connection.public",
         "containers[].template.id",
-        "containers[].template.major"
+        "containers[].template.major",
+        "containers[].template.passwordEnv"
       ],
       "owner": "containers",
       "basis": {
@@ -121,7 +122,8 @@
         "container.template.connection.internal",
         "container.template.connection.public",
         "container.template.id",
-        "container.template.major"
+        "container.template.major",
+        "container.template.passwordEnv"
       ],
       "owner": "containers",
       "basis": {
@@ -172,7 +174,8 @@
         "container.template.connection.internal",
         "container.template.connection.public",
         "container.template.id",
-        "container.template.major"
+        "container.template.major",
+        "container.template.passwordEnv"
       ],
       "owner": "containers",
       "basis": {
@@ -228,6 +231,7 @@
         "container.template.connection.public",
         "container.template.id",
         "container.template.major",
+        "container.template.passwordEnv",
         "generatedSecrets[].name",
         "generatedSecrets[].value"
       ],
@@ -257,7 +261,8 @@
         "container.template.connection.internal",
         "container.template.connection.public",
         "container.template.id",
-        "container.template.major"
+        "container.template.major",
+        "container.template.passwordEnv"
       ],
       "owner": "containers",
       "basis": {

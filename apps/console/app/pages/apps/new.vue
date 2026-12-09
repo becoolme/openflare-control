@@ -310,7 +310,7 @@ async function submit() {
 
     <section v-else-if="created" class="card csf-sec" data-template-created>
       <div class="ch-h"><span class="t">{{ created.container.name }} created</span><UiBadge tone="ok" dot>deploying</UiBadge></div>
-      <UiBanner tone="warn" icon="lock" role="status">This password is shown <b>only once</b>. Copy it now — afterwards it can only be replaced, not read.</UiBanner>
+      <UiBanner tone="warn" icon="lock" role="status">Store this password somewhere safe. Users with write access can reveal it again later from the app overview after a second-factor confirmation.</UiBanner>
       <div class="nc-kv">
         <div v-for="sec in created.generatedSecrets ?? []" :key="sec.name" data-generated-secret>
           <span class="muted mono">{{ sec.name }}</span>

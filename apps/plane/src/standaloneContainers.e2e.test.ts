@@ -7,7 +7,7 @@
  */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import {
   signAndRecordCellPublication,
@@ -24,6 +24,7 @@ import { testMetricsStore } from './metrics/testing.js'
 import type { TlsProbeResult } from './tlsProbe.js'
 import { auditContainerTls } from './containerTlsAudit.js'
 import { runTlsVerificationSweep } from './tlsVerification.js'
+import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -144,6 +145,10 @@ maybe('standalone containers e2e', () => {
     )
     expect((await call('POST', '/api/v1/teams', { teamId: team, name: team })).status).toBe(201)
   })
+  afterEach(async () => {
+    await pool.query('delete from plane_step_up_policy where id = 1')
+  })
+
   afterAll(async () => {
     await pool.end()
   })
@@ -1305,6 +1310,7 @@ maybe('standalone containers e2e', () => {
     expect(ctr.template).toEqual({
       id: 'postgres',
       major: '18',
+      passwordEnv: 'POSTGRES_PASSWORD',
       connection: {
         internal: 'postgres://postgres:***@tpl-db.internal:5432/shop',
         public: null,
@@ -1440,6 +1446,194 @@ maybe('standalone containers e2e', () => {
 
     for (const n of ['tpl-db', 'tpl-cache', 'tpl-mysql', 'tpl-mariadb', 'tpl-mongo'])
       expect((await call('DELETE', `${base}/${n}?purgeVolumes=1`)).status).toBe(200)
+  })
+
+  it('reveals a template password on demand with step-up, authorization and audit', async () => {
+    await pool.query('delete from plane_step_up_policy where id = 1')
+    expect(
+      (await call('PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: true })).status
+    ).toBe(200)
+    const created = await call('POST', base, {
+      name: 'reveal-db',
+      template: { id: 'postgres', major: '18' },
+      templateInput: { database: 'shop' },
+    })
+    expect(created.status).toBe(201)
+    const pw = created.body.data.generatedSecrets[0]
+    const containerId = created.body.data.container.containerId as string
+    expect(created.body.data.container.template.passwordEnv).toBe('POSTGRES_PASSWORD')
+    const revealPath = `${base}/reveal-db/secrets/POSTGRES_PASSWORD/reveal`
+
+    const tag = suffix.replace(/-/g, '').slice(-10)
+    const login = `rv${tag}`
+    const member = await call('POST', '/api/v1/members', { login, teamId: team, role: 'deployer' })
+    expect(member.status).toBe(201)
+    const credential = member.body.data.credential as string
+
+    const raw = async (
+      method: string,
+      path: string,
+      headers: Record<string, string>,
+      body?: unknown
+    ) => {
+      const res = await app.request(path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+      const text = await res.text()
+      return {
+        status: res.status,
+        body: text ? (JSON.parse(text) as any) : null,
+        text,
+        headers: res.headers,
+      }
+    }
+    const sessionHeaders = (token: string) => ({
+      authorization: `Session ${token}`,
+      'content-type': 'application/json',
+      'x-openflare-console-request': '1',
+    })
+    const signIn = await raw(
+      'POST',
+      '/api/v1/auth/sign-in',
+      { 'content-type': 'application/json' },
+      { login, password: credential }
+    )
+    expect(signIn.status).toBe(201)
+    const enroll = await raw(
+      'POST',
+      '/api/v1/auth/mfa/totp',
+      sessionHeaders(signIn.body.data.token),
+      {
+        password: credential,
+      }
+    )
+    expect(enroll.status).toBe(201)
+    const secret = enroll.body.data.secret as string
+    const code = () => hotp(base32Decode(secret), totpStep(Date.now()))
+    const confirmed = await raw(
+      'POST',
+      '/api/v1/auth/mfa/totp/confirm',
+      sessionHeaders(signIn.body.data.token),
+      { code: code() }
+    )
+    expect(confirmed.status).toBe(200)
+    const token = confirmed.body.data.token as string
+
+    const refused = await raw('POST', revealPath, sessionHeaders(token))
+    expect(refused.status).toBe(403)
+    expect(refused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'containers.secret.reveal',
+      mode: 'grace',
+    })
+    expect(refused.text).not.toContain(pw.value)
+
+    expect(
+      (
+        await call('PUT', '/api/v1/auth/step-up/policy', {
+          actions: { 'containers.secret.reveal': 'always' },
+        })
+      ).status
+    ).toBe(200)
+    await pool.query(
+      'update plane_mfa_totp set last_step=null where principal_kind=$1 and login=$2',
+      ['member', login]
+    )
+    const proven = await raw('POST', '/api/v1/auth/verify', sessionHeaders(token), {
+      purpose: 'step_up',
+      method: 'totp',
+      code: code(),
+      action: 'containers.secret.reveal',
+      resource: revealPath,
+    })
+    expect(proven.status).toBe(200)
+    const stillRefused = await raw('POST', revealPath, sessionHeaders(token))
+    expect(stillRefused.status).toBe(403)
+    expect(stillRefused.body.error).toMatchObject({
+      code: 'OF_STEP_UP_REQUIRED',
+      action: 'containers.secret.reveal',
+      mode: 'always',
+    })
+    expect(stillRefused.text).not.toContain(pw.value)
+    const revealed = await raw('POST', revealPath, {
+      ...sessionHeaders(token),
+      'x-openflare-step-up': proven.body.data.stepUpToken,
+    })
+    expect(revealed.status).toBe(200)
+    expect(revealed.headers.get('cache-control')).toBe('no-store')
+    expect(revealed.body.data).toMatchObject({ name: 'POSTGRES_PASSWORD', value: pw.value })
+    expect(revealed.body.data.connection.internal).toBe(
+      `postgres://postgres:${pw.value}@reveal-db.internal:5432/shop`
+    )
+    expect(revealed.body.data.connection.cli).toContain(pw.value)
+
+    const viewerLogin = `rw${tag}`
+    const viewer = await call('POST', '/api/v1/members', {
+      login: viewerLogin,
+      teamId: team,
+      role: 'viewer',
+    })
+    expect(viewer.status).toBe(201)
+    expect(
+      (await call('POST', revealPath, undefined, `Bearer ${viewer.body.data.credential}`)).status
+    ).toBe(403)
+    const keyCreated = await call('POST', '/api/v1/api-keys', {
+      label: `reveal-read-${tag}`,
+      scopes: ['containers:read'],
+    })
+    expect(keyCreated.status).toBe(201)
+    expect(
+      (await call('POST', revealPath, undefined, `Bearer ${keyCreated.body.data.key.token}`)).status
+    ).toBe(403)
+
+    expect(
+      (await call('PUT', `${base}/reveal-db/secrets/CUSTOM_SECRET`, { value: 'user-managed' }))
+        .status
+    ).toBe(200)
+    expect((await call('POST', `${base}/reveal-db/secrets/CUSTOM_SECRET/reveal`)).status).toBe(404)
+    expect((await call('POST', `${base}/reveal-db/secrets/NOT_THE_PASSWORD/reveal`)).status).toBe(
+      404
+    )
+    expect((await call('POST', `${base}/shop/secrets/POSTGRES_PASSWORD/reveal`)).status).toBe(404)
+    const crossTeam = `ctr-cross-${suffix}`
+    expect(
+      (await call('POST', '/api/v1/teams', { teamId: crossTeam, name: crossTeam })).status
+    ).toBe(201)
+    expect(
+      (
+        await call(
+          'POST',
+          `/api/v1/cells/${cell}/teams/${crossTeam}/containers/reveal-db/secrets/POSTGRES_PASSWORD/reveal`
+        )
+      ).status
+    ).toBe(404)
+
+    const events = (
+      await pool.query(
+        `select actor_kind, actor_id, team_id, resource_kind, resource_id, details
+           from plane_audit_events
+          where action='container.secret.reveal' and resource_id=$1 and outcome='success' order by id`,
+        [containerId]
+      )
+    ).rows
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({
+      actor_kind: 'member',
+      actor_id: login,
+      team_id: team,
+      resource_kind: 'container',
+      resource_id: containerId,
+    })
+    expect(events[0].details).toMatchObject({
+      containerName: 'reveal-db',
+      secretName: 'POSTGRES_PASSWORD',
+    })
+    expect(JSON.stringify(events)).not.toContain(pw.value)
+    expect(JSON.stringify((await call('GET', `${base}/reveal-db`)).body)).not.toContain(pw.value)
+
+    expect((await call('DELETE', `${base}/reveal-db?purgeVolumes=1`)).status).toBe(200)
   })
 
   it('deletes with tombstones and retained or purged volumes', async () => {
