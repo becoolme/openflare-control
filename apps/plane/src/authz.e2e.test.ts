@@ -620,6 +620,52 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('standalone app preview settings: containers authorization boundary', () => {
+    const path = (team: string, container = 'buildapp') =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/preview-settings`
+
+    it('rejects other-team members, worker tokens and non-container keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-app-previews',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+        ['git-deploy-read-key', await key(['git-deploy:read'])],
+      ] as [string, Headers][]) {
+        const read = await call('GET', path('authz-a'), auth)
+        expect(read.status, `${who} GET`).toBe(403)
+        const write = await call('PUT', path('authz-a'), auth, { enabled: true })
+        expect(write.status, `${who} PUT`).toBe(403)
+      }
+    })
+
+    it('lets a same-team viewer read but not write, and requires containers:write', async () => {
+      const read = await call('GET', path('authz-a'), viewerA)
+      // Member read is admitted; the missing binding is a handler 404.
+      expect(read.status).toBe(404)
+      expect(read.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+      const write = await call('PUT', path('authz-a'), viewerA, { enabled: true })
+      expect(write.status).toBe(403)
+
+      const reader = await key(['containers:read'])
+      const readerRead = await call('GET', path('authz-a'), reader)
+      expect(readerRead.status).toBe(404)
+      const readerWrite = await call('PUT', path('authz-a'), reader, { enabled: true })
+      expect(readerWrite.status).toBe(403)
+
+      const writer = await key(['containers:write'])
+      const writerRead = await call('GET', path('authz-a'), writer)
+      expect(writerRead.status).toBe(404)
+      const writerWrite = await call('PUT', path('authz-a'), writer, { enabled: true })
+      expect(writerWrite.status).toBe(404)
+    })
+  })
+
   describe('git detection preview: operator-only read surface', () => {
     const path = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/git-deploy/detection-preview?` +

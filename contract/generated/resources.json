@@ -995,6 +995,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/logs",
           "schema": null,
           "typed": false
@@ -1115,6 +1120,11 @@
           "typed": true
         },
         {
+          "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1200,6 +1210,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "app-preview-settings",
+          "source": "contract/definitions/app-preview-settings.v1.json"
+        },
         {
           "repo": "control",
           "id": "compose-import-typed",
@@ -1750,6 +1765,65 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.invalid-choice",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.above-max-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.below-min-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.max-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.min-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.enabled.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.enabled.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.enabled.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.pattern-negative",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].secret.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].secret.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].secret.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.above-max-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.max-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.above-max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.below-min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.above-max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.below-min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.invalid-choice",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.pattern-negative",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.above-max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.below-min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.invalid-choice",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.wrong-type",
         "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.above-max",
         "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.below-min",
         "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.max",
@@ -5885,6 +5959,11 @@
       "testDefinitions": [
         {
           "repo": "control",
+          "id": "app-preview-settings",
+          "source": "contract/definitions/app-preview-settings.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "binding-examples",
           "source": "contract/definitions/binding-examples.v1.json"
         },
@@ -5913,6 +5992,13 @@
         "derived.operation.PATCH_api_v1_teams_teamId.body.plan.null",
         "derived.operation.PATCH_api_v1_teams_teamId.body.plan.omit",
         "derived.operation.PATCH_api_v1_teams_teamId.body.plan.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.null",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.wrong-type",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.cpuMsMonth.above-max",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.cpuMsMonth.below-min",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.cpuMsMonth.max",

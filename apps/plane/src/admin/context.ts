@@ -374,7 +374,10 @@ export const mapTeam = (r: Row) => ({
   createdAt: iso(r.created_at),
   allowMemberContainerDeploy: r.allow_member_container_deploy === true,
   ...(r.workers === undefined ? {} : { workers: n(r.workers) }),
-  ...(r.requests_month === undefined && r.cpu_ms_month === undefined && r.workers_max === undefined
+  ...(r.requests_month === undefined &&
+  r.cpu_ms_month === undefined &&
+  r.workers_max === undefined &&
+  r.app_previews_max === undefined
     ? {}
     : {
         quotas: {
@@ -384,6 +387,9 @@ export const mapTeam = (r: Row) => ({
           ...(r.previews_max === undefined
             ? {}
             : { previewsMax: r.previews_max == null ? null : n(r.previews_max) }),
+          ...(r.app_previews_max === undefined
+            ? {}
+            : { appPreviewsMax: r.app_previews_max == null ? null : n(r.app_previews_max) }),
           ...(r.upload_storage_bytes === undefined
             ? {}
             : {

@@ -3,6 +3,159 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "app-preview-settings",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "io": "body",
+          "fields": [
+            "accessMode",
+            "approvalLabel",
+            "enabled",
+            "environment[].name",
+            "environment[].secret",
+            "environment[].value",
+            "ephemeralVolumeSizeGb",
+            "idleStopAfterSeconds",
+            "instancePreset",
+            "portName",
+            "ttlSeconds",
+            "volumeMode"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema appPreviewSettingsInput in apps/plane/src/admin/gitPreviews.ts, imported by both the handler and the OpenAPI registry; apps/plane/src/appPreviews.e2e.test.ts exercises the round-trip, explicit bounds, unknown-key rejection and secret write-only behavior through the real HTTP route."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}",
+          "io": "body",
+          "fields": [
+            "quotas.appPreviewsMax"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts; apps/plane/src/appPreviews.e2e.test.ts creates a team, reads the default app preview quota, patches it and verifies the mapped value."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "fields": [
+            "settings.accessMode",
+            "settings.approvalLabel",
+            "settings.enabled",
+            "settings.environment[].name",
+            "settings.environment[].secret",
+            "settings.environment[].value",
+            "settings.ephemeralVolumeSizeGb",
+            "settings.idleStopAfterSeconds",
+            "settings.instancePreset",
+            "settings.portName",
+            "settings.previewDomain",
+            "settings.ttlSeconds",
+            "settings.volumeMode"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema AppPreviewSettings in apps/plane/src/openapi/registry.ts; apps/plane/src/appPreviews.e2e.test.ts reads defaults and saved values through the route and proves sealed variables are never returned."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "fields": [
+            "settings.accessMode",
+            "settings.approvalLabel",
+            "settings.enabled",
+            "settings.environment[].name",
+            "settings.environment[].secret",
+            "settings.environment[].value",
+            "settings.ephemeralVolumeSizeGb",
+            "settings.idleStopAfterSeconds",
+            "settings.instancePreset",
+            "settings.portName",
+            "settings.previewDomain",
+            "settings.ttlSeconds",
+            "settings.volumeMode",
+            "tornDown"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema AppPreviewSettings in apps/plane/src/openapi/registry.ts; apps/plane/src/appPreviews.e2e.test.ts updates every field, proves secret values stay write-only and checks the torn-down count."
+        },
+        {
+          "operation": "GET /api/v1/teams",
+          "method": "GET",
+          "path": "/api/v1/teams",
+          "fields": [
+            "teams[].quotas.appPreviewsMax"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}",
+          "fields": [
+            "team.quotas.appPreviewsMax"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}",
+          "fields": [
+            "team.quotas.appPreviewsMax"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+        },
+        {
+          "operation": "POST /api/v1/teams",
+          "method": "POST",
+          "path": "/api/v1/teams",
+          "fields": [
+            "team.quotas.appPreviewsMax"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Team quota mapping is shared by mapTeam; apps/plane/src/appPreviews.e2e.test.ts exercises the create, read, update and list responses through the real HTTP routes."
+        }
+      ],
+      "file": "app-preview-settings.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "auth-sessions",
       "version": 1,
       "owner": "auth-sessions",
@@ -7319,7 +7472,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2964,
+    "generatedCases": 3030,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -63561,6 +63714,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63604,6 +63758,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63647,6 +63802,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63697,6 +63853,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63747,6 +63904,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63797,6 +63955,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63846,6 +64005,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63895,6 +64055,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63942,6 +64103,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -63989,6 +64151,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64039,6 +64202,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64089,6 +64253,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64139,6 +64304,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64188,6 +64354,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64237,6 +64404,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64284,6 +64452,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64331,6 +64500,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64342,6 +64512,383 @@
         "kind": "invalid",
         "label": "wrong-type",
         "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.appPreviewsMax",
+      "derivedField": {
+        "path": "quotas.appPreviewsMax",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 10001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.appPreviewsMax",
+      "derivedField": {
+        "path": "quotas.appPreviewsMax",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.appPreviewsMax",
+      "derivedField": {
+        "path": "quotas.appPreviewsMax",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 10000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 10000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.appPreviewsMax",
+      "derivedField": {
+        "path": "quotas.appPreviewsMax",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.appPreviewsMax",
+      "derivedField": {
+        "path": "quotas.appPreviewsMax",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.appPreviewsMax",
+      "derivedField": {
+        "path": "quotas.appPreviewsMax",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.appPreviewsMax",
+      "derivedField": {
+        "path": "quotas.appPreviewsMax",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 10000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
         "expectReject": true,
         "reason": "wrong-type"
       },
@@ -64385,6 +64932,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64439,6 +64987,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64493,6 +65042,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64546,6 +65096,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64599,6 +65150,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64650,6 +65202,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64701,6 +65254,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64755,6 +65309,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64809,6 +65364,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64863,6 +65419,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64916,6 +65473,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64969,6 +65527,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65020,6 +65579,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65071,6 +65631,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65125,6 +65686,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65179,6 +65741,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65233,6 +65796,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65286,6 +65850,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65339,6 +65904,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65390,6 +65956,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65441,6 +66008,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65495,6 +66063,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65549,6 +66118,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65603,6 +66173,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65656,6 +66227,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65709,6 +66281,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65760,6 +66333,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65811,6 +66385,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65865,6 +66440,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65919,6 +66495,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65973,6 +66550,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66026,6 +66604,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66079,6 +66658,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66130,6 +66710,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66181,6 +66762,7 @@
         "name": "valid",
         "plan": "valid",
         "quotas": {
+          "appPreviewsMax": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -230821,6 +231403,3379 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "accessMode",
+      "derivedField": {
+        "path": "accessMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        "values": [
+          "TOKEN",
+          "PUBLIC"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "accessMode",
+      "derivedField": {
+        "path": "accessMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        "values": [
+          "TOKEN",
+          "PUBLIC"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "accessMode",
+      "derivedField": {
+        "path": "accessMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        "values": [
+          "TOKEN",
+          "PUBLIC"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "accessMode",
+      "derivedField": {
+        "path": "accessMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
+        },
+        "values": [
+          "TOKEN",
+          "PUBLIC"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "approvalLabel",
+      "derivedField": {
+        "path": "approvalLabel",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "approvalLabel",
+      "derivedField": {
+        "path": "approvalLabel",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "approvalLabel",
+      "derivedField": {
+        "path": "approvalLabel",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "approvalLabel",
+      "derivedField": {
+        "path": "approvalLabel",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "approvalLabel",
+      "derivedField": {
+        "path": "approvalLabel",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "approvalLabel",
+      "derivedField": {
+        "path": "approvalLabel",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.approvalLabel.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "approvalLabel",
+      "derivedField": {
+        "path": "approvalLabel",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "check:overwrite": true,
+          "minLength": 1,
+          "maxLength": 100,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.enabled.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.enabled.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.enabled.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "enabled",
+      "derivedField": {
+        "path": "enabled",
+        "type": "boolean",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].name",
+      "derivedField": {
+        "path": "environment[].name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].name",
+      "derivedField": {
+        "path": "environment[].name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].name",
+      "derivedField": {
+        "path": "environment[].name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].name.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].name",
+      "derivedField": {
+        "path": "environment[].name",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].secret.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].secret",
+      "derivedField": {
+        "path": "environment[].secret",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].secret.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].secret",
+      "derivedField": {
+        "path": "environment[].secret",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].secret.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].secret",
+      "derivedField": {
+        "path": "environment[].secret",
+        "type": "boolean",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].value",
+      "derivedField": {
+        "path": "environment[].value",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 8192,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].value",
+      "derivedField": {
+        "path": "environment[].value",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 8192,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].value",
+      "derivedField": {
+        "path": "environment[].value",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 8192,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].value",
+      "derivedField": {
+        "path": "environment[].value",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 8192,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.environment[].value.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "environment[].value",
+      "derivedField": {
+        "path": "environment[].value",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "maxLength": 8192,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ephemeralVolumeSizeGb",
+      "derivedField": {
+        "path": "ephemeralVolumeSizeGb",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 5,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 6,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ephemeralVolumeSizeGb",
+      "derivedField": {
+        "path": "ephemeralVolumeSizeGb",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 5,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 0,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ephemeralVolumeSizeGb",
+      "derivedField": {
+        "path": "ephemeralVolumeSizeGb",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 5,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 5
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 5
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ephemeralVolumeSizeGb",
+      "derivedField": {
+        "path": "ephemeralVolumeSizeGb",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 5,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 1
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 1
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ephemeralVolumeSizeGb",
+      "derivedField": {
+        "path": "ephemeralVolumeSizeGb",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 5,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ephemeralVolumeSizeGb",
+      "derivedField": {
+        "path": "ephemeralVolumeSizeGb",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 5,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ephemeralVolumeSizeGb.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ephemeralVolumeSizeGb",
+      "derivedField": {
+        "path": "ephemeralVolumeSizeGb",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 1,
+          "minimumInclusive": true,
+          "maximum": 5,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "idleStopAfterSeconds",
+      "derivedField": {
+        "path": "idleStopAfterSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 900,
+          "minimumInclusive": true,
+          "maximum": 604800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 604801,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "idleStopAfterSeconds",
+      "derivedField": {
+        "path": "idleStopAfterSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 900,
+          "minimumInclusive": true,
+          "maximum": 604800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 899,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "idleStopAfterSeconds",
+      "derivedField": {
+        "path": "idleStopAfterSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 900,
+          "minimumInclusive": true,
+          "maximum": 604800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 604800
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 604800
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "idleStopAfterSeconds",
+      "derivedField": {
+        "path": "idleStopAfterSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 900,
+          "minimumInclusive": true,
+          "maximum": 604800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 900
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 900
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "idleStopAfterSeconds",
+      "derivedField": {
+        "path": "idleStopAfterSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 900,
+          "minimumInclusive": true,
+          "maximum": 604800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "idleStopAfterSeconds",
+      "derivedField": {
+        "path": "idleStopAfterSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 900,
+          "minimumInclusive": true,
+          "maximum": 604800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.idleStopAfterSeconds.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "idleStopAfterSeconds",
+      "derivedField": {
+        "path": "idleStopAfterSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 900,
+          "minimumInclusive": true,
+          "maximum": 604800,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "instancePreset",
+      "derivedField": {
+        "path": "instancePreset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "lite",
+            "basic"
+          ]
+        },
+        "values": [
+          "lite",
+          "basic"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "instancePreset",
+      "derivedField": {
+        "path": "instancePreset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "lite",
+            "basic"
+          ]
+        },
+        "values": [
+          "lite",
+          "basic"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "instancePreset",
+      "derivedField": {
+        "path": "instancePreset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "lite",
+            "basic"
+          ]
+        },
+        "values": [
+          "lite",
+          "basic"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.instancePreset.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "instancePreset",
+      "derivedField": {
+        "path": "instancePreset",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "lite",
+            "basic"
+          ]
+        },
+        "values": [
+          "lite",
+          "basic"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "portName",
+      "derivedField": {
+        "path": "portName",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "portName",
+      "derivedField": {
+        "path": "portName",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "portName",
+      "derivedField": {
+        "path": "portName",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.portName.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "portName",
+      "derivedField": {
+        "path": "portName",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,13}[a-z0-9])?$"
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ttlSeconds",
+      "derivedField": {
+        "path": "ttlSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 7776000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 7776001,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ttlSeconds",
+      "derivedField": {
+        "path": "ttlSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 7776000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": 3599,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ttlSeconds",
+      "derivedField": {
+        "path": "ttlSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 7776000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 7776000
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 7776000
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ttlSeconds",
+      "derivedField": {
+        "path": "ttlSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 7776000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 3600
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 3600
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ttlSeconds",
+      "derivedField": {
+        "path": "ttlSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 7776000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ttlSeconds",
+      "derivedField": {
+        "path": "ttlSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 7776000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.ttlSeconds.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "ttlSeconds",
+      "derivedField": {
+        "path": "ttlSeconds",
+        "type": "number",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 3600,
+          "minimumInclusive": true,
+          "maximum": 7776000,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "volumeMode",
+      "derivedField": {
+        "path": "volumeMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "NONE",
+            "EPHEMERAL"
+          ]
+        },
+        "values": [
+          "NONE",
+          "EPHEMERAL"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "volumeMode",
+      "derivedField": {
+        "path": "volumeMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "NONE",
+            "EPHEMERAL"
+          ]
+        },
+        "values": [
+          "NONE",
+          "EPHEMERAL"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "volumeMode",
+      "derivedField": {
+        "path": "volumeMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "NONE",
+            "EPHEMERAL"
+          ]
+        },
+        "values": [
+          "NONE",
+          "EPHEMERAL"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.volumeMode.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+      "operationPart": "body",
+      "path": "volumeMode",
+      "derivedField": {
+        "path": "volumeMode",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "values": [
+            "NONE",
+            "EPHEMERAL"
+          ]
+        },
+        "values": [
+          "NONE",
+          "EPHEMERAL"
+        ]
+      },
+      "base": {
+        "accessMode": "TOKEN",
+        "approvalLabel": "valid",
+        "enabled": true,
+        "environment": [
+          {
+            "name": "valid",
+            "secret": true,
+            "value": "valid"
+          }
+        ],
+        "ephemeralVolumeSizeGb": 1,
+        "idleStopAfterSeconds": 900,
+        "instancePreset": "lite",
+        "portName": "valid",
+        "ttlSeconds": 3600,
+        "volumeMode": "NONE"
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.above-max",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -237699,6 +241654,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "f68fc481cb39bab6fbe71054a19ed0b10acfc297efc9f3b853ee0480934bf590",
-  "planDigest": "790d6732b846951b96870b4dcbba4c0685216f5f0c57cbba924b6c9eccc72c81"
+  "definitionsDigest": "fbc702b78654e83dc74552041ac58b80a746e455fe8436c31ba1ef0c2bff03f7",
+  "planDigest": "0b552470759a75764508c77b686e3bcbe26cdabe1a9cffe69094b0cd8905cc93"
 }
