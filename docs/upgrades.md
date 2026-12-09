@@ -99,8 +99,20 @@ The command exits non-zero when the job ends `FAILED` or `INTERRUPTED`.
 The updater remains opt-in behind the `update` profile. Without it, `ofctl
 upgrade` explains how to enable it rather than inventing a direct-compose
 upgrade. After a successful upgrade, the installation is pinned to the target
-tag; `ofctl --version` reports the CLI's own embedded tag, and a mismatched
-installed CLI is called out with the replacement command.
+tag and the updater replaces the installed CLI with that tag's `ofctl` asset:
+it verifies the published sha256 and the signed sigstore bundle with the
+pinned cosign verifier, then atomically renames the verified bytes over the
+host file through a dedicated mount. Releases that publish no CLI asset (rc
+releases do not) are skipped.
+
+If replacement fails, the platform upgrade still succeeds and the reason is
+written to the job log. `ofctl --version` then reports the old embedded tag,
+and `ofctl upgrade` keeps its existing mismatch notice as the fallback until
+an operator installs the matching CLI. The path is recorded as
+`OPENFLARE_OFCTL_PATH` in the deployment env (default
+`/usr/local/bin/ofctl`). The unsigned-release escape hatch never applies to
+this replacement: the CLI runs as root on the host, so it is only replaced
+with a verified signature.
 
 ## Required-config manifest and reconcile gate
 
@@ -530,6 +542,66 @@ and log state explicitly whether the rollback completed:
 - **Reconcile compatibility.** A reconcile hook must be safe to run for both
   upgrade and rollback of adjacent releases. A release that cannot satisfy
   this must document a manual migration gate.
+
+## Operator-triggered rollback
+
+The automatic rollback above runs only inside a failed upgrade job. An
+operator can also roll back an already-completed upgrade through the same
+updater job machinery. The endpoint requires the same bearer token as every
+other updater endpoint and is never published on a host port:
+
+```text
+POST /v1/rollback
+{
+  "targetVersion": "vX.Y.Z",
+  "confirmTarget": "vX.Y.Z"
+}
+```
+
+This is deliberately not a general downgrade channel. Admission is:
+
+- the target must be the release recorded by the **latest succeeded update
+  job** as its previous version — the updater never accepts an arbitrary older
+  tag, and the version must be one the update job itself upgraded from;
+- the deployment must still be pinned to that update job's target version.
+  After an operator rollback, or after a manual move to another release, the
+  recorded rollback point no longer describes the deployment and the request
+  is refused;
+- `confirmTarget` must exactly match `targetVersion`;
+- another update, rollback or configuration job must not be active, and an
+  unacknowledged interrupted newest job blocks the request exactly as it
+  blocks an upgrade;
+- the plane schema must not have moved. The plane applies
+  `apps/plane/src/schema.sql` idempotently at boot, so the updater compares
+  that file between the two release tags. If it changed, the newer plane
+  applied database migrations after the previous release ran and the older
+  binary may not be schema-compatible: the request fails with
+  `ROLLBACK_REQUIRES_BACKUP` and points at the update job's pre-upgrade
+  Postgres dump (`<job-id>-postgres.sql.age`, or the plaintext
+  `<job-id>-postgres.sql` when age recipients are not configured). If the
+  tags cannot be compared, the request fails closed with
+  `ROLLBACK_SCHEMA_UNVERIFIED`.
+
+The request returns `202` with a `rollback` job. The job re-validates the same
+recorded evidence, re-pins `OPENFLARE_IMAGE_TAG` to the previous release,
+checks out that release tag, runs its reconcile hook, and recreates the
+control/runtime/console stages through the same stage helper and convergence
+gates as an upgrade. The previous release's job-scoped image digest evidence
+is restored to the canonical config-root record only after all services
+converge.
+
+Data is **never** restored automatically by this endpoint. The pre-upgrade
+backup exists for manual recovery: restore it only into a database of the
+matching version, as described in the runbook below. A failed rollback ends
+`FAILED` with `rollback.verified=false`, a step of `rollback`, and the backup
+location in its error; the job record remains authoritative about the
+incomplete convergence.
+
+The updater sidecar itself is not recreated by a rollback, matching automatic
+rollback's behavior. It keeps running the newer updater image while the rest
+of the deployment returns to the previous release; the image pin and the
+running sidecar therefore disagree until the updater is recreated manually or
+on a later release. `ofctl rollback` and a console action are later slices.
 
 ## Interrupted jobs and the acknowledgment gate
 

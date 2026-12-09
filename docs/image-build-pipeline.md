@@ -43,7 +43,8 @@ In scope:
 
 Out of scope for this phase, tracked separately:
 
-- GitHub-sourced apps and push-to-deploy (#385).
+- GitHub-sourced apps and push-to-deploy (#385; design in
+  [app-git-sources.md](app-git-sources.md)).
 - Console drag-and-drop upload (#386).
 - Framework detection and generated Dockerfiles (#393).
 - Compose `build:` support (#361).

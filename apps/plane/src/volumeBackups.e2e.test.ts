@@ -22,6 +22,7 @@ import {
   runVolumeBackupTick,
   scheduleDueVolumeBackups,
 } from './volumeBackups.js'
+import { takeHostChangeBackups } from './hostChangeBackups.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -167,7 +168,12 @@ maybe('container volume backups e2e', () => {
   const containerPath = (name = 'ctr-pg') => `/api/v1/cells/${CELL}/teams/vbteam/containers/${name}`
 
   /** The cell side of a volume backup: start, complete one part, ack DONE. */
-  async function finishBackup(op: { id: string; seq: string }, bytes = 10, sha = SHA) {
+  async function finishBackup(
+    op: { id: string; seq: string },
+    bytes = 10,
+    sha = SHA,
+    stoppedContainer = true
+  ) {
     expect(
       (await call('POST', cellPath(op.id, 'start'), { bytes, sha256: sha, parts: 1 }, cellHeaders))
         .status
@@ -185,7 +191,7 @@ maybe('container volume backups e2e', () => {
     const done = await ack(op.seq, 'DONE', {
       bytes,
       sha256: sha,
-      stoppedContainer: true,
+      stoppedContainer,
       durationMs: 5,
     })
     expect(done.body.data).toEqual({ acked: 1, malformed: 0 })
@@ -1085,6 +1091,178 @@ maybe('container volume backups e2e', () => {
       `select status from plane_volume_backups where kind='pre-deploy' and volume_id='vol_pg'`
     )
     expect(backups).toEqual([{ status: 'PENDING' }])
+  })
+
+  it('backs up every live standalone volume for a host change and protects it', async () => {
+    // A policy on one volume and no policy on the other proves selection is
+    // every live volume, not the policy set. A deleted volume is not an app
+    // the runner will recreate and must be ignored.
+    await call('PUT', '/api/v1/backups/volumes/policies', {
+      volumeIds: ['vol_pg'],
+      enabled: false,
+      intervalHours: 6,
+      retentionCount: 3,
+      retentionDays: 0,
+    })
+    await seedVolume({ containerId: 'ctr_old', volumeId: 'vol_old' })
+    await pool.query(
+      `update plane_container_volumes set deleted_at=now() where volume_id='vol_old'`
+    )
+
+    const pending = takeHostChangeBackups({
+      deps: deps(),
+      change: 'runtime: runsc -> runc',
+      cellId: CELL,
+    })
+    await waitFor(async () => {
+      const { rows } = await pool.query(
+        `select 1 from plane_volume_backups
+          where kind='host-change' and status='PENDING' and volume_id = any($1::text[])`,
+        [['vol_pg', 'vol_app']]
+      )
+      return rows.length === 2
+    })
+    const pgOp = await pendingOp('vol_pg')
+    const appOp = await pendingOp('vol_app')
+    expect(pgOp.payload).toMatchObject({ stopContainer: true })
+    expect(appOp.payload).toMatchObject({ stopContainer: true })
+    await finishBackup(pgOp)
+    await finishBackup(appOp)
+    const result = await pending
+
+    expect(result).toMatchObject({
+      reason: 'host-change',
+      change: 'runtime: runsc -> runc',
+      mode: 'stop',
+    })
+    expect(result.backups.map((entry) => entry.volumeId)).toEqual(['vol_app', 'vol_pg'])
+    for (const entry of result.backups) {
+      expect(entry).toMatchObject({ status: 'DONE', bytes: 10, sha256: SHA })
+    }
+
+    const { rows: stored } = await pool.query(
+      `select volume_id, kind, protected, protected_by, protected_at, stopped_container
+         from plane_volume_backups where kind='host-change' order by volume_id`
+    )
+    expect(stored.map((row) => row.volume_id)).toEqual(['vol_app', 'vol_pg'])
+    for (const row of stored) {
+      expect(row).toMatchObject({
+        kind: 'host-change',
+        protected: true,
+        protected_by: 'system:host-change-backup',
+        stopped_container: true,
+      })
+      expect(row.protected_at).toBeTruthy()
+    }
+    const { rows: old } = await pool.query(
+      `select 1 from plane_volume_backups where volume_id='vol_old'`
+    )
+    expect(old).toHaveLength(0)
+
+    const { rows: audit } = await pool.query(
+      `select action, details from plane_audit_events
+        where action in ('backup.volume.host_change','backup.volume.protect')
+          and details->>'reason'='host-change'
+        order by id`
+    )
+    expect(audit.map((row) => row.action)).toEqual([
+      'backup.volume.host_change',
+      'backup.volume.host_change',
+      'backup.volume.protect',
+      'backup.volume.protect',
+    ])
+    expect(audit[0].details).toMatchObject({
+      change: 'runtime: runsc -> runc',
+      reason: 'host-change',
+      mode: 'stop',
+    })
+  })
+
+  it('takes host-change backups live when asked', async () => {
+    const pending = takeHostChangeBackups({
+      deps: deps(),
+      change: 'enforce-disk-quota: 0 -> 1',
+      stopContainer: false,
+      cellId: CELL,
+    })
+    await waitFor(async () => {
+      const { rows } = await pool.query(
+        `select 1 from plane_volume_backups where kind='host-change' and status='PENDING'`
+      )
+      return rows.length === 2
+    })
+    const pgOp = await pendingOp('vol_pg')
+    expect(pgOp.payload).toMatchObject({ stopContainer: false })
+    await finishBackup(pgOp, 10, SHA, false)
+    await finishBackup(await pendingOp('vol_app'), 10, SHA, false)
+    const result = await pending
+    expect(result.mode).toBe('live')
+    const { rows } = await pool.query(
+      `select stopped_container from plane_volume_backups where kind='host-change'`
+    )
+    expect(rows).toEqual([{ stopped_container: false }, { stopped_container: false }])
+  })
+
+  it('times out host-change backups without protecting a partial set', async () => {
+    const started = Date.now()
+    await expect(
+      takeHostChangeBackups({
+        deps: deps(),
+        change: 'runtime: runsc -> runc',
+        cellId: CELL,
+        timeoutMs: 1000,
+      })
+    ).rejects.toMatchObject({ errorCode: 'OF_HOST_CHANGE_BACKUP_TIMEOUT' })
+    expect(Date.now() - started).toBeGreaterThanOrEqual(900)
+    const { rows } = await pool.query(
+      `select status, protected from plane_volume_backups where kind='host-change'`
+    )
+    expect(rows).toEqual([
+      { status: 'PENDING', protected: false },
+      { status: 'PENDING', protected: false },
+    ])
+  })
+
+  it('fails a host change when one of its backups fails', async () => {
+    const pending = takeHostChangeBackups({
+      deps: deps(),
+      change: 'runtime: runsc -> runc',
+      cellId: CELL,
+    })
+    const assertion = expect(pending).rejects.toMatchObject({
+      errorCode: 'OF_HOST_CHANGE_BACKUP_FAILED',
+    })
+    await waitFor(async () => {
+      const { rows } = await pool.query(
+        `select 1 from plane_volume_backups where kind='host-change' and status='PENDING'`
+      )
+      return rows.length === 2
+    })
+    const pgOp = await pendingOp('vol_pg')
+    await ack(
+      pgOp.seq,
+      'FAILED',
+      { code: 'E_VOLUME_BACKUP_NO_SPACE', message: 'disk full' },
+      'E_VOLUME_BACKUP_NO_SPACE: disk full'
+    )
+    await finishBackup(await pendingOp('vol_app'))
+    await assertion
+    const { rows } = await pool.query(
+      `select protected from plane_volume_backups where kind='host-change' order by volume_id`
+    )
+    expect(rows).toEqual([{ protected: false }, { protected: false }])
+  })
+
+  it('refuses host-change backups without age recipients before minting', async () => {
+    await expect(
+      takeHostChangeBackups({
+        deps: { pool, secrets: SECRETS },
+        change: 'runtime: runsc -> runc',
+        cellId: CELL,
+      })
+    ).rejects.toMatchObject({ errorCode: 'OF_HOST_CHANGE_BACKUP_NO_ENCRYPTION' })
+    const { rows } = await pool.query(`select 1 from plane_volume_backups where kind='host-change'`)
+    expect(rows).toHaveLength(0)
   })
 
   it('expires stuck backups and aborts their uploads', async () => {

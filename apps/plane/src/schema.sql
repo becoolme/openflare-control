@@ -1850,6 +1850,33 @@ $$;
 -- Kept on the deployment row so the history explains why a deploy waited.
 alter table plane_container_deployments
   add column if not exists pre_deploy_backups jsonb not null default '[]'::jsonb;
+
+
+-- Compressed build-context uploads (image build pipeline §9.1). Rows are
+-- team/cell/name scoped but deliberately do not reference plane_containers:
+-- create-from-upload must be able to use a context before the app exists.
+-- The object key is server-minted from the upload id; bytes live in the
+-- dedicated container-upload object store, never in Postgres.
+create table if not exists plane_container_uploads (
+  upload_id text primary key check (upload_id ~ '^upl_[0-9a-f]{24}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  cell_id text not null,
+  container_name text not null,
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  bytes bigint not null check (bytes >= 0),
+  storage_key text not null check (storage_key ~ '^upl_[0-9a-f]{24}$'),
+  status text not null default 'READY' check (status in ('READY','CONSUMED','EXPIRED')),
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now(),
+  used_at timestamptz
+);
+create index if not exists plane_container_uploads_team
+  on plane_container_uploads(team_id, status, expires_at);
+create index if not exists plane_container_uploads_expiry
+  on plane_container_uploads(expires_at, upload_id) where status <> 'EXPIRED';
+create unique index if not exists plane_container_uploads_ready_digest
+  on plane_container_uploads(team_id, cell_id, container_name, sha256)
+  where status = 'READY';
 -- Container secrets live apart from the worker-keyed plane_secrets (whose
 -- primary key and cascade are on worker_id). Values are SecretsCipher
 -- ciphertext; render-inputs exposes them as `ctrsec:<containerId>:<NAME>`.
@@ -2157,6 +2184,11 @@ create table if not exists plane_git_preview_settings (
 alter table plane_team_quotas
   add column if not exists previews_max integer not null default 10 check (previews_max >= 0);
 
+-- Image-build upload intake quota. NULL means the plane's platform default;
+-- zero disables build-context uploads for the team.
+alter table plane_team_quotas
+  add column if not exists upload_storage_bytes bigint check (upload_storage_bytes >= 0);
+
 -- One row per pull request preview lifetime. Terminal rows (CLOSED, EXPIRED,
 -- DELETED, ORPHANED) are kept for history; at most one live row exists per
 -- (binding, pull request). The preview Worker and its hostname are removed at
@@ -2457,7 +2489,7 @@ create table if not exists plane_volume_backups (
   volume_name text not null default '',
   container_name text not null default '',
   op_id text,
-  kind text not null check (kind in ('manual','scheduled','pre-deploy')),
+  kind text not null check (kind in ('manual','scheduled','pre-deploy','host-change')),
   status text not null default 'PENDING'
     check (status in ('PENDING','RUNNING','UPLOADING','DONE','FAILED','EXPIRED')),
   destination_id text,
@@ -2481,17 +2513,18 @@ alter table plane_volume_backups
 alter table plane_volume_backups add column if not exists protected_at timestamptz;
 alter table plane_volume_backups add column if not exists protected_by text;
 -- The original table shipped with manual/scheduled only; widen the check
--- in place so existing installs accept pre-deploy backups on next boot.
--- Skip the drop/rebuild when the current definition already includes the
--- new value (the fresh-install inline constraint does), so a normal boot
--- does not take an ACCESS EXCLUSIVE lock and table scan for nothing.
+-- in place so existing installs accept pre-deploy and host-change backups on
+-- next boot. Skip the drop/rebuild when the current definition already
+-- includes the newest value (the fresh-install inline constraint does), so a
+-- normal boot does not take an ACCESS EXCLUSIVE lock and table scan for
+-- nothing.
 do $$
 begin
   if exists (
     select 1 from pg_constraint
      where conname = 'plane_volume_backups_kind_check'
        and connamespace = current_schema()::regnamespace
-       and pg_get_constraintdef(oid) not like '%pre-deploy%'
+       and pg_get_constraintdef(oid) not like '%host-change%'
   ) then
     alter table plane_volume_backups drop constraint plane_volume_backups_kind_check;
   end if;
@@ -2501,7 +2534,7 @@ begin
        and connamespace = current_schema()::regnamespace
   ) then
     alter table plane_volume_backups add constraint plane_volume_backups_kind_check
-      check (kind in ('manual','scheduled','pre-deploy'));
+      check (kind in ('manual','scheduled','pre-deploy','host-change'));
   end if;
 end $$;
 create index if not exists plane_volume_backups_protected
