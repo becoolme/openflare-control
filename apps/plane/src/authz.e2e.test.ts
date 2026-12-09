@@ -28,6 +28,7 @@ import type { BundleStore } from 'openflare-control'
 import { testMetricsStore } from './metrics/testing.js'
 import { base32Decode, hotp, totpStep } from './mfa/totp.js'
 import { clearSecondFactors } from './mfa/store.js'
+import { MemoryContainerUploadStore } from './containerUploadStore.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -102,6 +103,8 @@ maybe('authorization negative matrix e2e', () => {
       secrets: createSecretsCipher('authz-secrets-key-test-00000000000001'),
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
+      containerUploadStore: new MemoryContainerUploadStore(),
+      imageBuilds: { enabled: true },
     })
     await pool.query(
       'insert into plane_cells (cell_id, cluster_id) values ($1,$1) on conflict (cell_id) do nothing',
@@ -393,6 +396,27 @@ maybe('authorization negative matrix e2e', () => {
         const res = await call(method, path, viewerA, body)
         expect(res.status, `${method} ${path}`).toBe(403)
       }
+    })
+  })
+
+  describe('container build-context uploads: containers authorization boundary', () => {
+    it('rejects other-team members, viewers and non-write keys before intake', async () => {
+      const path = `/api/v1/cells/${CELL}/teams/authz-a/containers/buildapp/uploads`
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('POST', path, auth, {})
+        expect(res.status, who).toBe(403)
+      }
+      // A write-scoped key reaches the handler. The JSON test body is then
+      // refused as the wrong media type, proving authorization did not widen.
+      const writeKey = await key(['containers:write'])
+      const res = await call('POST', path, writeKey, {})
+      expect(res.status).toBe(400)
+      expect(res.body.error.code).toBe('OF_BUILD_CONTEXT_CONTENT_TYPE')
     })
   })
 

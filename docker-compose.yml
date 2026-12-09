@@ -48,6 +48,7 @@ services:
       PLANE_BUNDLE_DIR: /data/bundles
       PLANE_ASSET_DIR: /data/assets
       PLANE_BROWSER_ARTIFACT_DIR: /data/browser-artifacts
+      PLANE_CONTAINER_UPLOAD_DIR: /data/container-uploads
       PLANE_METRICS_DIR: /var/lib/openflare/plane-metrics
       PLANE_LOG_RETENTION_DAYS: ${PLANE_LOG_RETENTION_DAYS:-7}
       PLANE_OPS_RETENTION_DAYS: ${PLANE_OPS_RETENTION_DAYS:-30}
@@ -60,6 +61,7 @@ services:
       - 'plane-bundles:/data/bundles'
       - 'plane-assets:/data/assets'
       - 'plane-browser-artifacts:/data/browser-artifacts'
+      - 'plane-container-uploads:/data/container-uploads'
       - 'plane-metrics:/var/lib/openflare/plane-metrics'
 
   console:
@@ -85,4 +87,5 @@ volumes:
   plane-bundles:
   plane-assets:
   plane-browser-artifacts:
+  plane-container-uploads:
   plane-metrics:

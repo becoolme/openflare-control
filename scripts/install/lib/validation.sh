@@ -672,7 +672,30 @@ validate_tls_bind_input_or_die() {
   fi
 }
 
+# Render the exact runner flag vector implied by persisted installer state.
+# This string is operator-facing evidence in summaries and doctor output; the
+# compose entrypoint remains the executable authority.
+standalone_runner_flags_for() {
+  local runtime=$1
+  local enforce_quota=${2:-0}
+  local flags="--runtime $runtime"
+  [[ $runtime == runc ]] && flags="$flags --allow-runc-single-owner"
+  [[ $enforce_quota == 1 ]] && flags="$flags --enforce-disk-quota"
+  printf '%s' "$flags"
+}
+
+validate_trust_mode_input_or_die() {
+  case ${OPENFLARE_TRUST_MODE:-single-owner} in
+    single-owner|shared) ;;
+    *) die_input 'E_TRUST_MODE' 'OPENFLARE_TRUST_MODE must be single-owner or shared' ;;
+  esac
+  if [[ ${OPENFLARE_TRUST_MODE:-single-owner} == shared && ${OPENFLARE_STANDALONE_RUNTIME:-runsc} == runc ]]; then
+    die_input 'E_TRUST_MODE' '--standalone-runtime runc is rejected with --trust-mode shared: shared hosts require the gVisor runsc sandbox'
+  fi
+}
+
 validate_containers_inputs_or_die() {
+  validate_trust_mode_input_or_die
   validate_bool_or_die OPENFLARE_ENABLE_CONTAINERS "$OPENFLARE_ENABLE_CONTAINERS"
   validate_bool_or_die OPENFLARE_ENABLE_STANDALONE_CONTAINERS "${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}"
   if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
@@ -846,8 +869,17 @@ validate_acme_import_input_or_die() {
     die_input 'E_ACME_IMPORT' 'OPENFLARE_IMPORT_ACME_JSON_DRY_RUN must be 0 or 1'
 }
 
+validate_host_change_backup_inputs_or_die() {
+  case ${INSTALLER_HOST_CHANGE_BACKUP_MODE:-stop} in
+    stop|live) ;;
+    *) die_input 'E_HOST_CHANGE_BACKUP_MODE' "--host-change-backup must be stop or live (got ${INSTALLER_HOST_CHANGE_BACKUP_MODE:-})" ;;
+  esac
+  validate_bool_or_die INSTALLER_SKIP_HOST_CHANGE_BACKUP "${INSTALLER_SKIP_HOST_CHANGE_BACKUP:-0}"
+}
+
 validate_input_configuration() {
   validate_modes_or_die
+  validate_host_change_backup_inputs_or_die
   validate_containers_inputs_or_die
   validate_tls_bind_input_or_die
   validate_registry_inputs_or_die

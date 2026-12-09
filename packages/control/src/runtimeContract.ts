@@ -143,24 +143,7 @@ export interface OfPendingRuntimeCapability {
  * reporting one of these (remove the entry and use the bit) and when the
  * control plane adds another one without recording it here.
  */
-export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapability[] = [
-  {
-    name: 'ai',
-    issue: 'becoolme/openflare#348',
-  },
-  {
-    name: 'containerExec',
-    issue: 'becoolme/openflare#353',
-  },
-  {
-    name: 'jsonBindings',
-    issue: 'becoolme/openflare#345',
-  },
-  {
-    name: 'quotasOutboundConnections',
-    issue: 'becoolme/openflare#348',
-  },
-]
+export const OF_PENDING_RUNTIME_CAPABILITIES: readonly OfPendingRuntimeCapability[] = []
 
 /**
  * Runtime ACK capabilities that are real but not plain booleans in

@@ -46,6 +46,9 @@ Common options:
   --enable-standalone-containers | --disable-standalone-containers
                                 opt-in long-running Standalone containers
                                 (own domains); requires --enable-containers
+  --trust-mode MODE             single-owner (default) or shared; shared keeps
+                                Standalone containers fail-closed on gVisor and
+                                enforced disk quotas
   --standalone-runtime RUNTIME  runsc (default) or runc; runc has no sandbox
                                 and is for single-owner hosts only
   --standalone-public-tcp-address ADDR
@@ -60,6 +63,12 @@ Common options:
                                 host port pool (default 20000-20999, >= 1024)
   --reconfigure                 update non-secret configuration only; the
                                 requested release must equal the stored release
+                                (a runner-flag change first backs up every live
+                                standalone volume)
+  --host-change-backup MODE     stop (default) or live: back up standalone
+                                volumes with the app stopped at rest, or live
+  --skip-host-change-backup     skip that backup; requires confirmation and is
+                                called out in the final summary
   --config FILE                 replay non-secret answers from FILE (dotenv
                                 syntax); secrets are refused and must come from
                                 the environment or an interactive prompt
@@ -151,6 +160,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
+    OPENFLARE_TRUST_MODE
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
@@ -175,6 +185,8 @@ installer_init_defaults() {
   INSTALLER_VERBOSE=${OPENFLARE_INSTALLER_VERBOSE:-0}
   INSTALLER_NON_INTERACTIVE=${OPENFLARE_INSTALLER_NON_INTERACTIVE:-0}
   INSTALLER_RECONFIGURE=${OPENFLARE_RECONFIGURE:-0}
+  INSTALLER_HOST_CHANGE_BACKUP_MODE=${OPENFLARE_HOST_CHANGE_BACKUP_MODE:-stop}
+  INSTALLER_SKIP_HOST_CHANGE_BACKUP=${OPENFLARE_SKIP_HOST_CHANGE_BACKUP:-0}
   INSTALLER_REPAIR_UPDATER=${OPENFLARE_REPAIR_UPDATER:-0}
   INSTALLER_DOCTOR=${OPENFLARE_DOCTOR:-0}
   INSTALLER_STAGE=${OPENFLARE_INSTALLER_STAGE:-install}
@@ -201,7 +213,16 @@ installer_init_defaults() {
   OPENFLARE_CONTAINER_RUNTIME=${OPENFLARE_CONTAINER_RUNTIME:-runsc}
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=${OPENFLARE_CONTAINER_ALLOW_RUNC_DEV:-0}
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}
+  OPENFLARE_TRUST_MODE=${OPENFLARE_TRUST_MODE:-single-owner}
   OPENFLARE_STANDALONE_RUNTIME=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  INSTALLER_STORED_TRUST_MODE=''
+  INSTALLER_STORED_STANDALONE_RUNTIME=''
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
+  INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_TRUST_SWITCH=none
+  INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
   OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
@@ -302,6 +323,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 ;;
       --standalone-runtime|--standalone-runtime=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1 ;;
+      --trust-mode|--trust-mode=*)
+        INPUT_EXPLICIT_OPENFLARE_TRUST_MODE=1 ;;
       --standalone-public-tcp-address|--standalone-public-tcp-address=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1 ;;
       --standalone-public-tcp-ports|--standalone-public-tcp-ports=*)
@@ -426,6 +449,9 @@ installer_apply_config_key_or_die() {
       ;;
     OPENFLARE_STANDALONE_RUNTIME)
       installer_set_config_input OPENFLARE_STANDALONE_RUNTIME "$value"
+      ;;
+    OPENFLARE_TRUST_MODE)
+      installer_set_config_input OPENFLARE_TRUST_MODE "$value"
       ;;
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS)
       installer_set_config_input OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS "$value"
@@ -784,6 +810,14 @@ installer_parse_args() {
       --disable-standalone-containers)
         OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
         ;;
+      --trust-mode)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_TRUST_MODE=$1
+        ;;
+      --trust-mode=*)
+        OPENFLARE_TRUST_MODE=${arg#*=}
+        ;;
       --standalone-runtime)
         shift
         (($#)) || die_usage 'E_CLI' "$arg requires a value"
@@ -928,6 +962,17 @@ installer_parse_args() {
         ;;
       --reconfigure)
         INSTALLER_RECONFIGURE=1
+        ;;
+      --host-change-backup)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        INSTALLER_HOST_CHANGE_BACKUP_MODE=$1
+        ;;
+      --host-change-backup=*)
+        INSTALLER_HOST_CHANGE_BACKUP_MODE=${arg#*=}
+        ;;
+      --skip-host-change-backup)
+        INSTALLER_SKIP_HOST_CHANGE_BACKUP=1
         ;;
       --config)
         shift
