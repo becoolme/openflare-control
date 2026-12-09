@@ -587,6 +587,47 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('git detection preview: operator-only read surface', () => {
+    const path = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/git-deploy/detection-preview?` +
+      new URLSearchParams({
+        installationId: '900001',
+        repositoryOwner: 'acme',
+        repositoryName: 'site',
+        branch: 'main',
+        rootDirectory: '.',
+      }).toString()
+
+    it('members and worker tokens cannot reach detection preview', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-detection',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['worker-token-a', workerToken],
+      ] as [string, Headers][]) {
+        const res = await call('GET', path('authz-a'), auth)
+        expect(res.status, `${who} ${path('authz-a')}`).toBe(403)
+      }
+    })
+
+    it('API keys need git-deploy scope', async () => {
+      for (const scopes of [['workers:write'], ['teams:write'], ['kv:write']]) {
+        const auth = await key(scopes)
+        const res = await call('GET', path('authz-a'), auth)
+        expect(res.status, `${scopes} ${path('authz-a')}`).toBe(403)
+      }
+      const reader = await key(['git-deploy:read'])
+      const res = await call('GET', path('authz-a'), reader)
+      // Scope admits the request; the unknown installation is a handler 404.
+      expect(res.status).toBe(404)
+    })
+  })
+
   describe('step-up: protected actions need a second-factor confirmation', () => {
     const stepUpRequired = (res: { status: number; body: any }, action: string) => {
       expect(res.status, JSON.stringify(res.body)).toBe(403)
