@@ -1952,10 +1952,18 @@ begin
     alter table plane_container_deployments add constraint plane_container_deployments_status_check
       check (status in ('BUILDING','ACTIVE','FAILED','CANCELED','SUPERSEDED'));
   end if;
-  alter table plane_container_deployments
-    drop constraint if exists plane_container_deployments_source_check;
-  alter table plane_container_deployments add constraint plane_container_deployments_source_check
-    check (source in ('image','upload','github'));
+  -- Guarded so a boot that already widened the check does not re-take an
+  -- ACCESS EXCLUSIVE lock and re-validate every row.
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_container_deployments_source_check'
+       and pg_get_constraintdef(oid) like '%github%'
+  ) then
+    alter table plane_container_deployments
+      drop constraint if exists plane_container_deployments_source_check;
+    alter table plane_container_deployments add constraint plane_container_deployments_source_check
+      check (source in ('image','upload','github'));
+  end if;
   if not exists (
     select 1 from pg_constraint where conname = 'plane_container_deployments_source_ref_check'
   ) then
@@ -2043,20 +2051,34 @@ create table if not exists plane_image_builds (
 -- github build's `source_ref` is the packed context SHA-256 and its
 -- `source_commit` is the exact commit the context was packed from.
 alter table plane_image_builds add column if not exists source_commit text;
+-- Each step is guarded so a boot that already applied it does not re-take an
+-- ACCESS EXCLUSIVE lock and re-validate every row.
 do $$
 begin
-  alter table plane_image_builds drop constraint if exists plane_image_builds_source_kind_check;
-  alter table plane_image_builds add constraint plane_image_builds_source_kind_check
-    check (source_kind in ('upload','github'));
-  alter table plane_image_builds drop constraint if exists plane_image_builds_source_commit_check;
-  alter table plane_image_builds add constraint plane_image_builds_source_commit_check
-    check (source_commit is null or source_commit ~ '^[0-9a-f]{40}$');
-  alter table plane_image_builds drop constraint if exists plane_image_builds_source_shape_check;
-  alter table plane_image_builds add constraint plane_image_builds_source_shape_check
-    check (
-      (source_kind = 'github' and source_commit is not null)
-      or (source_kind = 'upload' and source_commit is null)
-    );
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_image_builds_source_kind_check'
+       and pg_get_constraintdef(oid) like '%github%'
+  ) then
+    alter table plane_image_builds drop constraint if exists plane_image_builds_source_kind_check;
+    alter table plane_image_builds add constraint plane_image_builds_source_kind_check
+      check (source_kind in ('upload','github'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_source_commit_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_source_commit_check
+      check (source_commit is null or source_commit ~ '^[0-9a-f]{40}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_source_shape_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_source_shape_check
+      check (
+        (source_kind = 'github' and source_commit is not null)
+        or (source_kind = 'upload' and source_commit is null)
+      );
+  end if;
 end
 $$;
 create unique index if not exists plane_image_builds_deployment
