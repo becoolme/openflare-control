@@ -44,6 +44,7 @@ import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
+import { registerGitDetectionPreview } from './gitDetectionPreview.js'
 import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
 import { registerVolumeBackups } from './volumeBackups.js'
@@ -173,6 +174,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerGitDetectionPreview(app, normalizedDeps)
   registerEdge(app, normalizedDeps)
   // Before registerBackups: its /backups/:id would capture settings/volumes.
   registerVolumeBackups(app, normalizedDeps)

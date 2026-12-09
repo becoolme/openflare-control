@@ -162,6 +162,8 @@ export interface AppDeps {
   gitRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
+  /** GitHub API overrides for the clone-free detection preview. */
+  gitDetection?: import('./gitDetectionPreview.js').GitDetectionPreviewDeps
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   /** Needed by the management publish endpoint. */

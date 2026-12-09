@@ -152,6 +152,9 @@ importers:
       openflare-advisory-feed:
         specifier: workspace:*
         version: link:../../packages/advisory-feed
+      openflare-app-build:
+        specifier: workspace:*
+        version: link:../../packages/app-build
       openflare-control:
         specifier: workspace:*
         version: link:../../packages/control
