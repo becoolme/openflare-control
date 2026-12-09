@@ -8,6 +8,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/auth/member-api-keys/{id}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/auth/mfa/passkeys/{id}"
     },
     {
@@ -144,6 +148,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/member-api-keys/{id}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/members/{login}"
     },
     {
@@ -193,6 +201,10 @@
     {
       "method": "GET",
       "path": "/api/v1/audit-events"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/member-api-keys"
     },
     {
       "method": "GET",
@@ -708,6 +720,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/member-api-keys"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/member-api-keys/policy"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/members"
     },
     {
@@ -873,6 +893,10 @@
     {
       "method": "POST",
       "path": "/api/v1/audit-events"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/member-api-keys"
     },
     {
       "method": "POST",
@@ -1393,6 +1417,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/git-deploy/installations/{installationId}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/member-api-keys/policy"
     },
     {
       "method": "PUT",
@@ -2846,6 +2874,29 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/auth/member-api-keys/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "revoked",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/auth/mfa/passkeys/{id}",
       "typed": true,
       "bodyFields": [
@@ -3803,6 +3854,29 @@
       ]
     },
     {
+      "key": "DELETE /api/v1/member-api-keys/{id}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "revoked",
+          "type": "literal",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "literalValues": [
+              true
+            ]
+          },
+          "values": [
+            true
+          ]
+        }
+      ]
+    },
+    {
       "key": "DELETE /api/v1/members/{login}/mfa",
       "typed": true,
       "bodyFields": [],
@@ -4103,6 +4177,7 @@
             "values": [
               "admin",
               "api_key",
+              "member_key",
               "mcp",
               "member",
               "worker_token",
@@ -4114,6 +4189,7 @@
           "values": [
             "admin",
             "api_key",
+            "member_key",
             "mcp",
             "member",
             "worker_token",
@@ -4313,6 +4389,141 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/auth/member-api-keys",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "keys[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].prefix",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].scopes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].teams[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].teams[]",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "policy.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "policy.maxExpiryDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "policy.maxKeysPerMember",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "policy.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "policy.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "requiresPassword",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -9168,13 +9379,15 @@
             "values": [
               "master",
               "member",
-              "api-key"
+              "api-key",
+              "member-key"
             ]
           },
           "values": [
             "master",
             "member",
-            "api-key"
+            "api-key",
+            "member-key"
           ]
         },
         {
@@ -9224,6 +9437,150 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/member-api-keys",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [
+        {
+          "path": "login",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        }
+      ],
+      "responseFields": [
+        {
+          "path": "keys[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].prefix",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].scopes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].teams[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "keys[].teams[]",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/member-api-keys/policy",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "policy.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "policy.maxExpiryDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "policy.maxKeysPerMember",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "policy.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "policy.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
@@ -13665,6 +14022,337 @@
           "values": [
             true
           ]
+        }
+      ]
+    },
+    {
+      "key": "POST /api/v1/auth/member-api-keys",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "datetime",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+          }
+        },
+        {
+          "path": "label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "check:overwrite": true,
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        {
+          "path": "password",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        {
+          "path": "scopes[]",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "*",
+              "workers:read",
+              "workers:write",
+              "kv:read",
+              "kv:write",
+              "d1:read",
+              "d1:write",
+              "r2:read",
+              "r2:write",
+              "queues:read",
+              "queues:write",
+              "hyperdrive:read",
+              "hyperdrive:write",
+              "workflows:read",
+              "workflows:write",
+              "durable-objects:read",
+              "durable-objects:write",
+              "domains:read",
+              "domains:write",
+              "cells:read",
+              "cells:write",
+              "teams:read",
+              "teams:write",
+              "backups:read",
+              "backups:write",
+              "edge:read",
+              "edge:write",
+              "git-deploy:read",
+              "git-deploy:write",
+              "assets:read",
+              "assets:write",
+              "projects:read",
+              "projects:write",
+              "containers:read",
+              "containers:write",
+              "browser-run:read",
+              "browser-run:write",
+              "notifications:read",
+              "notifications:write"
+            ]
+          },
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write"
+          ]
+        },
+        {
+          "path": "scopes[]",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "*",
+              "workers:read",
+              "workers:write",
+              "kv:read",
+              "kv:write",
+              "d1:read",
+              "d1:write",
+              "r2:read",
+              "r2:write",
+              "queues:read",
+              "queues:write",
+              "hyperdrive:read",
+              "hyperdrive:write",
+              "workflows:read",
+              "workflows:write",
+              "durable-objects:read",
+              "durable-objects:write",
+              "domains:read",
+              "domains:write",
+              "cells:read",
+              "cells:write",
+              "teams:read",
+              "teams:write",
+              "backups:read",
+              "backups:write",
+              "edge:read",
+              "edge:write",
+              "git-deploy:read",
+              "git-deploy:write",
+              "assets:read",
+              "assets:write",
+              "projects:read",
+              "projects:write",
+              "containers:read",
+              "containers:write",
+              "browser-run:read",
+              "browser-run:write",
+              "notifications:read",
+              "notifications:write"
+            ]
+          },
+          "values": [
+            "*",
+            "workers:read",
+            "workers:write",
+            "kv:read",
+            "kv:write",
+            "d1:read",
+            "d1:write",
+            "r2:read",
+            "r2:write",
+            "queues:read",
+            "queues:write",
+            "hyperdrive:read",
+            "hyperdrive:write",
+            "workflows:read",
+            "workflows:write",
+            "durable-objects:read",
+            "durable-objects:write",
+            "domains:read",
+            "domains:write",
+            "cells:read",
+            "cells:write",
+            "teams:read",
+            "teams:write",
+            "backups:read",
+            "backups:write",
+            "edge:read",
+            "edge:write",
+            "git-deploy:read",
+            "git-deploy:write",
+            "assets:read",
+            "assets:write",
+            "projects:read",
+            "projects:write",
+            "containers:read",
+            "containers:write",
+            "browser-run:read",
+            "browser-run:write",
+            "notifications:read",
+            "notifications:write"
+          ]
+        },
+        {
+          "path": "teamIds[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        },
+        {
+          "path": "teamIds[]",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "key.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.expiresAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.id",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.label",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.lastUsedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.login",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.prefix",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.revokedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.scopes[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.teams[]",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "key.teams[]",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "key.token",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -26081,6 +26769,95 @@
           "type": "string",
           "optional": false,
           "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/member-api-keys/policy",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "enabled",
+          "type": "boolean",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "maxExpiryDays",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 3650,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "maxKeysPerMember",
+          "type": "number",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 1,
+            "minimumInclusive": true,
+            "maximum": 100,
+            "maximumInclusive": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "policy.enabled",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "policy.maxExpiryDays",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "policy.maxKeysPerMember",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true
+          }
+        },
+        {
+          "path": "policy.updatedAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "policy.updatedBy",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
           "defaulted": false
         }
       ]
