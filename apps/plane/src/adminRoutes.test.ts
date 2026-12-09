@@ -266,9 +266,9 @@ maybe('management API edges', () => {
     // An origin with embedded userinfo is rejected at write time — a
     // password may itself contain `@`, and whitespace isn't a valid URL.
     for (const origin of [
-      'postgres://user:pass@db.internal:5432/app',
-      'postgres://user:p@ss@db.internal:5432/app',
-      ' postgres://db.internal:5432/app',
+      'postgres://user:pass@db.example.com:5432/app',
+      'postgres://user:p@ss@db.example.com:5432/app',
+      ' postgres://db.example.com:5432/app',
       'host=db password=x dbname=app',
     ]) {
       expect(
@@ -285,10 +285,10 @@ maybe('management API edges', () => {
     const ok = await call(app, 'POST', `${base}/hyperdrive`, {
       teamId: team,
       name: 'plain',
-      origin: 'postgres://db.internal:5432/app',
+      origin: 'postgres://db.example.com:5432/app',
     })
     expect(ok.status).toBe(201)
-    expect(ok.body.data.hyperdrive.origin).toBe('postgres://db.internal:5432/app')
+    expect(ok.body.data.hyperdrive.origin).toBe('postgres://db.example.com:5432/app')
     // A legacy row written before the gate still can't echo its password —
     // even when the password itself contains `@`.
     await pool.query(
@@ -309,9 +309,9 @@ maybe('management API edges', () => {
     // The whole connection (origin + credentials) is replaced in one write.
     const connection = `${base}/hyperdrive/${ok.body.data.hyperdrive.hyperdrive_id}/connection`
     for (const origin of [
-      'postgres://u:p@db2.internal/app2',
-      'postgres://db2.internal/app2?connect_timeout=10',
-      'postgres://db2.internal/app2?sslmode=required',
+      'postgres://u:p@db2.example.com/app2',
+      'postgres://db2.example.com/app2?connect_timeout=10',
+      'postgres://db2.example.com/app2?sslmode=required',
     ]) {
       expect(
         (await call(app, 'PUT', connection, { origin, user: 'u', password: 'p' })).status
@@ -319,27 +319,27 @@ maybe('management API edges', () => {
     }
     // A libpq sslmode the runtime understands is accepted and stored verbatim.
     const withSslmode = await call(app, 'PUT', connection, {
-      origin: 'postgres://db2.internal/app2?sslmode=require',
+      origin: 'postgres://db2.example.com/app2?sslmode=require',
       user: 'u',
       password: 'p',
     })
     expect(withSslmode.status).toBe(200)
     expect(withSslmode.body.data.hyperdrive.origin).toBe(
-      'postgres://db2.internal/app2?sslmode=require'
+      'postgres://db2.example.com/app2?sslmode=require'
     )
     const moved = await call(app, 'PUT', connection, {
-      origin: 'postgres://db2.internal:6543/app2',
+      origin: 'postgres://db2.example.com:6543/app2',
       user: 'u2',
       password: 'hunter2-secret',
     })
     expect(moved.status).toBe(200)
-    expect(moved.body.data.hyperdrive.origin).toBe('postgres://db2.internal:6543/app2')
+    expect(moved.body.data.hyperdrive.origin).toBe('postgres://db2.example.com:6543/app2')
     expect(moved.body.data.hyperdrive.credentialConfigured).toBe(true)
     expect(JSON.stringify(moved.body)).not.toContain('hunter2-secret')
     expect(
       (
         await call(app, 'PUT', `${base}/hyperdrive/${'f'.repeat(26)}/connection`, {
-          origin: 'postgres://db2.internal/app2',
+          origin: 'postgres://db2.example.com/app2',
           user: 'u',
           password: 'p',
         })
@@ -710,7 +710,7 @@ maybe('management API edges', () => {
         await call(app, 'POST', `${base}/hyperdrive`, {
           teamId: team,
           name: `ch-${suffix}`.slice(0, 63),
-          origin: 'postgres://db.internal:5432/x',
+          origin: 'postgres://db.example.com:5432/x',
         })
       ).status
     ).toBe(201)
