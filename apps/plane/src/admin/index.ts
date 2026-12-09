@@ -14,6 +14,7 @@ import { registerEnvironments } from './environments.js'
 import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
 import { registerContainerUploads } from './containerUploads.js'
+import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
@@ -55,7 +56,9 @@ import { registerVolumeBackups } from './volumeBackups.js'
 import { registerNotifications } from './notifications.js'
 import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
+import { assertBuildRunnerTokenIsDistinct } from '../buildRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
+import { normalizeImageBuildLeaseMs, normalizeImageBuildLimits } from '../imageBuilds.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
 import { registerStepUp } from './stepUp.js'
@@ -81,10 +84,19 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // domains/labels fail process startup instead of surfacing later as a
   // per-request 500 or as inconsistently interpreted hostnames.
   assertGitRunnerTokenIsDistinct(deps)
+  assertBuildRunnerTokenIsDistinct(deps)
   const normalizedDeps: AdminDeps = {
     ...deps,
     gitRunnerToken: deps.gitRunnerToken === '' ? undefined : deps.gitRunnerToken,
+    buildRunnerToken: deps.buildRunnerToken === '' ? undefined : deps.buildRunnerToken,
     gitRunnerLeaseMs: normalizeGitDeploymentLeaseMs(deps.gitRunnerLeaseMs),
+    imageBuilds: deps.imageBuilds
+      ? {
+          ...deps.imageBuilds,
+          leaseMs: normalizeImageBuildLeaseMs(deps.imageBuilds.leaseMs),
+          limits: normalizeImageBuildLimits(deps.imageBuilds.limits),
+        }
+      : deps.imageBuilds,
     defaultWorkerDomain:
       deps.defaultWorkerDomain === undefined
         ? undefined
@@ -108,6 +120,15 @@ export function createAdminApp(deps: AdminDeps): Hono {
       pool: normalizedDeps.pool,
       trustProxy: normalizedDeps.trustProxy,
       actor: { kind: 'git_runner', id: 'runner' },
+      only: AUDITED_RUNNER_ROUTES,
+    })
+  )
+  app.use(
+    '/api/internal/image-builds/*',
+    auditMiddleware({
+      pool: normalizedDeps.pool,
+      trustProxy: normalizedDeps.trustProxy,
+      actor: { kind: 'system', id: 'image-build-runner' },
       only: AUDITED_RUNNER_ROUTES,
     })
   )
@@ -183,6 +204,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerImageBuilds(app, normalizedDeps)
   registerGitDetectionPreview(app, normalizedDeps)
   registerEdge(app, normalizedDeps)
   // Before registerBackups: its /backups/:id would capture settings/volumes.

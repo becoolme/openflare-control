@@ -261,6 +261,21 @@ if (gitRunnerToken) {
     throw new Error('PLANE_GIT_RUNNER_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
   }
 }
+// Image builds use a third, dedicated credential scope. It is optional while
+// the feature is disabled or no runner is installed, but once configured it
+// must never collapse into either adjacent trust domain.
+const buildRunnerToken = envSecret('PLANE_BUILD_RUNNER_TOKEN')
+if (buildRunnerToken) {
+  if (buildRunnerToken.length < 32) {
+    throw new Error('PLANE_BUILD_RUNNER_TOKEN must be at least 32 characters')
+  }
+  if (buildRunnerToken === adminToken) {
+    throw new Error('PLANE_BUILD_RUNNER_TOKEN must be distinct from PLANE_ADMIN_TOKEN')
+  }
+  if (buildRunnerToken === gitRunnerToken) {
+    throw new Error('PLANE_BUILD_RUNNER_TOKEN must be distinct from PLANE_GIT_RUNNER_TOKEN')
+  }
+}
 // Backup integration: the runner authenticates with a scoped shared secret
 // (same provisioning model as the git-runner token), and artifact downloads
 // stream from a directory the plane mounts read-only. Both are optional so
@@ -328,6 +343,14 @@ if (
 ) {
   throw new Error('PLANE_GIT_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
 }
+const buildRunnerLeaseMs = Number(process.env.PLANE_BUILD_RUNNER_LEASE_MS ?? 15 * 60_000)
+if (
+  !Number.isSafeInteger(buildRunnerLeaseMs) ||
+  buildRunnerLeaseMs < 30_000 ||
+  buildRunnerLeaseMs > 6 * 60 * 60_000
+) {
+  throw new Error('PLANE_BUILD_RUNNER_LEASE_MS must be an integer between 30000 and 21600000')
+}
 const assetStore = new DirAssetStore(env('PLANE_ASSET_DIR', './data/assets'))
 const browserRunArtifactStore = new DirBrowserRunArtifactStore(
   env('PLANE_BROWSER_ARTIFACT_DIR', './data/browser-artifacts')
@@ -358,6 +381,7 @@ const imageBuilds = {
     1024 * 1024,
     1024 * 1024 * 1024 * 1024
   ),
+  leaseMs: buildRunnerLeaseMs,
 }
 const d1TransferArtifactMaxBytes = Number(
   process.env.PLANE_D1_TRANSFER_MAX_BYTES ?? 256 * 1024 * 1024
@@ -471,6 +495,7 @@ const app = createApp({
   consoleSessions,
   consolePublicOrigin,
   gitRunnerToken,
+  buildRunnerToken,
   gitCatalogUrl: process.env.PLANE_GIT_CATALOG_URL,
   gitRunnerLeaseMs,
   signing,

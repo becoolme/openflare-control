@@ -18,6 +18,7 @@ it must fail if any boundary below is widened.
 | Worker token     | `ofw_` + 64 hex                                                                                                                   | `authorizeWorkerToken` in `admin/workerTokens.ts`   | Exactly one worker: `logs:read` (single `workerId`), `metrics:read`, `code:deploy` (`deploy-source`, `deployment-state`). Paths are compared against the token's own cell/team/name. Issued, listed and revoked only with the master token; expiry is capped at 90 days.                                                                                                                                                                                                               |
 | Cell (runtime)   | Per-cell token (`plane_cell_tokens`)                                                                                              | `routes.ts` internal routes                         | `/api/internal/clusters/:clusterId/...` for the cell in the URL only.                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Git runner       | `PLANE_GIT_RUNNER_TOKEN` (must differ from the admin token; when unset, the admin token is accepted as a transition fallback)     | `gitRunnerAuth.ts`                                  | Runner lease/heartbeat/complete endpoints for git build jobs.                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Build runner     | `PLANE_BUILD_RUNNER_TOKEN` (must differ from both the admin and git-runner tokens; there is no admin fallback)                    | `buildRunnerAuth.ts`                                | Claim, heartbeat, state, context, stage-log and terminal-failure endpoints under `/api/internal/image-builds`.                                                                                                                                                                                                                                                                                                                                                                         |
 
 ## Console sessions
 
@@ -544,6 +545,35 @@ same flag and the upload limits so the console and the CLI can explain the
 disabled state before attempting an upload. It needs `containers:read` or
 `containers:write`, and members reach it through the container allow-list.
 Pinned by `containerUploads.e2e.test.ts`.
+
+## Image-build runner queue
+
+The internal pull-model queue endpoints under `/api/internal/image-builds` are
+not management API operations and do not accept any management principal. A
+master token, scoped API key, member credential, worker token and the git-runner
+token are all refused with `401 OF_BUILD_RUNNER_UNAUTHORIZED`; only the dedicated
+`PLANE_BUILD_RUNNER_TOKEN` bearer is accepted. The scoped credential must differ
+from the admin and git-runner tokens at startup. Every endpoint is additionally
+closed with `409 OF_IMAGE_BUILDS_DISABLED` while `PLANE_IMAGE_BUILDS` is off.
+
+Claim uses `FOR UPDATE SKIP LOCKED` and returns the only copy of the memory-only
+push credential. Mutations and the compressed-context download carry the owning
+`runnerId` and attempt (in the JSON body, or in `x-openflare-runner-id` /
+`x-openflare-build-attempt` — equivalently query parameters — for the GET). A
+stale runner, wrong attempt, expired lease or terminal build receives typed
+`409 OF_BUILD_ATTEMPT_FENCED` and cannot heartbeat, transition state, stream the
+context, write logs or report failure. An expired first lease is requeued once;
+an expired second lease fails the pending deployment with `BUILD_LEASE_EXPIRED`
+without changing `active_deployment_id`.
+
+Stage captures are bounded to 2 MiB per `(build, attempt, stage)`, redacted with
+the attempt's memory-only push/build-secret values plus the plane credential
+patterns, and are immutable once written. Terminal runner failure is audited as
+`container.build.fail` with the internal system actor `image-build-runner`; high-volume claim,
+heartbeat, state, context and log plumbing is not audited per request, but
+credential failures are rate-limited audit events. The behavior and negative
+credential matrix are pinned by `imageBuilds.e2e.test.ts` and
+`imageBuilds.test.ts`.
 
 ## Upload-backed container deployments
 

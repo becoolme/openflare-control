@@ -387,8 +387,8 @@ removed before deletion) so the action is observable.
 ### Container build uploads
 
 Image-build upload intake is disabled unless `PLANE_IMAGE_BUILDS=1`. While
-disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`; no
-build queue or deployment source exists yet. `GET /api/v1/image-builds/settings`
+disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`, as do
+upload-backed deployments and the internal runner queue. `GET /api/v1/image-builds/settings`
 reports the same flag and the configured upload limits so the console and the
 CLI can show the disabled state before packing a context.
 
@@ -406,7 +406,31 @@ CLI can show the disabled state before packing a context.
   overrides it; `null` means this default and `0` disables uploads for the team.
 
 The upload bytes are operational data, not static assets. They are not part of
-the asset store and are not exposed through any download endpoint.
+the asset store and are not exposed through the management API. The only download
+path is the attempt-fenced internal runner context endpoint described below.
+
+### Image-build runner queue
+
+The pull-model runner endpoints live under `/api/internal/image-builds` and are
+also closed unless `PLANE_IMAGE_BUILDS=1`. They require a dedicated bearer
+credential; neither the admin token nor the git-runner token is accepted.
+
+- `PLANE_BUILD_RUNNER_TOKEN` or `PLANE_BUILD_RUNNER_TOKEN_FILE`: scoped runner
+  credential. When set it must be at least 32 characters and distinct from both
+  `PLANE_ADMIN_TOKEN` and `PLANE_GIT_RUNNER_TOKEN`; the plane refuses to start
+  if either collision is configured. The file form is preferred in compose or
+  systemd secret layouts.
+- `PLANE_BUILD_RUNNER_LEASE_MS` (default `900000`, 15 minutes): claim lease.
+  Heartbeats and state transitions extend it. An expired first attempt is
+  requeued exactly once; an expired second attempt fails with
+  `BUILD_LEASE_EXPIRED` without changing the active deployment.
+
+Until the registry-credential issuer is configured, the default push-credential
+provider returns no credential and `POST /api/internal/image-builds/jobs/claim`
+therefore returns no job. This is deliberate fail-closed behavior: a runner is
+never leased a build it cannot push, and push credentials are not read from the
+admin token, host Docker configuration or the job row. Stage log captures are
+bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 
 ## Cutting a release
 

@@ -1995,7 +1995,7 @@ $$;
 -- the git deployment lease/fencing shape, but the output is a digest-pinned
 -- container image rather than a Worker artifact. Secrets and registry push
 -- credentials are never stored here; they are assembled only in a claim
--- response by the later runner endpoint.
+-- response by the internal runner endpoint.
 create table if not exists plane_image_builds (
   build_id text primary key check (build_id ~ '^bld_[0-9a-f]{24}$'),
   team_id text not null references plane_teams(team_id) on delete cascade,
@@ -2048,6 +2048,12 @@ create index if not exists plane_image_builds_container_created
 create index if not exists plane_image_builds_lease_expiry
   on plane_image_builds(lease_expires_at)
   where status in ('PREPARING','BUILDING','PUSHING') and lease_expires_at is not null;
+-- One runner-visible build per container. The claim query also filters this,
+-- and the partial unique index is the race-safe database invariant when two
+-- expiries/reclaims overlap.
+create unique index if not exists plane_image_builds_one_active_per_container
+  on plane_image_builds(container_id)
+  where status in ('PREPARING','BUILDING','PUSHING');
 do $$
 begin
   if not exists (
@@ -2071,10 +2077,42 @@ create table if not exists plane_build_stage_logs (
   stderr text not null,
   truncated boolean not null,
   created_at timestamptz not null default now(),
-  primary key (build_id, attempt, stage),
-  check (octet_length(stdout) + octet_length(stderr) <= 4194304)
+  primary key (build_id, attempt, stage)
 );
+-- Tighten the first-release 4 MiB combined-output prototype to the design
+-- invariant: 2 MiB total per (build, attempt, stage). The original inline
+-- constraint was auto-named, so drop that exact auto name on existing planes
+-- before converging on the explicit constraint name.
+alter table plane_build_stage_logs drop constraint if exists plane_build_stage_logs_check;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_build_stage_logs_output_bytes'
+  ) then
+    alter table plane_build_stage_logs add constraint plane_build_stage_logs_output_bytes
+      check (octet_length(stdout) + octet_length(stderr) <= 2097152);
+  end if;
+end
+$$;
 create index if not exists plane_build_stage_logs_retention on plane_build_stage_logs(created_at);
+
+-- Bounded runner state-transition events. Metadata is diagnostic only: push
+-- credentials and build-secret values are memory-only claim data and must never
+-- be written here.
+create table if not exists plane_image_build_events (
+  event_id bigserial primary key,
+  build_id text not null references plane_image_builds(build_id) on delete cascade,
+  state text not null
+    check (state in ('QUEUED','PREPARING','BUILDING','PUSHING','SUCCEEDED','FAILED','CANCELED','SUPERSEDED')),
+  step text not null default '' check (length(step) <= 64),
+  message text check (message is null or length(message) <= 2048),
+  metadata jsonb not null default '{}'::jsonb check (
+    jsonb_typeof(metadata)='object' and octet_length(metadata::text) <= 16384
+  ),
+  created_at timestamptz not null default now()
+);
+create index if not exists plane_image_build_events_build
+  on plane_image_build_events(build_id, event_id);
 
 -- Migration rows freeze the container/deployment coordinates they need and
 -- intentionally use plain identifiers rather than foreign keys: history must

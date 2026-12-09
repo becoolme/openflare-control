@@ -321,6 +321,7 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/internal/git-deploy/jobs/:jobId/deploy': 'git_deploy.deploy',
   'POST /api/internal/git-deploy/jobs/:jobId/complete': 'git_deploy.complete',
   'POST /api/internal/git-deploy/jobs/:jobId/fail': 'git_deploy.fail',
+  'POST /api/internal/image-builds/jobs/:buildId/fail': 'container.build.fail',
 }
 
 /** Mutating routes that are data-plane traffic or read-only POSTs. They are
@@ -356,6 +357,7 @@ const AUDITED_RUNNER_ROUTES = new Set([
   'POST /api/internal/git-deploy/jobs/:jobId/deploy',
   'POST /api/internal/git-deploy/jobs/:jobId/complete',
   'POST /api/internal/git-deploy/jobs/:jobId/fail',
+  'POST /api/internal/image-builds/jobs/:buildId/fail',
 ])
 
 const NO_SINGULAR = new Set(['kv', 'd1', 'r2', 'k2', 'pg', 'analytics', 'status', 'cache'])

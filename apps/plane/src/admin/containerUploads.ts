@@ -1,8 +1,9 @@
 /** Local build-context upload intake (image build pipeline §9.1).
  *
- * This slice intentionally stops at intake: uploads are stored, quotaed,
- * audited and expired, but no deployment or build queue endpoint exists yet.
- * The feature flag therefore fails closed by default.
+ * Uploads are stored, quotaed, audited and expired here; upload-backed
+ * deployment enqueue lives with the container deployment routes, and execution
+ * is leased through the internal image-build runner queue. The feature flag
+ * fails closed by default across all three pieces.
  */
 import type { Hono } from 'hono'
 import { randomBytes } from 'node:crypto'
