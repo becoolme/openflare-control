@@ -824,6 +824,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
 | `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                                                               |
 | `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                                                                          |
+| `OPENFLARE_OFCTL_PATH`                  | 同名持久化 key；已安装 `ofctl` 的宿主机路径，updater 升级成功后校验并原子替换该文件，默认 `/usr/local/bin/ofctl`                                                   |
 | `OPENFLARE_TRAEFIK_STATIC_CONFIG`       | compose mount 路径                                                                                                                                                 |
 | `OPENFLARE_TRAEFIK_DYNAMIC_DIR`         | compose mount 路径                                                                                                                                                 |
 

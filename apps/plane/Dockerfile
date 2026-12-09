@@ -4,17 +4,23 @@ RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/control/package.json packages/control/
 COPY packages/advisory-feed/package.json packages/advisory-feed/
+COPY packages/app-build/package.json packages/app-build/
 # The package's `prepare` script builds itself for git/tarball consumers, so
 # its tsconfigs and sources must exist in the dependency-install layer.
 COPY packages/control/tsconfig.json packages/control/tsconfig.build.json packages/control/
 COPY packages/control/src packages/control/src
 COPY apps/plane/package.json apps/plane/
+# The plane's e2e sources import openflare-runner-core (a devDependency) and
+# `tsc` compiles them, so its declarations must exist. Its `prepare` script
+# generates them during install, so the whole package lands before install.
+COPY packages/runner-core packages/runner-core
 RUN pnpm install --frozen-lockfile --prod=false
 COPY packages/control packages/control
 COPY packages/advisory-feed packages/advisory-feed
+COPY packages/app-build packages/app-build
 COPY docs/management-api.md docs/management-api.md
 COPY apps/plane apps/plane
-RUN pnpm --filter openflare-control build && pnpm --filter openflare-plane build
+RUN pnpm --filter openflare-control --filter openflare-app-build build && pnpm --filter openflare-plane build
 # Prod-only deploy tree: shipping the workspace install would drag every
 # devDependency (tsc, vitest, tsx…) into the runtime image.
 RUN pnpm --filter openflare-plane deploy --prod /deploy
@@ -33,8 +39,8 @@ ENV NODE_ENV=production
 # The release tag is the version advisories and upgrades compare against. It
 # is a build argument on the release train, never an operator-supplied value.
 ENV OPENFLARE_VERSION=${OPENFLARE_VERSION}
-# `pnpm deploy` materializes prod deps plus workspace packages (openflare-control
-# and openflare-advisory-feed) as plain files — no .pnpm store or symlinks needed.
+# `pnpm deploy` materializes prod deps plus workspace packages (openflare-control,
+# openflare-advisory-feed and openflare-app-build) as plain files — no .pnpm store or symlinks needed.
 COPY --from=build /deploy/package.json ./package.json
 COPY --from=build /deploy/node_modules ./node_modules
 # dist is gitignored so `pnpm deploy` will not copy it — take it from the

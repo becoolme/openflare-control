@@ -199,6 +199,7 @@ installer_init_defaults() {
   INSTALLER_TRAEFIK_TRUSTED_IPS=()
 
   OPENFLARE_INSTALL_DIR=${OPENFLARE_INSTALL_DIR:-/opt/openflare}
+  OPENFLARE_OFCTL_PATH=${OPENFLARE_OFCTL_PATH:-/usr/local/bin/ofctl}
   OPENFLARE_REPO_URL=${OPENFLARE_REPO_URL:-https://github.com/becoolme/openflare-control.git}
   OPENFLARE_CONFIG_ROOT=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
   OPENFLARE_INSTALL_DOCKER=${OPENFLARE_INSTALL_DOCKER:-0}

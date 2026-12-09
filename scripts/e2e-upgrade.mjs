@@ -31,6 +31,7 @@ import {
   materializeEnvTemplate,
   readReleaseFixture,
 } from './upgrade/fixture.mjs'
+import { packageInstaller } from './release/package-installer.mjs'
 import { assertSurvived, sortByIdentity } from './upgrade/survival.mjs'
 
 const RELEASE_REPO =
@@ -221,7 +222,7 @@ function setEnvValue(text, key, value) {
   return pattern.test(text) ? text.replace(pattern, line) : `${text.replace(/\n*$/, '\n')}${line}\n`
 }
 
-function materializeDeploymentEnv({ fixture, checkoutDir, configRoot, envFile }) {
+function materializeDeploymentEnv({ fixture, checkoutDir, configRoot, envFile, ofctlPath }) {
   const baseDomain = 'upgrade.test'
   const workerBaseDomain = 'workers.upgrade.test'
   const secrets = new Map()
@@ -252,6 +253,10 @@ function materializeDeploymentEnv({ fixture, checkoutDir, configRoot, envFile })
   text = setEnvValue(text, 'OF_TRUSTED_CIDR', `${traefikIp}/32`)
   text = setEnvValue(text, 'OF_PORT', String(INGRESS_PORT))
   text = setEnvValue(text, 'WORKERS_DNS_PORT', String(25353))
+  // The updater replaces this exact host file through a dedicated mount after
+  // a verified upgrade. Seeding it beside the deployment keeps the harness
+  // independent of /usr/local/bin on the runner.
+  text = setEnvValue(text, 'OPENFLARE_OFCTL_PATH', ofctlPath)
   mkdirSync(configRoot, { recursive: true, mode: 0o700 })
   // mkdir does not tighten an existing directory; the reconciler refuses a
   // reused config root that is not exactly 0700.
@@ -299,6 +304,38 @@ function checkoutRelease(tag, directory, repo) {
     timeout: 180_000,
   })
   return run('git', ['-C', directory, 'rev-parse', 'HEAD']).trim()
+}
+
+/** Seed the host CLI the upgrade is expected to replace. A baseline that
+ *  already ships the operator CLI is packaged from its own tagged sources so
+ *  the assertion starts from a real binary. Releases cut before the CLI
+ *  existed get a minimal `--version` stub carrying the baseline tag: the
+ *  subject of this test is the verified replacement, and the stale embedded
+ *  tag is still the observable difference. */
+function seedInstalledOfctl({ checkoutDir, tag, binDir }) {
+  mkdirSync(binDir, { recursive: true, mode: 0o755 })
+  const destination = join(binDir, 'ofctl')
+  if (!existsSync(join(checkoutDir, 'scripts', 'ofctl'))) {
+    writeFileSync(
+      destination,
+      `#!/bin/sh\nif [ "\${1:-}" = "--version" ]; then printf '%s\\n' '${tag}'; fi\n`,
+      { mode: 0o755 }
+    )
+    chmodSync(destination, 0o755)
+    return {
+      path: destination,
+      source: `baseline ${tag} predates the release CLI; seeded a version stub`,
+    }
+  }
+  const packaged = packageInstaller({
+    tag,
+    installerRoot: join(checkoutDir, 'scripts'),
+    repoRoot: checkoutDir,
+    outDir: null,
+  })
+  writeFileSync(destination, packaged.ofctlBundle, { mode: 0o755 })
+  chmodSync(destination, 0o755)
+  return { path: destination, source: `packaged ${tag} release CLI` }
 }
 
 async function loadFixture(tag, checkoutDir) {
@@ -719,6 +756,7 @@ async function main() {
   const candidateDir = join(root, 'candidate')
   const configRoot = join(root, 'config')
   const envFile = join(configRoot, '.env')
+  const ofctlBinDir = join(root, 'bin')
   const project = `openflare-upgrade-${randomBytes(3).toString('hex')}`
   mkdirSync(root, { recursive: true, mode: 0o700 })
 
@@ -742,11 +780,18 @@ async function main() {
     checkoutRelease(options.candidate, candidateDir, options.repo)
     const baselineFixture = await loadFixture(options.baseline, checkoutDir)
     const candidateFixture = await loadFixture(options.candidate, candidateDir)
+    const installedOfctl = seedInstalledOfctl({
+      checkoutDir,
+      tag: options.baseline,
+      binDir: ofctlBinDir,
+    })
+    process.stdout.write(`upgrade e2e: seeded ${installedOfctl.source}\n`)
     const env = materializeDeploymentEnv({
       fixture: baselineFixture,
       checkoutDir,
       configRoot,
       envFile,
+      ofctlPath: installedOfctl.path,
     })
     process.stdout.write(`upgrade e2e: baseline checkout ${baselineFixture.commit}\n`)
 
@@ -841,6 +886,19 @@ async function main() {
       'plane health after update',
       180_000
     )
+
+    // The installed CLI must now be the verified target release asset, not the
+    // baseline bytes the harness seeded. This is the observable result of the
+    // updater's dedicated-mount replacement step.
+    const ofctlVersion = run(installedOfctl.path, ['--version'], { timeout: 30_000 }).trim()
+    if (ofctlVersion !== candidateFixture.version) {
+      throw new Error(
+        `installed ofctl reports ${ofctlVersion || '(empty)'}, expected ${candidateFixture.version} after the upgrade; updater job log tail: ${JSON.stringify(
+          (job.log ?? []).slice(-8)
+        )}`
+      )
+    }
+    process.stdout.write(`upgrade e2e: installed ofctl replaced with ${ofctlVersion}\n`)
 
     const after = await apiSnapshot(seedData)
     after.database = databaseSnapshot(deployment, seedData)

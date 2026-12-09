@@ -56,6 +56,14 @@ const ALLOWED_READS = new Set([
   'vite.config.cjs',
 ])
 
+/**
+ * Files the detector may read. Callers such as API-backed previews use this to
+ * refuse any other path before issuing a request.
+ */
+export function isAppBuildReadableFile(path: string): boolean {
+  return ALLOWED_READS.has(path)
+}
+
 const CONFIG_FILES: Array<{
   readonly framework: AppFramework
   readonly names: readonly string[]

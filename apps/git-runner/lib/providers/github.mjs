@@ -1,5 +1,5 @@
 import { gitHubBasicCredential, gitHubCloneSource } from '../gitClone.mjs'
-import { isValidGitHubOwner, isValidGitHubRepositoryName } from '../job.mjs'
+import { isValidGitHubOwner, isValidGitHubRepositoryName } from 'openflare-runner-core'
 
 /** @typedef {import('./index.mjs').GitProvider} GitProvider */
 
@@ -19,7 +19,7 @@ export class GitHubProvider {
     this.displayName = 'GitHub'
   }
 
-  /** @param {import('../job.mjs').GitDeploymentJob} job */
+  /** @param {import('openflare-runner-core').GitDeploymentJob} job */
   isValidRepository(job) {
     return (
       typeof job.installationId === 'string' &&
@@ -32,7 +32,7 @@ export class GitHubProvider {
   /**
    * Mint a short-lived installation token for this job only.
    *
-   * @param {import('../job.mjs').GitDeploymentJob} job
+   * @param {import('openflare-runner-core').GitDeploymentJob} job
    * @returns {Promise<import('./index.mjs').GitCloneCredential>}
    */
   async createCloneCredential(job) {
@@ -51,7 +51,7 @@ export class GitHubProvider {
   }
 
   /**
-   * @param {import('../job.mjs').GitDeploymentJob} job
+   * @param {import('openflare-runner-core').GitDeploymentJob} job
    * @param {import('./index.mjs').GitCloneCredential} credential
    * @param {import('./index.mjs').CommitStatusInput} status
    */

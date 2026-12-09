@@ -35,6 +35,7 @@ jobs:
       - run: pnpm check:version
       - run: pnpm run typecheck
       - run: pnpm --filter openflare-advisory-feed test
+      - run: pnpm --filter openflare-runner-core test
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test
@@ -109,7 +110,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
       # Focused negative/positive security matrix. These tests prove that:
       # anonymous callers cannot use management or MCP surfaces; scoped API

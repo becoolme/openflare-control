@@ -212,6 +212,7 @@ set_valid_inputs() {
   OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz
   OPENFLARE_PUBLIC_IPV4=8.8.8.8
   OPENFLARE_INSTALL_DIR="$TEST_TMP/install"
+  OPENFLARE_OFCTL_PATH="$TEST_TMP/bin/ofctl"
   OPENFLARE_CONFIG_ROOT="$TEST_TMP/config"
   OPENFLARE_ENV_FILE="$OPENFLARE_CONFIG_ROOT/.env"
   OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
@@ -1714,6 +1715,15 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
+  assert_content_line "$content" "OPENFLARE_OFCTL_PATH=$TEST_TMP/bin/ofctl" || return 1
+  local saved_ofctl_path=$OPENFLARE_OFCTL_PATH
+  OPENFLARE_OFCTL_PATH='relative/ofctl'
+  expect_failure_with 'OPENFLARE_OFCTL_PATH must be absolute' validate_input_configuration || return 1
+  OPENFLARE_OFCTL_PATH='/usr/local/bin/operator'
+  expect_failure_with 'OPENFLARE_OFCTL_PATH must name the /ofctl executable' validate_input_configuration || return 1
+  OPENFLARE_OFCTL_PATH="$OPENFLARE_INSTALL_DIR/ofctl"
+  expect_failure_with 'OPENFLARE_OFCTL_PATH must be outside the exact release checkout' validate_input_configuration || return 1
+  OPENFLARE_OFCTL_PATH=$saved_ofctl_path
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1

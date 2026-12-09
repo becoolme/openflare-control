@@ -432,6 +432,25 @@ Pinned by `authz.e2e.test.ts` (members of any team and role, worker tokens,
 and non-`git-deploy` keys get 403; a read key cannot write) and
 `gitPreviews.e2e.test.ts`.
 
+## Git detection preview
+
+`GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits
+under the `git-deploy` API-key resource: the read needs `git-deploy:read` (or
+`git-deploy:write`). Members and worker tokens are not on the allow-list, so
+the route is operator-only.
+
+The route previews framework detection for an existing GitHub App installation
+without cloning the repository. It reads only the selected branch tree, the
+requested root directory and the detector allowlist through the installation
+token. The installation is installation-wide rather than team-owned in the data
+model, so the route refuses an installation that no repository binding under
+the team URL already uses (`403 OF_GIT_INSTALLATION_NOT_OWNED`); an unknown
+installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an inactive one is
+`409 OF_GITHUB_INSTALLATION_INACTIVE`. Pinned by `authz.e2e.test.ts`
+(members, worker tokens and non-`git-deploy` keys get 403; a read key is
+admitted) and `gitDetectionPreview.test.ts` (ownership refusal, mocked GitHub
+API, and only allowlisted file reads).
+
 ## Notification channels
 
 `/api/v1/notifications/channels/...` (installation-wide) and

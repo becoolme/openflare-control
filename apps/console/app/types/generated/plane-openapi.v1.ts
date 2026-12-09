@@ -449,6 +449,66 @@ export type GitConnection = {
   bindings?: number
 }
 
+export type GitDetectionPreview = {
+  plan: {
+    ok: boolean
+    plan?: {
+      strategy: 'dockerfile' | 'generated'
+      strategyVersion: string
+      dockerfilePath: string
+      dockerfile: string | null
+      dockerignore: string | null
+      dockerignorePath: string
+      templateId: string | null
+      detection: {
+        framework:
+          | 'nuxt'
+          | 'next'
+          | 'sveltekit'
+          | 'astro'
+          | 'vite-spa'
+          | 'cra'
+          | 'angular'
+          | 'node'
+          | 'python'
+          | 'go'
+          | 'static'
+          | null
+        confidence: 'high' | 'low'
+        evidence: Array<string>
+        packageManager: 'npm' | 'pnpm' | 'yarn' | null
+        packageManagerVersion: string | null
+        runtimeVersion: string | null
+        install: string | null
+        build: string | null
+        start: string | null
+        outputDir: string | null
+        port: number | null
+        templateId: string | null
+        outputMode: 'standalone' | 'server' | 'node' | 'static' | null
+        lockfile: string | null
+        manifestFiles: Array<string>
+        hasPublicDir: boolean
+      } | null
+      evidence: Array<string>
+      port: number | null
+    }
+    error?: {
+      code:
+        | 'DOCKERFILE_MISSING'
+        | 'DOCKERFILE_PATH_INVALID'
+        | 'NO_FRAMEWORK_DETECTED'
+        | 'OVERRIDES_INVALID'
+      message: string
+      checked: Array<string>
+    }
+  }
+  dockerfilePresent: boolean
+  portHint: number | null
+  portHintSource: 'detection' | 'dockerfile' | null
+  commitSha: string
+}
+
 export type Hyperdrive = {
   hyperdrive_id: string
   team_id: string
