@@ -177,8 +177,11 @@ function listenerLabel(p: ContainerPublicPort): string {
       >
     </div>
     <UiBanner v-if="!cellServes" tone="info" icon="info" style="margin: 12px 16px">
-      This cell does not offer public TCP. Ask the operator to configure a public TCP address and
-      port range.
+      This cell does not offer public TCP. On the host, run
+      <span class="mono"
+        >install.sh --reconfigure --standalone-public-tcp-address &lt;address&gt;</span
+      >
+      and reload this page.
     </UiBanner>
     <table class="tbl">
       <tbody>

@@ -185,9 +185,20 @@ const requiredTokens = [
     tokens: [
       'plane_cell_tokens',
       'plane_edge_tokens',
-      'Invalid backup token',
+      'registerInternalBackupRoutes',
       'OF_CELL_MISMATCH',
       'timingSafeEqual',
+    ],
+  },
+  {
+    file: 'apps/plane/src/internal/backupRoutes.ts',
+    why: 'the backup-runner channel keeps its own constant-time bearer boundary',
+    tokens: [
+      "app.use('/api/internal/backup/*'",
+      'deps.backupToken',
+      'timingSafeEqual',
+      'Invalid backup token',
+      'OF_BACKUP_UNAUTHORIZED',
     ],
   },
   {
