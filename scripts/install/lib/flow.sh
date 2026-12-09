@@ -30,6 +30,16 @@ print_install_summary() {
   printf 'User: admin\n'
   printf 'Password variable: CONSOLE_AUTH_PASSWORD in %s\n' "$OPENFLARE_ENV_FILE"
   printf 'Worker base: *.%s\n' "$OPENFLARE_WORKER_BASE_DOMAIN"
+  if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+    local public_tcp_address=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
+    local public_tcp_ports=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
+    if [[ -n $public_tcp_address && $public_tcp_address != off ]]; then
+      printf 'Public TCP: %s ports %s (allow this TCP range in the host firewall / cloud security group)\n' \
+        "$public_tcp_address" "$public_tcp_ports"
+    else
+      printf 'Public TCP: off (enable with install.sh --reconfigure --standalone-public-tcp-address <address>)\n'
+    fi
+  fi
   if [[ $INSTALLER_DNS_CHECK_SKIPPED == 1 ]]; then
     printf 'DNS_CHECK_SKIPPED\n'
   fi
@@ -706,6 +716,7 @@ installer_run_install() {
   installer_updater_exclusion_check
   detect_public_ipv4
   validate_public_ipv4_or_die "$OPENFLARE_PUBLIC_IPV4"
+  resolve_standalone_public_tcp_or_die
   cloudflare_validate_and_verify
   if [[ $INSTALLER_STAGE == preflight || $INSTALLER_STAGE == configure || $INSTALLER_STAGE == install ]]; then
     cloudflare_zone_records_ssl_hook
