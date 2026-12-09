@@ -1914,6 +1914,168 @@ $$;
 alter table plane_container_deployments
   add column if not exists pre_deploy_backups jsonb not null default '[]'::jsonb;
 
+-- Image-build deployment metadata (image build pipeline §8.2). Existing
+-- rows are image deployments that were activated when they were inserted, so
+-- the additive defaults backfill a populated table to ACTIVE/image without
+-- changing the served spec. `spec` becomes nullable only for a BUILDING row;
+-- the check below is what lets a future first build reserve history before a
+-- digest exists while keeping every rollback-able row self-contained.
+alter table plane_container_deployments add column if not exists status text;
+update plane_container_deployments set status='ACTIVE' where status is null;
+alter table plane_container_deployments alter column status set default 'ACTIVE';
+alter table plane_container_deployments alter column status set not null;
+alter table plane_container_deployments add column if not exists source text;
+update plane_container_deployments set source='image' where source is null;
+alter table plane_container_deployments alter column source set default 'image';
+alter table plane_container_deployments alter column source set not null;
+alter table plane_container_deployments add column if not exists source_ref text;
+alter table plane_container_deployments add column if not exists build_id text;
+alter table plane_container_deployments add column if not exists error_code text;
+alter table plane_container_deployments add column if not exists error_message text;
+alter table plane_container_deployments add column if not exists activated_at timestamptz;
+alter table plane_container_deployments add column if not exists finished_at timestamptz;
+update plane_container_deployments
+   set activated_at=created_at
+ where status='ACTIVE' and activated_at is null;
+alter table plane_container_deployments alter column spec drop not null;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_containers_status_check'
+  ) then
+    alter table plane_containers add constraint plane_containers_status_check
+      check (status in ('ACTIVE','BUILDING','ERROR','DELETED'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_status_check'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_status_check
+      check (status in ('BUILDING','ACTIVE','FAILED','CANCELED','SUPERSEDED'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_source_check'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_source_check
+      check (source in ('image','upload'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_source_ref_check'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_source_ref_check
+      check (source_ref is null or source_ref ~ '^[0-9a-f]{64}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_build_id_check'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_build_id_check
+      check (build_id is null or build_id ~ '^bld_[0-9a-f]{24}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_error_code_check'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_error_code_check
+      check (error_code is null or error_code ~ '^[A-Z][A-Z0-9_]{0,63}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_error_message_check'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_error_message_check
+      check (error_message is null or length(error_message) <= 2048);
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_spec_presence'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_spec_presence
+      check (status='BUILDING' or spec is not null);
+  end if;
+end
+$$;
+
+-- Pull-model image build queue. The runner-facing columns deliberately mirror
+-- the git deployment lease/fencing shape, but the output is a digest-pinned
+-- container image rather than a Worker artifact. Secrets and registry push
+-- credentials are never stored here; they are assembled only in a claim
+-- response by the later runner endpoint.
+create table if not exists plane_image_builds (
+  build_id text primary key check (build_id ~ '^bld_[0-9a-f]{24}$'),
+  team_id text not null references plane_teams(team_id) on delete cascade,
+  cell_id text not null,
+  container_id text not null references plane_containers(container_id) on delete cascade,
+  deployment_id text not null references plane_container_deployments(deployment_id) on delete cascade,
+  strategy text not null check (strategy ~ '^[a-z][a-z0-9-]{0,63}$'),
+  strategy_version text not null check (length(strategy_version) between 1 and 128),
+  dockerfile_path text not null check (
+    length(dockerfile_path) between 1 and 256
+    and dockerfile_path !~ '^/'
+    and dockerfile_path !~ '(^|/)\.\.(/|$)'
+  ),
+  target text check (target is null or target ~ '^[A-Za-z0-9_.-]{1,128}$'),
+  build_args jsonb not null default '{}'::jsonb check (
+    jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536
+  ),
+  effective_dockerfile text check (
+    effective_dockerfile is null or octet_length(effective_dockerfile) <= 262144
+  ),
+  source_kind text not null check (source_kind in ('upload')),
+  source_ref text not null check (source_ref ~ '^[0-9a-f]{64}$'),
+  source_bytes bigint not null check (source_bytes >= 0),
+  status text not null default 'QUEUED'
+    check (status in ('QUEUED','PREPARING','BUILDING','PUSHING','SUCCEEDED','FAILED','CANCELED','SUPERSEDED')),
+  error_code text check (error_code is null or error_code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+  error_message text check (error_message is null or length(error_message) <= 2048),
+  runner_id text check (runner_id is null or length(runner_id) <= 128),
+  attempt_count integer not null default 0 check (attempt_count >= 0),
+  lease_expires_at timestamptz,
+  heartbeat_at timestamptz,
+  cancel_requested_at timestamptz,
+  digest text check (digest is null or digest ~ '^sha256:[0-9a-f]{64}$'),
+  image_ref text check (image_ref is null or length(image_ref) <= 512),
+  created_at timestamptz not null default now(),
+  claimed_at timestamptz,
+  finished_at timestamptz,
+  updated_at timestamptz not null default now(),
+  check (
+    finished_at is null
+    or status in ('SUCCEEDED','FAILED','CANCELED','SUPERSEDED')
+  )
+);
+create unique index if not exists plane_image_builds_deployment
+  on plane_image_builds(deployment_id);
+create index if not exists plane_image_builds_queue
+  on plane_image_builds(created_at, build_id) where status='QUEUED';
+create index if not exists plane_image_builds_container_created
+  on plane_image_builds(container_id, created_at desc);
+create index if not exists plane_image_builds_lease_expiry
+  on plane_image_builds(lease_expires_at)
+  where status in ('PREPARING','BUILDING','PUSHING') and lease_expires_at is not null;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_container_deployments_build_fk'
+  ) then
+    alter table plane_container_deployments add constraint plane_container_deployments_build_fk
+      foreign key (build_id) references plane_image_builds(build_id) on delete set null;
+  end if;
+end
+$$;
+create unique index if not exists plane_container_deployments_build_id_unique
+  on plane_container_deployments(build_id) where build_id is not null;
+
+-- Redacted build-stage captures. The byte cap is the same bounded capture
+-- shape as Worker git stage logs; retention deletes rows with their build.
+create table if not exists plane_build_stage_logs (
+  build_id text not null references plane_image_builds(build_id) on delete cascade,
+  attempt integer not null check (attempt > 0),
+  stage text not null check (stage in ('prepare','build','push')),
+  stdout text not null,
+  stderr text not null,
+  truncated boolean not null,
+  created_at timestamptz not null default now(),
+  primary key (build_id, attempt, stage),
+  check (octet_length(stdout) + octet_length(stderr) <= 4194304)
+);
+create index if not exists plane_build_stage_logs_retention on plane_build_stage_logs(created_at);
+
 -- Migration rows freeze the container/deployment coordinates they need and
 -- intentionally use plain identifiers rather than foreign keys: history must
 -- survive later deployment pruning or removal of the migrated container.

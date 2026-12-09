@@ -37,7 +37,9 @@
         "d1DatabaseId": "mig-d1",
         "r2BucketName": "migration-r2",
         "queueId": "mig-queue",
-        "queueDelaySeconds": 7
+        "queueDelaySeconds": 7,
+        "containerName": "migration-container",
+        "containerDeploymentId": "mig-deployment"
       }
     }
   ]

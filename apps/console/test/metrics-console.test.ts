@@ -72,13 +72,33 @@ describe('MetricAlertBanner', () => {
     expect(metricAlerts).toHaveBeenCalledWith('firing')
     const bar = w.get('[data-alert-banner]')
     expect(bar.text()).toContain('2')
-    expect(bar.text()).toContain('disk_full')
+    expect(bar.text()).toContain('Disk almost full')
+    expect(bar.text()).not.toContain('disk_full')
     expect(bar.text()).toContain('node-a')
     expect(w.find('[data-alert-list]').exists()).toBe(false)
     await w.get('[data-alert-toggle]').trigger('click')
     const items = w.findAll('[data-alert-item]')
     expect(items).toHaveLength(2)
     expect(items[1]!.text()).toContain('cell-9')
+    expect(items[1]!.text()).toContain('Cell stopped reporting')
+    expect(w.get('a[href="/alerts"]').text()).toBe('View alerts')
+  })
+
+  it('names user rules instead of showing their raw id', async () => {
+    metricAlerts.mockResolvedValue({
+      alerts: [
+        {
+          ...alert('user:ar_123', 'container_id=web'),
+          detail: { ruleName: 'Web memory', value: 0.97, threshold: 0.9, denominatorMetric: 'm' },
+        },
+      ],
+    })
+    const w = mount(MetricAlertBanner)
+    await flushPromises()
+    expect(w.get('[data-alert-banner]').text()).toContain('Web memory · container_id=web')
+    expect(w.text()).not.toContain('ar_123')
+    await w.get('[data-alert-toggle]').trigger('click')
+    expect(w.get('[data-alert-item]').text()).toContain('97% / 90%')
   })
 
   it('renders nothing without firing alerts', async () => {

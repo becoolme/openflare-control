@@ -961,6 +961,9 @@ describe.skipIf(!run)('KV + D1 console browser e2e (fake cell)', () => {
       .locator('section.card')
       .filter({ has: page.getByLabel('Migration SQL file') })
     await shown(section)
+    // the plane refuses MIGRATIONS_APPLY with 409 OF_D1_OPS_PENDING while any op
+    // is pending, and the detail page fires a schema query on load: let it settle
+    await settleOps(id)
     const apply = section.getByRole('button', { name: 'Apply migration' })
     expect(await apply.isDisabled()).toBe(true)
 

@@ -124,7 +124,7 @@ export type Container = {
   projectName: string
   environmentName: string
   environmentId: string
-  status: string
+  status: 'ACTIVE' | 'BUILDING' | 'ERROR'
   activeDeploymentId: string | null
   rollbackRetention: number
   spec: Record<string, unknown> | null
@@ -169,11 +169,19 @@ export type ContainerDeployment = {
   createdBy: string | null
   createdAt: string | null
   active: boolean
+  status: 'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+  source: 'image' | 'upload'
+  sourceRef: string | null
+  buildId: string | null
+  error: {
+    code: string | null
+    message: string | null
+  } | null
   freezeState: 'legacy' | 'frozen'
   imageDigest: string | null
   envKeys: Array<string>
   sourceCommit: string | null
-  spec: Record<string, unknown>
+  spec: Record<string, unknown> | null
   tlsAudit: {
     version: number
     status: 'ok' | 'failed' | 'unknown'
