@@ -266,6 +266,7 @@ test(
     const agent = model.services['of-container-agent']
     assert.ok(agent, 'supervisor service present')
     assert.equal(agent.network_mode, 'host')
+    assert.deepEqual(agent.cap_drop, ['ALL'])
     assert.deepEqual(agent.cap_add, ['NET_ADMIN'])
     assert.deepEqual(agent.group_add, ['998'])
     assert.equal(agent.read_only, true)
@@ -464,6 +465,7 @@ test(
       'ships in the agent image'
     )
     assert.equal(runner.network_mode, 'host')
+    assert.deepEqual(runner.cap_drop, ['ALL'])
     assert.deepEqual(runner.cap_add, ['NET_ADMIN'])
     assert.deepEqual(runner.group_add, ['998'])
     assert.equal(runner.read_only, true)
