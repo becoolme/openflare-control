@@ -23409,6 +23409,76 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/image-builds/settings": {
+      "get": {
+        "operationId": "get_image_builds_settings",
+        "summary": "Read image build availability and upload limits",
+        "description": "Reports whether the plane accepts build contexts and build-backed deployments. A disabled plane refuses uploads with `409 OF_IMAGE_BUILDS_DISABLED`.",
+        "tags": [
+          "management"
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "maxUploadBytes": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "uploadTtlMs": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "enabled",
+                        "maxUploadBytes",
+                        "uploadTtlMs"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/maintenance/prune": {
       "post": {
         "operationId": "post_maintenance_prune",

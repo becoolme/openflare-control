@@ -97,6 +97,15 @@ export const isTerminalGitDeploymentStatus = (status: GitDeploymentStatus): bool
 export type JsonObject = Record<string, unknown>
 export type SqlRow = Record<string, unknown>
 
+export const GIT_TARGET_TYPES = ['worker', 'app'] as const
+export type GitTargetType = (typeof GIT_TARGET_TYPES)[number]
+
+export interface GitTargetDto {
+  type: GitTargetType
+  id: string
+  name: string
+}
+
 export interface GitInstallationDto {
   installationId: string
   appId: string
@@ -120,8 +129,12 @@ export interface GitRepositoryBindingDto {
   connectionId: string | null
   teamId: string
   cellId: string
-  workerId: string
-  workerName: string
+  targetType: GitTargetType
+  target: GitTargetDto
+  workerId: string | null
+  workerName: string | null
+  containerId: string | null
+  containerName: string | null
   repositoryOwner: string
   repositoryName: string
   repository: string
@@ -206,6 +219,20 @@ export const timestamp = (value: unknown): string | null => {
 export const providerValue = (value: unknown): GitProviderId =>
   (value == null ? 'github' : String(value)) as GitProviderId
 
+/** Rows written before target generalization are Worker rows. */
+export function gitTargetTypeValue(value: unknown): GitTargetType {
+  if (value == null || value === 'worker') return 'worker'
+  if (value === 'app') return 'app'
+  throw new OfControlError(500, `unknown git deployment target type ${String(value)}`)
+}
+
+function mapGitTarget(row: SqlRow): GitTargetDto {
+  const type = gitTargetTypeValue(row.target_type)
+  return type === 'app'
+    ? { type, id: text(row.container_id), name: text(row.container_name) }
+    : { type, id: text(row.worker_id), name: text(row.worker_name) }
+}
+
 export function mapGitInstallation(row: SqlRow): GitInstallationDto {
   return {
     installationId: text(row.installation_id),
@@ -224,6 +251,7 @@ export function mapGitInstallation(row: SqlRow): GitInstallationDto {
 export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
   const owner = text(row.repo_owner)
   const name = text(row.repo_name)
+  const target = mapGitTarget(row)
   return {
     ...(row.build_environment ? { hasBuildEnvironment: true } : {}),
     bindingId: text(row.binding_id),
@@ -232,8 +260,12 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
     connectionId: nullableText(row.connection_id),
     teamId: text(row.team_id),
     cellId: text(row.cell_id),
-    workerId: text(row.worker_id),
-    workerName: text(row.worker_name),
+    targetType: target.type,
+    target,
+    workerId: nullableText(row.worker_id),
+    workerName: nullableText(row.worker_name),
+    containerId: nullableText(row.container_id),
+    containerName: nullableText(row.container_name),
     repositoryOwner: owner,
     repositoryName: name,
     repository: `${owner}/${name}`,

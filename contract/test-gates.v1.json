@@ -249,6 +249,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/containerMigrationStore.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because the migration state-guard trigger, step idempotency index and transaction locking are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/containers.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -361,6 +367,12 @@
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/gitDeploymentTargets.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because the binding target_type migration and its check constraints are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/gitDeployments.e2e.test.ts",

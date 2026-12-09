@@ -1035,6 +1035,11 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/image-builds/settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true

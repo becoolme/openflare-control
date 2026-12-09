@@ -186,6 +186,31 @@ maybe('container upload intake e2e', () => {
     expect((await res.json()).error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
   })
 
+  it('reports build availability and upload limits without opening uploads', async () => {
+    const enabled = await call(app, 'GET', '/api/v1/image-builds/settings')
+    expect(enabled.status).toBe(200)
+    expect(enabled.body.data).toEqual({
+      enabled: true,
+      maxUploadBytes: 4096,
+      uploadTtlMs: 60_000,
+    })
+    const disabled = await call(disabledApp, 'GET', '/api/v1/image-builds/settings')
+    expect(disabled.status).toBe(200)
+    expect(disabled.body.data.enabled).toBe(false)
+  })
+
+  it('requires authentication to read build settings', async () => {
+    const anonymous = await app.request('/api/v1/image-builds/settings')
+    expect(anonymous.status).toBe(401)
+    const key = await apiKey(['containers:read'])
+    const read = await call(app, 'GET', '/api/v1/image-builds/settings', undefined, key)
+    expect(read.status).toBe(200)
+    expect(read.body.data.enabled).toBe(true)
+    const viewer = await apiKey(['cells:read'])
+    const denied = await call(app, 'GET', '/api/v1/image-builds/settings', undefined, viewer)
+    expect(denied.status).toBe(403)
+  })
+
   it('requires application/gzip and rejects declared oversize bodies before streaming', async () => {
     const wrongType = await upload('ctype', payload('x'), { 'content-type': 'application/x-tar' })
     expect(wrongType.status).toBe(400)

@@ -197,6 +197,7 @@
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars",
         "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/volumes",
+        "GET /api/v1/image-builds/settings",
         "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
         "PATCH /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports/{portName}",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",

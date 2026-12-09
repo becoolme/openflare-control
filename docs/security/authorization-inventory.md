@@ -516,6 +516,12 @@ only the container name, SHA-256, byte count, expiry and retry flag. The route
 is closed with `409 OF_IMAGE_BUILDS_DISABLED` unless `PLANE_IMAGE_BUILDS=1`.
 Pinned by `containerUploads.e2e.test.ts`.
 
+`GET /api/v1/image-builds/settings` is the read-only companion: it reports the
+same flag and the upload limits so the console and the CLI can explain the
+disabled state before attempting an upload. It needs `containers:read` or
+`containers:write`, and members reach it through the container allow-list.
+Pinned by `containerUploads.e2e.test.ts`.
+
 ## Container upload detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview`

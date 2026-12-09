@@ -81,6 +81,14 @@ export interface GitInstallationInfo {
 /** Repository host a binding/job uses. Absent on older planes means GitHub. */
 export type GitProviderId = 'github' | 'gitlab' | 'gitea'
 
+export type GitTargetType = 'worker' | 'app'
+
+export interface GitTargetInfo {
+  type: GitTargetType
+  id: string
+  name: string
+}
+
 /** Self-hosted forge (GitLab/Gitea) connection. Tokens are write-only. */
 export interface GitConnectionInfo {
   connectionId: string
@@ -106,8 +114,12 @@ export interface GitRepositoryBindingInfo {
   connectionId?: string | null
   teamId: string
   cellId: string
-  workerId: string
-  workerName: string
+  targetType?: GitTargetType
+  target?: GitTargetInfo
+  workerId: string | null
+  workerName: string | null
+  containerId?: string | null
+  containerName?: string | null
   repositoryOwner: string
   repositoryName: string
   repository: string

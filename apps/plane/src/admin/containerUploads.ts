@@ -120,6 +120,21 @@ async function assertUploadQuota(
 }
 
 export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
+  // Read-only build availability. The console uses it to explain the upload
+  // CLI command on New app, and a client can read the limits before it packs
+  // a context. `enabled` is the plane-wide flag that gates uploads and
+  // upload-backed deployments (`OF_IMAGE_BUILDS_DISABLED`).
+  app.get('/api/v1/image-builds/settings', (c) => {
+    const limits = uploadSettings(deps)
+    return c.json({
+      data: {
+        enabled: uploadsEnabled(deps),
+        maxUploadBytes: limits.maxBytes,
+        uploadTtlMs: limits.ttlMs,
+      },
+    })
+  })
+
   app.post('/api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads', async (c) => {
     assertUploadsEnabled(deps)
     const store = deps.containerUploadStore
