@@ -314,6 +314,7 @@ export async function collectRenderInputs(
          from plane_containers c join plane_container_deployments d
            on d.deployment_id=c.active_deployment_id
         where c.cluster_id=$1 and c.deleted_at is null
+          and d.status='ACTIVE' and d.spec is not null
        union
        select w.team_id, ctr->>'imageCredentialRef'
          from plane_workers w join plane_versions v

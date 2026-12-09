@@ -889,6 +889,7 @@ class PlaneCellTx {
          join plane_container_deployments d on d.deployment_id = c.active_deployment_id
          join plane_project_environments e on e.environment_id = c.environment_id
         where c.cluster_id=$1 and c.deleted_at is null and c.status='ACTIVE'
+          and d.status='ACTIVE' and d.spec is not null
         order by c.container_id`,
       [this.clusterId]
     )

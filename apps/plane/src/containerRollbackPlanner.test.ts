@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { planContainerRollback } from './containerRollbackPlanner.js'
 
 const DIGEST = `sha256:${'a'.repeat(64)}`
-const target = { frozen: true, imageDigest: DIGEST }
+const target = { status: 'ACTIVE' as const, hasSpec: true, frozen: true, imageDigest: DIGEST }
 const facts = { containerPresent: false, imageCached: false, registryDigestAvailable: false }
 
 describe('container rollback planner', () => {
@@ -48,14 +48,34 @@ describe('container rollback planner', () => {
 
   it('refuses legacy rows whose digest and resolved config were not frozen', () => {
     const plan = planContainerRollback(
-      { frozen: false, imageDigest: null },
+      { ...target, frozen: false, imageDigest: null },
       { containerPresent: true, imageCached: true, registryDigestAvailable: true }
     )
     expect(plan).toMatchObject({ rollbackable: false, reason: 'legacy-deployment' })
   })
 
   it('reports a frozen row with no usable digest', () => {
-    const plan = planContainerRollback({ frozen: true, imageDigest: null }, facts)
+    const plan = planContainerRollback({ ...target, imageDigest: null }, facts)
     expect(plan).toMatchObject({ rollbackable: false, reason: 'missing-image-digest' })
+  })
+
+  it('refuses a deployment that is not active even when its image facts look usable', () => {
+    const plan = planContainerRollback(
+      { ...target, status: 'BUILDING' },
+      { containerPresent: true, imageCached: true, registryDigestAvailable: true }
+    )
+    expect(plan).toMatchObject({ rollbackable: false, reason: 'deployment-not-active' })
+  })
+
+  it('refuses an active row without a deployable spec', () => {
+    const plan = planContainerRollback(
+      { ...target, hasSpec: false },
+      {
+        containerPresent: true,
+        imageCached: true,
+        registryDigestAvailable: true,
+      }
+    )
+    expect(plan).toMatchObject({ rollbackable: false, reason: 'missing-deployment-spec' })
   })
 })

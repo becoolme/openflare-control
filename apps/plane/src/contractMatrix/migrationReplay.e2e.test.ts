@@ -93,10 +93,32 @@ maybe('contract matrix migration replay', () => {
         r2Response.text(),
         queuesResponse.text(),
       ])
+      let containerDeploymentRows: any[] = []
+      let containerDeploymentsStatus: number | null = null
+      let containerDeploymentsBody: string | null = null
+      if (snapshot.expected.containerDeploymentId) {
+        containerDeploymentRows = (
+          await pool.query(
+            `select deployment_id, status, source, source_ref, build_id, error_code, error_message,
+                    spec is not null as has_spec, activated_at = created_at as activated_at_backfilled,
+                    finished_at
+               from plane_container_deployments
+              where deployment_id=$1`,
+            [snapshot.expected.containerDeploymentId]
+          )
+        ).rows
+        const containerDeploymentsResponse = await app.request(
+          `/api/v1/cells/${snapshot.expected.cellId}/teams/${snapshot.expected.teamId}/containers/${snapshot.expected.containerName}/deployments`,
+          { headers: authHeaders }
+        )
+        containerDeploymentsStatus = containerDeploymentsResponse.status
+        containerDeploymentsBody = await containerDeploymentsResponse.text()
+      }
       return {
         database,
         before,
         after,
+        containerDeploymentRows,
         api: {
           workerStatus: workerResponse.status,
           workerBody: workerText,
@@ -108,6 +130,8 @@ maybe('contract matrix migration replay', () => {
           r2Body: r2Text,
           queuesStatus: queuesResponse.status,
           queuesBody: queuesText,
+          containerDeploymentsStatus,
+          containerDeploymentsBody,
         },
       }
     } finally {
@@ -211,6 +235,36 @@ maybe('contract matrix migration replay', () => {
       name: 'migration-queue',
       delivery_delay_seconds: snapshot.expected.queueDelaySeconds,
     })
+    if (snapshot.expected.containerDeploymentId) {
+      expect(result.containerDeploymentRows).toHaveLength(1)
+      expect(result.containerDeploymentRows[0]).toMatchObject({
+        deployment_id: snapshot.expected.containerDeploymentId,
+        status: 'ACTIVE',
+        source: 'image',
+        source_ref: null,
+        build_id: null,
+        error_code: null,
+        error_message: null,
+        has_spec: true,
+        activated_at_backfilled: true,
+        finished_at: null,
+      })
+      expect(result.api.containerDeploymentsStatus, result.api.containerDeploymentsBody).toBe(200)
+      const deployments = JSON.parse(result.api.containerDeploymentsBody).data.deployments
+      const migrated = deployments.find(
+        (deployment: any) => deployment.deploymentId === snapshot.expected.containerDeploymentId
+      )
+      expect(migrated).toMatchObject({
+        status: 'ACTIVE',
+        source: 'image',
+        sourceRef: null,
+        buildId: null,
+        error: null,
+      })
+      expect(migrated.spec.imageDigest).toBe(
+        'registry.example.test/acme/migration@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+      )
+    }
     expect(result.api.workerStatus, result.api.workerBody).toBe(200)
     expect(result.api.varsStatus, result.api.varsBody).toBe(200)
     const vars = JSON.parse(result.api.varsBody).data.vars

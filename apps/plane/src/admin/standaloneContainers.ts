@@ -486,11 +486,22 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
   createdBy: r.created_by == null ? null : s(r.created_by),
   createdAt: iso(r.created_at),
   active: s(r.deployment_id) === activeId,
+  status: s(r.status ?? 'ACTIVE'),
+  source: s(r.source ?? 'image'),
+  sourceRef: r.source_ref == null ? null : s(r.source_ref),
+  buildId: r.build_id == null ? null : s(r.build_id),
+  error:
+    r.error_code == null && r.error_message == null
+      ? null
+      : {
+          code: r.error_code == null ? null : s(r.error_code),
+          message: r.error_message == null ? null : s(r.error_message),
+        },
   freezeState: s(r.freeze_state) === 'frozen' ? 'frozen' : 'legacy',
   imageDigest: r.image_digest == null ? null : s(r.image_digest),
   envKeys: Array.isArray(r.env_keys) ? r.env_keys.map((key) => s(key)) : [],
   sourceCommit: r.source_commit == null ? null : s(r.source_commit),
-  spec: publicSpec(r.spec as ContainerSpec),
+  spec: r.spec == null ? null : publicSpec(r.spec as ContainerSpec),
   tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
   preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
 })
@@ -634,8 +645,8 @@ async function insertDeployment(
     client,
     `insert into plane_container_deployments
        (deployment_id, container_id, spec, cause, created_by, image_digest, freeze_state,
-        env_snapshot_id, env_keys, source_commit, pre_deploy_backups)
-     values ($1,$2,$3,$4,$5,$6,'frozen',$7,$8,$9,$10) returning *`,
+        env_snapshot_id, env_keys, source_commit, pre_deploy_backups, status, source, activated_at)
+     values ($1,$2,$3,$4,$5,$6,'frozen',$7,$8,$9,$10,'ACTIVE','image',now()) returning *`,
     [
       deploymentId,
       containerId,
@@ -703,7 +714,7 @@ async function rollbackPreviewOf(
 }> {
   const frozen = frozenSnapshotOf(cipher, target)
   const current = currentEnvSnapshot(
-    container.spec as ContainerSpec,
+    (container.spec as ContainerSpec | null) ?? { env: [] },
     await secretValues(db, cipher, s(container.container_id))
   )
   const envDiff = frozen
@@ -723,6 +734,9 @@ async function rollbackPreviewOf(
   const imageDigest = target.image_digest == null ? null : s(target.image_digest)
   const plan = planContainerRollback(
     {
+      status: s(target.status ?? 'ACTIVE') as
+        'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED',
+      hasSpec: target.spec != null,
       frozen: s(target.freeze_state) === 'frozen' && frozen !== null,
       imageDigest,
       sourceCommit: target.source_commit == null ? null : s(target.source_commit),
@@ -1577,19 +1591,23 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const pending = await loadContainer(deps, team, cell, name)
     const [pendingTarget] = await rows(
       deps,
-      'select spec from plane_container_deployments where deployment_id=$1 and container_id=$2',
+      'select spec, status from plane_container_deployments where deployment_id=$1 and container_id=$2',
       [body.deploymentId, pending.container_id]
     )
     if (!pendingTarget) {
       throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
     }
-    const preDeploy = await preDeployBackupsFor(
-      c,
-      pending,
-      (pending.spec as ContainerSpec | null)?.imageRef ??
-        (pending.spec as ContainerSpec | null)?.image,
-      (pendingTarget.spec as ContainerSpec).imageRef ?? (pendingTarget.spec as ContainerSpec).image
-    )
+    const targetSpec = pendingTarget.spec as ContainerSpec | null
+    const preDeploy =
+      pendingTarget.status === 'ACTIVE' && targetSpec
+        ? await preDeployBackupsFor(
+            c,
+            pending,
+            (pending.spec as ContainerSpec | null)?.imageRef ??
+              (pending.spec as ContainerSpec | null)?.image,
+            targetSpec.imageRef ?? targetSpec.image
+          )
+        : null
     const mutation = await redeploy(
       c,
       'ROLLBACK',
