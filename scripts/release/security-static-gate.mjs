@@ -182,12 +182,17 @@ const requiredTokens = [
   {
     file: 'apps/plane/src/routes.ts',
     why: 'internal cell, edge, and backup channels have independent bearer boundaries',
+    tokens: ['plane_edge_tokens', 'registerInternalCellRoutes', 'registerInternalBackupRoutes'],
+  },
+  {
+    file: 'apps/plane/src/internal/cellRoutes.ts',
+    why: 'the cell-controller channel keeps a per-cell constant-time bearer boundary',
     tokens: [
       'plane_cell_tokens',
-      'plane_edge_tokens',
-      'registerInternalBackupRoutes',
-      'OF_CELL_MISMATCH',
+      "c.req.param('clusterId')",
       'timingSafeEqual',
+      'Invalid cell controller token',
+      'OF_CELL_MISMATCH',
     ],
   },
   {
@@ -202,7 +207,7 @@ const requiredTokens = [
     ],
   },
   {
-    file: 'apps/plane/src/routes.ts',
+    file: 'apps/plane/src/internal/cellRoutes.ts',
     why: 'cell meter ingest cannot attribute usage to workers outside the reporting cell placement history',
     tokens: [
       'plane_worker_placements',
