@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
@@ -139,6 +139,8 @@ set_valid_inputs() {
   INSTALLER_VERBOSE=0
   INSTALLER_NON_INTERACTIVE=1
   INSTALLER_RECONFIGURE=0
+  INSTALLER_HOST_CHANGE_BACKUP_MODE=stop
+  INSTALLER_SKIP_HOST_CHANGE_BACKUP=0
   INSTALLER_SKIP_DNS_CHECK=0
   INSTALLER_DNS_CHECK_SKIPPED=0
   INSTALLER_ASSUME_YES=0
@@ -618,6 +620,192 @@ test_containers_inputs_env_and_compose() {
   fi
   assert_eq $'rm -f -- ctr-plane-loopback \nrm -f -- ctr-of-container-runner \nrm -f -- ctr-of-container-gateway \nrm -f -- ctr-of-tcp-ingress ' "$(cat "$log")" \
     'enable removes only plane-loopback (and the runner, gateway and TCP ingress while Standalone is off)' || return 1
+  set_valid_inputs
+}
+
+test_host_change_backup_flag_changes() {
+  test_begin 'host-change backup runs only when the derived runner flags change'
+  set_valid_inputs
+  use_isolated_install_paths host-change-flags
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+
+  host_change_backup_plan
+  assert_eq 0 "$HOST_CHANGE_BACKUP_REQUIRED" 'unchanged flags need no backup' || return 1
+
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'runtime change needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'runtime: runsc -> runc'* ]] || {
+    test_fail "runtime change missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'allow-runc-single-owner: 0 -> 1'* ]] || {
+    test_fail "derived runc flag missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+
+  # A fresh enable has no live standalone volumes to protect and must not
+  # block the first reconfigure on backup readiness.
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+EOF
+  host_change_backup_plan
+  assert_eq 0 "$HOST_CHANGE_BACKUP_REQUIRED" 'enabling standalone needs no backup' || return 1
+
+  # Disabling standalone stops the runner; the volumes still exist, so the
+  # existing installation is backed up before the feature goes away.
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'disabling standalone needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'standalone: enabled -> disabled'* ]] || {
+    test_fail "disable change missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+  set_valid_inputs
+}
+
+test_host_change_backup_invocation_and_failure() {
+  test_begin 'host-change backup invokes the plane before env writes and aborts on failure'
+  set_valid_inputs
+  use_isolated_install_paths host-change-invoke
+  mkdir -p "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  INSTALLER_TMPDIR="$TEST_TMP/host-change-invoke"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local log="$TEST_TMP/host-change-invoke.log"
+  : >"$log"
+
+  local order="$TEST_TMP/host-change-order.log"
+  : >"$order"
+  (
+    prepare_config_layout() { printf 'prepare\n' >>"$order"; }
+    installer_host_change_backup_or_die() { printf 'backup\n' >>"$order"; }
+    write_env_configuration() { printf 'write\n' >>"$order"; }
+    installer_apply_configuration_or_die
+  ) || { test_fail 'configuration ordering harness failed'; return 1; }
+  assert_eq $'prepare\nbackup\nwrite' "$(cat "$order")" 'backup runs before the env write' || return 1
+
+  : >"$order"
+  INSTALLER_DRY_RUN=0
+  (
+    compose_command() {
+      printf 'compose:' >>"$log"
+      printf ' %s' "$@" >>"$log"
+      printf '\n' >>"$log"
+      printf 'HOST_CHANGE_BACKUP volume=vol_a backup=vbk_a status=DONE bytes=10 sha256=%s\n' "$(printf 'a%.0s' {1..64})"
+      printf 'HOST_CHANGE_BACKUP_OK count=1 mode=stop durationMs=1\n'
+    }
+    installer_host_change_backup_or_die
+    printf 'summary=%s\n' "${HOST_CHANGE_BACKUP_SUMMARY[0]}" >"$TEST_TMP/host-change-summary.txt"
+  ) || { test_fail 'host-change backup invocation failed'; return 1; }
+  grep -Fq 'compose: exec -T plane node /app/dist/hostChangeBackup.js --change runtime: runsc -> runc, allow-runc-single-owner: 0 -> 1 --mode stop' "$log" || {
+    test_fail "unexpected host-change backup command: $(cat "$log")"
+    return 1
+  }
+  grep -Fq 'HOST_CHANGE_BACKUP volume=vol_a backup=vbk_a status=DONE' "$TEST_TMP/host-change-summary.txt" || {
+    test_fail "backup summary not captured: $(cat "$TEST_TMP/host-change-summary.txt")"
+    return 1
+  }
+
+  local before
+  before=$(sha256_hex "$OPENFLARE_ENV_FILE")
+  : >"$log"
+  if (
+    compose_command() {
+      printf 'compose: %s\n' "$*" >>"$log"
+      printf 'host-change-backup: Host-change backups need OPENFLARE_BACKUP_AGE_RECIPIENTS with at least one age1 recipient\n' >&2
+      return 1
+    }
+    installer_host_change_backup_or_die
+  ) >"$TEST_TMP/host-change-fail.out" 2>"$TEST_TMP/host-change-fail.err"; then
+    test_fail 'host-change backup failure was not fatal'
+    return 1
+  fi
+  grep -Fq 'E_HOST_CHANGE_BACKUP' "$TEST_TMP/host-change-fail.err" || {
+    test_fail "missing host-change failure code: $(cat "$TEST_TMP/host-change-fail.err")"
+    return 1
+  }
+  grep -Fq 'OPENFLARE_BACKUP_AGE_RECIPIENTS' "$TEST_TMP/host-change-fail.err" || {
+    test_fail "missing age-recipient failure detail: $(cat "$TEST_TMP/host-change-fail.err")"
+    return 1
+  }
+  assert_eq "$before" "$(sha256_hex "$OPENFLARE_ENV_FILE")" 'failed backup leaves env byte-identical' || return 1
+  if grep -Eq ' up( |$)' "$log"; then
+    test_fail "failed backup restarted containers: $(cat "$log")"
+    return 1
+  fi
+
+  # Unchanged flags do not call the plane at all.
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  : >"$log"
+  (
+    compose_command() { printf 'unexpected compose call: %s\n' "$*" >>"$log"; }
+    installer_host_change_backup_or_die
+  ) || { test_fail 'unchanged-flag reconfigure failed'; return 1; }
+  [[ ! -s $log ]] || { test_fail "unchanged flags called compose: $(cat "$log")"; return 1; }
+  set_valid_inputs
+}
+
+test_host_change_backup_skip_confirmation() {
+  test_begin '--skip-host-change-backup requires confirmation and is summarised'
+  set_valid_inputs
+  use_isolated_install_paths host-change-skip
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  INSTALLER_SKIP_HOST_CHANGE_BACKUP=1
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/host-change-skip"
+  mkdir -p "$INSTALLER_TMPDIR"
+
+  expect_failure_with 'E_HOST_CHANGE_BACKUP_SKIP_CONFIRMATION' \
+    installer_host_change_backup_or_die || return 1
+
+  (
+    INSTALLER_ASSUME_YES=1
+    compose_command() { printf 'unexpected compose call: %s\n' "$*" >>"$TEST_TMP/host-change-skip.log"; }
+    installer_host_change_backup_or_die
+    [[ $HOST_CHANGE_BACKUP_SKIPPED == 1 ]]
+    print_host_change_backup_summary >"$TEST_TMP/host-change-skip.summary"
+  ) || { test_fail 'confirmed skip did not take effect'; return 1; }
+  if [[ -s $TEST_TMP/host-change-skip.log ]]; then
+    test_fail "confirmed skip still called compose: $(cat "$TEST_TMP/host-change-skip.log")"
+    return 1
+  fi
+  local summary
+  summary=$(cat "$TEST_TMP/host-change-skip.summary")
+  [[ $summary == *'HOST_CHANGE_BACKUP_SKIPPED=1'* ]] || {
+    test_fail "skip not noted in summary: $summary"
+    return 1
+  }
   set_valid_inputs
 }
 
@@ -6318,7 +6506,7 @@ EOF
   expect_failure_with 'must not contain secret key' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_init_core
@@ -6330,7 +6518,7 @@ EOF
   expect_failure_with 'unknown answer-file key' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_init_core
@@ -6409,7 +6597,7 @@ test_ofctl_release_alignment_guard() {
   expect_failure_with 'installation is pinned to v1.2.3' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.4
@@ -6440,7 +6628,7 @@ test_ofctl_foreign_stack_guard() {
   expect_failure_with 'E_FOREIGN_STACK' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_controlled_docker() {
@@ -6528,7 +6716,7 @@ test_ofctl_upgrade_delegates_to_updater() {
   expect_failure_with 'E_UPGRADE_FAILED' \
     bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       installer_updater_exclusion_check() { return 0; }
@@ -6947,7 +7135,7 @@ test_ofctl_purge_guard_and_confirmation() {
   for dangerous in '' '/' '/etc' '/var' '/var/lib' '/srv/data' '/var/lib/openflare/../openflare'; do
     expect_failure_with 'E_CONFIG_PATH' bash -c '
       INSTALLER_ROOT=$1
-      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
         . "$INSTALLER_ROOT/install/lib/$module.sh"
       done
       ofctl_assert_purge_root_safe_or_die "$2"
@@ -6956,7 +7144,7 @@ test_ofctl_purge_guard_and_confirmation() {
 
   bash -c '
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     ofctl_assert_purge_root_safe_or_die "$2"
@@ -6970,7 +7158,7 @@ test_ofctl_purge_guard_and_confirmation() {
   expect_failure_with 'E_CONFIRMATION_REQUIRED' bash -c '
     exec </dev/null
     INSTALLER_ROOT=$1
-    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
       . "$INSTALLER_ROOT/install/lib/$module.sh"
     done
     installer_updater_exclusion_check() { return 0; }
@@ -7165,6 +7353,9 @@ main() {
   test_containers_preflight_fails_closed
   test_standalone_containers_inputs_env_and_compose
   test_standalone_public_tcp_inputs_and_env
+  test_host_change_backup_flag_changes
+  test_host_change_backup_invocation_and_failure
+  test_host_change_backup_skip_confirmation
   test_standalone_public_tcp_default_and_opt_out
   test_install_summary_reports_standalone_public_tcp
   test_containers_enable_on_existing_install

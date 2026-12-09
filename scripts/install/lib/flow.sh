@@ -130,6 +130,7 @@ print_install_summary() {
   if [[ ${INSTALLER_EDGE_CHECK_ORIGIN_ONLY:-0} == 1 ]]; then
     printf 'EDGE_CHECK_ORIGIN_ONLY\n'
   fi
+  print_host_change_backup_summary
   if [[ -n ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]]; then
     printf 'EDGE_PROBE_RESIDUAL: %s\n' "$INSTALLER_EDGE_PROBE_RESIDUAL"
   fi
@@ -738,6 +739,14 @@ installer_import_acme_json_or_die() {
   log_info 'acme.json certificate import complete'
 }
 
+installer_apply_configuration_or_die() {
+  prepare_config_layout
+  # Point of no return for a runner-flag change: the backup must finish before
+  # .env is rewritten or any container restarts.
+  installer_host_change_backup_or_die
+  write_env_configuration
+}
+
 installer_run_install() {
   installer_init_core
   installer_init_defaults
@@ -813,8 +822,7 @@ installer_run_install() {
     finish_stage checkout
   fi
 
-  prepare_config_layout
-  write_env_configuration
+  installer_apply_configuration_or_die
   if [[ $INSTALLER_STAGE == configure ]]; then
     finish_stage configure
   fi

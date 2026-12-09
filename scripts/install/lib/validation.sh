@@ -869,8 +869,17 @@ validate_acme_import_input_or_die() {
     die_input 'E_ACME_IMPORT' 'OPENFLARE_IMPORT_ACME_JSON_DRY_RUN must be 0 or 1'
 }
 
+validate_host_change_backup_inputs_or_die() {
+  case ${INSTALLER_HOST_CHANGE_BACKUP_MODE:-stop} in
+    stop|live) ;;
+    *) die_input 'E_HOST_CHANGE_BACKUP_MODE' "--host-change-backup must be stop or live (got ${INSTALLER_HOST_CHANGE_BACKUP_MODE:-})" ;;
+  esac
+  validate_bool_or_die INSTALLER_SKIP_HOST_CHANGE_BACKUP "${INSTALLER_SKIP_HOST_CHANGE_BACKUP:-0}"
+}
+
 validate_input_configuration() {
   validate_modes_or_die
+  validate_host_change_backup_inputs_or_die
   validate_containers_inputs_or_die
   validate_tls_bind_input_or_die
   validate_registry_inputs_or_die
