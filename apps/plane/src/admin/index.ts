@@ -42,6 +42,7 @@ import { registerContainers } from './containers.js'
 import { registerCronRun } from './cronRun.js'
 import { registerStats } from './stats.js'
 import { registerMetricsRoutes } from './metrics.js'
+import { registerTrafficRoutes } from '../traffic/routes.js'
 import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
@@ -176,6 +177,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)
   registerMetricsRoutes(app, normalizedDeps)
+  registerTrafficRoutes(app, normalizedDeps)
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)

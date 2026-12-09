@@ -66,6 +66,7 @@ import {
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
+import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
 
 /**
@@ -642,6 +643,100 @@ const ContainerHostname = z.looseObject({
   ...tlsHostnameFields,
 })
 
+export const TrafficAnalyticsSettings = named(
+  'TrafficAnalyticsSettings',
+  z.looseObject({
+    projectId: z.string(),
+    projectName: z.string(),
+    topPathsEnabled: z.boolean(),
+    updatedAt: timestamp,
+  }),
+  'Per-project Top Paths opt-in. A missing row means off.'
+)
+
+export const TrafficAnalytics = named(
+  'TrafficAnalytics',
+  z.looseObject({
+    teamId: z.string(),
+    hostname: z.string().nullable(),
+    from: z.number().int(),
+    to: z.number().int(),
+    granularity: z.enum(['minute', 'hour', 'day']),
+    approximate: z.boolean(),
+    topPathsEnabled: z.boolean(),
+    totals: z.looseObject({
+      requests: z.number().int(),
+      bytesIn: z.number().int(),
+      bytesOut: z.number().int(),
+      visitors: z.number().int(),
+      requestsByStatus: z.looseObject({
+        '1xx': z.number().int(),
+        '2xx': z.number().int(),
+        '3xx': z.number().int(),
+        '4xx': z.number().int(),
+        '5xx': z.number().int(),
+      }),
+      requestsByMethod: z.looseObject({
+        GET: z.number().int(),
+        HEAD: z.number().int(),
+        POST: z.number().int(),
+        PUT: z.number().int(),
+        PATCH: z.number().int(),
+        DELETE: z.number().int(),
+        OPTIONS: z.number().int(),
+        OTHER: z.number().int(),
+      }),
+    }),
+    points: z.array(
+      z.looseObject({
+        t: z.number().int(),
+        requests: z.number().int(),
+        bytesIn: z.number().int(),
+        bytesOut: z.number().int(),
+        visitors: z.number().int(),
+        status: z.looseObject({
+          '1xx': z.number().int(),
+          '2xx': z.number().int(),
+          '3xx': z.number().int(),
+          '4xx': z.number().int(),
+          '5xx': z.number().int(),
+        }),
+        methods: z.looseObject({
+          GET: z.number().int(),
+          HEAD: z.number().int(),
+          POST: z.number().int(),
+          PUT: z.number().int(),
+          PATCH: z.number().int(),
+          DELETE: z.number().int(),
+          OPTIONS: z.number().int(),
+          OTHER: z.number().int(),
+        }),
+        approximate: z.boolean(),
+      })
+    ),
+    hosts: z.array(
+      z.looseObject({
+        hostname: z.string(),
+        requests: z.number().int(),
+        bytesIn: z.number().int(),
+        bytesOut: z.number().int(),
+        visitors: z.number().int(),
+        approximate: z.boolean(),
+      })
+    ),
+    topPaths: z.array(
+      z.looseObject({
+        path: z.string(),
+        requests: z.number().int(),
+        bytesOut: z.number().int(),
+      })
+    ),
+    topCountries: z.array(z.looseObject({ country: z.string(), requests: z.number().int() })),
+  }),
+  'Per-hostname traffic analytics. `approximate` is true when a cardinality cap was hit. ' +
+    'Visitors are salted daily hashes: one visitor per UTC day, never linkable across days.'
+)
+
 export const ContainerPublicPort = named(
   'ContainerPublicPort',
   z.looseObject({
@@ -1174,6 +1269,33 @@ export const contracts: Record<string, OperationContract> = {
   'DELETE /api/v1/teams/:teamId': {
     summary: 'Delete a team',
     response: deleted,
+  },
+  // ------------------------------------------------------ traffic analytics
+  'GET /api/v1/teams/:teamId/analytics': {
+    summary: 'Read per-hostname traffic analytics',
+    description:
+      'Time series plus top-N breakdowns. `minute`/`hour` read the 48-hour minute retention; ' +
+      '`day` reads daily rollups (13 months by default) and falls back to minute data for today. ' +
+      'The range is aligned outward to whole buckets. Visitors count one per UTC day by design.',
+    query: analyticsQuery,
+    response: TrafficAnalytics,
+  },
+  'GET /api/v1/teams/:teamId/analytics/settings': {
+    summary: 'List Top Paths opt-in per project',
+    response: z.looseObject({
+      teamId: z.string(),
+      projects: z.array(TrafficAnalyticsSettings),
+    }),
+  },
+  'PUT /api/v1/teams/:teamId/analytics/settings': {
+    summary: 'Set the Top Paths opt-in of a project',
+    description:
+      "Disabling Top Paths deletes the project's stored path rows in the same transaction.",
+    body: analyticsSettingsInput,
+    response: z.looseObject({
+      setting: TrafficAnalyticsSettings,
+      deletedPaths: z.number().int(),
+    }),
   },
   // ------------------------------------------------- projects/environments
   [`GET ${P}`]: {

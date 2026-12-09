@@ -765,6 +765,19 @@
       "runtimeSchemas": ["TenantDesired"]
     },
     {
+      "id": "traffic-analytics",
+      "owner": "traffic-analytics",
+      "api": [
+        "GET /api/v1/teams/{teamId}/analytics",
+        "GET /api/v1/teams/{teamId}/analytics/settings",
+        "PUT /api/v1/teams/{teamId}/analytics/settings"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
       "id": "unsafe-eval",
       "owner": "unsafe-eval",
       "api": [],
@@ -945,7 +958,8 @@
       "tls-verification": ["workers", "containers"],
       "metrics-alert-rules": ["metrics"],
       "system-advisories": ["system-advisories"],
-      "member-api-keys": ["member-api-keys"]
+      "member-api-keys": ["member-api-keys"],
+      "traffic-analytics": ["traffic-analytics"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],

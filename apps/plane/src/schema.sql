@@ -2708,6 +2708,153 @@ create unique index if not exists plane_volume_backups_one_active
   on plane_volume_backups (volume_id)
   where status in ('PENDING','RUNNING','UPLOADING');
 
+-- Per-hostname traffic analytics (issue #355). The cell counts completed
+-- requests in memory and pushes minute snapshots; a retry re-sends the same
+-- snapshot, so every table is written with an upsert/replace keyed by the
+-- bucket. Totals are per `(cell, host, minute)`; the child tables carry the
+-- optional dimensions. Visitor rows are salted hashes computed by the cell
+-- and are never linkable across UTC days (the salt rotates daily and is not
+-- persisted). Raw IP addresses never reach the plane.
+create table if not exists plane_traffic_minute (
+  cell_id text not null,
+  hostname text not null,
+  bucket timestamptz not null,
+  requests bigint not null default 0 check (requests >= 0),
+  bytes_in bigint not null default 0 check (bytes_in >= 0),
+  bytes_out bigint not null default 0 check (bytes_out >= 0),
+  status_1xx bigint not null default 0 check (status_1xx >= 0),
+  status_2xx bigint not null default 0 check (status_2xx >= 0),
+  status_3xx bigint not null default 0 check (status_3xx >= 0),
+  status_4xx bigint not null default 0 check (status_4xx >= 0),
+  status_5xx bigint not null default 0 check (status_5xx >= 0),
+  method_get bigint not null default 0 check (method_get >= 0),
+  method_head bigint not null default 0 check (method_head >= 0),
+  method_post bigint not null default 0 check (method_post >= 0),
+  method_put bigint not null default 0 check (method_put >= 0),
+  method_patch bigint not null default 0 check (method_patch >= 0),
+  method_delete bigint not null default 0 check (method_delete >= 0),
+  method_options bigint not null default 0 check (method_options >= 0),
+  method_other bigint not null default 0 check (method_other >= 0),
+  visitors bigint not null default 0 check (visitors >= 0),
+  approximate boolean not null default false,
+  received_at timestamptz not null default now(),
+  primary key (cell_id, hostname, bucket)
+);
+create index if not exists plane_traffic_minute_bucket
+  on plane_traffic_minute (bucket);
+create index if not exists plane_traffic_minute_host_bucket
+  on plane_traffic_minute (hostname, bucket);
+
+-- Top-path dimension. `path` is normalized by the cell (ids folded, query
+-- strings dropped) and is reported as `other` after the per-window
+-- cardinality cap is exceeded. Rows are deleted when a project opts out, as
+-- well as by retention.
+create table if not exists plane_traffic_path_minute (
+  cell_id text not null,
+  hostname text not null,
+  bucket timestamptz not null,
+  path text not null check (length(path) between 1 and 512),
+  requests bigint not null default 0 check (requests >= 0),
+  bytes_out bigint not null default 0 check (bytes_out >= 0),
+  primary key (cell_id, hostname, bucket, path),
+  foreign key (cell_id, hostname, bucket)
+    references plane_traffic_minute (cell_id, hostname, bucket) on delete cascade
+);
+create index if not exists plane_traffic_path_minute_host_bucket
+  on plane_traffic_path_minute (hostname, bucket);
+
+create table if not exists plane_traffic_country_minute (
+  cell_id text not null,
+  hostname text not null,
+  bucket timestamptz not null,
+  country text not null check (country = 'unknown' or country ~ '^[A-Z]{2}$'),
+  requests bigint not null default 0 check (requests >= 0),
+  primary key (cell_id, hostname, bucket, country),
+  foreign key (cell_id, hostname, bucket)
+    references plane_traffic_minute (cell_id, hostname, bucket) on delete cascade
+);
+create index if not exists plane_traffic_country_minute_host_bucket
+  on plane_traffic_country_minute (hostname, bucket);
+
+-- One row per distinct visitor hash in a host-minute. The value is a
+-- salted digest, not an address; the same visitor gets a different hash on
+-- the next UTC day.
+create table if not exists plane_traffic_visitor_minute (
+  cell_id text not null,
+  hostname text not null,
+  bucket timestamptz not null,
+  visitor_hash text not null check (visitor_hash ~ '^[0-9a-f]{1,32}$'),
+  primary key (cell_id, hostname, bucket, visitor_hash),
+  foreign key (cell_id, hostname, bucket)
+    references plane_traffic_minute (cell_id, hostname, bucket) on delete cascade
+);
+create index if not exists plane_traffic_visitor_minute_host_bucket
+  on plane_traffic_visitor_minute (hostname, bucket);
+
+-- Daily rollups. They are overwritten from the complete minute buckets of a
+-- finished UTC day, so re-running a collection never adds to an existing
+-- value. `visitors` stays the exact distinct count for that host-day; the
+-- daily salt means a visitor returning on another day is a different
+-- visitor by design. Minute rows outlive the rollup window long enough for
+-- the sweep to finish before retention prunes them.
+create table if not exists plane_traffic_day (
+  cell_id text not null,
+  hostname text not null,
+  day date not null,
+  requests bigint not null default 0 check (requests >= 0),
+  bytes_in bigint not null default 0 check (bytes_in >= 0),
+  bytes_out bigint not null default 0 check (bytes_out >= 0),
+  status_1xx bigint not null default 0 check (status_1xx >= 0),
+  status_2xx bigint not null default 0 check (status_2xx >= 0),
+  status_3xx bigint not null default 0 check (status_3xx >= 0),
+  status_4xx bigint not null default 0 check (status_4xx >= 0),
+  status_5xx bigint not null default 0 check (status_5xx >= 0),
+  method_get bigint not null default 0 check (method_get >= 0),
+  method_head bigint not null default 0 check (method_head >= 0),
+  method_post bigint not null default 0 check (method_post >= 0),
+  method_put bigint not null default 0 check (method_put >= 0),
+  method_patch bigint not null default 0 check (method_patch >= 0),
+  method_delete bigint not null default 0 check (method_delete >= 0),
+  method_options bigint not null default 0 check (method_options >= 0),
+  method_other bigint not null default 0 check (method_other >= 0),
+  visitors bigint not null default 0 check (visitors >= 0),
+  approximate boolean not null default false,
+  primary key (cell_id, hostname, day)
+);
+create index if not exists plane_traffic_day_host_day
+  on plane_traffic_day (hostname, day);
+
+create table if not exists plane_traffic_path_day (
+  cell_id text not null,
+  hostname text not null,
+  day date not null,
+  path text not null check (length(path) between 1 and 512),
+  requests bigint not null default 0 check (requests >= 0),
+  bytes_out bigint not null default 0 check (bytes_out >= 0),
+  primary key (cell_id, hostname, day, path)
+);
+create index if not exists plane_traffic_path_day_host_day
+  on plane_traffic_path_day (hostname, day);
+
+create table if not exists plane_traffic_country_day (
+  cell_id text not null,
+  hostname text not null,
+  day date not null,
+  country text not null check (country = 'unknown' or country ~ '^[A-Z]{2}$'),
+  requests bigint not null default 0 check (requests >= 0),
+  primary key (cell_id, hostname, day, country)
+);
+create index if not exists plane_traffic_country_day_host_day
+  on plane_traffic_country_day (hostname, day);
+
+-- Top Paths is opt-in per project. A missing row means "off": the path
+-- dimension is not stored, and turning an existing row off deletes the
+-- project's stored path rows instead of merely hiding them.
+create table if not exists plane_traffic_settings (
+  project_id text primary key references plane_projects(project_id) on delete cascade,
+  top_paths_enabled boolean not null default false,
+  updated_at timestamptz not null default now()
+);
 -- Step-up policy (2FA step-up design, #374). One row; absent means the
 -- Recommended preset. `actions` maps catalog action ids to modes; ids missing
 -- from it take their Recommended mode, unknown ids are ignored.
