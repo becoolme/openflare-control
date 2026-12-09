@@ -561,6 +561,15 @@
       "fingerprint": "internal/backupRoutes.ts:0aac0bf59fdfb8bc:1"
     },
     {
+      "file": "internal/cellRoutes.ts",
+      "line": 469,
+      "column": 11,
+      "hash": "bf29573c5995f5dc",
+      "enclosing": "<anonymous>",
+      "occurrence": 1,
+      "fingerprint": "internal/cellRoutes.ts:bf29573c5995f5dc:1"
+    },
+    {
       "file": "mcp/catalog.ts",
       "line": 162,
       "column": 7,
@@ -1009,15 +1018,6 @@
       "enclosing": "<anonymous>",
       "occurrence": 2,
       "fingerprint": "readBody.test.ts:07db226d76b1e06a:2"
-    },
-    {
-      "file": "routes.ts",
-      "line": 757,
-      "column": 11,
-      "hash": "bf29573c5995f5dc",
-      "enclosing": "<anonymous>",
-      "occurrence": 1,
-      "fingerprint": "routes.ts:bf29573c5995f5dc:1"
     },
     {
       "file": "stepUpEnforce.e2e.test.ts",
