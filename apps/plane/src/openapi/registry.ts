@@ -294,7 +294,7 @@ export const VolumeBackup = named(
     volumeName: z.string(),
     containerName: z.string(),
     opId: z.string().nullable(),
-    kind: z.enum(['manual', 'scheduled', 'pre-deploy']),
+    kind: z.enum(['manual', 'scheduled', 'pre-deploy', 'host-change']),
     status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
     destinationId: z.string().nullable(),
     objectKey: z.string().nullable(),

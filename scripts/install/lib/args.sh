@@ -56,6 +56,12 @@ Common options:
                                 host port pool (default 20000-20999, >= 1024)
   --reconfigure                 update non-secret configuration only; the
                                 requested release must equal the stored release
+                                (a runner-flag change first backs up every live
+                                standalone volume)
+  --host-change-backup MODE     stop (default) or live: back up standalone
+                                volumes with the app stopped at rest, or live
+  --skip-host-change-backup     skip that backup; requires confirmation and is
+                                called out in the final summary
   --config FILE                 replay non-secret answers from FILE (dotenv
                                 syntax); secrets are refused and must come from
                                 the environment or an interactive prompt
@@ -171,6 +177,8 @@ installer_init_defaults() {
   INSTALLER_VERBOSE=${OPENFLARE_INSTALLER_VERBOSE:-0}
   INSTALLER_NON_INTERACTIVE=${OPENFLARE_INSTALLER_NON_INTERACTIVE:-0}
   INSTALLER_RECONFIGURE=${OPENFLARE_RECONFIGURE:-0}
+  INSTALLER_HOST_CHANGE_BACKUP_MODE=${OPENFLARE_HOST_CHANGE_BACKUP_MODE:-stop}
+  INSTALLER_SKIP_HOST_CHANGE_BACKUP=${OPENFLARE_SKIP_HOST_CHANGE_BACKUP:-0}
   INSTALLER_REPAIR_UPDATER=${OPENFLARE_REPAIR_UPDATER:-0}
   INSTALLER_DOCTOR=${OPENFLARE_DOCTOR:-0}
   INSTALLER_STAGE=${OPENFLARE_INSTALLER_STAGE:-install}
@@ -924,6 +932,17 @@ installer_parse_args() {
         ;;
       --reconfigure)
         INSTALLER_RECONFIGURE=1
+        ;;
+      --host-change-backup)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        INSTALLER_HOST_CHANGE_BACKUP_MODE=$1
+        ;;
+      --host-change-backup=*)
+        INSTALLER_HOST_CHANGE_BACKUP_MODE=${arg#*=}
+        ;;
+      --skip-host-change-backup)
+        INSTALLER_SKIP_HOST_CHANGE_BACKUP=1
         ;;
       --config)
         shift

@@ -880,6 +880,17 @@ overlay 内容与权限边界：
 
 preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `of-container-runner` 容器。
 
+#### 宿主级变更前的 Standalone 卷备份
+
+改变 `of-container-runner` 的派生 flags（`--standalone-runtime`、`--allow-runc-single-owner`、`--enforce-disk-quota`）会让 runner 重建每个 Standalone 容器。`--reconfigure` 在派生 flags 与 `.env` 中现有值不同时，先对 cell 上每个存活的 Standalone 卷各做一次备份，成功后才写 `.env` 并重启 runner；flags 没变的 reconfigure 不会触发备份。
+
+- 备份通过 `docker compose exec` 在 plane 容器内执行，复用已有的卷备份 mint/wait 路径和 `PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS` 超时语义；不使用网络 API，也不需要新凭据。
+- 每个卷恰好一份备份，不受该卷的备份策略影响；备份完成后标记为 `protected`，保留策略永不删除，审计日志记录 `host-change` 原因和本次 flags 变更摘要。
+- 默认 `--host-change-backup stop`：先短暂停止应用，让数据库在静止状态下备份；这次变更本来也会重启应用。希望不额外停机时用 `--host-change-backup live`。
+- 备份失败、超时、没有配置 `OPENFLARE_BACKUP_AGE_RECIPIENTS`（卷备份从来不会以明文写入）、空间不足或被拒绝时，installer 直接中止：`.env` 和正在运行的容器保持原样。
+- `--skip-host-change-backup` 显式跳过；交互模式需要输入 `yes` 确认，非交互模式还需要 `--yes`，并在最终 summary 中以 `HOST_CHANGE_BACKUP_SKIPPED=1` 标出。
+- 成功的备份会以 `HOST_CHANGE_BACKUP volume=… backup=… status=DONE bytes=… sha256=…` 列入 summary。恢复仍是显式运维动作：从 console Backups → Apps 取得下载链接，或用 `scripts/restore-volume.sh` 配合 summary 中的 volume id 和 sha256 执行 `--prepare`，再 `--apply --confirm`。
+
 兼容性要求：
 
 - 保留现有 `OF_TLS_EMAIL` 作为 deprecated alias；
