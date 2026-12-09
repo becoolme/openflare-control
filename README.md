@@ -87,8 +87,9 @@ workers; it never drives a production server.
 `ofctl` is the operator CLI for a self-hosted Docker all-in-one server. It is
 released by this repository, under the same release tag and the same signing
 as the images, and runs as root on the server it manages. It installs the
-stack, reports status, starts/stops services, streams logs, delegates upgrades
-to the updater and removes the stack:
+stack, reports status, starts/stops services, streams logs, reads and changes
+non-secret configuration, backs up and restores, delegates upgrades to the
+updater and removes the stack:
 
 ```sh
 curl -fsSL <stable-url>/install | sh   # installs ofctl, then runs ofctl install

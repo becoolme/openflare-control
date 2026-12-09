@@ -122,9 +122,26 @@ sudo ofctl install --non-interactive --config answers.env
 | `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                        |
 | `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                         |
 | `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                               |
+| `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                             |
+| `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                               |
+| `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                   |
+| `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.               |
+| `ofctl restore --prepare ARCHIVE`                  | Verifies the archive sha256, decrypts into a private staging directory, validates `manifest.json`, `plane.pgdump`, `state/.env` and the release pin, and writes a `0600` restore plan. Changes nothing on the host.                                                    |
+| `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                  |
 | `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused. |
 
-Every mutating command takes the installer lock and honours the updater
+`ofctl backup` is a terminal front end for the same manual backup job the
+console enqueues. `ofctl restore` prepares first, then applies; the prepared
+plan records the exact archive digest and the archive is re-verified before
+anything is written, so swapping the file after validation is refused. Apply
+needs the release checkout's `scripts/restore.sh` (found under
+`OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
+override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
+have no surviving installation, it is the one command that does not load the
+installation or enforce release alignment; it does refuse a non-empty config
+root exactly like the existing procedure.
+
+Every other mutating command takes the installer lock and honours the updater
 exclusion check. `--dry-run` prints the same refusals and the planned Compose
 invocations without changing the host. Non-TTY input or `--json` never implies
 `--yes`.
