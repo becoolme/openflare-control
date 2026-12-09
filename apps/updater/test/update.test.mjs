@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JobStore } from '../lib/jobs.mjs'
 import { execText as realExecText } from '../lib/proc.mjs'
-import { performUpdate } from '../lib/update.mjs'
+import { performRollback, performUpdate } from '../lib/update.mjs'
 import { RELEASE_TRAIN_IMAGE_NAMES } from '../lib/releaseImageDigests.mjs'
 
 const baseServices = [
@@ -407,6 +407,7 @@ function makeExecMock(
     // tag for every service or a per-service map for mixed-version states.
     runningVersion = 'v0.7.4',
     initiallyMissingImages = [],
+    schemaChanges = [],
   } = {}
 ) {
   const calls = []
@@ -498,8 +499,17 @@ function makeExecMock(
     if (cmd === 'git') {
       if (args.includes('cat-file')) return { stdout: '', stderr: '' }
       if (args.includes('show')) return { stdout: requirements ?? '', stderr: '' }
+      if (args.includes('diff')) {
+        return {
+          stdout: schemaChanges.length ? `${schemaChanges.join('\n')}\n` : '',
+          stderr: '',
+        }
+      }
       if (args.includes('rev-parse') && args.includes('--is-inside-work-tree')) {
         return { stdout: 'true\n', stderr: '' }
+      }
+      if (args.includes('rev-parse') && args.includes('HEAD')) {
+        return { stdout: `${FIXTURE_TAG_COMMIT}\n`, stderr: '' }
       }
       if (args.includes('rev-parse') && args.some((arg) => arg.includes('^{commit}'))) {
         return { stdout: `${FIXTURE_TAG_COMMIT}\n`, stderr: '' }
@@ -575,6 +585,90 @@ async function runUpdate(deployment, target = 'v0.8.0', mockOptions = {}) {
     pollIntervalMs: 5,
   })
   return { job: await store.get(job.id), mock, state, sigstore }
+}
+
+function fixtureDigestEntries(services, tag) {
+  return [...new Set(services.map((service) => fixtureImage(service, tag)))].map((image) => {
+    const repositoryDigest = `${imageRepositoryForTest(image)}@sha256:${createHash('sha256')
+      .update(image)
+      .digest('hex')}`
+    return {
+      image,
+      repositoryDigest,
+      repositoryDigests: [repositoryDigest],
+      digest: repositoryDigest.slice(repositoryDigest.indexOf('@') + 1),
+    }
+  })
+}
+
+function digestRecordText(entries) {
+  return `${entries.map((entry) => `${entry.image} ${entry.repositoryDigest}`).join('\n')}\n`
+}
+
+/** Seed a completed update job (v0.8.0 from v0.7.4) and drive an
+ *  operator-triggered rollback back to v0.7.4. The deployment env pin is
+ *  v0.8.0, matching what the recorded update left behind. */
+async function runRollback(deployment, { mockOptions = {}, sourceOverrides = {} } = {}) {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-rollback-state-'))
+  const store = new JobStore(state)
+  await store.init()
+  const previousDigestEntries = fixtureDigestEntries(existingServices, 'v0.7.4')
+  const source = await store.create('v0.8.0')
+  source.status = 'SUCCEEDED'
+  source.step = 'done'
+  source.finishedAt = new Date().toISOString()
+  source.result = {
+    previousVersion: 'v0.7.4',
+    backupFile: join(state, 'backups', 'source-postgres.sql'),
+    backupEncrypted: true,
+    updatedServices: targetServices.filter((service) => service !== 'updater'),
+    pulledServices: [],
+    verifiedServices: [],
+  }
+  source.imageDigests = {
+    previous: {
+      version: 'v0.7.4',
+      services: existingServices,
+      images: previousDigestEntries.map((entry) => entry.image),
+      entries: previousDigestEntries,
+      file: join(state, 'image-digests', 'source-previous-image-digests.txt'),
+      recordedAt: new Date().toISOString(),
+    },
+  }
+  Object.assign(source, sourceOverrides)
+  await store.save(source)
+
+  // The successful update moved the canonical record forward. A verified
+  // rollback must put the previous release's evidence back.
+  await writeFile(
+    join(deployment.configRoot, 'image-digests.txt'),
+    digestRecordText(fixtureDigestEntries(existingServices, 'v0.8.0'))
+  )
+
+  const job = await store.create('v0.7.4')
+  job.kind = 'rollback'
+  job.fromVersion = 'v0.8.0'
+  job.sourceUpdateJobId = source.id
+  await store.save(job)
+
+  const mock = makeExecMock(deployment.repo, {
+    requirements: deployment.requirements,
+    target: 'v0.8.0',
+    stateDir: state,
+    ...mockOptions,
+  })
+  await performRollback(job, store, {
+    repoDir: deployment.repo,
+    envFile: deployment.envFile,
+    configRoot: deployment.configRoot,
+    execTextImpl: mock.execTextImpl,
+    execToFileImpl: mock.execToFileImpl,
+    hostname: 'updater-test',
+    verifyTimeoutMs: 500,
+    pollIntervalMs: 5,
+    sourceJob: await store.get(source.id),
+  })
+  return { job: await store.get(job.id), mock, state, source }
 }
 
 test('missing release digest evidence fails preflight before backup, checkout, or env mutation', async () => {
@@ -2282,4 +2376,98 @@ test('preflight refuses to mix stable and rc release tracks before mutation', as
     false,
     'no mutating backup starts after the track-mismatch refusal'
   )
+})
+
+test('operator-triggered rollback restores the recorded previous release and digest evidence', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, mock } = await runRollback(deployment)
+
+  assert.equal(finished.status, 'SUCCEEDED', finished.error)
+  assert.equal(finished.kind, 'rollback')
+  assert.equal(finished.step, 'done')
+  assert.equal(finished.targetVersion, 'v0.7.4')
+  assert.equal(finished.fromVersion, 'v0.8.0')
+  assert.equal(finished.result.rolledBackFrom, 'v0.8.0')
+  assert.equal(finished.result.backupEncrypted, true)
+  assert.equal(finished.rollback.verified, true)
+  assert.equal(finished.rollback.targetVersion, 'v0.7.4')
+  assert.equal(finished.rollback.digestRecordRestored, true)
+  assert.ok(finished.rollback.verifiedServices.includes('plane'))
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+  const canonical = await readFile(join(deployment.configRoot, 'image-digests.txt'), 'utf8')
+  assert.match(canonical, /openflare-plane:v0\.7\.4/)
+  assert.doesNotMatch(canonical, /openflare-plane:v0\.8\.0/)
+  assert.ok(
+    mock.calls.some(
+      (call) =>
+        call.cmd === 'git' &&
+        call.args.includes('checkout') &&
+        call.args.at(-1) === 'refs/tags/v0.7.4'
+    ),
+    'the deployment checkout moves to the recorded previous release tag'
+  )
+  assert.ok(
+    mock.calls.some((call) => call.cmd === 'node'),
+    'the previous release reconcile hook ran before services were recreated'
+  )
+})
+
+test('a failed operator-triggered rollback leaves a consistent FAILED job record', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished, source } = await runRollback(deployment, {
+    mockOptions: { psRows: healthyRows({ failed: ['of-host'] }) },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'rollback')
+  assert.equal(finished.rollback.verified, false)
+  assert.equal(finished.rollback.targetVersion, 'v0.7.4')
+  assert.match(finished.rollback.error, /rollback runtime: services failed convergence: of-host/)
+  assert.match(finished.error, /ROLLBACK FAILED/)
+  assert.match(finished.error, /manual intervention required/)
+  assert.ok(
+    finished.error.includes(source.result.backupFile),
+    'the failed job points at the pre-upgrade backup'
+  )
+  assert.equal(finished.finishedAt !== undefined, true)
+})
+
+test('operator-triggered rollback refuses before mutation when the plane schema moved', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const {
+    job: finished,
+    mock,
+    source,
+  } = await runRollback(deployment, {
+    mockOptions: { schemaChanges: ['apps/plane/src/schema.sql'] },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /database migrations/)
+  assert.match(finished.error, /never restored automatically/)
+  assert.ok(finished.error.includes(source.result.backupFile))
+  assert.equal(
+    mock.calls.some((call) => call.cmd === 'git' && call.args.includes('checkout')),
+    false,
+    'the schema refusal happens before the checkout moves'
+  )
+  assert.equal(
+    mock.calls.some((call) => call.cmd === 'docker' && call.args.includes('up')),
+    false,
+    'no compose mutation happens after the schema refusal'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
+})
+
+test('operator-triggered rollback refuses a source job whose recorded target does not match', async () => {
+  const deployment = await makeDeployment({ pinTag: 'v0.8.0' })
+  const { job: finished } = await runRollback(deployment, {
+    sourceOverrides: { result: { previousVersion: 'v0.6.0' } },
+  })
+
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /does not match the recorded update evidence/)
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.8\.0$/m)
 })
