@@ -5,7 +5,7 @@
   "scripts": {
     "prepare": "husky",
     "build": "pnpm -r run build",
-    "typecheck": "pnpm --filter openflare-control build && pnpm -r run typecheck",
+    "typecheck": "pnpm --filter openflare-control --filter openflare-app-build build && pnpm -r run typecheck",
     "test": "pnpm -r run test",
     "lint": "eslint .",
     "format": "prettier --write .",
