@@ -1432,6 +1432,59 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-upload-detection-preview",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview",
+          "fields": [
+            "dockerfilePresent",
+            "portHint",
+            "portHintSource",
+            "plan.error.checked[]",
+            "plan.error.code",
+            "plan.error.message",
+            "plan.ok",
+            "plan.plan.detection.build",
+            "plan.plan.detection.confidence",
+            "plan.plan.detection.evidence[]",
+            "plan.plan.detection.framework",
+            "plan.plan.detection.hasPublicDir",
+            "plan.plan.detection.install",
+            "plan.plan.detection.lockfile",
+            "plan.plan.detection.manifestFiles[]",
+            "plan.plan.detection.outputDir",
+            "plan.plan.detection.outputMode",
+            "plan.plan.detection.packageManager",
+            "plan.plan.detection.packageManagerVersion",
+            "plan.plan.detection.port",
+            "plan.plan.detection.runtimeVersion",
+            "plan.plan.detection.start",
+            "plan.plan.detection.templateId",
+            "plan.plan.dockerfile",
+            "plan.plan.dockerfilePath",
+            "plan.plan.dockerignore",
+            "plan.plan.dockerignorePath",
+            "plan.plan.evidence[]",
+            "plan.plan.port",
+            "plan.plan.strategy",
+            "plan.plan.strategyVersion",
+            "plan.plan.templateId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema ContainerUploadDetectionPreview in openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts uploads gzip tar contexts and checks the generated plan and Dockerfile EXPOSE port hint through the route; apps/plane/src/containerUploadDetection.test.ts covers the bounded tar parser and malformed/oversized archives."
+        }
+      ],
+      "file": "container-upload-detection-preview.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-upload-intake",
       "version": 1,
       "owner": "containers",
@@ -237613,6 +237666,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "211b0d9f1848b6a8cf695cbbf5b057abb31ae852919ad5d8098a85c2d1760526",
-  "planDigest": "2856f9295232a88c90d3790a85fe2aa710fc8f91a941b9b101a573a42c48e868"
+  "definitionsDigest": "1b2bcc3bd1d241fa3acea67207f1c49a8687a3e26a6e020b8dc58cfe1e81dad8",
+  "planDigest": "242b67767dc5e5375e71a4f89e2624c2fce201bc37124cf6aae5e3b9e51977d3"
 }

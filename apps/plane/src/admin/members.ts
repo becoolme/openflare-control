@@ -186,6 +186,12 @@ export async function authorizeMemberRoute(
       /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/([a-z0-9-]+)\/containers(?:\/[^]*)?$/
     ) ?? url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/registry-credentials(?:\/[^]*)?$/)
   if (containerPath) {
+    // Upload detection preview has the upload's write authorization even
+    // though it is a GET: it exposes source-derived build metadata.
+    const uploadDetection =
+      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/[a-z0-9-]+\/containers\/[^/]+\/uploads\/[^/]+\/detection-preview$/.test(
+        url.pathname
+      )
     const [grant] = await rows(
       deps,
       `select m.role, t.allow_member_container_deploy as allowed
@@ -193,7 +199,11 @@ export async function authorizeMemberRoute(
         where m.login=$1 and m.team_id=$2`,
       [member.login, containerPath[1]!]
     )
-    if (grant && (read || (grant.role === 'deployer' && grant.allowed === true))) return
+    if (
+      grant &&
+      ((read && !uploadDetection) || (grant.role === 'deployer' && grant.allowed === true))
+    )
+      return
     throw new OfControlError(403, 'Membership does not grant this operation')
   }
   let cell: string | undefined

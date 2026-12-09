@@ -14283,6 +14283,90 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads/{uploadId}/detection-preview": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_uploads_by_uploadId_detection_preview",
+        "summary": "Preview app build detection for an uploaded build context",
+        "description": "Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the Dockerfile from the context root. No archive is extracted to disk, and no build job runs. A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "uploadId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerUploadDetectionPreview"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_vars",
@@ -30810,6 +30894,321 @@
           "expiresAt"
         ],
         "description": "A short-lived compressed build-context upload. Context bytes are never returned."
+      },
+      "ContainerUploadDetectionPreview": {
+        "type": "object",
+        "properties": {
+          "plan": {
+            "type": "object",
+            "properties": {
+              "ok": {
+                "type": "boolean"
+              },
+              "plan": {
+                "type": "object",
+                "properties": {
+                  "strategy": {
+                    "type": "string",
+                    "enum": [
+                      "dockerfile",
+                      "generated"
+                    ]
+                  },
+                  "strategyVersion": {
+                    "type": "string"
+                  },
+                  "dockerfilePath": {
+                    "type": "string"
+                  },
+                  "dockerfile": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "dockerignore": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "dockerignorePath": {
+                    "type": "string"
+                  },
+                  "templateId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "detection": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "framework": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "nuxt",
+                                  "next",
+                                  "sveltekit",
+                                  "astro",
+                                  "vite-spa",
+                                  "cra",
+                                  "angular",
+                                  "node",
+                                  "python",
+                                  "go",
+                                  "static"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "confidence": {
+                            "type": "string",
+                            "enum": [
+                              "high",
+                              "low"
+                            ]
+                          },
+                          "evidence": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "packageManager": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "npm",
+                                  "pnpm",
+                                  "yarn"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "packageManagerVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "runtimeVersion": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "install": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "build": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "start": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "outputDir": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "port": {
+                            "anyOf": [
+                              {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "templateId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "outputMode": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "standalone",
+                                  "server",
+                                  "node",
+                                  "static"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "lockfile": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "manifestFiles": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "hasPublicDir": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "framework",
+                          "confidence",
+                          "evidence",
+                          "packageManager",
+                          "packageManagerVersion",
+                          "runtimeVersion",
+                          "install",
+                          "build",
+                          "start",
+                          "outputDir",
+                          "port",
+                          "templateId",
+                          "outputMode",
+                          "lockfile",
+                          "manifestFiles",
+                          "hasPublicDir"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "evidence": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "port": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": -9007199254740991,
+                        "maximum": 9007199254740991
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "strategy",
+                  "strategyVersion",
+                  "dockerfilePath",
+                  "dockerfile",
+                  "dockerignore",
+                  "dockerignorePath",
+                  "templateId",
+                  "detection",
+                  "evidence",
+                  "port"
+                ]
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "enum": [
+                      "DOCKERFILE_MISSING",
+                      "DOCKERFILE_PATH_INVALID",
+                      "NO_FRAMEWORK_DETECTED",
+                      "OVERRIDES_INVALID"
+                    ]
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "checked": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "code",
+                  "message",
+                  "checked"
+                ]
+              }
+            },
+            "required": [
+              "ok"
+            ]
+          },
+          "dockerfilePresent": {
+            "type": "boolean"
+          },
+          "portHint": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "portHintSource": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "detection",
+                  "dockerfile"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan",
+          "dockerfilePresent",
+          "portHint",
+          "portHintSource"
+        ],
+        "description": "Build detection for an uploaded gzip tar context. The plan is advisory; build-time detection is authoritative."
       },
       "D1Database": {
         "type": "object",

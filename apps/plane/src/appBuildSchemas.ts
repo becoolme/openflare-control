@@ -67,3 +67,7 @@ export const gitDetectionPreviewResponse = z.looseObject({
   portHintSource: z.enum(['detection', 'dockerfile']).nullable(),
   commitSha: z.string(),
 })
+
+export const uploadDetectionPreviewResponse = gitDetectionPreviewResponse.omit({
+  commitSha: true,
+})
