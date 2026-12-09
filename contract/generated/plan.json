@@ -1396,6 +1396,99 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-upload-intake",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}",
+          "io": "body",
+          "fields": [
+            "quotas.uploadStorageBytes"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production patchTeamInput zod schema; apps/plane/src/containerUploads.e2e.test.ts verifies explicit byte, zero-disabled and null platform-default quota behavior."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+          "fields": [
+            "bytes",
+            "expiresAt",
+            "sha256",
+            "uploadId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts verifies the exact compressed-byte SHA-256 and byte count, upl_ id shape, expiry response, same-digest retry idempotency, cross-team isolation, authorization and audit metadata. The gzip tar request body is a raw stream, not JSON fields."
+        },
+        {
+          "operation": "GET /api/v1/teams",
+          "method": "GET",
+          "path": "/api/v1/teams",
+          "fields": [
+            "teams[].quotas.uploadStorageBytes"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Team quota mapping is covered through PATCH/update and subsequent upload enforcement in apps/plane/src/containerUploads.e2e.test.ts."
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}",
+          "fields": [
+            "team.quotas.uploadStorageBytes"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Team quota mapping is covered through PATCH/update and subsequent upload enforcement in apps/plane/src/containerUploads.e2e.test.ts."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}",
+          "fields": [
+            "team.quotas.uploadStorageBytes"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches byte, zero and null values and verifies the resulting upload admission behavior."
+        },
+        {
+          "operation": "POST /api/v1/teams",
+          "method": "POST",
+          "path": "/api/v1/teams",
+          "fields": [
+            "team.quotas.uploadStorageBytes"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates teams and uses their null platform-default upload quota before overriding it."
+        }
+      ],
+      "file": "container-upload-intake.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "d1-csv-import-asset",
       "version": 1,
       "owner": "d1",
@@ -6345,7 +6438,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 2844,
+    "generatedCases": 2851,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -59850,6 +59943,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -59892,6 +59986,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -59934,6 +60029,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -59983,6 +60079,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60032,6 +60129,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60081,6 +60179,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60129,6 +60228,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60177,6 +60277,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60223,6 +60324,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60269,6 +60371,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60318,6 +60421,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60367,6 +60471,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60416,6 +60521,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60464,6 +60570,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60512,6 +60619,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60558,6 +60666,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60604,6 +60713,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60657,6 +60767,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60710,6 +60821,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60763,6 +60875,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60815,6 +60928,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60867,6 +60981,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60917,6 +61032,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -60967,6 +61083,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61020,6 +61137,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61073,6 +61191,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61126,6 +61245,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61178,6 +61298,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61230,6 +61351,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61280,6 +61402,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61330,6 +61453,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61383,6 +61507,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61436,6 +61561,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61489,6 +61615,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61541,6 +61668,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61593,6 +61721,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61643,6 +61772,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61693,6 +61823,377 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.uploadStorageBytes",
+      "derivedField": {
+        "path": "quotas.uploadStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 9007199254740992,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.uploadStorageBytes",
+      "derivedField": {
+        "path": "quotas.uploadStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.uploadStorageBytes",
+      "derivedField": {
+        "path": "quotas.uploadStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 9007199254740991
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 9007199254740991
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.uploadStorageBytes",
+      "derivedField": {
+        "path": "quotas.uploadStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.uploadStorageBytes",
+      "derivedField": {
+        "path": "quotas.uploadStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.uploadStorageBytes",
+      "derivedField": {
+        "path": "quotas.uploadStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.uploadStorageBytes",
+      "derivedField": {
+        "path": "quotas.uploadStorageBytes",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61746,6 +62247,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61799,6 +62301,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61852,6 +62355,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61904,6 +62408,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -61956,6 +62461,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -62006,6 +62512,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -62056,6 +62563,7 @@
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
+          "uploadStorageBytes": 0,
           "workersMax": 0
         }
       },
@@ -230856,6 +231364,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "897cd1529b5f2af4c039e463ca83a57bb4dfb454e54676318ae063936c2b4b2c",
-  "planDigest": "81b31fe9bba600189bfee442bdc9235e213124021264d9ab10b6bc46123c658f"
+  "definitionsDigest": "e26714ae9c13a24bcca5db82e0460818bed415dfaa6d964c45e379e6847b6f6f",
+  "planDigest": "cbea76d44723a6f458ec7ce0717fc7980dbe67c8ac76182904410f407ed4947f"
 }

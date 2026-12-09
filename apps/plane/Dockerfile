@@ -44,7 +44,7 @@ COPY --from=build /src/apps/plane/dist ./dist
 # directories; a missing image-side mount point would be created root-owned and
 # writes would fail with EACCES for the `node` user. Same for the sqlite
 # metrics volume (PLANE_METRICS_DIR default).
-RUN mkdir -p /data/bundles /data/assets /data/browser-artifacts /var/lib/openflare/plane-metrics \
+RUN mkdir -p /data/bundles /data/assets /data/browser-artifacts /data/container-uploads /var/lib/openflare/plane-metrics \
   && chown -R node:node /data /var/lib/openflare
 USER node
 EXPOSE 8787

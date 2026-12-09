@@ -469,6 +469,24 @@ scope; `409 OF_ALERT_RULE_LIMIT`). The mutations are step-up actions
 and are audited as `alert_rule.create`, `alert_rule.update` and
 `alert_rule.delete`. Pinned by `metricAlerts.e2e.test.ts`.
 
+## Container build-context uploads
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads` sits under
+the `containers` API-key resource: the upload mutation needs `containers:write`.
+Members use the same container allow-list as deployments: only a `deployer`
+member of the team in the URL may upload, and only while that team's
+`allow_member_container_deploy` is enabled. Worker tokens are not on the
+allow-list. The upload row is scoped to the team, cell and container name but
+does not require the container to exist yet.
+
+The request body can contain proprietary source code. The plane accepts only
+`application/gzip`, caps the compressed stream, stores bytes in the dedicated
+container-upload object store under a server-minted `upl_` key, and never
+returns or audits those bytes. Audit entries use `container.upload.create` with
+only the container name, SHA-256, byte count, expiry and retry flag. The route
+is closed with `409 OF_IMAGE_BUILDS_DISABLED` unless `PLANE_IMAGE_BUILDS=1`.
+Pinned by `containerUploads.e2e.test.ts`.
+
 ## Container exec
 
 `/api/v1/cells/:cellId/teams/:teamId/containers/:name/exec` (start, list) and

@@ -1095,6 +1095,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1204,6 +1209,11 @@
           "repo": "control",
           "id": "container-rollback",
           "source": "contract/definitions/container-rollback.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-upload-intake",
+          "source": "contract/definitions/container-upload-intake.v1.json"
         },
         {
           "repo": "control",
@@ -5710,6 +5720,11 @@
           "repo": "control",
           "id": "binding-examples",
           "source": "contract/definitions/binding-examples.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-upload-intake",
+          "source": "contract/definitions/container-upload-intake.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -5752,6 +5767,13 @@
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.requestsMonth.null",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.requestsMonth.omit",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.requestsMonth.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.null",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.wrong-type",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.workersMax.above-max",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.workersMax.below-min",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.workersMax.max",
