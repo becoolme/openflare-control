@@ -211,6 +211,12 @@ mv -f -- "$STAGED" "$DEST" || die "unable to install $DEST"
 STAGED=''
 info "installed $DEST ($TAG)"
 
+# The updater replaces exactly this file after a verified upgrade. The
+# installer persists the path into the deployment env so a custom install
+# directory keeps working across upgrades.
+OPENFLARE_OFCTL_PATH="$DEST"
+export OPENFLARE_OFCTL_PATH
+
 export OPENFLARE_VERSION="$TAG"
 status=0
 "$DEST" install "$@" || status=$?

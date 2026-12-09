@@ -99,8 +99,20 @@ The command exits non-zero when the job ends `FAILED` or `INTERRUPTED`.
 The updater remains opt-in behind the `update` profile. Without it, `ofctl
 upgrade` explains how to enable it rather than inventing a direct-compose
 upgrade. After a successful upgrade, the installation is pinned to the target
-tag; `ofctl --version` reports the CLI's own embedded tag, and a mismatched
-installed CLI is called out with the replacement command.
+tag and the updater replaces the installed CLI with that tag's `ofctl` asset:
+it verifies the published sha256 and the signed sigstore bundle with the
+pinned cosign verifier, then atomically renames the verified bytes over the
+host file through a dedicated mount. Releases that publish no CLI asset (rc
+releases do not) are skipped.
+
+If replacement fails, the platform upgrade still succeeds and the reason is
+written to the job log. `ofctl --version` then reports the old embedded tag,
+and `ofctl upgrade` keeps its existing mismatch notice as the fallback until
+an operator installs the matching CLI. The path is recorded as
+`OPENFLARE_OFCTL_PATH` in the deployment env (default
+`/usr/local/bin/ofctl`). The unsigned-release escape hatch never applies to
+this replacement: the CLI runs as root on the host, so it is only replaced
+with a verified signature.
 
 ## Required-config manifest and reconcile gate
 

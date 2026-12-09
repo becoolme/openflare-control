@@ -1035,6 +1035,16 @@ validate_input_configuration() {
   validate_absolute_env_path_or_die OPENFLARE_ENV_FILE "$OPENFLARE_ENV_FILE"
   validate_absolute_env_path_or_die OPENFLARE_TRAEFIK_STATIC_CONFIG "$OPENFLARE_TRAEFIK_STATIC_CONFIG"
   validate_absolute_env_path_or_die OPENFLARE_TRAEFIK_DYNAMIC_DIR "$OPENFLARE_TRAEFIK_DYNAMIC_DIR"
+  OPENFLARE_OFCTL_PATH=${OPENFLARE_OFCTL_PATH:-/usr/local/bin/ofctl}
+  validate_absolute_env_path_or_die OPENFLARE_OFCTL_PATH "$OPENFLARE_OFCTL_PATH"
+  [[ ${OPENFLARE_OFCTL_PATH##*/} == ofctl ]] || \
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_OFCTL_PATH must name the /ofctl executable'
+  [[ $OPENFLARE_OFCTL_PATH != /ofctl && $OPENFLARE_OFCTL_PATH != *:* && \
+     $OPENFLARE_OFCTL_PATH != *$'\n'* ]] || \
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_OFCTL_PATH must have a dedicated parent directory and no colons or control characters'
+  if path_is_within "$OPENFLARE_OFCTL_PATH" "$OPENFLARE_INSTALL_DIR"; then
+    die_input 'E_CONFIG_PATH' 'OPENFLARE_OFCTL_PATH must be outside the exact release checkout'
+  fi
   [[ $OPENFLARE_INSTALL_DIR != / && $OPENFLARE_CONFIG_ROOT != / ]] || \
     die_input 'E_CONFIG_PATH' 'install directory and config root must not be /'
   [[ ! -L $OPENFLARE_INSTALL_DIR && ! -L $OPENFLARE_CONFIG_ROOT && ! -L $OPENFLARE_ENV_FILE ]] || \

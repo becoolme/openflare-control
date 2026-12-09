@@ -92,6 +92,12 @@ const DOCKER_QUERY_TIMEOUT_MS = 30_000
 // Retired-service cleanup: `docker stop` includes per-container stop grace
 // for the removed daemons; `docker rm` is instant.
 const CONTAINER_REMOVE_TIMEOUT_MS = 60_000
+// The one-shot ofctl replacement helper downloads the CLI, verifies its
+// checksum and sigstore bundle with the pinned cosign, then atomically
+// replaces the host file. Download plus keyless verification is normally
+// seconds; five minutes bounds a wedged registry/network path.
+const OFCTL_REFRESH_TIMEOUT_MS = 300_000
+const DEFAULT_OFCTL_PATH = '/usr/local/bin/ofctl'
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const lines = (text) =>
@@ -121,6 +127,32 @@ function helperConfigMountDirs(configRoot, envFile) {
     if (!selected.some((parent) => pathWithin(candidate, parent))) selected.push(candidate)
   }
   return selected
+}
+
+/** The host CLI to replace after a successful upgrade. Only an absolute path
+ *  ending in the expected asset name is accepted: the value becomes a Docker
+ *  bind-mount source and a write target, so a relative or arbitrary path is
+ *  refused instead of being guessed at. */
+function resolveOfctlPath(envText) {
+  const configured = readEnvValue(envText, 'OPENFLARE_OFCTL_PATH') ?? DEFAULT_OFCTL_PATH
+  if (!isAbsolute(configured)) {
+    return { error: `OPENFLARE_OFCTL_PATH must be absolute, got ${configured}` }
+  }
+  if (/[:\n\r\0]/.test(configured)) {
+    return { error: 'OPENFLARE_OFCTL_PATH must not contain colons or control characters' }
+  }
+  if (resolve(configured) !== configured) {
+    return { error: `OPENFLARE_OFCTL_PATH must be a normalized absolute path, got ${configured}` }
+  }
+  const base = configured.slice(configured.lastIndexOf('/') + 1)
+  const directory = dirname(configured)
+  if (base !== 'ofctl') {
+    return { error: `OPENFLARE_OFCTL_PATH must end in /ofctl, got ${configured}` }
+  }
+  if (directory === '/' || directory === '.') {
+    return { error: 'OPENFLARE_OFCTL_PATH must have a dedicated parent directory' }
+  }
+  return { path: configured, directory, name: base }
 }
 
 /** Compose must interpolate the authoritative env file, not whatever happened
@@ -1488,6 +1520,87 @@ export async function performUpdate(job, store, config) {
     await log(
       `verify: updated config-root image digest record (${convergedDigestEvidence.entries.length} images)`
     )
+
+    // The release train is converged and verified. The host CLI now needs to
+    // match the installation's new pin. This is deliberately attempted in the
+    // target updater image rather than in this process: an installation that
+    // predates the dedicated ofctl mount was created by an older compose file,
+    // so the running updater cannot see the host directory. The one-shot
+    // helper supplies its own mount, runs exactly one fixed operation, and its
+    // failure is logged without rewriting the successful platform result. The
+    // stale-CLI notice in `ofctl upgrade` remains the operator-visible
+    // fallback if anything here fails.
+    step = 'ofctl'
+    await store.transition(job, 'RUNNING', step)
+    try {
+      if (!targetServices.includes(UPDATER_SERVICE)) {
+        await log(
+          'ofctl: target release does not include the updater service; the installed CLI was not changed'
+        )
+      } else {
+        const ofctlImage = targetComposeModel.services?.[UPDATER_SERVICE]?.image
+        if (typeof ofctlImage !== 'string' || ofctlImage === '') {
+          throw new Error('target compose model does not define the updater image')
+        }
+        const ofctl = resolveOfctlPath(await readFile(envFile, 'utf8'))
+        if (ofctl.error) throw new Error(ofctl.error)
+
+        await log(`ofctl: replacing ${ofctl.path} with the verified ${target} release asset`)
+        const helperArgs = [
+          'run',
+          '--rm',
+          '--entrypoint',
+          'node',
+          '-v',
+          `${ofctl.directory}:/run/openflare-ofctl`,
+        ]
+        // Air-gap operator configuration (pre-staged verifier or trusted root)
+        // must be visible at the same path the updater uses.
+        for (const mountDir of helperConfigMountDirs(configRoot, envFile)) {
+          helperArgs.push('-v', `${mountDir}:${mountDir}:ro`)
+        }
+        helperArgs.push(
+          '-e',
+          `OPENFLARE_OFCTL_TARGET=${target}`,
+          '-e',
+          'OPENFLARE_OFCTL_MOUNT=/run/openflare-ofctl',
+          '-e',
+          `OPENFLARE_OFCTL_DESTINATION=${ofctl.name}`
+        )
+        // Never forward the unsigned-evidence hatch: the replaced CLI executes
+        // as root on the host, so an unsigned asset is never acceptable even
+        // when the operator disabled verification for image digest evidence.
+        if (sigstore.cosignBin) {
+          helperArgs.push('-e', `OPENFLARE_COSIGN_BIN=${sigstore.cosignBin}`)
+        }
+        if (sigstore.cosignUrl) {
+          helperArgs.push('-e', `OPENFLARE_COSIGN_URL=${sigstore.cosignUrl}`)
+        }
+        if (sigstore.cosignSha256) {
+          helperArgs.push('-e', `OPENFLARE_COSIGN_SHA256=${sigstore.cosignSha256}`)
+        }
+        if (sigstore.trustedRoot) {
+          helperArgs.push('-e', `OPENFLARE_SIGSTORE_TRUSTED_ROOT=${sigstore.trustedRoot}`)
+        }
+        if (releaseImageDigestsUrlTemplate) {
+          helperArgs.push(
+            '-e',
+            `OPENFLARE_RELEASE_IMAGE_DIGESTS_URL_TEMPLATE=${releaseImageDigestsUrlTemplate}`
+          )
+        }
+        helperArgs.push(ofctlImage, '/app/lib/ofctlRefreshHelper.mjs')
+        const result = await execTextImpl('docker', helperArgs, {
+          timeoutMs: OFCTL_REFRESH_TIMEOUT_MS,
+        })
+        const summary = lines(result.stdout ?? '').at(-1)
+        await log(`ofctl: ${summary ?? 'replacement helper completed'}`)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      await log(
+        `ofctl: replacement failed (${message}); the installed CLI was not changed. The stale-release notice in 'ofctl upgrade' remains the fallback until it is replaced with the ${target} release asset`
+      )
+    }
 
     await store.transition(job, 'SUCCEEDED', 'done', {
       result: {
