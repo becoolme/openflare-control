@@ -420,6 +420,39 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('container upload detection preview: same authorization as upload', () => {
+    const path = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/uploads/` +
+      `upl_${'a'.repeat(24)}/detection-preview`
+
+    it('rejects other-team members, viewers, worker tokens and non-write keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-upload-preview',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['worker-token-a', workerToken],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('GET', path('authz-a'), auth)
+        expect(res.status, who).toBe(403)
+      }
+    })
+
+    it('admits a containers:write key to the handler', async () => {
+      const writeKey = await key(['containers:write'])
+      const res = await call('GET', path('authz-a'), writeKey)
+      // Scope admits the request; the unknown upload id is a handler 404.
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('OF_BUILD_CONTEXT_NOT_FOUND')
+    })
+  })
+
   describe('notification channels: team-scoped, global is master/key only', () => {
     const teamA = '/api/v1/teams/authz-a/notifications/channels'
     const teamB = '/api/v1/teams/authz-b/notifications/channels'

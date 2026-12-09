@@ -6,7 +6,7 @@
  * object key. Keys are exactly the server-minted upload id.
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { link, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -32,6 +32,9 @@ export interface ContainerUploadStore {
     maxBytes: number
   ): Promise<{ sha256: string; bytes: number }>
   get(uploadId: string): Promise<Uint8Array | null>
+  /** Open one stored object as a stream so callers can inspect a context
+   * without loading the whole compressed upload into memory. */
+  open(uploadId: string): Promise<Readable | null>
   delete(uploadId: string): Promise<void>
   list(): Promise<{ uploadId: string; createdAtMs: number | null }[]>
 }
@@ -100,6 +103,18 @@ export class DirContainerUploadStore implements ContainerUploadStore {
     }
   }
 
+  async open(uploadId: string): Promise<Readable | null> {
+    if (!validUploadId(uploadId)) return null
+    const path = this.path(uploadId)
+    try {
+      if (!(await stat(path)).isFile()) return null
+    } catch (error) {
+      if (isMissing(error)) return null
+      throw error
+    }
+    return createReadStream(path)
+  }
+
   async delete(uploadId: string): Promise<void> {
     if (!validUploadId(uploadId)) return
     await rm(this.path(uploadId), { force: true }).catch(() => undefined)
@@ -163,6 +178,12 @@ export class MemoryContainerUploadStore implements ContainerUploadStore {
 
   async get(uploadId: string): Promise<Uint8Array | null> {
     return this.objects.get(uploadId) ?? null
+  }
+
+  async open(uploadId: string): Promise<Readable | null> {
+    const body = this.objects.get(uploadId)
+    if (!body) return null
+    return Readable.from([Buffer.from(body)])
   }
 
   async delete(uploadId: string): Promise<void> {

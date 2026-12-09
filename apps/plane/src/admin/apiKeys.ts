@@ -451,6 +451,19 @@ export function staticScopeRequirement(
   ) {
     return { type: 'open' }
   }
+  // Upload detection preview exposes source-derived build metadata, so it
+  // keeps the upload's write requirement even though it is a GET.
+  if (
+    cellPath &&
+    (method === 'GET' || method === 'HEAD') &&
+    segments.length === 11 &&
+    segments[4] === 'teams' &&
+    segments[6] === 'containers' &&
+    segments[8] === 'uploads' &&
+    segments[10] === 'detection-preview'
+  ) {
+    return anyOf(['containers:write'])
+  }
   // Standalone containers: everything under a team's containers path
   // (domains, secrets, vars, deployments …) is the container resource, not
   // the last matching segment (`domains` would otherwise win).

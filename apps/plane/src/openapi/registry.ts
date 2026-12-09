@@ -31,7 +31,7 @@ import {
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
-import { gitDetectionPreviewResponse } from '../appBuildSchemas.js'
+import { gitDetectionPreviewResponse, uploadDetectionPreviewResponse } from '../appBuildSchemas.js'
 import {
   createNotificationChannelInput,
   patchNotificationChannelInput,
@@ -997,6 +997,12 @@ export const GitDetectionPreview = named(
   'GitDetectionPreview',
   gitDetectionPreviewResponse,
   'Clone-free build detection for one GitHub branch and root directory. The plan is advisory; build-time detection is authoritative.'
+)
+
+export const ContainerUploadDetectionPreview = named(
+  'ContainerUploadDetectionPreview',
+  uploadDetectionPreviewResponse,
+  'Build detection for an uploaded gzip tar context. The plan is advisory; build-time detection is authoritative.'
 )
 
 export const NotificationChannel = named(
@@ -2204,6 +2210,14 @@ export const contracts: Record<string, OperationContract> = {
     },
     status: 201,
     response: ContainerUpload,
+  },
+  'GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview': {
+    summary: 'Preview app build detection for an uploaded build context',
+    description:
+      'Streams the stored gzip-compressed tar listing and reads only the detector allowlist plus the ' +
+      'Dockerfile from the context root. No archive is extracted to disk, and no build job runs. ' +
+      'A context with a Dockerfile also returns its final-stage `EXPOSE` port as `portHint`.',
+    response: ContainerUploadDetectionPreview,
   },
   // ----------------------------------------------------------- containers
   [`GET ${C}`]: {

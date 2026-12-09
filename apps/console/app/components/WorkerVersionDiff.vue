@@ -1,18 +1,17 @@
 <script setup lang="ts">
 import type { VersionInfo } from '~/composables/useConsoleApi'
-const props = defineProps<{ versions: VersionInfo[]; active: string | null }>()
+/** Field-by-field diff of two worker versions. Rendered inside the
+ *  deployments page's Compare dialog; `from`/`to` seed the selectors. */
+const props = defineProps<{ versions: VersionInfo[]; from?: string | null; to?: string | null }>()
+const ids = computed(() => props.versions.map((v) => v.versionId))
 const from = ref('')
 const to = ref('')
 watch(
-  () => [props.versions, props.active],
-  () => {
-    const ids = props.versions.map((v) => v.versionId)
-    if (!ids.includes(to.value)) to.value = ids[0] ?? ''
-    if (!ids.includes(from.value))
-      from.value =
-        props.active && props.active !== to.value
-          ? props.active
-          : (ids.find((id) => id !== to.value) ?? '')
+  () => [ids.value, props.from, props.to] as const,
+  ([list, f, t]) => {
+    to.value = t && list.includes(t) ? t : (list[0] ?? '')
+    from.value =
+      f && list.includes(f) && f !== to.value ? f : (list.find((id) => id !== to.value) ?? '')
   },
   { immediate: true }
 )
@@ -64,25 +63,24 @@ const differences = computed(() => {
 })
 </script>
 <template>
-  <details class="card version-diff">
-    <summary>Compare versions</summary>
-    <div class="vd-body">
-      <div class="control-row">
-        <label class="control-field"
-          >From
-          <UiSelect v-model="from"
-            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
-          ></label
-        >
-        <label class="control-field"
-          >To
-          <UiSelect v-model="to"
-            ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
-          ></label
-        >
-      </div>
-      <p v-if="!differences.length" class="pnl-empty">No configuration or bundle changes</p>
-      <table v-else class="tbl">
+  <div class="version-diff">
+    <div class="control-row">
+      <label class="control-field"
+        >From
+        <UiSelect v-model="from"
+          ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
+        ></label
+      >
+      <label class="control-field"
+        >To
+        <UiSelect v-model="to"
+          ><option v-for="v in versions" :key="v.versionId">{{ v.versionId }}</option></UiSelect
+        ></label
+      >
+    </div>
+    <p v-if="!differences.length" class="pnl-empty">No configuration or bundle changes</p>
+    <div v-else class="vd-scroll"
+      ><table class="tbl">
         <thead
           ><tr><th>Field</th><th>From</th><th>To</th></tr></thead
         >
@@ -96,18 +94,19 @@ const differences = computed(() => {
             </td></tr
           ></tbody
         >
-      </table>
-    </div>
-  </details>
+      </table></div
+    >
+  </div>
 </template>
 <style scoped>
 .version-diff {
-  overflow-x: auto;
-}
-.vd-body {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
+}
+.vd-scroll {
+  overflow-x: auto;
 }
 .version-diff pre {
   margin: 0;
