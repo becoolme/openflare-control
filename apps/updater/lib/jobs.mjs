@@ -16,6 +16,8 @@ export function jobSummary(job) {
     finishedAt: job.finishedAt ?? null,
     error: job.error ?? null,
     kind: job.kind ?? 'update',
+    fromVersion: job.fromVersion ?? null,
+    sourceUpdateJobId: job.sourceUpdateJobId ?? null,
     edgeModeTarget: job.edgeModeTarget ?? null,
     scaleZeroTarget: job.scaleZeroTarget ?? null,
     interruptionAcknowledgedAt: job.interruptionAcknowledgedAt ?? null,

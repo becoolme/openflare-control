@@ -867,7 +867,10 @@ preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `r
 | installer 输入 / flag                                                         | 持久化 `.env` key                        | 默认值/取值                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers`   | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                                                                                                                                                                                                                                                                                              |
-| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱）                                                                                                                                                                                                                                                                          |
+| `OPENFLARE_TRUST_MODE` / `--trust-mode`                                       | `OPENFLARE_TRUST_MODE`                   | `single-owner`（默认）/`shared`；描述宿主是否会把 Standalone 容器交给不可信的多租户负载，升级与 `--reconfigure` 都保留该值                                                                                                                                                                                                                                           |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`；`single-owner` 在未显式选择 runtime 且 runsc 缺失时回退 runc并警告，`shared` 永远拒绝 runc                                                                                                                                                                                                                                           |
+| （preflight 自动回退标记）                                                    | `OF_STANDALONE_RUNTIME_FALLBACK`         | 仅在 runsc 缺失而自动回退 runc 时写 `1`；reconfigure 会重新优先探测 runsc，不会把自动回退误当作专家 runtime 选择                                                                                                                                                                                                                                                     |
+| （preflight 自动探测）                                                        | `OF_STANDALONE_ENFORCE_DISK_QUOTA`       | `1`/`0`；仅当 Docker data root 位于挂载了 `pquota`/`prjquota` 的 XFS 时为 `1`，runner 据此传 `--enforce-disk-quota`；`shared` 必须为 `1`                                                                                                                                                                                                                             |
 | `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS` / `--standalone-public-tcp-address` | `OF_STANDALONE_PUBLIC_TCP_ADDRESS`       | 全新安装启用 Standalone 时默认使用探测到的公网 IPv4（`OPENFLARE_PUBLIC_IPV4`），端口池默认开启但不会暴露任何容器，直到容器所有者在控制台打开端口；显式传 `off`（或 `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=off`）关闭并写入 `.env`，`--reconfigure` / 升级保持已存值（空值仍为关闭）。也可设为租户连接用的 IP 或域名；不终止 TLS，需在宿主防火墙/云安全组放行端口池 |
 | `OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS` / `--standalone-public-tcp-ports`     | `OF_STANDALONE_PUBLIC_TCP_PORTS`         | `20000-20999`（默认；需 ≥ 1024，最多 8192 个端口）                                                                                                                                                                                                                                                                                                                   |
 | `OF_TLS_BIND`（环境变量；无独立 flag）                                        | `OF_TLS_BIND`                            | 启用 Standalone 时必须为本机特定 IPv4；未设置时 installer 用主 egress route 的源地址自动检测。显式 `0.0.0.0` 会被拒绝，因为 docker-proxy 通配监听会抢占未来 per-environment bridge gateway 的 `:80`                                                                                                                                                                  |
@@ -878,10 +881,33 @@ overlay 内容与权限边界：
 
 - 新增 `of-container-runner`（与 `of-container-agent` 同一镜像，uid/gid 10001，宿主机网络命名空间，只读 rootfs）。**只有** agent 和 runner 挂载 `/var/run/docker.sock` 并持有 `NET_ADMIN`；runner 不开 TCP 监听、不发布任何宿主机端口。
 - 投递目录 `/run/openflare/standalone`（`cell-standalone` volume，0700）由 cell-controller 写 `assignment.json`、runner 写 `status.json`；cell-init 仅在启用时给 `cell-controller.toml` 追加 `[standalone] dir = "/run/openflare/standalone"`，cell-controller 据此上报 `capabilities.standaloneContainers`。
-- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 of-host（与 of-host 默认 `runtime_dir` 一致，两者同为 OF_UID:OF_GID，组可读）。
+- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 of-host 和 of-tcp-ingress（与 of-host 默认 `runtime_dir` 一致，三者同为 OF_UID:OF_GID，组可读写 socket；挂载本身无需可写）。
 - runner 只读挂载 `cell-run`（`/run/of/render-inputs`）读取容器 secret 与 registry 凭据。
 
-preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `of-container-runner` 容器。
+preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
+
+- `single-owner` 适合整机只由一个运营者控制的宿主。默认优先使用 `runsc`；如果 operator 没有显式传 `--standalone-runtime` 且 dockerd 未注册 `runsc`，installer 会明确警告“无沙箱”，回退到 `runc` 并继续。Docker data root 不在带 project quota（`pquota`/`prjquota`）的 XFS 上时也会继续，但警告租户 `diskMb` 不会强制执行；检测到支持时持久化 `OF_STANDALONE_ENFORCE_DISK_QUOTA=1`，runner 才传 `--enforce-disk-quota`。
+- `shared` 适合同机承载不可信或多租户负载的宿主。`runsc` 必须已经注册，`--standalone-runtime runc` 在 validation 阶段即被拒绝；磁盘配额强制执行同样是硬门槛，Docker data root 不是带 `pquota`/`prjquota` 的 XFS 时 preflight fail closed。这个 tier 防的是租户镜像逃逸/资源抢占被静默降级，而不是替代 Containers 既有的 egress interceptor、digest pin、seccomp/capability 边界。
+- 显式 `--standalone-runtime` 仍是专家 override；但在 `shared` 下不能用它把 runtime 改成 `runc`。
+- `.env` 中的 `OPENFLARE_TRUST_MODE`、runtime 与配额证明在 `--reconfigure` 和升级中保留。updater 在变更 checkout/compose 前检查 shared tier：env 被削弱为 `runc`、缺少配额证明，或 live dockerd 没有 `runsc` 时，升级在 preflight 失败。目标 release 缺少 standalone overlay 时也会拒绝升级（不动 checkout）。
+- `ofctl doctor` 会打印 trust mode 和有效 runner flags（例如 `--runtime runsc --enforce-disk-quota`）；Standalone 启用时还核对 runtime、live `runsc` 注册和配额执行状态。`single-owner` 下缺失沙箱/配额是 `WARN`，`shared` 下是 `FAIL`。
+
+切换 tier 使用 `--reconfigure --trust-mode <tier>`。切换前 installer 先按目标 tier 做完整 preflight；失败时退出且不写 `.env`。因为 runner 把 runtime 与磁盘配额 flag 哈希进每个实例规格，有效 flags 改变时下一次 reconcile 会重建所有 Standalone app：无 volume 的 app 蓝绿替换，有 volume 的 app 会短暂停止后重启，可写层丢弃但 volume 保留。无论收紧还是放宽，安装器都会先说明这些后果并要求确认：交互终端输入 `yes`，非交互运行必须显式传 `--yes`。
+
+`single-owner -> shared` 是收紧：preflight 必须先证明 `runsc` 已注册且磁盘配额可执行，镜像若依赖 gVisor 不支持的 kernel 特性可能在切换后无法启动。`shared -> single-owner` 是放宽安全的显式降级，summary 会警告该宿主不再适合不可信部署者；如果 `runsc` 仍注册且配额仍可执行，有效 runner flags 不变，output 会明确说明不会因这次切换重启 app。相同 tier 的 reconfigure 是 no-op，不改变 runner flags，也不重建 app。
+
+关闭 Standalone 时 installer 定向移除残留的 `of-container-runner` 容器。
+
+#### 宿主级变更前的 Standalone 卷备份
+
+改变 `of-container-runner` 的派生 flags（`--standalone-runtime`、`--allow-runc-single-owner`、`--enforce-disk-quota`）会让 runner 重建每个 Standalone 容器。`--reconfigure` 在派生 flags 与 `.env` 中现有值不同时，先对 cell 上每个存活的 Standalone 卷各做一次备份，成功后才写 `.env` 并重启 runner；flags 没变的 reconfigure 不会触发备份。
+
+- 备份通过 `docker compose exec` 在 plane 容器内执行，复用已有的卷备份 mint/wait 路径和 `PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS` 超时语义；不使用网络 API，也不需要新凭据。
+- 每个卷恰好一份备份，不受该卷的备份策略影响；备份完成后标记为 `protected`，保留策略永不删除，审计日志记录 `host-change` 原因和本次 flags 变更摘要。
+- 默认 `--host-change-backup stop`：先短暂停止应用，让数据库在静止状态下备份；这次变更本来也会重启应用。希望不额外停机时用 `--host-change-backup live`。
+- 备份失败、超时、没有配置 `OPENFLARE_BACKUP_AGE_RECIPIENTS`（卷备份从来不会以明文写入）、空间不足或被拒绝时，installer 直接中止：`.env` 和正在运行的容器保持原样。
+- `--skip-host-change-backup` 显式跳过；交互模式需要输入 `yes` 确认，非交互模式还需要 `--yes`，并在最终 summary 中以 `HOST_CHANGE_BACKUP_SKIPPED=1` 标出。
+- 成功的备份会以 `HOST_CHANGE_BACKUP volume=… backup=… status=DONE bytes=… sha256=…` 列入 summary。恢复仍是显式运维动作：从 console Backups → Apps 取得下载链接，或用 `scripts/restore-volume.sh` 配合 summary 中的 volume id 和 sha256 执行 `--prepare`，再 `--apply --confirm`。
 
 兼容性要求：
 
@@ -1123,6 +1149,7 @@ sudo ofctl doctor
 - 链路：edge → cell、cell → plane（publication ACK）、backup-runner / git-runner → plane。
 - 备份：备份任务近况、`/backups` 可写、offsite 目标最近一次上传结果。
 - 主机：时钟偏差（对比 HTTPS `Date` 头）、磁盘、内存、容器健康状态。
+- Standalone trust tier：`OPENFLARE_TRUST_MODE` 是 `single-owner` 还是 `shared`；启用 Standalone 时同时核对 runtime 沙箱与磁盘配额执行状态。
 - Standalone：启用时公网 TCP 是否开启、对外地址与端口池，以及防火墙放行提醒。
 
 任何 `FAIL` 都会让退出码为 1，可直接用于 cron 或监控。doctor 不加安装锁，不写任何文件，不创建 plane 资源，也不重启容器；输出中的密钥值一律打码。各项阈值详见 [operations.md](operations.md#post-install-doctor-docker-all-in-one)。
@@ -1550,7 +1577,7 @@ openflare-git-builder   # ephemeral build image
 - runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
-- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `9215aa49fd7b77328103925e122bd6ef069fd671`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `dbd8df01db143e5320ed2aa613bf51cc7012886e`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖完整十二镜像 train，包括 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
 启用要求：

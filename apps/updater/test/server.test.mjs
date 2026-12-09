@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { generateKeyPairSync, sign } from 'node:crypto'
 import { createServer as createNetServer } from 'node:net'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -103,6 +103,85 @@ async function seedInterruptedJob(stateDir, targetVersion = 'v9.9.9') {
   job.finishedAt = new Date().toISOString()
   await store.save(job)
   return job
+}
+
+/** A real git checkout with the two release tags rollback admission compares.
+ *  `schemaChanged` models a release whose plane schema moved. */
+async function makeReleaseRepo(
+  repoDir,
+  { previous = 'v1.0.0', target = 'v1.1.0', schemaChanged = false } = {}
+) {
+  const git = (...args) => execFileSync('git', ['-C', repoDir, ...args], { stdio: 'pipe' })
+  await mkdir(join(repoDir, 'apps', 'plane', 'src'), { recursive: true })
+  git('init', '-q')
+  git('config', 'user.email', 'rollback-test@example.invalid')
+  git('config', 'user.name', 'Rollback Test')
+  const compose = (tag) =>
+    `services:\n  plane:\n    image: example/openflare-plane:\${OPENFLARE_IMAGE_TAG:-${tag}}\n`
+  await writeFile(join(repoDir, 'docker-compose.all-in-one.yml'), compose(previous))
+  await writeFile(
+    join(repoDir, 'apps', 'plane', 'src', 'schema.sql'),
+    'create table if not exists a();\n'
+  )
+  git('add', '-A')
+  git('commit', '-qm', 'previous release')
+  git('tag', previous)
+  await writeFile(join(repoDir, 'docker-compose.all-in-one.yml'), compose(target))
+  await writeFile(
+    join(repoDir, 'apps', 'plane', 'src', 'schema.sql'),
+    schemaChanged
+      ? 'create table if not exists a();\ncreate table if not exists b();\n'
+      : 'create table if not exists a();\n'
+  )
+  git('add', '-A')
+  git('commit', '-qm', 'target release')
+  git('tag', target)
+}
+
+async function seedSucceededUpdateJob(
+  stateDir,
+  { targetVersion = 'v1.1.0', previousVersion = 'v1.0.0' } = {}
+) {
+  const store = new JobStore(stateDir)
+  await store.init()
+  const job = await store.create(targetVersion)
+  job.status = 'SUCCEEDED'
+  job.step = 'done'
+  job.finishedAt = new Date().toISOString()
+  job.result = {
+    previousVersion,
+    backupFile: join(stateDir, 'backups', `${job.id}-postgres.sql`),
+    backupEncrypted: false,
+    updatedServices: ['plane'],
+  }
+  job.imageDigests = {
+    previous: {
+      version: previousVersion,
+      entries: [
+        {
+          image: `example/openflare-plane:${previousVersion}`,
+          repositoryDigest: `example/openflare-plane@sha256:${'a'.repeat(64)}`,
+          repositoryDigests: [`example/openflare-plane@sha256:${'a'.repeat(64)}`],
+          digest: `sha256:${'a'.repeat(64)}`,
+        },
+      ],
+      file: join(stateDir, 'image-digests', `${job.id}-previous-image-digests.txt`),
+    },
+  }
+  await store.save(job)
+  return job
+}
+
+async function rollbackDeployment(t, { state, schemaChanged = false, seedJob = true } = {}) {
+  const stateDir = state ?? (await mkdtemp(join(tmpdir(), 'openflare-updater-rollback-state-')))
+  const repoDir = join(stateDir, 'repo')
+  await makeReleaseRepo(repoDir, { schemaChanged })
+  const envFile = join(stateDir, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.1.0\n', { mode: 0o600 })
+  let job = null
+  if (seedJob) job = await seedSucceededUpdateJob(stateDir)
+  const { base } = await startServer(t, { stateDir, envFile, repoDir })
+  return { base, stateDir, repoDir, envFile, job }
 }
 
 test('a timed-out GHCR release query releases the update start mutex', async (t) => {
@@ -542,4 +621,77 @@ test('status ignores a legacy mutable-tag-only cached check', async (t) => {
   assert.equal(status.body.data.updateAvailable, false)
   assert.equal(status.body.data.releaseNotes, null)
   assert.equal(status.body.data.incompleteVersion, null)
+})
+
+test('operator rollback is admitted only for the recorded previous release', async (t) => {
+  const { base, job } = await rollbackDeployment(t)
+
+  const admitted = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(admitted.status, 202)
+  assert.equal(admitted.body.data.job.kind, 'rollback')
+  assert.equal(admitted.body.data.job.targetVersion, 'v1.0.0')
+  assert.equal(admitted.body.data.job.fromVersion, 'v1.1.0')
+  assert.equal(admitted.body.data.job.sourceUpdateJobId, job.id)
+  assert.equal(admitted.body.data.job.status, 'QUEUED')
+  assert.ok(job, 'a source update job was seeded')
+})
+
+test('operator rollback refuses an arbitrary downgrade and a wrong confirmation', async (t) => {
+  const { base } = await rollbackDeployment(t)
+
+  const arbitrary = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v0.9.0', confirmTarget: 'v0.9.0' },
+  })
+  assert.equal(arbitrary.status, 409)
+  assert.equal(arbitrary.body.error.code, 'ROLLBACK_TARGET_INVALID')
+  assert.match(arbitrary.body.error.message, /only admitted rollback target is v1\.0\.0/)
+
+  const wrongConfirm = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v0.9.0' },
+  })
+  assert.equal(wrongConfirm.status, 400)
+  assert.equal(wrongConfirm.body.error.code, 'CONFIRMATION_REQUIRED')
+})
+
+test('operator rollback is unavailable without a succeeded update job', async (t) => {
+  const { base } = await rollbackDeployment(t, { seedJob: false })
+
+  const res = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'ROLLBACK_UNAVAILABLE')
+})
+
+test('operator rollback is refused while another job is active', async (t) => {
+  const { base, stateDir } = await rollbackDeployment(t)
+  const store = new JobStore(stateDir)
+  const active = await store.create('v1.2.0')
+  active.kind = 'scale-zero'
+  await store.transition(active, 'RUNNING', 'restart')
+
+  const res = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'JOB_ALREADY_RUNNING')
+  assert.ok(res.body.error.message.includes(active.id))
+})
+
+test('operator rollback is refused when the plane schema moved after the previous release', async (t) => {
+  const { base, job } = await rollbackDeployment(t, { schemaChanged: true })
+
+  const res = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'ROLLBACK_REQUIRES_BACKUP')
+  assert.match(res.body.error.message, /database migrations/)
+  assert.match(res.body.error.message, /never restored automatically/)
+  assert.ok(
+    res.body.error.message.includes(job.result.backupFile),
+    'the refusal points at the source update job backup'
+  )
 })

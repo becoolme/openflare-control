@@ -53,6 +53,12 @@ import {
 import { selfRefreshMarkerName } from './selfRefresh.mjs'
 import { isVersionInChannel, versionTrack } from './semver.mjs'
 import { detectConfiguredVersion } from './version.mjs'
+import {
+  planeSchemaChangedBetweenReleases,
+  previousDigestEvidence,
+  recordedPreviousVersion,
+  schemaMigrationRefusalMessage,
+} from './rollback.mjs'
 
 /** Subprocess deadlines in milliseconds. Every external command the updater
  *  spawns must complete inside one of these bounds: before they existed, a
@@ -165,6 +171,61 @@ function controlledComposeEnvironment({ profiles, envFile, configRoot, baseEnv =
   env.OPENFLARE_CONFIG_ROOT = configRoot
   env.COMPOSE_PROFILES = profiles.join(',')
   return env
+}
+
+function envFlagEnabled(envText, key) {
+  const value = (readEnvValue(envText, key) ?? '').trim()
+  return value === '1' || value === 'true'
+}
+
+/** Validate the durable Standalone-container trust posture before any upgrade
+ *  mutation. The env file is operator intent; absent keys mean the default
+ *  single-owner tier. In shared mode the runtime must remain gVisor and the
+ *  install/reconfigure-time proof that the Docker data root can enforce
+ *  project quotas must be present. The live dockerd runtime list is cheap to
+ *  recheck through the socket; quota mount options are host-mount state and
+ *  are therefore carried as installer proof rather than guessed from inside
+ *  the updater container. */
+async function assertStandaloneTrustRequirements({ envText, execTextImpl, timeoutMs }) {
+  const trustMode = (readEnvValue(envText, 'OPENFLARE_TRUST_MODE') ?? 'single-owner').trim()
+  if (!['single-owner', 'shared'].includes(trustMode)) {
+    throw new Error(`OPENFLARE_TRUST_MODE must be single-owner or shared, got ${trustMode}`)
+  }
+  if (
+    !envFlagEnabled(envText, 'OPENFLARE_ENABLE_CONTAINERS') ||
+    !envFlagEnabled(envText, 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS')
+  ) {
+    return
+  }
+
+  const runtime = (readEnvValue(envText, 'OF_STANDALONE_RUNTIME') ?? 'runsc').trim()
+  if (!['runsc', 'runc'].includes(runtime)) {
+    throw new Error(`OF_STANDALONE_RUNTIME must be runsc or runc, got ${runtime}`)
+  }
+  const quota = (readEnvValue(envText, 'OF_STANDALONE_ENFORCE_DISK_QUOTA') ?? '0').trim()
+  if (!['0', '1'].includes(quota)) {
+    throw new Error(`OF_STANDALONE_ENFORCE_DISK_QUOTA must be 0 or 1, got ${quota}`)
+  }
+  if (trustMode !== 'shared') return
+
+  if (runtime !== 'runsc') {
+    throw new Error(
+      'shared trust mode requires OF_STANDALONE_RUNTIME=runsc; runc has no tenant sandbox'
+    )
+  }
+  if (quota !== '1') {
+    throw new Error(
+      'shared trust mode requires installer proof that container disk quotas are enforced (OF_STANDALONE_ENFORCE_DISK_QUOTA=1); run the installer with --reconfigure on an XFS pquota Docker data root'
+    )
+  }
+  const { stdout } = await execTextImpl('docker', ['info', '--format', '{{json .Runtimes}}'], {
+    timeoutMs,
+  })
+  if (!stdout.includes('"runsc"')) {
+    throw new Error(
+      'shared trust mode requires gVisor runsc registered with dockerd, but the live Docker runtime list does not include it'
+    )
+  }
 }
 
 async function assertExternalConfigLayout({ envFile, configRoot, repoDir }) {
@@ -324,6 +385,30 @@ async function validateReconciledRelease({
   })
   if (problems.length) {
     throw new Error(formatRequirementProblems(problems, heading))
+  }
+}
+
+/** Render the resolved compose model. The rendered output contains
+ *  interpolated secrets: never copy stdout/stderr from a failed render into
+ *  durable job state. */
+async function readComposeModelWith(compose, composeEnv) {
+  let rendered
+  try {
+    rendered = await compose(['config', '--format', 'json'], {
+      env: composeEnv,
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+  } catch (error) {
+    if (error instanceof Error && error.code === 'EXEC_TIMEOUT') {
+      throw new Error('unable to resolve the compose model: docker compose config timed out')
+    }
+    const exit = error instanceof Error && 'code' in error ? ` exit ${error.code}` : ''
+    throw new Error(`unable to resolve the compose model${exit}`)
+  }
+  try {
+    return JSON.parse(rendered.stdout)
+  } catch {
+    throw new Error('docker compose config --format json did not return valid JSON')
   }
 }
 
@@ -519,6 +604,132 @@ async function removeProjectServiceContainers({
   return affected
 }
 
+/** Restore an already-local release tag. Shared by the automatic rollback
+ *  after a failed upgrade and the operator-triggered rollback job so both
+ *  paths verify the same convergence instead of merely requesting it. The
+ *  caller owns job-state recording: this function only performs the mutation
+ *  and throws when any step fails. */
+async function restoreRelease({
+  store,
+  job,
+  execTextImpl,
+  compose,
+  composeEnv,
+  hostRepo,
+  envFile,
+  configRoot,
+  previousVersion,
+  updateServices,
+  targetServices,
+  previousDigests,
+  activeProfiles,
+  verifyTimeoutMs,
+  pollIntervalMs,
+}) {
+  const log = (line) => store.appendLog(job, line)
+  const git = (args) =>
+    execTextImpl('git', ['-c', `safe.directory=${hostRepo}`, '-C', hostRepo, ...args], {
+      timeoutMs: GIT_OPERATION_TIMEOUT_MS,
+    })
+  const readComposeModel = () => readComposeModelWith(compose, composeEnv)
+
+  await log(`rollback: restoring ${previousVersion}`)
+  await git(['checkout', '--detach', `refs/tags/${previousVersion}`])
+  const rollbackEnvText = await readFile(envFile, 'utf8')
+  await writeEnvAtomic(
+    envFile,
+    upsertEnvValue(rollbackEnvText, 'OPENFLARE_IMAGE_TAG', previousVersion)
+  )
+  const rollbackRequirements = await readCheckedOutReleaseRequirements(hostRepo)
+  await runReconcileHook({
+    repo: hostRepo,
+    manifest: rollbackRequirements,
+    envFile,
+    configRoot,
+    targetVersion: previousVersion,
+    profiles: activeProfiles,
+    composeEnv,
+    execTextImpl,
+    log,
+    label: 'rollback reconcile',
+  })
+  await validateReconciledRelease({
+    manifest: rollbackRequirements,
+    envFile,
+    configRoot,
+    expectedVersion: previousVersion,
+    activeProfiles,
+    heading: 'rollback required-configuration validation failed:',
+  })
+  // Intersect the upgrade's service list with what the OLD compose file
+  // actually defines — a service added in the target release does not exist in
+  // the rollback compose and would error the whole command.
+  const rollbackComposeModel = await readComposeModel()
+  const oldServices = lines(
+    (
+      await compose(['config', '--services'], {
+        env: composeEnv,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+    ).stdout
+  )
+  const rollbackServices = (updateServices.length ? updateServices : ['plane', 'console']).filter(
+    (service) => service !== UPDATER_SERVICE && oldServices.includes(service)
+  )
+  if (rollbackServices.length === 0) {
+    throw new Error('rollback compose file produced an empty service restoration plan')
+  }
+  // Services the target release introduced have no place in the rolled-back
+  // platform, and the rollback `up` cannot reconcile them because they do not
+  // exist in the old compose file. A target-only daemon with
+  // restart:unless-stopped would otherwise keep running against the
+  // rolled-back plane forever. Remove those containers before restoring the
+  // old services — best-effort, because a cleanup hiccup must not block the
+  // restoration itself.
+  const targetOnlyServices = targetServices.filter((service) => !oldServices.includes(service))
+  try {
+    await removeProjectServiceContainers({
+      compose,
+      composeEnv,
+      services: targetOnlyServices,
+      execTextImpl,
+      log,
+      label: 'rollback cleanup',
+    })
+  } catch (cleanupError) {
+    await log(
+      `rollback cleanup: WARNING — could not remove target-only service containers (${
+        cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+      }); continuing rollback`
+    )
+  }
+  const rollbackRollout = await executeRolloutStages({
+    compose,
+    composeEnv,
+    services: rollbackServices,
+    composeModel: rollbackComposeModel,
+    verifyTimeoutMs,
+    pollIntervalMs,
+    log,
+    rollback: true,
+  })
+
+  // Services have now demonstrably converged on the rollback version. Only now
+  // is it truthful for the canonical config-root record to describe the
+  // rollback images again; the job-scoped pre-upgrade evidence is the source
+  // and remains intact for audit.
+  if (!previousDigests?.entries?.length) {
+    throw new Error('pre-upgrade image digest evidence is unavailable')
+  }
+  await writeImageDigestRecordAtomic(join(configRoot, 'image-digests.txt'), previousDigests.entries)
+  return {
+    restoredServices: rollbackServices,
+    verifiedServices: rollbackRollout.verifiedServices,
+    oneShotServices: rollbackRollout.oneShotServices,
+    sourceFile: previousDigests.file ?? null,
+  }
+}
+
 export class UpdateFailed extends Error {
   constructor(step, message, cause = undefined) {
     super(message)
@@ -601,28 +812,7 @@ export async function performUpdate(job, store, config) {
     await store.save(job)
   }
 
-  const readComposeModel = async () => {
-    let rendered
-    try {
-      rendered = await compose(['config', '--format', 'json'], {
-        env: composeEnv,
-        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
-      })
-    } catch (error) {
-      // The resolved compose model contains interpolated secrets. Never copy
-      // stdout/stderr from a failed render into durable job state.
-      if (error instanceof Error && error.code === 'EXEC_TIMEOUT') {
-        throw new Error('unable to resolve the compose model: docker compose config timed out')
-      }
-      const exit = error instanceof Error && 'code' in error ? ` exit ${error.code}` : ''
-      throw new Error(`unable to resolve the compose model${exit}`)
-    }
-    try {
-      return JSON.parse(rendered.stdout)
-    } catch {
-      throw new Error('docker compose config --format json did not return valid JSON')
-    }
-  }
+  const readComposeModel = () => readComposeModelWith(compose, composeEnv)
 
   const captureImageDigests = async ({
     phase,
@@ -751,6 +941,15 @@ export async function performUpdate(job, store, config) {
     await assertExternalConfigLayout({ envFile, configRoot, repoDir: repo })
     validateDeclaredLocations({ envText, envFile, configRoot })
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
+    try {
+      await assertStandaloneTrustRequirements({
+        envText,
+        execTextImpl,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+    } catch (error) {
+      throw new UpdateFailed(step, error instanceof Error ? error.message : String(error))
+    }
 
     // The pre-upgrade dump is sealed to the same age recipients as the
     // backup-runner's artifacts. A malformed list (or an identity pasted by
@@ -1407,6 +1606,7 @@ export async function performUpdate(job, store, config) {
       result: {
         backupFile,
         backupEncrypted,
+        previousVersion,
         updatedServices: updateServices,
         pulledServices: pullServices,
         verifiedServices: rollout.verifiedServices,
@@ -1434,113 +1634,34 @@ export async function performUpdate(job, store, config) {
       step = 'rollback'
       await store.transition(job, 'RUNNING', step)
       try {
-        await store.appendLog(job, `rollback: restoring ${previousVersion}`)
-        const hostRepo = composeEnvHostRepo
-        const git = (args) =>
-          execTextImpl('git', ['-c', `safe.directory=${hostRepo}`, '-C', hostRepo, ...args], {
-            timeoutMs: GIT_OPERATION_TIMEOUT_MS,
-          })
-        await git(['checkout', '--detach', `refs/tags/${previousVersion}`])
-        const rollbackEnvText = await readFile(envFile, 'utf8')
-        await writeEnvAtomic(
-          envFile,
-          upsertEnvValue(rollbackEnvText, 'OPENFLARE_IMAGE_TAG', previousVersion)
-        )
-        const rollbackRequirements = await readCheckedOutReleaseRequirements(hostRepo)
-        await runReconcileHook({
-          repo: hostRepo,
-          manifest: rollbackRequirements,
-          envFile,
-          configRoot,
-          targetVersion: previousVersion,
-          profiles,
-          composeEnv,
+        const rollback = await restoreRelease({
+          store,
+          job,
           execTextImpl,
-          log: async (line) => store.appendLog(job, line),
-          label: 'rollback reconcile',
-        })
-        await validateReconciledRelease({
-          manifest: rollbackRequirements,
-          envFile,
-          configRoot,
-          expectedVersion: previousVersion,
-          activeProfiles: profiles,
-          heading: 'rollback required-configuration validation failed:',
-        })
-        // Intersect the upgrade's service list with what the OLD compose file
-        // actually defines — a service added in the target release does not
-        // exist in the rollback compose and would error the whole command.
-        const rollbackComposeModel = await readComposeModel()
-        const oldServices = lines(
-          (
-            await compose(['config', '--services'], {
-              env: composeEnv,
-              timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
-            })
-          ).stdout
-        )
-        const rollbackServices = (
-          updateServices.length ? updateServices : ['plane', 'console']
-        ).filter((service) => service !== UPDATER_SERVICE && oldServices.includes(service))
-        if (rollbackServices.length === 0) {
-          throw new Error('rollback compose file produced an empty service restoration plan')
-        }
-        // Services the target release introduced have no place in the
-        // rolled-back platform, and the rollback `up` cannot reconcile them
-        // because they do not exist in the old compose file. A target-only
-        // daemon with restart:unless-stopped would otherwise keep running
-        // against the rolled-back plane forever. Remove those containers
-        // before restoring the old services — best-effort, because a cleanup
-        // hiccup must not block the restoration itself.
-        const targetOnlyServices = targetServices.filter(
-          (service) => !oldComposeServices.includes(service)
-        )
-        try {
-          await removeProjectServiceContainers({
-            compose,
-            composeEnv,
-            services: targetOnlyServices,
-            execTextImpl,
-            log: async (line) => store.appendLog(job, line),
-            label: 'rollback cleanup',
-          })
-        } catch (cleanupError) {
-          await store.appendLog(
-            job,
-            `rollback cleanup: WARNING — could not remove target-only service containers (${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}); continuing rollback`
-          )
-        }
-        const rollbackRollout = await executeRolloutStages({
           compose,
           composeEnv,
-          services: rollbackServices,
-          composeModel: rollbackComposeModel,
+          hostRepo: composeEnvHostRepo,
+          envFile,
+          configRoot,
+          previousVersion,
+          updateServices,
+          targetServices,
+          previousDigests: digestEvidence.previous,
+          activeProfiles: profiles,
           verifyTimeoutMs,
           pollIntervalMs,
-          log: async (line) => store.appendLog(job, line),
-          rollback: true,
         })
-
-        // Services have now demonstrably converged on the rollback version.
-        // Only now is it truthful for the canonical config-root record to
-        // describe the rollback images again; the job-scoped pre-upgrade
-        // evidence is the source and remains intact for audit.
-        const previousDigests = digestEvidence.previous
-        if (!previousDigests?.entries?.length) {
-          throw new Error('pre-upgrade image digest evidence is unavailable')
-        }
-        await writeImageDigestRecordAtomic(digestRecordPath, previousDigests.entries)
         digestEvidence.rollback = {
           version: previousVersion,
-          sourceFile: previousDigests.file,
+          sourceFile: digestEvidence.previous?.file,
           canonicalRecordRestored: true,
           restoredAt: new Date().toISOString(),
         }
         rollbackState = {
           targetVersion: previousVersion,
           verified: true,
-          verifiedServices: rollbackRollout.verifiedServices,
-          oneShotServices: rollbackRollout.oneShotServices,
+          verifiedServices: rollback.verifiedServices,
+          oneShotServices: rollback.oneShotServices,
           digestRecordRestored: true,
           completedAt: new Date().toISOString(),
         }
@@ -1740,4 +1861,314 @@ export async function performUpdate(job, store, config) {
   // Bounded retention: full Postgres dumps and job records accumulate
   // otherwise. Best-effort — pruning failure must never fail the update.
   await store.pruneArtifacts().catch(() => {})
+}
+
+/** Execute an operator-triggered rollback to the previous release recorded by
+ *  the latest succeeded update job. This is not a second downgrade channel:
+ *  the server admits only that recorded target and the execution path
+ *  re-validates the durable evidence before mutating anything. Data is never
+ *  restored here — when the plane schema moved, the job fails closed and
+ *  points at the update job's pre-upgrade backup. */
+export async function performRollback(job, store, config) {
+  const {
+    repoDir,
+    composeFile = 'docker-compose.all-in-one.yml',
+    envFile: configuredEnvFile,
+    configRoot: configuredConfigRoot,
+    execTextImpl = execText,
+    hostname = process.env.HOSTNAME,
+    verifyTimeoutMs = 180_000,
+    pollIntervalMs = 2_000,
+    updateChannel = 'stable',
+    sourceJob = null,
+  } = config
+  const envFile = configuredEnvFile ?? process.env.OPENFLARE_ENV_FILE ?? '/var/lib/openflare/.env'
+  const explicitConfigRoot = configuredConfigRoot ?? process.env.OPENFLARE_CONFIG_ROOT ?? null
+  const target = job.targetVersion
+  const fromVersion = job.fromVersion
+  const log = (line) => store.appendLog(job, line)
+  const redactSecrets = createEnvSecretRedactor(envFile)
+  const fail = (step, error) => {
+    if (error instanceof UpdateFailed) return error
+    const message = error instanceof Error ? error.message : String(error)
+    return new UpdateFailed(step, redactSecrets(message), error)
+  }
+
+  let step = 'preflight'
+  let compose = null
+  let composeEnv = process.env
+  let configRoot = explicitConfigRoot ?? dirname(envFile)
+  let targetServices = []
+  let updateServices = []
+  let backupFile = null
+
+  try {
+    if (!target || !fromVersion || fromVersion === target) {
+      throw new UpdateFailed(
+        step,
+        'rollback job is missing a distinct fromVersion and targetVersion'
+      )
+    }
+    const recorded = recordedPreviousVersion(sourceJob)
+    if (recorded !== target || sourceJob?.targetVersion !== fromVersion) {
+      throw new UpdateFailed(
+        step,
+        `rollback job does not match the recorded update evidence: expected ${fromVersion} -> ${target}, found ${
+          sourceJob ? `${sourceJob.targetVersion} -> ${recorded ?? 'unrecorded'}` : 'no source job'
+        }`
+      )
+    }
+    const previousDigests = previousDigestEvidence(sourceJob)
+    if (!previousDigests) {
+      throw new UpdateFailed(
+        step,
+        'the update job did not record pre-upgrade image digest evidence; roll back manually from the pre-upgrade backup'
+      )
+    }
+    backupFile = sourceJob.result?.backupFile ?? null
+
+    await store.transition(job, 'RUNNING', step, { startedAt: new Date().toISOString() })
+    await log(`preflight: rolling back ${fromVersion} -> ${target}`)
+
+    const daemonMounts = await inspectDaemonMounts({
+      hostname,
+      execTextImpl,
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+    const hostRepoDir = await resolveDaemonRepoPath({
+      containerPath: repoDir,
+      hostname,
+      execTextImpl,
+      mounts: daemonMounts,
+      timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+    })
+    await ensureDaemonPathAlias(hostRepoDir, repoDir)
+    const repo = hostRepoDir
+    await log(`preflight: repository visible to docker daemon at ${repo}`)
+
+    if (!isAbsolute(envFile)) {
+      throw new UpdateFailed(step, `OPENFLARE_ENV_FILE must be an absolute path, got ${envFile}`)
+    }
+    if (daemonMounts.some((mount) => mount?.Type === 'bind' && mount?.Destination === envFile)) {
+      throw new UpdateFailed(
+        step,
+        `authoritative env file ${envFile} is itself bind-mounted; mount its parent config directory instead so atomic replacement is visible`
+      )
+    }
+    if (pathWithin(envFile, repo)) {
+      throw new UpdateFailed(
+        step,
+        `authoritative env file ${envFile} is inside the release checkout ${repo}; migrate it outside the checkout before rolling back`
+      )
+    }
+
+    let envText
+    try {
+      envText = await readFile(envFile, 'utf8')
+    } catch (error) {
+      throw new UpdateFailed(
+        step,
+        `authoritative env file is not readable at ${envFile}; mount its parent directory at the same host path in the updater container (${
+          error instanceof Error ? error.message : String(error)
+        })`
+      )
+    }
+    const declaredConfigRoot = readEnvValue(envText, 'OPENFLARE_CONFIG_ROOT')
+    configRoot = explicitConfigRoot ?? declaredConfigRoot ?? dirname(envFile)
+    await assertExternalConfigLayout({ envFile, configRoot, repoDir: repo })
+    validateDeclaredLocations({ envText, envFile, configRoot })
+    await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
+
+    const overlays = composeOverlaysForEnv(envText)
+    const overlayProfiles = composeProfilesForOverlays(overlays)
+    const bootstrapProfiles = [
+      ...new Set([...profileList(readEnvValue(envText, 'COMPOSE_PROFILES')), ...overlayProfiles]),
+    ]
+    composeEnv = controlledComposeEnvironment({
+      profiles: bootstrapProfiles,
+      envFile,
+      configRoot,
+    })
+    compose = (args, options = {}) =>
+      execTextImpl(
+        'docker',
+        ['compose', ...composeArgs(repo, composeFile, envFile, overlays), ...args],
+        { env: composeEnv, ...options }
+      )
+    const git = (args) =>
+      execTextImpl('git', ['-c', `safe.directory=${repo}`, '-C', repo, ...args], {
+        timeoutMs: GIT_OPERATION_TIMEOUT_MS,
+      })
+
+    await log('preflight: checking git deployment checkout')
+    const inside = await git(['rev-parse', '--is-inside-work-tree'])
+    if (inside.stdout.trim() !== 'true') {
+      throw new UpdateFailed(step, 'deployment directory is not a git checkout')
+    }
+    const dirty = await git(['status', '--porcelain', '--untracked-files=no'])
+    if (dirty.stdout.trim()) {
+      throw new UpdateFailed(
+        step,
+        'deployment checkout has tracked local modifications; refusing to replace it'
+      )
+    }
+
+    // The compose service set captured below decides which target-only
+    // containers cleanup may remove. Verify the checkout really is the release
+    // the env pin claims, so an unexpected checkout cannot make cleanup act on
+    // a different release's services.
+    let headCommit = ''
+    let tagCommit = ''
+    try {
+      headCommit = (await git(['rev-parse', 'HEAD'])).stdout.trim()
+      tagCommit = (await git(['rev-parse', `refs/tags/${fromVersion}^{commit}`])).stdout.trim()
+    } catch {
+      headCommit = ''
+      tagCommit = ''
+    }
+    if (!headCommit || headCommit !== tagCommit) {
+      throw new UpdateFailed(
+        step,
+        `the release checkout is not the deployed release ${fromVersion}; reconcile the checkout to that tag before rolling back`
+      )
+    }
+
+    const configured = await detectConfiguredVersion(repo, composeFile, envFile, updateChannel)
+    if (configured.version !== fromVersion) {
+      throw new UpdateFailed(
+        step,
+        `the deployment is pinned to ${configured.version ?? 'no readable release tag'}, not ${fromVersion}; the recorded rollback point no longer describes this deployment`
+      )
+    }
+
+    const existingServices = lines(
+      (await compose(['ps', '--services', '-a'], { timeoutMs: DOCKER_QUERY_TIMEOUT_MS })).stdout
+    )
+    const profiles = [
+      ...new Set([
+        ...profileList(readEnvValue(envText, 'COMPOSE_PROFILES')),
+        ...profilesForExistingServices(existingServices),
+        ...overlayProfiles,
+      ]),
+    ]
+    composeEnv = controlledComposeEnvironment({ profiles, envFile, configRoot })
+    targetServices = lines(
+      (
+        await compose(['config', '--services'], {
+          env: composeEnv,
+          timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+        })
+      ).stdout
+    )
+
+    // The newer plane applies schema.sql at boot, so a differing schema file
+    // means migrations ran after the rollback target was last deployed. The
+    // endpoint refuses instead of running the older binary against a database
+    // it may not understand, and points at the update job's backup.
+    let schema
+    try {
+      schema = await planeSchemaChangedBetweenReleases({
+        git,
+        fromVersion,
+        toVersion: target,
+      })
+    } catch (error) {
+      throw new UpdateFailed(
+        step,
+        `${error instanceof Error ? error.message : String(error)}; refusing to roll back without schema evidence. ${
+          backupFile
+            ? `The pre-upgrade backup for update job ${sourceJob.id} is at ${backupFile}.`
+            : `The pre-upgrade backup for update job ${sourceJob.id} is in the updater-state volume.`
+        }`,
+        error
+      )
+    }
+    if (schema.changed) {
+      throw new UpdateFailed(
+        step,
+        schemaMigrationRefusalMessage({
+          fromVersion,
+          toVersion: target,
+          sourceJobId: sourceJob.id,
+          backupFile,
+        })
+      )
+    }
+    await log(`preflight: plane schema is unchanged between ${target} and ${fromVersion}`)
+
+    const plannedServices = Array.isArray(sourceJob.result?.updatedServices)
+      ? sourceJob.result.updatedServices
+      : []
+    updateServices = plannedServices.length ? plannedServices : targetServices
+
+    step = 'rollback'
+    await store.transition(job, 'RUNNING', step)
+    const rollback = await restoreRelease({
+      store,
+      job,
+      execTextImpl,
+      compose,
+      composeEnv,
+      hostRepo: repo,
+      envFile,
+      configRoot,
+      previousVersion: target,
+      updateServices,
+      targetServices,
+      previousDigests,
+      activeProfiles: profiles,
+      verifyTimeoutMs,
+      pollIntervalMs,
+    })
+    const completedAt = new Date().toISOString()
+    job.rollback = {
+      targetVersion: target,
+      verified: true,
+      verifiedServices: rollback.verifiedServices,
+      oneShotServices: rollback.oneShotServices,
+      digestRecordRestored: true,
+      completedAt,
+    }
+    job.imageDigests = {
+      rollback: {
+        version: target,
+        sourceJobId: sourceJob.id,
+        sourceFile: rollback.sourceFile,
+        canonicalRecordRestored: true,
+        restoredAt: completedAt,
+      },
+    }
+    await store.transition(job, 'SUCCEEDED', 'done', {
+      result: {
+        rolledBackFrom: fromVersion,
+        backupFile,
+        backupEncrypted: sourceJob.result?.backupEncrypted ?? null,
+        restoredServices: rollback.restoredServices,
+        verifiedServices: rollback.verifiedServices,
+      },
+    })
+    await log(`done: rolled back to ${target}`)
+  } catch (error) {
+    const failure = fail(step, error)
+    await store.appendLog(job, `failed: ${failure.message}`).catch(() => {})
+    const backupHint = backupFile
+      ? `the pre-upgrade Postgres backup for update job ${job.sourceUpdateJobId ?? 'unknown'} is at ${backupFile}`
+      : 'the pre-upgrade Postgres backup is in the updater-state volume'
+    if (step === 'rollback') {
+      job.rollback = {
+        targetVersion: target,
+        verified: false,
+        error: failure.message,
+        failedAt: new Date().toISOString(),
+      }
+      await store.save(job).catch(() => {})
+    }
+    const rollbackNote =
+      step === 'rollback'
+        ? `ROLLBACK FAILED — operator-triggered rollback did not complete; manual intervention required; ${backupHint}`
+        : 'no rollback was attempted (nothing was modified yet)'
+    await store.transition(job, 'FAILED', failure.step, {
+      error: `${failure.message} (${rollbackNote})`,
+    })
+  }
 }

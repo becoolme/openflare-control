@@ -83,6 +83,40 @@ interface PolicyVolumeRow {
   destination_id: string | null
 }
 
+export interface VolumeBackupWaitResult {
+  rowsById: Map<string, Record<string, unknown>>
+  pending: string[]
+}
+
+/**
+ * Poll until every backup id is terminal or the timeout expires. Shared by
+ * the pre-deploy gate and host-change backups so both obey the same bounded
+ * wait and terminal set. Returns the rows seen and the ids still pending; the
+ * caller decides which error code and message the timeout should carry.
+ */
+export async function waitForVolumeBackupRows(
+  pool: { query: (sql: string, values?: unknown[]) => Promise<{ rows: unknown[] }> },
+  ids: string[],
+  timeoutMs: number
+): Promise<VolumeBackupWaitResult> {
+  const deadline = Date.now() + timeoutMs
+  let rowsById = new Map<string, Record<string, unknown>>()
+  for (;;) {
+    const { rows: statuses } = await pool.query(
+      `select id, status, bytes, sha256, error from plane_volume_backups where id = any($1::text[])`,
+      [ids]
+    )
+    rowsById = new Map((statuses as Record<string, unknown>[]).map((row) => [String(row.id), row]))
+    const pending = ids.filter((id) => {
+      const row = rowsById.get(id)
+      return !row || !TERMINAL.has(String(row.status))
+    })
+    if (pending.length === 0) return { rowsById, pending }
+    if (Date.now() >= deadline) return { rowsById, pending }
+    await sleep(Math.min(POLL_INTERVAL_MS, Math.max(1, deadline - Date.now())))
+  }
+}
+
 /**
  * Mint and wait for the pre-deploy backups a container deploy needs.
  * Returns null when no volume policy applies (so the deployment row keeps
@@ -153,28 +187,14 @@ export async function takePreDeployBackups(options: {
 
   const ids = created.map((entry) => entry.backupId)
   const timeout = preDeployBackupTimeoutMs(options.timeoutMs)
-  const deadline = Date.now() + timeout
-  let rowsById = new Map<string, Record<string, unknown>>()
-  for (;;) {
-    const { rows: statuses } = await deps.pool.query(
-      `select id, status, bytes, sha256, error from plane_volume_backups where id = any($1::text[])`,
-      [ids]
+  const { rowsById, pending } = await waitForVolumeBackupRows(deps.pool, ids, timeout)
+  if (pending.length > 0) {
+    log(`[openflare-plane] pre-deploy backup timed out after ${timeout}ms: ${pending.join(', ')}`)
+    throw new OfControlError(
+      504,
+      `Pre-deploy backup did not finish within ${Math.round(timeout / 1000)}s; the deploy was not started`,
+      'OF_PRE_DEPLOY_BACKUP_TIMEOUT'
     )
-    rowsById = new Map((statuses as Record<string, unknown>[]).map((row) => [String(row.id), row]))
-    const pending = ids.filter((id) => {
-      const row = rowsById.get(id)
-      return !row || !TERMINAL.has(String(row.status))
-    })
-    if (pending.length === 0) break
-    if (Date.now() >= deadline) {
-      log(`[openflare-plane] pre-deploy backup timed out after ${timeout}ms: ${pending.join(', ')}`)
-      throw new OfControlError(
-        504,
-        `Pre-deploy backup did not finish within ${Math.round(timeout / 1000)}s; the deploy was not started`,
-        'OF_PRE_DEPLOY_BACKUP_TIMEOUT'
-      )
-    }
-    await sleep(Math.min(POLL_INTERVAL_MS, Math.max(1, deadline - Date.now())))
   }
 
   const backups: PreDeployBackupEntry[] = created.map(({ volumeId, backupId }) => {
