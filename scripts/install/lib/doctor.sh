@@ -279,7 +279,6 @@ doctor_check_containers() {
   fi
 }
 
-
 # ---------------------------------------------------------- standalone trust
 
 doctor_check_trust_mode() {
@@ -371,6 +370,23 @@ doctor_check_trust_mode() {
   fi
 
   doctor_report PASS trust "mode $mode; effective flags: $effective_flags"
+}
+
+doctor_check_standalone_public_tcp() {
+  [[ $(doctor_env OPENFLARE_ENABLE_STANDALONE_CONTAINERS) == 1 ]] || return 0
+  local address ports
+  address=$(doctor_env OF_STANDALONE_PUBLIC_TCP_ADDRESS)
+  ports=$(doctor_env OF_STANDALONE_PUBLIC_TCP_PORTS 20000-20999)
+  if [[ $address == off ]]; then
+    doctor_report PASS standalone-tcp 'public TCP off (operator opt-out)'
+    return 0
+  fi
+  if [[ -z $address ]]; then
+    doctor_report WARN standalone-tcp 'public TCP is off, so standalone containers cannot expose a TCP port' \
+      'enable it with install.sh --reconfigure --standalone-public-tcp-address <address>'
+    return 0
+  fi
+  doctor_report PASS standalone-tcp "public TCP $address ports $ports (allow this TCP range in the host firewall / cloud security group)"
 }
 
 # ---------------------------------------------------------- disk and memory
@@ -858,6 +874,7 @@ installer_doctor_run() {
     doctor_prepare_ca
     doctor_check_containers
     doctor_check_trust_mode
+    doctor_check_standalone_public_tcp
     doctor_check_host_resources
     doctor_check_clock
     doctor_check_dns

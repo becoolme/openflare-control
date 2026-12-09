@@ -52,9 +52,13 @@ Common options:
   --standalone-runtime RUNTIME  runsc (default) or runc; runc has no sandbox
                                 and is for single-owner hosts only
   --standalone-public-tcp-address ADDR
-                                opt-in public TCP for Standalone containers
-                                (e.g. databases): the IP or host name tenants
-                                dial; off while unset; pass '' to turn it off
+                                public TCP for Standalone containers (e.g.
+                                databases): the IP or host name tenants dial.
+                                A fresh Standalone install defaults it to the
+                                detected public IPv4; pass `off` to keep it
+                                disabled. --reconfigure keeps the stored value
+                                (empty means off), so pass this flag to enable
+                                it later
   --standalone-public-tcp-ports MIN-MAX
                                 host port pool (default 20000-20999, >= 1024)
   --reconfigure                 update non-secret configuration only; the

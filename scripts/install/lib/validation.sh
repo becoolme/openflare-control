@@ -641,12 +641,15 @@ validate_standalone_public_tcp_or_die() {
   local ports=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
   local min max
   [[ -n $address ]] || return 0
+  # Explicit opt-out marker the installer persists in .env; cell-init maps it to
+  # "no [standalone.public_tcp] table" instead of treating it as an address.
+  [[ $address == off ]] && return 0
   # IPv4, IPv6 or a DNS host name; no ports, schemes or whitespace.
   # IPv6 needs at least two colons, which rules out IPv4:port.
   if ! [[ $address =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && \
     ! [[ $address =~ ^[0-9A-Fa-f]*:[0-9A-Fa-f]*:[0-9A-Fa-f:.]*$ ]] && \
     ! [[ ${#address} -le 253 && $address =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$ ]]; then
-    die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-address must be an IP address or host name'
+    die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-address must be an IP address, host name or off'
   fi
   [[ $ports =~ ^([0-9]{1,5})-([0-9]{1,5})$ ]] || \
     die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-ports must be MIN-MAX, e.g. 20000-20999'
@@ -703,7 +706,7 @@ validate_containers_inputs_or_die() {
       *) die_input 'E_CONTAINERS_INPUT' 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' ;;
     esac
     validate_standalone_public_tcp_or_die
-  elif [[ -n ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} ]]; then
+  elif [[ -n ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} && ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} != off ]]; then
     die_input 'E_CONTAINERS_INPUT' '--standalone-public-tcp-address requires --enable-standalone-containers'
   fi
   [[ $OPENFLARE_ENABLE_CONTAINERS == 1 ]] || return 0
