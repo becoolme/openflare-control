@@ -38,6 +38,9 @@ export interface ContainerUploadStore {
 
 const validUploadId = (uploadId: string): boolean => CONTAINER_UPLOAD_ID_SHAPE.test(uploadId)
 
+const isMissing = (error: unknown): boolean =>
+  (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
+
 /** Bounded local upload store. The temporary file is written inside the same
  * directory and renamed atomically, so readers never observe a partial object. */
 export class DirContainerUploadStore implements ContainerUploadStore {
@@ -86,10 +89,14 @@ export class DirContainerUploadStore implements ContainerUploadStore {
   }
 
   async get(uploadId: string): Promise<Uint8Array | null> {
+    if (!validUploadId(uploadId)) return null
     try {
       return new Uint8Array(await readFile(this.path(uploadId)))
-    } catch {
-      return null
+    } catch (error) {
+      // Only an absent object reads as "no upload"; permission or I/O faults
+      // must surface instead of masquerading as an expired build context.
+      if (isMissing(error)) return null
+      throw error
     }
   }
 
@@ -103,8 +110,9 @@ export class DirContainerUploadStore implements ContainerUploadStore {
     try {
       if (!(await stat(this.root)).isDirectory()) return []
       files = await readdir(this.root)
-    } catch {
-      return []
+    } catch (error) {
+      if (isMissing(error)) return []
+      throw error
     }
     const objects: { uploadId: string; createdAtMs: number | null }[] = []
     for (const file of files) {
@@ -112,6 +120,7 @@ export class DirContainerUploadStore implements ContainerUploadStore {
       try {
         objects.push({ uploadId: file, createdAtMs: (await stat(join(this.root, file))).mtimeMs })
       } catch {
+        // ignore: the object vanished between readdir and stat (concurrent delete); a null age lets the orphan pass retry the idempotent delete
         objects.push({ uploadId: file, createdAtMs: null })
       }
     }
