@@ -9,8 +9,9 @@
 #
 # The installer does this for you with `--enable-standalone-containers`
 # (which requires `--enable-containers`): it writes
-# OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 + OF_STANDALONE_RUNTIME to .env
-# and passes this file after the containers overlay to every compose call
+# OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1, OPENFLARE_TRUST_MODE and the
+# generated OF_STANDALONE_* keys to .env, and passes this file after the
+# containers overlay to every compose call
 # (the updater and reconcile hook do the same while both flags are set).
 #
 # Source builds: the runner ships in the container-agent image, so set
@@ -22,10 +23,17 @@
 # Required (.env): everything the containers overlay requires, plus
 #   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
 # Optional:
+#   OPENFLARE_TRUST_MODE=single-owner
+#                                   or shared. shared rejects runc and
+#                                   requires quota enforcement fail-closed.
 #   OF_STANDALONE_RUNTIME=runsc   (default; gVisor). runc is a single-owner
 #                                   opt-in (installer: --standalone-runtime runc):
 #                                   no sandbox between tenant images and the
 #                                   host kernel — never on a shared host.
+#   OF_STANDALONE_ENFORCE_DISK_QUOTA=0|1
+#                                   Installer-generated proof that the Docker
+#                                   data root is XFS with project quota. 1 adds
+#                                   --enforce-disk-quota; shared requires 1.
 #   OF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
 #                                 Public TCP for standalone containers
 #                                 (containers-public-tcp-design). The installer
@@ -148,14 +156,34 @@ services:
       cell-init:
         condition: service_completed_successfully
     environment:
+      OPENFLARE_TRUST_MODE: ${OPENFLARE_TRUST_MODE:-single-owner}
       OF_STANDALONE_RUNTIME: ${OF_STANDALONE_RUNTIME:-runsc}
+      OF_STANDALONE_ENFORCE_DISK_QUOTA: ${OF_STANDALONE_ENFORCE_DISK_QUOTA:-0}
     entrypoint: ['/bin/sh', '-ec']
     command:
       - |
+        case "$$OPENFLARE_TRUST_MODE" in
+          single-owner|shared) ;;
+          *) echo "of-container-runner: unsupported OPENFLARE_TRUST_MODE=$$OPENFLARE_TRUST_MODE" >&2; exit 1 ;;
+        esac
         case "$$OF_STANDALONE_RUNTIME" in
           runsc) set -- ;;
-          runc) set -- --allow-runc-single-owner ;;
+          runc)
+            if [ "$$OPENFLARE_TRUST_MODE" = shared ]; then
+              echo "of-container-runner: runc is forbidden in shared trust mode" >&2; exit 1
+            fi
+            set -- --allow-runc-single-owner
+            ;;
           *) echo "of-container-runner: unsupported OF_STANDALONE_RUNTIME=$$OF_STANDALONE_RUNTIME" >&2; exit 1 ;;
+        esac
+        case "$$OF_STANDALONE_ENFORCE_DISK_QUOTA" in
+          1) set -- "$$@" --enforce-disk-quota ;;
+          0)
+            if [ "$$OPENFLARE_TRUST_MODE" = shared ]; then
+              echo "of-container-runner: shared trust mode requires enforced disk quotas" >&2; exit 1
+            fi
+            ;;
+          *) echo "of-container-runner: OF_STANDALONE_ENFORCE_DISK_QUOTA must be 0 or 1" >&2; exit 1 ;;
         esac
         exec /usr/local/bin/of-container-runner \
           --assignment-dir /run/openflare/standalone \

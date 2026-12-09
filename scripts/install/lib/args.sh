@@ -46,6 +46,9 @@ Common options:
   --enable-standalone-containers | --disable-standalone-containers
                                 opt-in long-running Standalone containers
                                 (own domains); requires --enable-containers
+  --trust-mode MODE             single-owner (default) or shared; shared keeps
+                                Standalone containers fail-closed on gVisor and
+                                enforced disk quotas
   --standalone-runtime RUNTIME  runsc (default) or runc; runc has no sandbox
                                 and is for single-owner hosts only
   --standalone-public-tcp-address ADDR
@@ -151,6 +154,7 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
+    OPENFLARE_TRUST_MODE
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
@@ -201,7 +205,16 @@ installer_init_defaults() {
   OPENFLARE_CONTAINER_RUNTIME=${OPENFLARE_CONTAINER_RUNTIME:-runsc}
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=${OPENFLARE_CONTAINER_ALLOW_RUNC_DEV:-0}
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}
+  OPENFLARE_TRUST_MODE=${OPENFLARE_TRUST_MODE:-single-owner}
   OPENFLARE_STANDALONE_RUNTIME=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  INSTALLER_STORED_TRUST_MODE=''
+  INSTALLER_STORED_STANDALONE_RUNTIME=''
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
+  INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_TRUST_SWITCH=none
+  INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
   OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
@@ -302,6 +315,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 ;;
       --standalone-runtime|--standalone-runtime=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1 ;;
+      --trust-mode|--trust-mode=*)
+        INPUT_EXPLICIT_OPENFLARE_TRUST_MODE=1 ;;
       --standalone-public-tcp-address|--standalone-public-tcp-address=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1 ;;
       --standalone-public-tcp-ports|--standalone-public-tcp-ports=*)
@@ -426,6 +441,9 @@ installer_apply_config_key_or_die() {
       ;;
     OPENFLARE_STANDALONE_RUNTIME)
       installer_set_config_input OPENFLARE_STANDALONE_RUNTIME "$value"
+      ;;
+    OPENFLARE_TRUST_MODE)
+      installer_set_config_input OPENFLARE_TRUST_MODE "$value"
       ;;
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS)
       installer_set_config_input OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS "$value"
@@ -783,6 +801,14 @@ installer_parse_args() {
         ;;
       --disable-standalone-containers)
         OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+        ;;
+      --trust-mode)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_TRUST_MODE=$1
+        ;;
+      --trust-mode=*)
+        OPENFLARE_TRUST_MODE=${arg#*=}
         ;;
       --standalone-runtime)
         shift
