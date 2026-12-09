@@ -170,7 +170,10 @@ const allowCidrsInput = z
       if (!parseCidr(cidr))
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: `invalid CIDR '${cidr}' (host bits must be zero, e.g. 198.51.100.7/32)`,
+          message:
+            `invalid CIDR '${cidr}'; use CIDR notation (address/prefix). ` +
+            'The address must be the first address in the range, for example 203.0.113.0/24; ' +
+            'for one IPv4 address use /32, for example 203.0.113.5/32',
         })
     return out
   })
@@ -220,11 +223,24 @@ export const updatePublicPortInput = z
   })
   .strict()
 
+/** Public-port CIDR issues carry user-written examples; keep them instead of
+ * reducing the failure to the generic field-path error. */
+function parsePublicPortInput<S extends z.ZodTypeAny>(schema: S, value: unknown): z.output<S> {
+  const result = schema.safeParse(value)
+  if (result.success) return result.data
+  const issue = result.error.issues[0]
+  if (issue?.code === z.ZodIssueCode.custom)
+    throw new OfControlError(400, `Invalid request: ${issue.message}`)
+  const path = issue?.path.join('.') || 'body'
+  throw new OfControlError(400, `Invalid request: ${path}`)
+}
+
 function assertInternetConfirmed(allowCidrs: readonly string[], confirmed: boolean | undefined) {
   if (allowCidrs.some(cidrIsAnyAddress) && confirmed !== true)
     throw new OfControlError(
       400,
-      'allowCidrs opens the port to the whole internet; resend with confirmOpenToInternet: true',
+      'allowCidrs opens the port to everyone on the internet; ' +
+        'acknowledge this by sending confirmOpenToInternet: true in the request body',
       'OF_CONFIRMATION_REQUIRED'
     )
 }
@@ -2233,7 +2249,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.post(`${base}/:name/public-ports`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()
-    const body = parse(exposePublicPortInput, await readJson(c))
+    const body = parsePublicPortInput(exposePublicPortInput, await readJson(c))
     assertInternetConfirmed(body.allowCidrs, body.confirmOpenToInternet)
     const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
       const id = s(row.container_id)
@@ -2319,7 +2335,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
 
   app.patch(`${base}/:name/public-ports/:portName`, async (c) => {
     const { cellId: cell, teamId: team, name, portName } = c.req.param()
-    const body = parse(updatePublicPortInput, await readJson(c))
+    const body = parsePublicPortInput(updatePublicPortInput, await readJson(c))
     assertInternetConfirmed(body.allowCidrs, body.confirmOpenToInternet)
     const mutation = await mutateContainer(c, 'CONFIG', async (client, row) => {
       const id = s(row.container_id)

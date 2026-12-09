@@ -414,10 +414,18 @@ describe('public TCP access card', () => {
     api.mockResolvedValue({})
     const w = mountCard(db)
     await w.get('[data-internal-port="pg"] button').trigger('click')
+    expect(w.text()).toContain('203.0.113.5/32')
+    expect(w.text()).toContain('/128')
+    expect(w.text()).toContain('0.0.0.0/0')
+    expect(w.text()).toMatch(/requires\s+explicit\s+confirmation/)
+    expect(w.text()).toMatch(/no\s+OpenFlare\s+edge\s+filtering/)
     await w.get('textarea[aria-label="Allowed CIDRs"]').setValue('0.0.0.0/0')
+    expect(w.text()).toContain(
+      'I understand anyone on the internet can connect directly to this port'
+    )
     const expose = () => w.findAll('button').find((b) => b.text() === 'Expose')!
     expect(expose().attributes('disabled')).toBeDefined()
-    await w.get('input[aria-label="Confirm open to internet"]').setValue(true)
+    await w.get('.csf-check input').setValue(true)
     expect(expose().attributes('disabled')).toBeUndefined()
     await expose().trigger('click')
     await flushPromises()

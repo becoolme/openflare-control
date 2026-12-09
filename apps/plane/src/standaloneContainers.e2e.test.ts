@@ -1130,20 +1130,26 @@ maybe('standalone containers e2e', () => {
     expect(
       (await call('POST', `${base}/shop/public-ports`, { ...expose, portName: 'http' })).status
     ).toBe(400)
-    expect(
-      (
-        await call('POST', `${base}/pg/public-ports`, {
-          ...expose,
-          allowCidrs: ['198.51.100.7/24'],
-        })
-      ).status
-    ).toBe(400)
+    const invalidCidr = await call('POST', `${base}/pg/public-ports`, {
+      ...expose,
+      allowCidrs: ['198.51.100.7/24'],
+    })
+    expect(invalidCidr.status).toBe(400)
+    expect(invalidCidr.body.error?.message ?? invalidCidr.body.message).toBe(
+      "Invalid request: invalid CIDR '198.51.100.7/24'; use CIDR notation (address/prefix). " +
+        'The address must be the first address in the range, for example 203.0.113.0/24; ' +
+        'for one IPv4 address use /32, for example 203.0.113.5/32'
+    )
     const open = await call('POST', `${base}/pg/public-ports`, {
       ...expose,
       allowCidrs: ['0.0.0.0/0'],
     })
     expect(open.status).toBe(400)
     expect(open.body.error?.code ?? open.body.code).toBe('OF_CONFIRMATION_REQUIRED')
+    expect(open.body.error?.message ?? open.body.message).toBe(
+      'allowCidrs opens the port to everyone on the internet; ' +
+        'acknowledge this by sending confirmOpenToInternet: true in the request body'
+    )
 
     const ok = await call('POST', `${base}/pg/public-ports`, expose)
     expect(ok.status).toBe(201)
