@@ -135,6 +135,61 @@ function controlledComposeEnvironment({ profiles, envFile, configRoot, baseEnv =
   return env
 }
 
+function envFlagEnabled(envText, key) {
+  const value = (readEnvValue(envText, key) ?? '').trim()
+  return value === '1' || value === 'true'
+}
+
+/** Validate the durable Standalone-container trust posture before any upgrade
+ *  mutation. The env file is operator intent; absent keys mean the default
+ *  single-owner tier. In shared mode the runtime must remain gVisor and the
+ *  install/reconfigure-time proof that the Docker data root can enforce
+ *  project quotas must be present. The live dockerd runtime list is cheap to
+ *  recheck through the socket; quota mount options are host-mount state and
+ *  are therefore carried as installer proof rather than guessed from inside
+ *  the updater container. */
+async function assertStandaloneTrustRequirements({ envText, execTextImpl, timeoutMs }) {
+  const trustMode = (readEnvValue(envText, 'OPENFLARE_TRUST_MODE') ?? 'single-owner').trim()
+  if (!['single-owner', 'shared'].includes(trustMode)) {
+    throw new Error(`OPENFLARE_TRUST_MODE must be single-owner or shared, got ${trustMode}`)
+  }
+  if (
+    !envFlagEnabled(envText, 'OPENFLARE_ENABLE_CONTAINERS') ||
+    !envFlagEnabled(envText, 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS')
+  ) {
+    return
+  }
+
+  const runtime = (readEnvValue(envText, 'OF_STANDALONE_RUNTIME') ?? 'runsc').trim()
+  if (!['runsc', 'runc'].includes(runtime)) {
+    throw new Error(`OF_STANDALONE_RUNTIME must be runsc or runc, got ${runtime}`)
+  }
+  const quota = (readEnvValue(envText, 'OF_STANDALONE_ENFORCE_DISK_QUOTA') ?? '0').trim()
+  if (!['0', '1'].includes(quota)) {
+    throw new Error(`OF_STANDALONE_ENFORCE_DISK_QUOTA must be 0 or 1, got ${quota}`)
+  }
+  if (trustMode !== 'shared') return
+
+  if (runtime !== 'runsc') {
+    throw new Error(
+      'shared trust mode requires OF_STANDALONE_RUNTIME=runsc; runc has no tenant sandbox'
+    )
+  }
+  if (quota !== '1') {
+    throw new Error(
+      'shared trust mode requires installer proof that container disk quotas are enforced (OF_STANDALONE_ENFORCE_DISK_QUOTA=1); run the installer with --reconfigure on an XFS pquota Docker data root'
+    )
+  }
+  const { stdout } = await execTextImpl('docker', ['info', '--format', '{{json .Runtimes}}'], {
+    timeoutMs,
+  })
+  if (!stdout.includes('"runsc"')) {
+    throw new Error(
+      'shared trust mode requires gVisor runsc registered with dockerd, but the live Docker runtime list does not include it'
+    )
+  }
+}
+
 async function assertExternalConfigLayout({ envFile, configRoot, repoDir }) {
   if (!isAbsolute(envFile)) {
     throw new Error(`OPENFLARE_ENV_FILE must be an absolute path, got ${envFile}`)
@@ -719,6 +774,15 @@ export async function performUpdate(job, store, config) {
     await assertExternalConfigLayout({ envFile, configRoot, repoDir: repo })
     validateDeclaredLocations({ envText, envFile, configRoot })
     await log(`preflight: authoritative env file ${envFile}; config root ${configRoot}`)
+    try {
+      await assertStandaloneTrustRequirements({
+        envText,
+        execTextImpl,
+        timeoutMs: DOCKER_QUERY_TIMEOUT_MS,
+      })
+    } catch (error) {
+      throw new UpdateFailed(step, error instanceof Error ? error.message : String(error))
+    }
 
     // The pre-upgrade dump is sealed to the same age recipients as the
     // backup-runner's artifacts. A malformed list (or an identity pasted by

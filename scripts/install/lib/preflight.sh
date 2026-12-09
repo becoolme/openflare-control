@@ -425,6 +425,91 @@ openflare_project_has_service() {
     --filter "label=com.docker.compose.service=$1" 2>/dev/null) ]]
 }
 
+# Docker project quotas are enforced by the filesystem below the Docker data
+# root, not by Docker alone. The installer runs on the host, so resolve the
+# longest matching host mount in /proc/mounts and require XFS project quota
+# mount options. The mount file is an indirection for the no-root unit tests.
+standalone_mount_unescape() {
+  local value=$1
+  value=${value//\\040/ }
+  value=${value//\\011/$'\t'}
+  value=${value//\\012/$'\n'}
+  value=${value//\\134/\\}
+  printf '%s' "$value"
+}
+
+standalone_mount_entry_for_path() {
+  local path=$1
+  local mounts_file=${INSTALLER_STANDALONE_MOUNTS_FILE:-/proc/mounts}
+  local source target_raw fstype options rest target best_len=-1
+
+  STANDALONE_MOUNT_FSTYPE=''
+  STANDALONE_MOUNT_OPTIONS=''
+  STANDALONE_MOUNT_TARGET=''
+  [[ $path == /* && -r $mounts_file ]] || return 1
+  while IFS=' ' read -r source target_raw fstype options rest; do
+    [[ -n ${target_raw:-} && -n ${fstype:-} && -n ${options:-} ]] || continue
+    target=$(standalone_mount_unescape "$target_raw")
+    local matches=1
+    if [[ $target == / ]]; then
+      matches=0
+    elif [[ $path == "$target" || $path == "$target/"* ]]; then
+      matches=0
+    fi
+    if ((matches == 0 && ${#target} > best_len)); then
+      best_len=${#target}
+      STANDALONE_MOUNT_FSTYPE=$fstype
+      STANDALONE_MOUNT_OPTIONS=$options
+      STANDALONE_MOUNT_TARGET=$target
+    fi
+  done <"$mounts_file"
+  ((best_len >= 0))
+}
+
+standalone_mount_option_present() {
+  case ",$1," in
+    *",$2,"*) return 0 ;;
+  esac
+  return 1
+}
+
+# Returns 0 only when the Docker data root is positively on XFS mounted with
+# project quotas. Every unknown or negative answer returns 1 with a human
+# reason in STANDALONE_DISK_QUOTA_DETAIL; the caller decides whether that is a
+# single-owner warning or a shared-host hard failure.
+standalone_probe_docker_disk_quota() {
+  local root
+  STANDALONE_DISK_QUOTA_DETAIL=''
+  root=$(installer_controlled_docker info --format '{{.DockerRootDir}}' 2>/dev/null | head -n 1) || root=''
+  if [[ $root != /* || $root == *$'\n'* || $root == *$'\r'* ]]; then
+    STANDALONE_DISK_QUOTA_DETAIL='unable to determine the Docker data root'
+    return 1
+  fi
+  # Docker sometimes points DockerRootDir through a symlinked data directory.
+  # Quotas belong to the physical backing mount, so canonicalize when the
+  # directory exists; in unit-test fixtures the path need not exist.
+  if [[ -d $root ]]; then
+    local physical_root
+    physical_root=$(CDPATH= cd -P -- "$root" 2>/dev/null && pwd -P) || physical_root=''
+    [[ -n $physical_root ]] && root=$physical_root
+  fi
+  if ! standalone_mount_entry_for_path "$root"; then
+    STANDALONE_DISK_QUOTA_DETAIL="unable to determine the filesystem below Docker data root $root"
+    return 1
+  fi
+  if [[ $STANDALONE_MOUNT_FSTYPE != xfs ]]; then
+    STANDALONE_DISK_QUOTA_DETAIL="Docker data root $root uses $STANDALONE_MOUNT_FSTYPE, not XFS with pquota"
+    return 1
+  fi
+  if ! standalone_mount_option_present "$STANDALONE_MOUNT_OPTIONS" pquota && \
+     ! standalone_mount_option_present "$STANDALONE_MOUNT_OPTIONS" prjquota; then
+    STANDALONE_DISK_QUOTA_DETAIL="Docker data root $root is XFS but is not mounted with pquota"
+    return 1
+  fi
+  STANDALONE_DISK_QUOTA_DETAIL="Docker data root $root is XFS with project quotas"
+  return 0
+}
+
 preflight_containers() {
   [[ ${OPENFLARE_ENABLE_CONTAINERS:-0} == 1 ]] || return 0
   if [[ ${DOCKER_INSTALL_DEFERRED:-0} == 1 ]]; then
@@ -438,12 +523,38 @@ preflight_containers() {
   if [[ $OPENFLARE_CONTAINER_RUNTIME == runsc && $runtimes != *'--network=host'* ]]; then
     die_unavailable 'E_CONTAINERS_RUNTIME' "Docker's runsc runtime must be registered with '--network=host' so tenant containers share the interceptor sidecar network namespace; reinstall it with 'runsc install -- --network=host', then reload docker"
   fi
-  # Standalone containers pick their own runtime (runsc by default even when
-  # the Containers dev runtime is runc), so it must be registered too.
+  # Standalone containers pick their own runtime. single-owner installs prefer
+  # runsc but may fall back to runc when the operator did not explicitly choose
+  # a runtime; shared installs never fall back and validation has already
+  # rejected an explicit runc selection.
   if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
     local standalone_runtime=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
+    local trust_mode=${OPENFLARE_TRUST_MODE:-single-owner}
     if [[ $runtimes != *"\"$standalone_runtime\""* ]]; then
-      die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$standalone_runtime' runtime registered for Standalone containers; install gVisor, run 'runsc install -- --network=host', then 'systemctl reload docker' (or pass --standalone-runtime runc on a single-owner host)"
+      if [[ $standalone_runtime == runsc && $trust_mode == single-owner ]] && \
+         ! input_is_explicit OPENFLARE_STANDALONE_RUNTIME; then
+        if [[ $runtimes == *'"runc"'* ]]; then
+          OPENFLARE_STANDALONE_RUNTIME=runc
+          INSTALLER_STANDALONE_RUNTIME_FALLBACK=1
+          standalone_runtime=runc
+          log_warn 'gVisor runsc is not registered; single-owner Standalone containers will use runc without a sandbox'
+        else
+          die_unavailable 'E_CONTAINERS_RUNTIME' 'Docker has neither runsc nor runc registered for Standalone containers; install Docker with runc or gVisor runsc'
+        fi
+      elif [[ $trust_mode == shared ]]; then
+        die_unavailable 'E_CONTAINERS_RUNTIME' 'shared trust mode requires Docker with gVisor runsc registered for Standalone containers; install runsc before continuing'
+      else
+        die_unavailable 'E_CONTAINERS_RUNTIME' "Docker has no '$standalone_runtime' runtime registered for Standalone containers; install gVisor, run 'runsc install -- --network=host', then 'systemctl reload docker' (or pass --standalone-runtime runc on a single-owner host)"
+      fi
+    fi
+
+    INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+    if standalone_probe_docker_disk_quota; then
+      INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=1
+    elif [[ $trust_mode == shared ]]; then
+      die_unavailable 'E_CONTAINERS_DISK_QUOTA' "shared trust mode requires enforced container disk quotas: $STANDALONE_DISK_QUOTA_DETAIL; move the Docker data root to XFS mounted with pquota and re-run the installer"
+    else
+      log_warn "container diskMb is not enforced: $STANDALONE_DISK_QUOTA_DETAIL"
     fi
   fi
   local socket=${INSTALLER_DOCKER_SOCKET_PATH:-/var/run/docker.sock}

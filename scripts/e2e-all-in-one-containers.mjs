@@ -132,8 +132,26 @@ for (const service of ['of-host', 'cell-controller', 'of-provider']) {
   const c = inspected.find((x) => serviceOf(x) === service)
   assert.equal(c?.HostConfig.NetworkMode, 'host', `${service} runs in the host netns`)
 }
+
+// Public TCP ingress splices accepted connections to the runner's per-port
+// unix sockets. Both containers must see the same socket-tree volume; the
+// ingress side is read-only because connect(2) needs socket inode permission,
+// not write access to the mount.
+const mountAt = (service, destination) => {
+  const container = inspected.find((x) => serviceOf(x) === service)
+  assert.ok(container, `${service} is running`)
+  return (container.Mounts ?? []).find((mount) => mount.Destination === destination)
+}
+const runnerSockets = mountAt('of-container-runner', '/run/openflare/containers')
+const ingressSockets = mountAt('of-tcp-ingress', '/run/openflare/containers')
+assert.ok(runnerSockets, 'runner socket-tree mount missing')
+assert.ok(ingressSockets, 'tcp-ingress socket-tree mount missing')
+assert.equal(ingressSockets.Type, 'volume')
+assert.equal(ingressSockets.Name, runnerSockets.Name)
+assert.equal(runnerSockets.RW, true, 'runner owns the socket tree read-write')
+assert.equal(ingressSockets.RW, false, 'tcp-ingress only connects to the sockets')
 console.log(
-  'ok isolation: NET_ADMIN is limited to the container runtime roles; docker.sock is limited to approved control services'
+  'ok isolation: NET_ADMIN is limited to the container runtime roles; docker.sock is limited to approved control services; tcp-ingress shares the runner socket tree read-only'
 )
 
 // ---- capability --------------------------------------------------------------

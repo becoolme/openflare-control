@@ -60,13 +60,15 @@ const { logs, loading, fetchError, nextCursor, live, historical, hasEndTime, for
     </template>
     <template #columns>
       <th style="width: 100px">Time</th>
+      <th style="width: 80px">Level</th>
       <th style="width: 80px">Stream</th>
       <th>Message</th>
       <th style="width: 150px">Instance</th>
     </template>
     <template #row="{ row: l }">
       <td class="mono sm">{{ fmtTs(l.tsMs) }}</td>
-      <td><UiBadge :tone="levelTone(l.level) ?? 'neu'">{{ l.kind }}</UiBadge></td>
+      <td data-log-level><UiBadge :tone="levelTone(l.level) ?? 'neu'">{{ l.level }}</UiBadge></td>
+      <td data-log-stream><UiBadge tone="neu">{{ l.kind }}</UiBadge></td>
       <td class="mono sm" style="word-break: break-all; white-space: pre-wrap">
         {{ l.message ?? '—' }}<span v-if="l.truncated" class="dim"> …</span>
       </td>
