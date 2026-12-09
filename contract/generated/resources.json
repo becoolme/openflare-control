@@ -1242,6 +1242,11 @@
         },
         {
           "repo": "control",
+          "id": "container-build-quotas",
+          "source": "contract/definitions/container-build-quotas.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "container-exec",
           "source": "contract/definitions/container-exec.v1.json"
         },
@@ -6047,6 +6052,11 @@
         },
         {
           "repo": "control",
+          "id": "container-build-quotas",
+          "source": "contract/definitions/container-build-quotas.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "container-upload-build-enqueue",
           "source": "contract/definitions/container-upload-build-enqueue.v1.json"
         },
@@ -6082,6 +6092,27 @@
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.null",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.omit",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.appPreviewsMax.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.null",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.null",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.null",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.wrong-type",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.cpuMsMonth.above-max",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.cpuMsMonth.below-min",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.cpuMsMonth.max",

@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "container-build-quotas",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "PATCH /api/v1/teams/{teamId}",
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}",
+      "io": "body",
+      "fields": ["quotas.buildConcurrency", "quotas.buildsMonth", "quotas.buildMinutesMonth"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts validates non-negative nullable limits and stores them on plane_team_quotas. apps/plane/src/containerUploads.e2e.test.ts patches explicit numbers, null platform defaults and zero-disabled values through the real HTTP route."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/teams",
+      "method": "GET",
+      "path": "/api/v1/teams",
+      "fields": [
+        "teams[].quotas.buildConcurrency",
+        "teams[].quotas.buildsMonth",
+        "teams[].quotas.buildMinutesMonth"
+      ],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+    },
+    {
+      "operation": "GET /api/v1/teams/{teamId}",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}",
+      "fields": [
+        "team.quotas.buildConcurrency",
+        "team.quotas.buildsMonth",
+        "team.quotas.buildMinutesMonth"
+      ],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+    },
+    {
+      "operation": "PATCH /api/v1/teams/{teamId}",
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}",
+      "fields": [
+        "team.quotas.buildConcurrency",
+        "team.quotas.buildsMonth",
+        "team.quotas.buildMinutesMonth"
+      ],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches every build quota field and verifies the returned quota mapping."
+    },
+    {
+      "operation": "POST /api/v1/teams",
+      "method": "POST",
+      "path": "/api/v1/teams",
+      "fields": [
+        "team.quotas.buildConcurrency",
+        "team.quotas.buildsMonth",
+        "team.quotas.buildMinutesMonth"
+      ],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates the quota teams through the real route; a new quota row keeps all three columns null so the platform defaults apply."
+    }
+  ]
+}

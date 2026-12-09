@@ -803,14 +803,23 @@ The checks are:
   before activation and the tag is deleted. The previous deployment keeps
   serving.
 - Monthly counters are derived from terminal build rows, not a mutable counter,
-  so a lost plane replica cannot lose usage.
+  so a lost plane replica cannot lose usage. Build minutes count only claimed
+  execution time (`claimed_at` to `finished_at`); queue wait is not charged.
+- Claim re-checks concurrency against builds a runner already holds
+  (`PREPARING`, `BUILDING`, `PUSHING`). Queued rows are excluded because the
+  build being claimed is one of them and enqueue already bounded the total.
+- Enqueue estimates one build minute per 10 MiB of compressed context, with a
+  minimum of one minute, and adds that estimate to the terminal-row minutes.
+- Concurrent enqueue is serialized on a per-team transaction advisory lock, so
+  two requests cannot both observe the last free concurrency slot.
 
 ### 13.2 Per-build limits
 
 The defaults in §5.2 are the platform policy. Operators may lower them per
 deployment through environment variables; the plane validates the values and
 sends them in the claim. The runner refuses a claim whose limits are missing or
-outside the hard bounds.
+outside the hard bounds. The default value is also the hard upper bound, so a
+deployment cannot widen the platform sandbox.
 
 ### 13.3 Registry quotas
 
