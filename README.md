@@ -88,18 +88,19 @@ workers; it never drives a production server.
 released by this repository, under the same release tag and the same signing
 as the images, and runs as root on the server it manages. It installs the
 stack, reports status, starts/stops services, streams logs, reads and changes
-non-secret configuration, backs up and restores, delegates upgrades to the
-updater and removes the stack:
+non-secret configuration, backs up and restores, delegates upgrades and
+rollbacks to the updater and removes the stack:
 
 ```sh
 curl -fsSL <stable-url>/install | sh   # installs ofctl, then runs ofctl install
 sudo ofctl status
 sudo ofctl upgrade
+sudo ofctl rollback
 ```
 
 The historical `install.sh` asset remains as a compatibility shim: it forwards
-`doctor`, `status`, `start`, `stop`, `restart`, `logs`, `upgrade` and
-`uninstall` to `ofctl`, and a flag-only invocation still runs the install
+`doctor`, `status`, `start`, `stop`, `restart`, `logs`, `upgrade`, `rollback`
+and `uninstall` to `ofctl`, and a flag-only invocation still runs the install
 flow. See [operations](docs/operations.md#operator-cli-ofctl) and
 [upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
 

@@ -19,6 +19,8 @@ OFCTL_CONFIRM_PURGE=0
 OFCTL_ARGS=()
 OFCTL_UPDATER_CONTAINER=''
 OFCTL_PLANE_CONTAINER=''
+OFCTL_ROLLBACK_TARGET=''
+OFCTL_ROLLBACK_FROM=''
 OFCTL_POLL_INTERVAL=${OFCTL_POLL_INTERVAL:-2}
 OFCTL_UPGRADE_TIMEOUT_SECONDS=${OFCTL_UPGRADE_TIMEOUT_SECONDS:-3600}
 OFCTL_BACKUP_TIMEOUT_SECONDS=${OFCTL_BACKUP_TIMEOUT_SECONDS:-3600}
@@ -91,6 +93,9 @@ Commands:
   logs [service] [-f] [--since T] stream or print service logs
   upgrade [--to TAG] [--channel stable|rc] [--enable-updater]
                                   start the updater's upgrade job and stream it
+  rollback [--to TAG]             start the updater's rollback job to the
+                                  previous release of the latest succeeded
+                                  update and stream it
   repair-updater                  repair only the updater container
   config get KEY                  print one non-secret configuration value
   config set KEY VALUE            change one non-secret value through the
@@ -122,8 +127,8 @@ Common options:
   --help                          show this help
 
 `ofctl` refuses to manage an installation pinned to a different release,
-except for `upgrade`, `doctor` and `status`. Every mutating command takes the
-installer lock and honours the updater-exclusion check.
+except for `upgrade`, `rollback`, `doctor` and `status`. Every mutating command
+takes the installer lock and honours the updater-exclusion check.
 USAGE
 }
 
@@ -1489,7 +1494,7 @@ ofctl_updater_require_container_or_die() {
   OFCTL_UPDATER_CONTAINER=$(compose_container_for_service updater 2>/dev/null || true)
   if [[ -z $OFCTL_UPDATER_CONTAINER ]]; then
     die_input 'E_UPDATER_DISABLED' \
-      'the updater service is not running; enable it with --enable-updater or run: ofctl install --reconfigure --enable-updater'
+      'the updater service is not running; start the stack with ofctl start, or enable the update profile with: ofctl install --reconfigure --enable-updater'
   fi
 }
 
@@ -1541,14 +1546,54 @@ ofctl_updater_start_job_or_die() {
   printf '%s' "$job_id"
 }
 
+ofctl_updater_rollback_preview_or_die() {
+  local response rc=0
+  response=$(ofctl_updater_request GET /v1/rollback) || rc=$?
+  if ((rc != 0)); then
+    ofctl_updater_api_failure_or_die 'the updater refused the rollback' "$response" "$rc"
+  fi
+  OFCTL_ROLLBACK_TARGET=$(ofctl_json_string_field "$response" targetVersion) || \
+    OFCTL_ROLLBACK_TARGET=''
+  OFCTL_ROLLBACK_FROM=$(ofctl_json_string_field "$response" fromVersion) || \
+    OFCTL_ROLLBACK_FROM=''
+  if [[ -z $OFCTL_ROLLBACK_TARGET || -z $OFCTL_ROLLBACK_FROM ]]; then
+    die_unavailable 'E_UPDATER_API' \
+      "the updater returned no recorded rollback target: ${response:0:200}"
+  fi
+  if ! release_tag_is_valid "$OFCTL_ROLLBACK_TARGET"; then
+    die_unavailable 'E_UPDATER_API' \
+      "the updater returned an invalid rollback target: $OFCTL_ROLLBACK_TARGET"
+  fi
+}
+
+ofctl_updater_start_rollback_job_or_die() {
+  local target=$1 response rc=0 job_id body
+  body=$(printf '{"targetVersion":"%s","confirmTarget":"%s"}' "$target" "$target")
+  response=$(ofctl_updater_request POST /v1/rollback "$body") || rc=$?
+  if ((rc != 0)); then
+    ofctl_updater_api_failure_or_die "the updater refused the rollback to $target" "$response" "$rc"
+  fi
+  job_id=$(ofctl_json_string_field "$response" id) || job_id=''
+  if [[ -z $job_id ]]; then
+    die_unavailable 'E_UPDATER_API' \
+      "the updater accepted the rollback but returned no job id: ${response:0:200}"
+  fi
+  printf '%s' "$job_id"
+}
+
 ofctl_updater_stream_job_or_die() {
-  local job_id=$1 target=$2 response rc status step last='' elapsed=0
+  local job_id=$1 target=$2 action=${3:-upgrade} response rc status step last='' elapsed=0
   local timeout=${OFCTL_UPGRADE_TIMEOUT_SECONDS}
+  local failure_code=E_UPGRADE_FAILED timeout_code=E_UPGRADE_TIMEOUT
+  if [[ $action == rollback ]]; then
+    failure_code=E_ROLLBACK_FAILED
+    timeout_code=E_ROLLBACK_TIMEOUT
+  fi
   while :; do
     rc=0
     response=$(ofctl_updater_request GET "/v1/jobs/$job_id") || rc=$?
     if ((rc != 0)); then
-      die_unavailable 'E_UPDATER_API' "unable to read upgrade job $job_id (exit $rc)"
+      die_unavailable 'E_UPDATER_API' "unable to read $action job $job_id (exit $rc)"
     fi
     status=$(ofctl_json_string_field "$response" status) || status=''
     if [[ -z $status ]]; then
@@ -1557,30 +1602,30 @@ ofctl_updater_stream_job_or_die() {
     fi
     step=$(ofctl_json_string_field "$response" step) || step=''
     if [[ "$status/$step" != "$last" ]]; then
-      printf 'upgrade %s: %s (%s)\n' "$target" "$status" "$step"
+      printf '%s %s: %s (%s)\n' "$action" "$target" "$status" "$step"
       last="$status/$step"
     fi
     case $status in
       SUCCEEDED)
-        printf 'upgrade %s succeeded\n' "$target"
+        printf '%s %s succeeded\n' "$action" "$target"
         return 0
         ;;
       FAILED|INTERRUPTED)
         local error
         error=$(ofctl_json_string_field "$response" error) || error=''
         printf '%s\n' "$response" | grep -o '"20[0-9][0-9]-[^"]*"' | tail -n 20 | sed 's/^"//; s/"$//' >&2 || true
-        die_unavailable 'E_UPGRADE_FAILED' \
-          "upgrade job $job_id ended $status${error:+: $error}"
+        die_unavailable "$failure_code" \
+          "$action job $job_id ended $status${error:+: $error}"
         ;;
       QUEUED|RUNNING|'')
         ;;
       *)
-        die_unavailable 'E_UPGRADE_FAILED' "upgrade job $job_id reported unknown status: $status"
+        die_unavailable "$failure_code" "$action job $job_id reported unknown status: $status"
         ;;
     esac
     if ((elapsed >= timeout)); then
-      die_unavailable 'E_UPGRADE_TIMEOUT' \
-        "upgrade job $job_id did not finish within ${timeout}s; it may still be running — inspect with: ofctl status"
+      die_unavailable "$timeout_code" \
+        "$action job $job_id did not finish within ${timeout}s; it may still be running — inspect with: ofctl status"
     fi
     sleep "$OFCTL_POLL_INTERVAL"
     elapsed=$((elapsed + OFCTL_POLL_INTERVAL))
@@ -1697,6 +1742,71 @@ ofctl_cmd_upgrade() {
       log_warn "installed ofctl reports $actual but the installation is now $target; the updater could not replace it automatically (see the job log). Replace $cli with the $target release asset (verify its sha256 first)"
     fi
   fi
+}
+
+ofctl_cmd_rollback() {
+  ofctl_parse_options "$@"
+  set -- "${OFCTL_ARGS[@]}"
+  local target=''
+  while (($#)); do
+    case $1 in
+      --to)
+        shift
+        (($#)) || die_usage 'E_CLI' '--to requires a value'
+        target=$1
+        ;;
+      --to=*)
+        target=${1#*=}
+        ;;
+      -*)
+        die_usage 'E_CLI' "unknown option: $1"
+        ;;
+      *)
+        die_usage 'E_CLI' "unexpected positional argument: $1"
+        ;;
+    esac
+    shift
+  done
+  if [[ -n $target ]]; then
+    validate_release_tag_or_die "$target"
+  fi
+
+  ofctl_init
+  # Reject a missing installation before the lock creates a config root, then
+  # hold the one lock this command takes across the admission preview and the
+  # job it starts. `rollback` is a cross-release operation for the same reason
+  # as `upgrade`: the updater owns the release transition.
+  installation_load_or_die
+  installer_acquire_install_lock
+  installation_load_or_die
+  installation_resolve_overlays_or_die
+  installation_compose_argv
+
+  if ! installation_updater_enabled; then
+    die_input 'E_UPDATER_DISABLED' \
+      "this installation does not have the updater enabled, and ofctl does not implement a second rollback path. Enable it with 'ofctl install --reconfigure --enable-updater', then use ofctl rollback"
+  fi
+  # The container lookup and the preview are read-only, so --dry-run can
+  # report the same admission refusals a real run would hit without changing
+  # the host.
+  ofctl_updater_require_container_or_die
+  ofctl_begin_cross_release_mutation
+  ofctl_updater_rollback_preview_or_die
+
+  if [[ -n $target && $target != "$OFCTL_ROLLBACK_TARGET" ]]; then
+    die_input 'E_ROLLBACK_TARGET' \
+      "the only admitted rollback target is $OFCTL_ROLLBACK_TARGET, the release the latest succeeded update job upgraded from; refusing $target"
+  fi
+  target=$OFCTL_ROLLBACK_TARGET
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would start the updater rollback job from $OFCTL_ROLLBACK_FROM to $target and stream it to completion"
+    return 0
+  fi
+  log_info "rolling back from $OFCTL_ROLLBACK_FROM to $target"
+  local job_id
+  job_id=$(ofctl_updater_start_rollback_job_or_die "$target")
+  ofctl_updater_stream_job_or_die "$job_id" "$target" rollback
 }
 
 # --------------------------------------------------------------- uninstall
@@ -1877,6 +1987,9 @@ ofctl_main() {
     upgrade)
       ofctl_cmd_upgrade "$@"
       ;;
+    rollback)
+      ofctl_cmd_rollback "$@"
+      ;;
     uninstall)
       ofctl_cmd_uninstall "$@"
       ;;
@@ -1892,7 +2005,7 @@ ofctl_main() {
 installer_ofctl_subcommand() {
   case ${1:-} in
     install|status|start|stop|restart|logs|upgrade|uninstall|repair-updater|\
-    config|backup|restore)
+    config|backup|restore|rollback)
       return 0
       ;;
     doctor)

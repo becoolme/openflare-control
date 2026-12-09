@@ -29,6 +29,7 @@ import {
   evaluateRollbackAdmission,
   latestSucceededUpdateJob,
   planeSchemaChangedBetweenReleases,
+  recordedPreviousVersion,
   schemaMigrationRefusalMessage,
 } from './lib/rollback.mjs'
 import { execText } from './lib/proc.mjs'
@@ -311,6 +312,72 @@ async function statusPayload() {
   }
 }
 
+/** Evaluate whether an operator-triggered rollback is currently admitted
+ *  without creating a job. The read-only preview (`GET /v1/rollback`) and the
+ *  mutating request share this function, so `ofctl rollback --dry-run` reports
+ *  exactly the refusals a real run would hit. `requestedTarget` stays
+ *  undefined for the preview, which then asks admission about the recorded
+ *  previous release; a POST passes the operator's target (or null when it is
+ *  missing) and keeps the arbitrary-downgrade refusal. */
+async function evaluateRollbackOpportunity({ requestedTarget } = {}) {
+  const channelState = await updateChannelState()
+  const versionInfo = await currentVersionInfo(channelState.channel)
+  const sourceJob = latestSucceededUpdateJob(await store.list())
+  const admission = evaluateRollbackAdmission({
+    requestedTarget:
+      requestedTarget === undefined ? recordedPreviousVersion(sourceJob) : requestedTarget,
+    latestSucceededJob: sourceJob,
+    currentVersion: versionInfo.version,
+  })
+  if (!admission.allowed) {
+    return { refused: { status: 409, code: admission.code, message: admission.message } }
+  }
+  let schema
+  try {
+    schema = await planeSchemaChangedBetweenReleases({
+      git: releaseGit,
+      fromVersion: admission.fromVersion,
+      toVersion: admission.targetVersion,
+    })
+  } catch (error) {
+    const backup = sourceJob.result?.backupFile
+      ? `at ${sourceJob.result.backupFile}`
+      : 'in the updater-state volume'
+    return {
+      refused: {
+        status: 409,
+        code: 'ROLLBACK_SCHEMA_UNVERIFIED',
+        message: `cannot verify whether the plane schema changed between ${admission.targetVersion} and ${admission.fromVersion} (${
+          error instanceof Error ? error.message : String(error)
+        }); refusing to roll back without schema evidence. The pre-upgrade backup recorded by update job ${sourceJob.id} is ${backup}.`,
+      },
+    }
+  }
+  if (schema.changed) {
+    return {
+      refused: {
+        status: 409,
+        code: 'ROLLBACK_REQUIRES_BACKUP',
+        message: schemaMigrationRefusalMessage({
+          fromVersion: admission.fromVersion,
+          toVersion: admission.targetVersion,
+          sourceJobId: sourceJob.id,
+          backupFile: sourceJob.result?.backupFile ?? null,
+        }),
+      },
+    }
+  }
+  return {
+    allowed: true,
+    channel: channelState.channel,
+    targetVersion: admission.targetVersion,
+    fromVersion: admission.fromVersion,
+    sourceJobId: admission.sourceJobId,
+    backupFile: sourceJob.result?.backupFile ?? null,
+    sourceJob,
+  }
+}
+
 async function checkPayload() {
   const channelState = await updateChannelState()
   const versionInfo = await currentVersionInfo(channelState.channel)
@@ -563,6 +630,53 @@ const server = createServer(async (req, res) => {
       return
     }
 
+    if (req.method === 'GET' && url.pathname === '/v1/rollback') {
+      // Read-only admission preview. It never creates a job; `ofctl rollback`
+      // uses it to learn the only admitted target and to print the same
+      // refusals a real run would hit, including under --dry-run.
+      const interrupted = await store.interruptedBlockingJob()
+      if (interrupted) {
+        fail(
+          res,
+          409,
+          'INTERRUPTED_JOB_UNRESOLVED',
+          `update job ${interrupted.id} (target ${interrupted.targetVersion}) was interrupted mid-update — the deployment may be half-applied. Inspect and repair it, then acknowledge the interruption with POST /v1/jobs/${interrupted.id}/acknowledge-interrupted before rolling back.`
+        )
+        return
+      }
+      if (starting) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          'an update, rollback or configuration job is already active'
+        )
+        return
+      }
+      const activeJob = await store.active()
+      if (activeJob) {
+        fail(
+          res,
+          409,
+          'JOB_ALREADY_RUNNING',
+          `an update, rollback or configuration job is already active (${activeJob.id})`
+        )
+        return
+      }
+      const plan = await evaluateRollbackOpportunity()
+      if (plan.refused) {
+        fail(res, plan.refused.status, plan.refused.code, plan.refused.message)
+        return
+      }
+      ok(res, {
+        targetVersion: plan.targetVersion,
+        fromVersion: plan.fromVersion,
+        sourceJobId: plan.sourceJobId,
+        backupFile: plan.backupFile,
+      })
+      return
+    }
+
     if (req.method === 'POST' && url.pathname === '/v1/rollback') {
       const body = await readJsonBody(req)
       // Rollback is a mutating release operation and shares the same gates as
@@ -599,70 +713,30 @@ const server = createServer(async (req, res) => {
       }
       starting = true
       try {
-        const channelState = await updateChannelState()
-        const versionInfo = await currentVersionInfo(channelState.channel)
-        const sourceJob = latestSucceededUpdateJob(await store.list())
-        const admission = evaluateRollbackAdmission({
+        const plan = await evaluateRollbackOpportunity({
           requestedTarget: typeof body.targetVersion === 'string' ? body.targetVersion : null,
-          latestSucceededJob: sourceJob,
-          currentVersion: versionInfo.version,
         })
-        if (!admission.allowed) {
-          fail(res, 409, admission.code, admission.message)
+        if (plan.refused) {
+          fail(res, plan.refused.status, plan.refused.code, plan.refused.message)
           return
         }
-        if (body.confirmTarget !== admission.targetVersion) {
+        if (body.confirmTarget !== plan.targetVersion) {
           fail(res, 400, 'CONFIRMATION_REQUIRED', 'confirmTarget must exactly match targetVersion')
           return
         }
-        let schema
-        try {
-          schema = await planeSchemaChangedBetweenReleases({
-            git: releaseGit,
-            fromVersion: admission.fromVersion,
-            toVersion: admission.targetVersion,
-          })
-        } catch (error) {
-          const backup = sourceJob.result?.backupFile
-            ? `at ${sourceJob.result.backupFile}`
-            : 'in the updater-state volume'
-          fail(
-            res,
-            409,
-            'ROLLBACK_SCHEMA_UNVERIFIED',
-            `cannot verify whether the plane schema changed between ${admission.targetVersion} and ${admission.fromVersion} (${
-              error instanceof Error ? error.message : String(error)
-            }); refusing to roll back without schema evidence. The pre-upgrade backup recorded by update job ${sourceJob.id} is ${backup}.`
-          )
-          return
-        }
-        if (schema.changed) {
-          fail(
-            res,
-            409,
-            'ROLLBACK_REQUIRES_BACKUP',
-            schemaMigrationRefusalMessage({
-              fromVersion: admission.fromVersion,
-              toVersion: admission.targetVersion,
-              sourceJobId: sourceJob.id,
-              backupFile: sourceJob.result?.backupFile ?? null,
-            })
-          )
-          return
-        }
 
-        const job = await store.create(admission.targetVersion)
+        const job = await store.create(plan.targetVersion)
         job.kind = 'rollback'
-        job.fromVersion = admission.fromVersion
-        job.sourceUpdateJobId = admission.sourceJobId
+        job.fromVersion = plan.fromVersion
+        job.sourceUpdateJobId = plan.sourceJobId
         await store.save(job)
         setImmediate(() => {
           void performRollback(job, store, {
             repoDir,
             composeFile,
             envFile,
-            updateChannel: channelState.channel,
-            sourceJob,
+            updateChannel: plan.channel,
+            sourceJob: plan.sourceJob,
             ...(configRoot === null ? {} : { configRoot }),
           })
         })

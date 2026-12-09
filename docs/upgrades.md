@@ -88,7 +88,21 @@ sudo ofctl upgrade                      # newest eligible release
 sudo ofctl upgrade --to vX.Y.Z          # explicit target
 sudo ofctl upgrade --channel rc         # switch channel, then upgrade
 sudo ofctl upgrade --enable-updater     # enable the update profile first
+sudo ofctl rollback                     # previous release of the latest update
+sudo ofctl rollback --to vX.Y.Z         # assert the recorded target explicitly
 ```
+
+`ofctl rollback` is the terminal path to the operator-triggered rollback job
+described below. It reads the updater's read-only admission preview
+(`GET /v1/rollback`) under the installer lock and the updater-exclusion check,
+prints the only admitted target, and then starts `POST /v1/rollback` with that
+target and its confirmation. `--to` must equal the recorded previous release;
+any other tag is refused before a job starts. Admission refusals — no
+succeeded update job, an active job, an unresolved interrupted job, a moved
+plane schema that requires the pre-upgrade backup, or an unreadable current
+release — are printed unchanged and exit non-zero. `--dry-run` runs the same
+read-only preview and prints the planned action without creating a job. A job
+that ends `FAILED` or `INTERRUPTED` exits non-zero.
 
 The updater's own admission, backup, required-config reconcile, digest
 verification and rollback semantics apply unchanged. If a console-triggered
@@ -558,6 +572,12 @@ POST /v1/rollback
 }
 ```
 
+A read-only `GET /v1/rollback` runs the same gates and returns
+`{targetVersion, fromVersion, sourceJobId, backupFile}` when the rollback is
+admitted, or the same error document a POST would return. It never creates a
+job. `ofctl rollback` uses it to learn the recorded target and to show the
+same refusals under `--dry-run`.
+
 This is deliberately not a general downgrade channel. Admission is:
 
 - the target must be the release recorded by the **latest succeeded update
@@ -601,7 +621,7 @@ The updater sidecar itself is not recreated by a rollback, matching automatic
 rollback's behavior. It keeps running the newer updater image while the rest
 of the deployment returns to the previous release; the image pin and the
 running sidecar therefore disagree until the updater is recreated manually or
-on a later release. `ofctl rollback` and a console action are later slices.
+on a later release. The console action is a later slice.
 
 ## Interrupted jobs and the acknowledgment gate
 

@@ -638,6 +638,37 @@ test('operator rollback is admitted only for the recorded previous release', asy
   assert.ok(job, 'a source update job was seeded')
 })
 
+test('operator rollback preview reports the recorded target without creating a job', async (t) => {
+  const { base, job, stateDir } = await rollbackDeployment(t)
+
+  const preview = await api(base, 'GET', '/v1/rollback')
+  assert.equal(preview.status, 200)
+  assert.equal(preview.body.data.targetVersion, 'v1.0.0')
+  assert.equal(preview.body.data.fromVersion, 'v1.1.0')
+  assert.equal(preview.body.data.sourceJobId, job.id)
+  assert.equal(preview.body.data.backupFile, job.result.backupFile)
+
+  const store = new JobStore(stateDir)
+  assert.equal(await store.active(), null, 'the preview did not create a job')
+})
+
+test('operator rollback preview repeats the admission refusals', async (t) => {
+  const { base } = await rollbackDeployment(t, { seedJob: false })
+
+  const res = await api(base, 'GET', '/v1/rollback')
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'ROLLBACK_UNAVAILABLE')
+})
+
+test('operator rollback preview repeats the schema refusal', async (t) => {
+  const { base, job } = await rollbackDeployment(t, { schemaChanged: true })
+
+  const res = await api(base, 'GET', '/v1/rollback')
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'ROLLBACK_REQUIRES_BACKUP')
+  assert.ok(res.body.error.message.includes(job.result.backupFile))
+})
+
 test('operator rollback refuses an arbitrary downgrade and a wrong confirmation', async (t) => {
   const { base } = await rollbackDeployment(t)
 
