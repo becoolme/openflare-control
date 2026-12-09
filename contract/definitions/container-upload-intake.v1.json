@@ -1,0 +1,77 @@
+{
+  "schemaVersion": 1,
+  "id": "container-upload-intake",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "PATCH /api/v1/teams/{teamId}",
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}",
+      "io": "body",
+      "fields": ["quotas.uploadStorageBytes"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production patchTeamInput zod schema; apps/plane/src/containerUploads.e2e.test.ts verifies explicit byte, zero-disabled and null platform-default quota behavior."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+      "fields": ["bytes", "expiresAt", "sha256", "uploadId"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/containerUploads.e2e.test.ts verifies the exact compressed-byte SHA-256 and byte count, upl_ id shape, expiry response, same-digest retry idempotency, cross-team isolation, authorization and audit metadata. The gzip tar request body is a raw stream, not JSON fields."
+    },
+    {
+      "operation": "GET /api/v1/teams",
+      "method": "GET",
+      "path": "/api/v1/teams",
+      "fields": ["teams[].quotas.uploadStorageBytes"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Team quota mapping is covered through PATCH/update and subsequent upload enforcement in apps/plane/src/containerUploads.e2e.test.ts."
+    },
+    {
+      "operation": "GET /api/v1/teams/{teamId}",
+      "method": "GET",
+      "path": "/api/v1/teams/{teamId}",
+      "fields": ["team.quotas.uploadStorageBytes"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Team quota mapping is covered through PATCH/update and subsequent upload enforcement in apps/plane/src/containerUploads.e2e.test.ts."
+    },
+    {
+      "operation": "PATCH /api/v1/teams/{teamId}",
+      "method": "PATCH",
+      "path": "/api/v1/teams/{teamId}",
+      "fields": ["team.quotas.uploadStorageBytes"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches byte, zero and null values and verifies the resulting upload admission behavior."
+    },
+    {
+      "operation": "POST /api/v1/teams",
+      "method": "POST",
+      "path": "/api/v1/teams",
+      "fields": ["team.quotas.uploadStorageBytes"],
+      "owner": "teams",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates teams and uses their null platform-default upload quota before overriding it."
+    }
+  ]
+}

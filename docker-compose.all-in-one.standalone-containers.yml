@@ -55,11 +55,12 @@
 #                               assignment.json, the runner writes status.json
 #                               (cell-standalone volume, 0700 uid 10001).
 #   /run/openflare/containers   runtime_dir: <tenant>/<container>/<port>.sock,
-#                               owned by the runner, group = of-host's group
-#                               (both run as OF_UID:OF_GID), dirs 0750 /
-#                               sockets 0660. Mounted read-only into of-host:
-#                               connecting to a unix socket needs no write
-#                               access to the mount, only to the socket inode.
+#                               owned by the runner. Runner, of-host and
+#                               of-tcp-ingress all run as OF_UID:OF_GID; dirs
+#                               0750 / sockets 0660. Mounted read-only into
+#                               of-host and of-tcp-ingress: connecting to a
+#                               unix socket needs no write access to the mount,
+#                               only write permission on the socket inode.
 #   /run/of/render-inputs      read-only in the runner (cell-run volume).
 #   /run/openflare/gateway      runner writes map.json (0640); read-only in
 #                               of-container-gateway.
@@ -83,10 +84,10 @@
 # ---- Public TCP ingress (containers-public-tcp-design) -------------------
 #   of-tcp-ingress binds one host port per exposed container port (pool
 #   >= 1024, so no capabilities at all), admits only the exposure's source
-#   CIDRs and relays bytes to the container's bridge address. No TLS is
-#   terminated. Host netns, uid 10001, cap_drop ALL, no-new-privileges, no
-#   Docker socket. With public TCP off the map is always empty: it binds
-#   nothing.
+#   CIDRs and splices bytes to the runner's per-port unix socket (the runner
+#   round-robins to ready container bridge addresses). No TLS is terminated.
+#   Host netns, uid 10001, cap_drop ALL, no-new-privileges, no Docker socket.
+#   With public TCP off the map is always empty: it binds nothing.
 
 x-of-cell-standalone: &of-cell-standalone
   user: '${OF_UID:-10001}:${OF_GID:-10001}'
@@ -192,7 +193,9 @@ services:
       - /run/openflare/network-ingress
 
   # Public TCP ingress. Same image; reads only the runner's public-tcp.json
-  # and dials only container bridge addresses.
+  # and connects only to the runner's per-port unix sockets. The socket tree
+  # is read-only: connect(2) needs write permission on the socket inode,
+  # not write access to the mount.
   of-tcp-ingress:
     <<: *of-cell-standalone
     profiles: ['containers']
@@ -202,6 +205,7 @@ services:
     security_opt: ['no-new-privileges:true']
     read_only: true
     volumes:
+      - cell-standalone-sockets:/run/openflare/containers:ro
       - cell-standalone-public-tcp:/run/openflare/public-tcp:ro
       - cell-standalone-public-tcp-status:/run/openflare/public-tcp-status
     depends_on:

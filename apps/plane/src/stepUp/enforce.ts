@@ -25,8 +25,8 @@
  *  - a member `ofm_` credential (Bearer or legacy Basic) cannot step up, so a
  *    protected action is refused with `methods: []` unless the policy sets
  *    `member_bearer_allowed`;
- *  - the master admin token, API keys (`ofk_`), worker tokens (`ofw_`) and
- *    MCP calls are not enforced here: issuing each of them is itself a
+ *  - the master admin token, API keys (`ofk_`/`ofp_`), worker tokens (`ofw_`)
+ *    and MCP calls are not enforced here: issuing each of them is itself a
  *    protected action (docs/security/authorization-inventory.md).
  *
  * Factor removal and recovery-code regeneration are exempt here because the
@@ -189,8 +189,9 @@ export function stepUpMiddleware(pool: Pool): MiddlewareHandler {
     if (!action || INLINE_PROOF_ACTIONS.has(action.id) || viaMcp(c)) return next()
     const session = c.get('consoleSession')
     const member = c.get('member') as { login?: string } | undefined
-    // Master token, API key and worker token requests: not enforced.
-    if (!session && !member?.login) return next()
+    // Master token, operator/worker API credentials and member API keys are
+    // not enforced: minting each is itself a protected action.
+    if (!session && (!member?.login || c.get('memberApiKey'))) return next()
     const policy = c.get('stepUpPolicy') ?? (await loadStepUpPolicy(pool))
     const required = requiredStepUp(action.id, policy)
     if (!required) return next()

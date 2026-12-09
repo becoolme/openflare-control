@@ -88,6 +88,7 @@ watch(data, (value)=>{
     </div>
     <TeamMonthlyUsage v-if="selectedTeam" :key="selectedTeam" :team="selectedTeam" />
     <SecurityTwoFactor />
+    <SecurityApiKeys />
     <SecuritySessions />
   </main>
 </template>

@@ -209,6 +209,7 @@
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/public-ports",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/restart",
         "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
+        "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/vars/{key}"
@@ -467,6 +468,23 @@
         "POST /api/v1/members",
         "POST /api/v1/members/{login}/rotate",
         "PUT /api/v1/teams/{teamId}/members/{login}"
+      ],
+      "bindings": [],
+      "runtime": [],
+      "inventory": [],
+      "runtimeSchemas": []
+    },
+    {
+      "id": "member-api-keys",
+      "owner": "member-api-keys",
+      "api": [
+        "DELETE /api/v1/auth/member-api-keys/{id}",
+        "DELETE /api/v1/member-api-keys/{id}",
+        "GET /api/v1/auth/member-api-keys",
+        "GET /api/v1/member-api-keys",
+        "GET /api/v1/member-api-keys/policy",
+        "POST /api/v1/auth/member-api-keys",
+        "PUT /api/v1/member-api-keys/policy"
       ],
       "bindings": [],
       "runtime": [],
@@ -854,7 +872,7 @@
         "PUT /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/environment"
       ],
       "bindings": [],
-      "runtime": [],
+      "runtime": ["Json"],
       "inventory": [],
       "runtimeSchemas": [
         "WorkerDesired",
@@ -912,6 +930,7 @@
       "queue-message": ["queues"],
       "queue-response": ["queues"],
       "container-public-tcp-typed": ["containers"],
+      "container-upload-intake": ["containers", "teams"],
       "container-rollback": ["containers"],
       "compose-import-typed": ["containers"],
       "container-exec": ["containers"],
@@ -923,7 +942,8 @@
       "mfa": ["mfa"],
       "tls-verification": ["workers", "containers"],
       "metrics-alert-rules": ["metrics"],
-      "system-advisories": ["system-advisories"]
+      "system-advisories": ["system-advisories"],
+      "member-api-keys": ["member-api-keys"]
     },
     "runtime": {
       "runtime.ack.tailConsumers": ["cells", "workers"],
