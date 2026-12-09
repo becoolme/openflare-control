@@ -60,6 +60,7 @@ maybe('member api keys e2e', () => {
     try {
       json = JSON.parse(text)
     } catch {
+      // ignore: non-JSON responses keep body null; assertions read res.text instead
       json = null
     }
     return { status: res.status, body: json, text }
