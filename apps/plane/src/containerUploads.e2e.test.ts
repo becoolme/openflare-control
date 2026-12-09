@@ -18,6 +18,7 @@ import { MemoryContainerUploadStore, pruneContainerUploads } from './containerUp
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
 const TOKEN = 'container-uploads-token'
+const IMAGE_DIGEST = 'sha256:' + 'd'.repeat(64)
 
 class NoBundles implements BundleStore {
   async put() {
@@ -97,6 +98,8 @@ maybe('container upload intake e2e', () => {
         uploadTtlMs: 60_000,
         uploadStorageBytes: 1_000_000,
       },
+      resolveImageDigest: async (image: string) =>
+        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${IMAGE_DIGEST}`,
     })
   }
 
@@ -157,12 +160,61 @@ maybe('container upload intake e2e', () => {
     return `Bearer ${created.body.data.key.token}`
   }
 
+  async function createContainer(
+    name: string,
+    targetTeam = team,
+    targetCell = cell,
+    target: ReturnType<typeof createApp> = app
+  ): Promise<any> {
+    const res = await call(
+      target,
+      'POST',
+      `/api/v1/cells/${targetCell}/teams/${targetTeam}/containers`,
+      {
+        name,
+        image: 'ghcr.io/acme/api:1.2.3',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instance: 'basic',
+      }
+    )
+    expect(res.status).toBe(201)
+    return res.body.data
+  }
+
+  async function deployUpload(
+    name: string,
+    uploadId: string,
+    source: Record<string, unknown> = {},
+    options: {
+      team?: string
+      cell?: string
+      target?: ReturnType<typeof createApp>
+      auth?: string
+      extraBody?: Record<string, unknown>
+    } = {}
+  ): Promise<any> {
+    return call(
+      options.target ?? app,
+      'POST',
+      `/api/v1/cells/${options.cell ?? cell}/teams/${options.team ?? team}/containers/${name}/deployments`,
+      {
+        ...(options.extraBody ?? {}),
+        source: { upload: uploadId, ...source },
+      },
+      options.auth ?? `Bearer ${TOKEN}`
+    )
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     app = makeApp(true)
     disabledApp = makeApp(false)
     expect((await call(app, 'POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [cell]
+    )
     for (const [id, name] of [
       [team, 'uploads-a'],
       [otherTeam, 'uploads-b'],
@@ -432,6 +484,264 @@ maybe('container upload intake e2e', () => {
         })
       ).status
     ).toBe(200)
+  })
+
+  it('validates deployment source exclusivity and upload build input', async () => {
+    const name = 'build-validation'
+    await createContainer(name)
+    const uploaded = await upload(name, tarGz({ Dockerfile: 'FROM scratch\n' }))
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    const both = await deployUpload(name, uploadId, {}, { extraBody: { image: 'example/app:1' } })
+    expect(both.status).toBe(400)
+    expect((await call(app, 'POST', `${base}/${name}/deployments`, {})).status).toBe(400)
+
+    const invalidSources: Record<string, unknown>[] = [
+      { dockerfile: '/Dockerfile' },
+      { dockerfile: '../Dockerfile' },
+      { dockerfile: 'build/../Dockerfile' },
+      { dockerfile: `bad\u0000Dockerfile` },
+      { target: 'bad target!' },
+      { buildArgs: { '1BAD': 'x' } },
+      { buildArgs: { GOOD: `bad\u0000value` } },
+      { buildArgs: Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`ARG_${i}`, 'x'])) },
+      {
+        buildArgs: Object.fromEntries(
+          Array.from({ length: 17 }, (_, i) => [`ARG_${i}`, 'x'.repeat(4096)])
+        ),
+      },
+    ]
+    for (const source of invalidSources) {
+      const res = await deployUpload(name, uploadId, source)
+      expect(res.status, JSON.stringify(source)).toBe(400)
+    }
+    const builds = await pool.query(
+      `select count(*)::int as n from plane_image_builds b
+         join plane_containers c on c.container_id=b.container_id
+        where c.name=$1`,
+      [name]
+    )
+    expect(builds.rows[0].n).toBe(0)
+  })
+
+  it('enqueues a build without moving the active deployment, then supersedes queued builds', async () => {
+    const name = 'build-demo'
+    const created = await createContainer(name)
+    const activeBefore = created.container.activeDeploymentId
+    const body = tarGz({ Dockerfile: 'FROM scratch\n' })
+    const sha = createHash('sha256').update(body).digest('hex')
+    const uploaded = await upload(name, body)
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    const first = await deployUpload(name, uploadId, {
+      dockerfile: 'docker/Dockerfile.web',
+      target: 'production',
+      buildArgs: { NODE_ENV: 'production' },
+    })
+    expect(first.status).toBe(202)
+    expect(first.body.data.revision).toBeNull()
+    expect(first.body.data.container.activeDeploymentId).toBe(activeBefore)
+    expect(first.body.data.deployment).toMatchObject({
+      active: false,
+      status: 'BUILDING',
+      source: 'upload',
+      sourceRef: sha,
+      error: null,
+    })
+    expect(first.body.data.deployment.buildId).toMatch(/^bld_[0-9a-f]{24}$/)
+    expect(first.body.data.deployment.spec).toBeNull()
+    expect(first.body.data.build).toMatchObject({
+      buildId: first.body.data.deployment.buildId,
+      status: 'QUEUED',
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      dockerfilePath: 'docker/Dockerfile.web',
+      target: 'production',
+      buildArgs: { NODE_ENV: 'production' },
+      sourceKind: 'upload',
+      sourceRef: sha,
+      sourceBytes: body.byteLength,
+    })
+    expect(new Date(first.body.data.build.expiresAt).getTime()).toBeGreaterThan(Date.now())
+
+    const firstBuildId = first.body.data.deployment.buildId
+    const stored = await pool.query(
+      `select d.status as deployment_status, d.spec, d.build_id, b.status as build_status,
+              b.strategy, b.strategy_version, b.dockerfile_path, b.target, b.build_args,
+              b.source_kind, b.source_ref, b.source_bytes, c.active_deployment_id
+         from plane_container_deployments d
+         join plane_image_builds b on b.build_id=d.build_id
+         join plane_containers c on c.container_id=d.container_id
+        where d.deployment_id=$1`,
+      [first.body.data.deployment.deploymentId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      deployment_status: 'BUILDING',
+      spec: null,
+      build_id: firstBuildId,
+      build_status: 'QUEUED',
+      strategy: 'dockerfile',
+      strategy_version: 'dockerfile-v1',
+      dockerfile_path: 'docker/Dockerfile.web',
+      target: 'production',
+      build_args: { NODE_ENV: 'production' },
+      source_kind: 'upload',
+      source_ref: sha,
+      active_deployment_id: activeBefore,
+    })
+
+    const audit = await pool.query(
+      `select details from plane_audit_events where action='container.build.enqueue' and resource_id=$1`,
+      [firstBuildId]
+    )
+    expect(audit.rowCount).toBe(1)
+    expect(audit.rows[0].details).toMatchObject({
+      deploymentId: first.body.data.deployment.deploymentId,
+      buildId: firstBuildId,
+      uploadId,
+      sha256: sha,
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      dockerfilePath: 'docker/Dockerfile.web',
+      buildArgCount: 1,
+    })
+    expect(audit.rows[0].details).not.toHaveProperty('buildArgs')
+
+    const second = await deployUpload(name, uploadId)
+    expect(second.status).toBe(202)
+    const secondBuildId = second.body.data.deployment.buildId
+    expect(secondBuildId).not.toBe(firstBuildId)
+    expect(second.body.data.container.activeDeploymentId).toBe(activeBefore)
+
+    const states = await pool.query(
+      `select b.build_id, b.status as build_status, b.finished_at, d.status as deployment_status
+         from plane_image_builds b join plane_container_deployments d on d.build_id=b.build_id
+        where b.build_id = any($1::text[]) order by b.build_id`,
+      [[firstBuildId, secondBuildId]]
+    )
+    expect(Object.fromEntries(states.rows.map((row) => [row.build_id, row]))).toMatchObject({
+      [firstBuildId]: { build_status: 'SUPERSEDED', deployment_status: 'SUPERSEDED' },
+      [secondBuildId]: { build_status: 'QUEUED', deployment_status: 'BUILDING' },
+    })
+    expect(states.rows.find((row) => row.build_id === firstBuildId).finished_at).toBeTruthy()
+    const containerRow = await pool.query(
+      'select active_deployment_id from plane_containers where container_id=$1',
+      [created.container.containerId]
+    )
+    expect(containerRow.rows[0].active_deployment_id).toBe(activeBefore)
+  })
+
+  it('refuses unknown, cross-team, expired, incapable-cell and disabled-plane build enqueues', async () => {
+    const name = 'build-refusals'
+    await createContainer(name)
+    const uploaded = await upload(name, tarGz({ Dockerfile: 'FROM scratch\n' }))
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    for (const uploadId of ['upl_' + 'a'.repeat(24), 'not-an-upload']) {
+      const unknown = await deployUpload(name, uploadId)
+      expect(unknown.status).toBe(404)
+      expect(unknown.body.error.code).toBe('OF_BUILD_CONTEXT_NOT_FOUND')
+    }
+
+    const other = await upload(name, tarGz({ Dockerfile: 'FROM scratch\n' }), {}, otherTeam)
+    expect(other.status).toBe(201)
+    const crossTeam = await deployUpload(name, other.body.data.uploadId)
+    expect(crossTeam.status).toBe(404)
+    expect(crossTeam.body.error.code).toBe('OF_BUILD_CONTEXT_NOT_FOUND')
+
+    await pool.query(
+      "update plane_container_uploads set expires_at=now()-interval '1 second' where upload_id=$1",
+      [uploadId]
+    )
+    const expired = await deployUpload(name, uploadId)
+    expect(expired.status).toBe(410)
+    expect(expired.body.error.code).toBe('OF_BUILD_CONTEXT_EXPIRED')
+
+    const disabled = await deployUpload(name, 'upl_' + 'b'.repeat(24), {}, { target: disabledApp })
+    expect(disabled.status).toBe(409)
+    expect(disabled.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
+
+    const incapableCell = `upl-nocap-${suffix}`
+    expect((await call(app, 'POST', '/api/v1/cells', { cellId: incapableCell })).status).toBe(201)
+    await pool.query(
+      `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+      [incapableCell]
+    )
+    const incapableName = 'build-refusals-nocap'
+    await createContainer(incapableName, team, incapableCell)
+    const capableUpload = await app.request(
+      `/api/v1/cells/${incapableCell}/teams/${team}/containers/${incapableName}/uploads`,
+      {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/gzip' },
+        body: tarGz({ Dockerfile: 'FROM scratch\n' }) as BodyInit,
+      }
+    )
+    expect(capableUpload.status).toBe(201)
+    const capableUploadId = (await capableUpload.json()).data.uploadId
+    await pool.query(`update plane_cells set capabilities='{}'::jsonb where cell_id=$1`, [
+      incapableCell,
+    ])
+    const incapable = await deployUpload(
+      incapableName,
+      capableUploadId,
+      {},
+      { cell: incapableCell }
+    )
+    expect(incapable.status).toBe(409)
+    expect(incapable.body.error.code).toBe('standalone_containers_unsupported')
+
+    const builds = await pool.query(
+      `select count(*)::int as n from plane_image_builds b
+         join plane_containers c on c.container_id=b.container_id
+        where c.name = any($1::text[])`,
+      [[name, incapableName]]
+    )
+    expect(builds.rows[0].n).toBe(0)
+  })
+
+  it('extends upload expiry while its build is non-terminal and sweeps it after failure', async () => {
+    const name = 'build-retention'
+    await createContainer(name)
+    const uploaded = await upload(name, tarGz({ Dockerfile: 'FROM scratch\n' }))
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+    const enqueued = await deployUpload(name, uploadId)
+    expect(enqueued.status).toBe(202)
+    const buildId = enqueued.body.data.deployment.buildId
+
+    await pool.query(
+      "update plane_container_uploads set expires_at=now()-interval '1 second' where upload_id=$1",
+      [uploadId]
+    )
+    await pruneContainerUploads(pool, objectStore, 100)
+    const retained = await pool.query(
+      'select expires_at from plane_container_uploads where upload_id=$1',
+      [uploadId]
+    )
+    expect(retained.rowCount).toBe(1)
+    expect(new Date(retained.rows[0].expires_at).getTime()).toBeGreaterThan(Date.now() + 5 * 60_000)
+    expect(await objectStore.get(uploadId)).not.toBeNull()
+
+    await pool.query(
+      `update plane_image_builds
+          set status='FAILED', error_code='BUILD_FAILED', finished_at=now(), updated_at=now()
+        where build_id=$1`,
+      [buildId]
+    )
+    await pool.query(
+      "update plane_container_uploads set expires_at=now()-interval '1 second' where upload_id=$1",
+      [uploadId]
+    )
+    await pruneContainerUploads(pool, objectStore, 100)
+    const swept = await pool.query('select 1 from plane_container_uploads where upload_id=$1', [
+      uploadId,
+    ])
+    expect(swept.rowCount).toBe(0)
+    expect(await objectStore.get(uploadId)).toBeNull()
   })
 
   it('replaces expired same-digest rows transactionally and the TTL sweep removes objects and orphans', async () => {

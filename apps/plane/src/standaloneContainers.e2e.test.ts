@@ -428,7 +428,7 @@ maybe('standalone containers e2e', () => {
       error: 'DNS resolution failed (ENOTFOUND): the hostname does not resolve',
       certExpiresAt: null,
     })
-    const res = await call('POST', `${base}/shop/deployments`, {})
+    const res = await call('POST', `${base}/shop/deployments`, { image: 'ghcr.io/acme/api:1.2.3' })
     expect(res.status).toBe(201)
     expect(res.body.data.container.status).toBe('ACTIVE')
     const deploymentId = res.body.data.deployment.deploymentId

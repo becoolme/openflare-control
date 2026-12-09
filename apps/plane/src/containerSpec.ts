@@ -99,7 +99,7 @@ export const envValue = z
   .string()
   .refine((v) => Buffer.byteLength(v) <= OF_MAX_CONTAINER_ENV_VALUE_BYTES, 'value too large')
 
-const imageRef = z
+export const containerImageRef = z
   .string()
   .min(1)
   .max(512)
@@ -167,7 +167,7 @@ export const domainEntry = z.object({ hostname: z.string().min(1).max(253), port
 
 /** Fields that shape a deployment; shared by POST and PATCH. */
 const specFields = {
-  image: imageRef,
+  image: containerImageRef,
   imageCredentialRef: credentialRef.nullable().optional(),
   command: argv.nullable().optional(),
   args: argv.nullable().optional(),

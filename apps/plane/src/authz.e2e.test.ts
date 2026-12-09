@@ -420,6 +420,31 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('upload-backed container deployments: containers authorization boundary', () => {
+    it('rejects other-team members, viewers and non-write keys before enqueue', async () => {
+      const path = `/api/v1/cells/${CELL}/teams/authz-a/containers/buildapp/deployments`
+      const body = { source: { upload: `upl_${'a'.repeat(24)}` } }
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('POST', path, auth, body)
+        expect(res.status, who).toBe(403)
+      }
+
+      await pool.query(
+        `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
+        [CELL]
+      )
+      const writeKey = await key(['containers:write'])
+      const res = await call('POST', path, writeKey, body)
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+    })
+  })
+
   describe('container upload detection preview: same authorization as upload', () => {
     const path = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/uploads/` +
