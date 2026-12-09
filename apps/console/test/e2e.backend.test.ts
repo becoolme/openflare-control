@@ -768,9 +768,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       expect(refused.status, path).toBe(403)
       const body = await refused.json()
       expect(body.error.code).toBe('OF_MEMBER_CREDENTIAL_REQUIRES_SESSION')
-      expect(body.error.message).toMatch(
-        /Sign in to the console, or ask an administrator for the narrowest credential/
-      )
+      expect(body.error.message).toMatch(/create a member API key \(ofp_\) in Security settings/)
     }
     // Signing in with the credential still works; it then asks for the factor.
     const pending = await fetch(`${base}/api/v1/auth/sign-in`, {

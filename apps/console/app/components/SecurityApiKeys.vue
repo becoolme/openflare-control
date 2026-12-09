@@ -1,0 +1,352 @@
+<script setup lang="ts">
+/** Member API keys (`ofp_`): the member's self-service automation credentials.
+ * Creation goes through the normal console API helper, so a required fresh
+ * second-factor confirmation opens the shared step-up dialog automatically. */
+interface MemberApiKey {
+  id: string
+  label: string
+  prefix: string
+  scopes: string[]
+  teams: string[] | null
+  createdAt: string | null
+  expiresAt: string | null
+  revokedAt: string | null
+  lastUsedAt: string | null
+}
+interface MemberApiKeyPolicy {
+  enabled: boolean
+  maxExpiryDays: number
+  maxKeysPerMember: number
+}
+interface KeyListResponse {
+  keys: MemberApiKey[]
+  policy: MemberApiKeyPolicy
+  requiresPassword: boolean
+}
+interface TeamInfo {
+  teamId: string
+  role: 'viewer' | 'deployer'
+}
+
+const RESOURCE_SCOPES = [
+  'workers',
+  'teams',
+  'containers',
+  'kv',
+  'r2',
+  'd1',
+  'queues',
+  'projects',
+  'notifications',
+] as const
+
+const keys = ref<MemberApiKey[]>([])
+const teams = ref<TeamInfo[]>([])
+const policy = ref<MemberApiKeyPolicy | null>(null)
+const requiresPassword = ref(false)
+const loaded = ref(false)
+const busy = ref(false)
+const error = ref('')
+const note = ref('')
+const label = ref('')
+const expiryDays = ref(90)
+const password = ref('')
+const restrictTeams = ref(false)
+const selectedTeams = ref<string[]>([])
+const restrictScopes = ref(false)
+const selectedScopes = ref<string[]>([])
+const createdToken = ref('')
+
+async function reload() {
+  const data = await consoleApi<KeyListResponse>('/api/v1/auth/member-api-keys')
+  keys.value = data.keys
+  policy.value = data.policy
+  requiresPassword.value = data.requiresPassword
+  expiryDays.value = Math.min(expiryDays.value, data.policy.maxExpiryDays)
+  loaded.value = true
+}
+async function loadTeams() {
+  const data = await consoleApi<{ teams: TeamInfo[] }>('/api/v1/identity/workers')
+  teams.value = data.teams
+  selectedTeams.value = data.teams.map((team) => team.teamId)
+}
+async function run(action: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  note.value = ''
+  try {
+    await action()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    busy.value = false
+  }
+}
+onMounted(() => void run(async () => Promise.all([reload(), loadTeams()]).then(() => undefined)))
+
+const expiryUseable = computed(() => {
+  const max = policy.value?.maxExpiryDays ?? 90
+  return Number.isInteger(expiryDays.value) && expiryDays.value >= 1 && expiryDays.value <= max
+})
+const scopesValid = computed(() => !restrictScopes.value || selectedScopes.value.length > 0)
+const canCreate = computed(
+  () =>
+    !busy.value &&
+    policy.value?.enabled === true &&
+    label.value.trim().length > 0 &&
+    expiryUseable.value &&
+    scopesValid.value &&
+    (!requiresPassword.value || password.value.length > 0)
+)
+
+function scopeToggle(scope: string, checked: boolean) {
+  selectedScopes.value = checked
+    ? [...new Set([...selectedScopes.value, scope])]
+    : selectedScopes.value.filter((item) => item !== scope)
+}
+function teamToggle(team: string, checked: boolean) {
+  selectedTeams.value = checked
+    ? [...new Set([...selectedTeams.value, team])]
+    : selectedTeams.value.filter((item) => item !== team)
+}
+function createKey() {
+  return run(async () => {
+    const expiresAt = new Date(Date.now() + expiryDays.value * 86_400_000).toISOString()
+    const created = await consoleApi<{ key: MemberApiKey & { token: string } }>(
+      '/api/v1/auth/member-api-keys',
+      {
+        method: 'POST',
+        body: {
+          label: label.value.trim(),
+          expiresAt,
+          ...(restrictTeams.value ? { teamIds: selectedTeams.value } : {}),
+          ...(restrictScopes.value ? { scopes: selectedScopes.value } : {}),
+          ...(requiresPassword.value ? { password: password.value } : {}),
+        },
+      }
+    )
+    createdToken.value = created.key.token
+    label.value = ''
+    password.value = ''
+    note.value = 'API key created. Copy it now; it will not be shown again.'
+    await reload()
+  })
+}
+function revokeKey(key: MemberApiKey) {
+  return run(async () => {
+    await consoleApi(`/api/v1/auth/member-api-keys/${encodeURIComponent(key.id)}`, {
+      method: 'DELETE',
+    })
+    note.value = `Revoked ${key.label}.`
+    await reload()
+  })
+}
+async function copyToken() {
+  await navigator.clipboard.writeText(createdToken.value)
+  note.value = 'API key copied.'
+}
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—')
+const scopeText = (key: MemberApiKey) =>
+  key.scopes.includes('*') ? 'All resource scopes' : key.scopes.join(', ')
+const teamText = (key: MemberApiKey) =>
+  key.teams === null ? 'All my teams' : key.teams.join(', ') || 'No teams'
+</script>
+
+<template>
+  <section class="card pnl" data-test="security-api-keys">
+    <header class="pnl-h"
+      ><h3 class="pnl-t">API keys</h3
+      ><span class="pnl-sub"
+        >Personal credentials for automation, limited to your current membership</span
+      ></header
+    >
+    <p v-if="error" class="pnl-note" role="alert" style="color: var(--err)">{{ error }}</p>
+    <p v-else-if="note" class="pnl-note" role="status">{{ note }}</p>
+    <UiSkeleton v-if="!loaded && !error" :lines="2" />
+    <template v-else>
+      <UiBanner v-if="policy && !policy.enabled" tone="warn" icon="warn"
+        >Member API keys are disabled by the operator policy.</UiBanner
+      >
+      <div v-if="createdToken" class="created-key" data-test="created-member-api-key">
+        <div class="pnl-note"
+          ><strong>Copy this key now.</strong> It is shown once and only its hash is stored.</div
+        >
+        <div class="created-key-row"
+          ><code class="mono">{{ createdToken }}</code
+          ><UiButton size="sm" @click="copyToken">Copy</UiButton
+          ><UiButton size="sm" @click="createdToken = ''">Hide</UiButton></div
+        >
+      </div>
+
+      <form class="pnl-form key-form" data-test="member-api-key-create" @submit.prevent="createKey">
+        <div class="control-row">
+          <label class="control-field"
+            >Label<input
+              v-model="label"
+              class="inp"
+              name="member-api-key-label"
+              maxlength="80"
+              placeholder="deploy automation"
+              required
+          /></label>
+          <label class="control-field"
+            >Expires in days<input
+              v-model.number="expiryDays"
+              class="inp"
+              name="member-api-key-expiry-days"
+              type="number"
+              min="1"
+              :max="policy?.maxExpiryDays ?? 90"
+              required
+          /></label>
+        </div>
+        <label v-if="requiresPassword" class="control-field"
+          >Current member credential<input
+            v-model="password"
+            class="inp mono"
+            name="member-api-key-password"
+            type="password"
+            autocomplete="current-password"
+            maxlength="256"
+            required
+        /></label>
+        <div class="key-limits">
+          <label class="check"
+            ><input v-model="restrictTeams" type="checkbox" /> Restrict teams</label
+          >
+          <div v-if="restrictTeams" class="checks">
+            <label v-for="team in teams" :key="team.teamId" class="check"
+              ><input
+                :checked="selectedTeams.includes(team.teamId)"
+                type="checkbox"
+                @change="teamToggle(team.teamId, ($event.target as HTMLInputElement).checked)"
+              />
+              {{ team.teamId }}</label
+            >
+          </div>
+          <label class="check"
+            ><input v-model="restrictScopes" type="checkbox" /> Restrict scopes</label
+          >
+          <div v-if="restrictScopes" class="checks scope-checks">
+            <template v-for="resource in RESOURCE_SCOPES" :key="resource">
+              <label class="check"
+                ><input
+                  :checked="selectedScopes.includes(`${resource}:read`)"
+                  type="checkbox"
+                  @change="
+                    scopeToggle(`${resource}:read`, ($event.target as HTMLInputElement).checked)
+                  "
+                />
+                {{ resource }}:read</label
+              >
+              <label class="check"
+                ><input
+                  :checked="selectedScopes.includes(`${resource}:write`)"
+                  type="checkbox"
+                  @change="
+                    scopeToggle(`${resource}:write`, ($event.target as HTMLInputElement).checked)
+                  "
+                />
+                {{ resource }}:write</label
+              >
+            </template>
+          </div>
+        </div>
+        <div class="control-row">
+          <UiButton
+            variant="primary"
+            type="submit"
+            data-test="member-api-key-submit"
+            :disabled="!canCreate"
+            >Create API key</UiButton
+          >
+          <span class="pnl-note" v-if="policy"
+            >At most {{ policy.maxKeysPerMember }} active keys; expiry at most
+            {{ policy.maxExpiryDays }} days.</span
+          >
+        </div>
+      </form>
+
+      <div v-if="keys.length" style="overflow-x: auto">
+        <table class="tbl" style="width: 100%; min-width: 720px">
+          <thead
+            ><tr
+              ><th>Label</th><th>Key</th><th>Teams</th><th>Scopes</th><th>Expires</th
+              ><th>Last used</th><th></th></tr
+          ></thead>
+          <tbody>
+            <tr v-for="key in keys" :key="key.id" :data-member-api-key="key.id">
+              <td>{{ key.label }} <UiBadge v-if="key.revokedAt" tone="warn">revoked</UiBadge></td>
+              <td class="mono">{{ key.prefix }}…</td>
+              <td>{{ teamText(key) }}</td>
+              <td>{{ scopeText(key) }}</td>
+              <td>{{ when(key.expiresAt) }}</td>
+              <td>{{ when(key.lastUsedAt) }}</td>
+              <td style="text-align: right"
+                ><UiButton
+                  v-if="!key.revokedAt"
+                  size="sm"
+                  data-test="revoke-member-api-key"
+                  :disabled="busy"
+                  @click="revokeKey(key)"
+                  >Revoke</UiButton
+                ></td
+              >
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p v-else class="pnl-note">No member API keys yet.</p>
+      <p class="pnl-note"
+        >A key can only use teams and permissions you currently have. Removing you from a team or
+        changing your role applies to existing keys immediately.</p
+      >
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.key-form,
+.key-limits {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.key-limits {
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-left: 20px;
+}
+.scope-checks {
+  max-height: 150px;
+  overflow: auto;
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.created-key {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--ok);
+  border-radius: 8px;
+  margin-bottom: 12px;
+}
+.created-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+</style>

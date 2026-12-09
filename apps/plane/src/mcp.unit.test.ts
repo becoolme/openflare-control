@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createAdminApp } from './admin/index.js'
 import { buildManagementCatalog } from './mcp/catalog.js'
+import { classifyManagementCredential } from './mcp/principal.js'
 import {
   MCP_OPERATION_DECISIONS,
   OPENAPI_EXCLUDED_EXTENSION,
@@ -19,6 +20,14 @@ const adminDeps = {
   pool: {} as never,
   secrets: { encrypt: (v: string) => v, decrypt: (v: string) => v },
 }
+
+describe('MCP credential classification', () => {
+  it('does not accept member API keys as delegated MCP credentials', async () => {
+    await expect(
+      classifyManagementCredential(adminDeps as never, `ofp_${'0'.repeat(48)}`)
+    ).resolves.toBeNull()
+  })
+})
 
 describe('MCP management catalog', () => {
   it('is generated from the real Hono management routes', () => {

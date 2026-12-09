@@ -31,6 +31,7 @@ import {
 export const AUDIT_ACTOR_KINDS = [
   'admin',
   'api_key',
+  'member_key',
   'mcp',
   'member',
   'worker_token',
@@ -234,6 +235,7 @@ function claimedActor(header: string): AuditActor {
   if (header.startsWith('Session ')) return { kind: 'member', id: '' }
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (token.startsWith('ofk_')) return { kind: 'api_key', id: '' }
+  if (token.startsWith('ofp_')) return { kind: 'member_key', id: '' }
   if (token.startsWith('ofm_')) return { kind: 'member', id: '' }
   if (token.startsWith('ofw_')) return { kind: 'worker_token', id: '' }
   if (token) return { kind: 'admin', id: '' }
@@ -503,6 +505,14 @@ async function failedCredentialActor(
     } = await pool.query('select id from plane_api_keys where token_hash=$1', [sha256(token)]))
     if (found)
       return { actor: { kind: 'api_key', id: String(found.id) }, reason: 'revoked_or_expired' }
+  } else if (/^ofp_[0-9a-f]{48}$/.test(token)) {
+    ;({
+      rows: [found],
+    } = await pool.query('select id from plane_member_api_keys where token_hash=$1', [
+      sha256(token),
+    ]))
+    if (found)
+      return { actor: { kind: 'member_key', id: String(found.id) }, reason: 'revoked_or_expired' }
   } else if (/^ofm_[0-9a-f]{64}$/.test(token)) {
     ;({
       rows: [found],

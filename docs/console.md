@@ -155,10 +155,20 @@ change it (for a member, rotate the member credential).
 Once a member turns on two-factor authentication, the member credential only
 signs in here. API calls with it as a Bearer token get
 `403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, the MCP authorize page refuses
-it, and MCP clients authorized with it are disconnected. For scripts, ask the
-administrator for the narrowest credential instead: a worker token (`ofw_`)
-for one worker, or an API key (`ofk_`) limited to the scopes needed.
+it, and MCP clients authorized with it are disconnected. For scripts, create a member API key (`ofp_`) in the **API keys** panel,
+limited to the teams and scopes needed.
 API keys and the admin token are not asked for a code.
+
+#### Member API keys
+
+Members manage personal automation keys in Workspace → Security → **API keys**.
+Creation asks for the current member credential when the member has no second
+factor; with a factor it requires a verified session and may ask for the shared
+step-up confirmation. The plaintext `ofp_` key is shown once. Keys require an
+expiry and can be restricted to a subset of the member's teams and resource
+scopes. They never become broader than the member's current access, and
+revoking a key, removing a team, changing a role or disabling/resetting the
+member takes effect immediately.
 
 #### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
 
