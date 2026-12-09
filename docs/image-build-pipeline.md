@@ -48,7 +48,8 @@ Out of scope for this phase, tracked separately:
 - Console drag-and-drop upload (#386).
 - Framework detection and generated Dockerfiles (#393).
 - Compose `build:` support (#361).
-- App preview deployments (#387).
+- App preview deployments (#387; design in
+  [previews.md](previews.md#container-app-previews-design)).
 - Shared or remote build cache design (#360).
 - User-owned external registries as a push target.
 - Multi-architecture image builds and image signing.
@@ -994,6 +995,7 @@ actually deploy.
 - GitHub-sourced apps: #385.
 - Console drag-and-drop: #386.
 - Compose `build:`: #361.
-- App previews: #387.
+- App previews: #387, designed in
+  [previews.md](previews.md#container-app-previews-design).
 - Build-minute billing and public usage reporting: the quota counters exist,
   but a public metric and invoice path are separate.

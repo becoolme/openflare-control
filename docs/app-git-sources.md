@@ -43,8 +43,9 @@ In scope for this design:
 Out of scope for this document, tracked separately:
 
 - Implementation changes; this document only fixes the design.
-- App preview deployments (#387). Existing pull request previews remain
-  Worker-only.
+- App preview deployments (#387); their design lives in
+  [previews.md](previews.md#container-app-previews-design). Existing pull
+  request previews remain Worker-only in implementation.
 - Framework detection and generated Dockerfiles (#393), beyond preserving the
   strategy hook.
 - Shared or remote build cache design (#360). Cache ownership and secret
@@ -841,8 +842,9 @@ container before the image build pipeline itself is functional.
 
 ## 15. Deliberate follow-ups
 
-- App preview deployments reuse this checkout boundary but need separate cost,
-  hostname, approval and teardown design (#387).
+- App preview deployments reuse this checkout boundary; their cost, hostname,
+  approval and teardown design is in
+  [previews.md](previews.md#container-app-previews-design).
 - Generated Dockerfile strategies use the same strategy hook (#393).
 - Submodule and Git LFS support require explicit object-pinning design before
   either is enabled.
