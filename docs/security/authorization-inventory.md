@@ -516,6 +516,26 @@ only the container name, SHA-256, byte count, expiry and retry flag. The route
 is closed with `409 OF_IMAGE_BUILDS_DISABLED` unless `PLANE_IMAGE_BUILDS=1`.
 Pinned by `containerUploads.e2e.test.ts`.
 
+## Container upload detection preview
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview`
+uses the same authorization as the upload route, even though it is a GET: the
+API key needs `containers:write`, and a member must be a `deployer` of the team
+in the URL with `allow_member_container_deploy` enabled. Viewers, other-team
+members, worker tokens and read-only or non-container keys are refused. The
+upload id is resolved within the team, cell and container name from the URL; an
+upload id owned by another team or container is `404 OF_BUILD_CONTEXT_NOT_FOUND`,
+so the refusal does not reveal whether it exists. An expired upload is
+`410 OF_BUILD_CONTEXT_EXPIRED` and the route is closed with
+`409 OF_IMAGE_BUILDS_DISABLED` unless `PLANE_IMAGE_BUILDS=1`.
+
+The route streams the stored gzip tar through a bounded parser and captures only
+the detector's allowlisted root files plus the root `Dockerfile`; it never
+extracts the archive to disk. Malformed input is `400 OF_BUILD_CONTEXT_INVALID`
+and an archive that exceeds the expanded-byte or entry caps is
+`413 OF_BUILD_CONTEXT_TOO_LARGE`. Pinned by `containerUploads.e2e.test.ts`,
+`containerUploadDetection.test.ts` and `authz.e2e.test.ts`.
+
 ## Container exec
 
 `/api/v1/cells/:cellId/teams/:teamId/containers/:name/exec` (start, list) and

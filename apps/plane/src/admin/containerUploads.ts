@@ -10,7 +10,9 @@ import { Readable } from 'node:stream'
 import { OfControlError } from 'openflare-control'
 import type { PoolClient } from 'pg'
 import { containerName } from '../containerSpec.js'
+import { ContainerUploadArchiveError, detectUploadedAppBuild } from '../containerUploadDetection.js'
 import {
+  CONTAINER_UPLOAD_ID_SHAPE,
   ContainerUploadTooLargeError,
   DEFAULT_CONTAINER_UPLOAD_MAX_BYTES,
   DEFAULT_CONTAINER_UPLOAD_STORAGE_BYTES,
@@ -234,4 +236,75 @@ export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
     for (const key of cleanup) await store.delete(key)
     return c.json({ data: mapUpload(row) }, 201)
   })
+
+  // Detection preview reads the same team/cell/container-scoped upload row and
+  // applies the same upload authorization (containers:write, deployer with
+  // member deploys enabled) even though the HTTP method is a read. The bytes
+  // are streamed through the tar parser; nothing is extracted to disk.
+  app.get(
+    '/api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview',
+    async (c) => {
+      assertUploadsEnabled(deps)
+      const store = deps.containerUploadStore
+      if (!store) {
+        throw new OfControlError(
+          503,
+          'Container upload object store is not configured',
+          'OF_BUILD_CONTEXT_STORE_UNAVAILABLE'
+        )
+      }
+      const { cellId: cell, teamId: team, name: rawName, uploadId } = c.req.param()
+      const name = parse(containerName, rawName)
+      await requireTeam(deps, team)
+      if (!CONTAINER_UPLOAD_ID_SHAPE.test(uploadId)) {
+        throw new OfControlError(
+          404,
+          'Build context upload not found',
+          'OF_BUILD_CONTEXT_NOT_FOUND'
+        )
+      }
+
+      const result = await deps.pool.query(
+        `select status, expires_at, storage_key
+           from plane_container_uploads
+          where upload_id=$1 and team_id=$2 and cell_id=$3 and container_name=$4`,
+        [uploadId, team, cell, name]
+      )
+      const row = result.rows[0] as UploadRow | undefined
+      // A missing row also covers an upload id from another team or container:
+      // those queries never see the row, so the refusal does not leak existence.
+      if (!row) {
+        throw new OfControlError(
+          404,
+          'Build context upload not found',
+          'OF_BUILD_CONTEXT_NOT_FOUND'
+        )
+      }
+      if (row.status === 'EXPIRED' || new Date(String(row.expires_at)).getTime() <= Date.now()) {
+        throw new OfControlError(
+          410,
+          'Build context upload has expired',
+          'OF_BUILD_CONTEXT_EXPIRED'
+        )
+      }
+
+      const source = await store.open(s(String(row.storage_key)))
+      if (!source) {
+        throw new OfControlError(
+          410,
+          'Build context upload has expired',
+          'OF_BUILD_CONTEXT_EXPIRED'
+        )
+      }
+      try {
+        return c.json({ data: await detectUploadedAppBuild(source) })
+      } catch (error) {
+        if (!(error instanceof ContainerUploadArchiveError)) throw error
+        if (error.failure === 'too-large') {
+          throw new OfControlError(413, error.message, 'OF_BUILD_CONTEXT_TOO_LARGE')
+        }
+        throw new OfControlError(400, error.message, 'OF_BUILD_CONTEXT_INVALID')
+      }
+    }
+  )
 }

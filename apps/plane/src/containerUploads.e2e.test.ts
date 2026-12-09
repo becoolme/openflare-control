@@ -31,6 +31,44 @@ class NoBundles implements BundleStore {
 const payload = (label: string): Buffer =>
   gzipSync(Buffer.from(`tar-ish:${label}:${randomBytes(8).toString('hex')}`))
 
+function octal(value: number, width: number): string {
+  return value.toString(8).padStart(width - 1, '0') + '\0'
+}
+
+function tarBlock(name: string, content: string): Buffer {
+  const bytes = Buffer.from(content)
+  const block = Buffer.alloc(512)
+  block.write(name, 0, 100, 'utf8')
+  block.write(octal(0o644, 8), 100, 'ascii')
+  block.write(octal(0, 8), 108, 'ascii')
+  block.write(octal(0, 8), 116, 'ascii')
+  block.write(octal(bytes.byteLength, 12), 124, 'ascii')
+  block.write(octal(0, 12), 136, 'ascii')
+  block.write('        ', 148, 'ascii')
+  block.write('0', 156, 'ascii')
+  block.write('ustar\0', 257, 'ascii')
+  block.write('00', 263, 'ascii')
+  let sum = 0
+  for (const byte of block) sum += byte
+  block.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 'ascii')
+  return block
+}
+
+function tarGz(files: Record<string, string>): Buffer {
+  const blocks: Buffer[] = []
+  for (const [name, content] of Object.entries(files)) {
+    const bytes = Buffer.from(content)
+    blocks.push(tarBlock(name, content))
+    if (bytes.byteLength > 0) {
+      const padded = Buffer.alloc(Math.ceil(bytes.byteLength / 512) * 512)
+      bytes.copy(padded)
+      blocks.push(padded)
+    }
+  }
+  blocks.push(Buffer.alloc(1024))
+  return gzipSync(Buffer.concat(blocks))
+}
+
 maybe('container upload intake e2e', () => {
   let pool: Pool
   let app: ReturnType<typeof createApp>
@@ -95,6 +133,22 @@ maybe('container upload intake e2e', () => {
     )
     const text = await res.text()
     return { status: res.status, body: text ? JSON.parse(text) : null }
+  }
+
+  async function preview(
+    name: string,
+    uploadId: string,
+    targetTeam = team,
+    target: ReturnType<typeof createApp> = app,
+    auth = `Bearer ${TOKEN}`
+  ): Promise<any> {
+    return call(
+      target,
+      'GET',
+      `/api/v1/cells/${cell}/teams/${targetTeam}/containers/${name}/uploads/${uploadId}/detection-preview`,
+      undefined,
+      auth
+    )
   }
 
   async function apiKey(scopes: string[]): Promise<string> {
@@ -215,10 +269,112 @@ maybe('container upload intake e2e', () => {
     const memberAuth = `Bearer ${member.body.data.credential}`
     expect((await upload('member-denied', body, {}, team, memberAuth)).status).toBe(403)
     expect(
+      (await preview('member-denied', 'upl_' + 'a'.repeat(24), team, app, memberAuth)).status
+    ).toBe(403)
+    expect(
       (await call(app, 'PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: true }))
         .status
     ).toBe(200)
     expect((await upload('member-ok', body, {}, team, memberAuth)).status).toBe(201)
+    const memberContext = await upload(
+      'member-detect',
+      tarGz({ 'package.json': JSON.stringify({ dependencies: { vite: '^6.0.0' } }) }),
+      {},
+      team,
+      memberAuth
+    )
+    expect(memberContext.status).toBe(201)
+    expect(
+      (await preview('member-detect', memberContext.body.data.uploadId, team, app, memberAuth))
+        .status
+    ).toBe(200)
+  })
+
+  it('streams an uploaded context and returns the same generated plan as a build', async () => {
+    const body = tarGz({
+      'package.json': JSON.stringify({
+        scripts: { build: 'next build', start: 'next start' },
+        dependencies: { next: '^15.0.0' },
+      }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+      'src/index.ts': 'export const value = 1\n',
+    })
+    const uploaded = await upload('detect', body)
+    expect(uploaded.status).toBe(201)
+
+    const res = await preview('detect', uploaded.body.data.uploadId)
+    expect(res.status).toBe(200)
+    expect(res.body.data.dockerfilePresent).toBe(false)
+    expect(res.body.data.portHint).toBe(3000)
+    expect(res.body.data.portHintSource).toBe('detection')
+    expect(res.body.data.plan.ok).toBe(true)
+    expect(res.body.data.plan.plan.detection.framework).toBe('next')
+    expect(res.body.data.plan.plan.detection.packageManager).toBe('pnpm')
+  })
+
+  it('reports a root Dockerfile and its EXPOSE port', async () => {
+    const uploaded = await upload(
+      'detect-dockerfile',
+      tarGz({
+        Dockerfile: 'FROM node:22-alpine\nEXPOSE 4567\nCMD ["node", "index.js"]\n',
+        'index.js': 'console.log("ok")\n',
+      })
+    )
+    expect(uploaded.status).toBe(201)
+
+    const res = await preview('detect-dockerfile', uploaded.body.data.uploadId)
+    expect(res.status).toBe(200)
+    expect(res.body.data.dockerfilePresent).toBe(true)
+    expect(res.body.data.plan.plan.strategy).toBe('dockerfile')
+    expect(res.body.data.portHint).toBe(4567)
+    expect(res.body.data.portHintSource).toBe('dockerfile')
+  })
+
+  it('refuses cross-team, unknown and expired upload ids', async () => {
+    const uploaded = await upload('scoped', tarGz({ 'package.json': '{}' }))
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    const crossTeam = await preview('scoped', uploadId, otherTeam)
+    expect(crossTeam.status).toBe(404)
+    expect(crossTeam.body.error.code).toBe('OF_BUILD_CONTEXT_NOT_FOUND')
+
+    const unknown = await preview('scoped', 'upl_' + 'a'.repeat(24))
+    expect(unknown.status).toBe(404)
+    expect(unknown.body.error.code).toBe('OF_BUILD_CONTEXT_NOT_FOUND')
+
+    await pool.query(
+      "update plane_container_uploads set expires_at=now()-interval '1 second' where upload_id=$1",
+      [uploadId]
+    )
+    const expired = await preview('scoped', uploadId)
+    expect(expired.status).toBe(410)
+    expect(expired.body.error.code).toBe('OF_BUILD_CONTEXT_EXPIRED')
+  })
+
+  it('returns typed errors for malformed archives and the feature gate', async () => {
+    const uploaded = await upload('malformed', payload('not-a-tar'))
+    expect(uploaded.status).toBe(201)
+    const malformed = await preview('malformed', uploaded.body.data.uploadId)
+    expect(malformed.status).toBe(400)
+    expect(malformed.body.error.code).toBe('OF_BUILD_CONTEXT_INVALID')
+
+    const disabled = await preview('malformed', uploaded.body.data.uploadId, team, disabledApp)
+    expect(disabled.status).toBe(409)
+    expect(disabled.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
+  })
+
+  it('keeps the upload write requirement for the read preview', async () => {
+    const uploaded = await upload('preview-auth', tarGz({ 'package.json': '{}' }))
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    const readKey = await apiKey(['containers:read'])
+    expect((await preview('preview-auth', uploadId, team, app, readKey)).status).toBe(403)
+    const workersKey = await apiKey(['workers:write'])
+    expect((await preview('preview-auth', uploadId, team, app, workersKey)).status).toBe(403)
+    const writeKey = await apiKey(['containers:write'])
+    expect((await preview('preview-auth', uploadId, team, app, writeKey)).status).toBe(200)
   })
 
   it('enforces team upload storage quota, including zero as disabled', async () => {
