@@ -669,7 +669,30 @@ validate_tls_bind_input_or_die() {
   fi
 }
 
+# Render the exact runner flag vector implied by persisted installer state.
+# This string is operator-facing evidence in summaries and doctor output; the
+# compose entrypoint remains the executable authority.
+standalone_runner_flags_for() {
+  local runtime=$1
+  local enforce_quota=${2:-0}
+  local flags="--runtime $runtime"
+  [[ $runtime == runc ]] && flags="$flags --allow-runc-single-owner"
+  [[ $enforce_quota == 1 ]] && flags="$flags --enforce-disk-quota"
+  printf '%s' "$flags"
+}
+
+validate_trust_mode_input_or_die() {
+  case ${OPENFLARE_TRUST_MODE:-single-owner} in
+    single-owner|shared) ;;
+    *) die_input 'E_TRUST_MODE' 'OPENFLARE_TRUST_MODE must be single-owner or shared' ;;
+  esac
+  if [[ ${OPENFLARE_TRUST_MODE:-single-owner} == shared && ${OPENFLARE_STANDALONE_RUNTIME:-runsc} == runc ]]; then
+    die_input 'E_TRUST_MODE' '--standalone-runtime runc is rejected with --trust-mode shared: shared hosts require the gVisor runsc sandbox'
+  fi
+}
+
 validate_containers_inputs_or_die() {
+  validate_trust_mode_input_or_die
   validate_bool_or_die OPENFLARE_ENABLE_CONTAINERS "$OPENFLARE_ENABLE_CONTAINERS"
   validate_bool_or_die OPENFLARE_ENABLE_STANDALONE_CONTAINERS "${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}"
   if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then

@@ -406,6 +406,7 @@ function makeExecMock(
     // tests can model the stranded-pin divergence honestly. Either a single
     // tag for every service or a per-service map for mixed-version states.
     runningVersion = 'v0.7.4',
+    dockerRuntimes = '{"runsc":{},"runc":{}}',
     initiallyMissingImages = [],
   } = {}
 ) {
@@ -443,6 +444,9 @@ function makeExecMock(
     }
     if (cmd === 'node') {
       return { stdout: 'reconcile fixture ok\n', stderr: '' }
+    }
+    if (cmd === 'docker' && args[0] === 'info' && args.includes('{{json .Runtimes}}')) {
+      return { stdout: `${dockerRuntimes}\n`, stderr: '' }
     }
     if (cmd === 'docker' && args[0] === 'image' && args[1] === 'inspect') {
       const image = args[2]
@@ -2148,6 +2152,80 @@ test('the Containers overlay activates its profile during initial service discov
     'the profile-less base service query still keeps the overlay-mandatory profile; empty would make the compose project invalid'
   )
   assert.equal(serviceConfigCalls[2].env.COMPOSE_PROFILES, 'update,customfuture,containers')
+})
+
+test('shared trust mode refuses upgrades when installer quota proof is missing', async () => {
+  const deployment = await makeDeployment()
+  const env = await readFile(deployment.envFile, 'utf8')
+  await writeFile(
+    deployment.envFile,
+    `${env}OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OPENFLARE_TRUST_MODE=shared
+OF_STANDALONE_RUNTIME=runsc
+`,
+    { mode: 0o600 }
+  )
+  const { job: finished, mock } = await runUpdate(deployment)
+  assert.equal(finished.status, 'FAILED')
+  assert.equal(finished.step, 'preflight')
+  assert.match(finished.error, /OF_STANDALONE_ENFORCE_DISK_QUOTA=1/)
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'git' && call.args.includes('checkout')).length,
+    0,
+    'trust failure happens before checkout'
+  )
+  assert.equal(
+    mock.calls.filter((call) => call.cmd === 'docker' && call.args.includes('up')).length,
+    0,
+    'trust failure happens before compose mutation'
+  )
+  assert.match(await readFile(deployment.envFile, 'utf8'), /^OPENFLARE_IMAGE_TAG=v0\.7\.4$/m)
+})
+
+test('shared trust mode requires runsc in the env file and live dockerd runtime list', async () => {
+  const deployment = await makeDeployment()
+  const env = await readFile(deployment.envFile, 'utf8')
+  const standaloneEnv = `${env}OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OPENFLARE_TRUST_MODE=shared
+OF_STANDALONE_ENFORCE_DISK_QUOTA=1
+`
+  await writeFile(
+    deployment.envFile,
+    `${standaloneEnv}OF_STANDALONE_RUNTIME=runc
+`,
+    { mode: 0o600 }
+  )
+  const runcResult = await runUpdate(deployment)
+  assert.equal(runcResult.job.status, 'FAILED')
+  assert.equal(runcResult.job.step, 'preflight')
+  assert.match(runcResult.job.error, /requires OF_STANDALONE_RUNTIME=runsc/)
+
+  await writeFile(
+    deployment.envFile,
+    `${standaloneEnv}OF_STANDALONE_RUNTIME=runsc
+`,
+    { mode: 0o600 }
+  )
+  const missingRuntimeResult = await runUpdate(deployment, 'v0.8.0', {
+    dockerRuntimes: '{"runc":{}}',
+  })
+  assert.equal(missingRuntimeResult.job.status, 'FAILED')
+  assert.equal(missingRuntimeResult.job.step, 'preflight')
+  assert.match(missingRuntimeResult.job.error, /live Docker runtime list does not include/)
+
+  const successResult = await runUpdate(deployment)
+  assert.equal(successResult.job.status, 'SUCCEEDED')
+  const finalEnv = await readFile(deployment.envFile, 'utf8')
+  assert.match(finalEnv, /^OPENFLARE_TRUST_MODE=shared$/m)
+  assert.match(finalEnv, /^OF_STANDALONE_RUNTIME=runsc$/m)
+  assert.match(finalEnv, /^OF_STANDALONE_ENFORCE_DISK_QUOTA=1$/m)
+  const dockerInfoCalls = successResult.mock.calls.filter(
+    (call) =>
+      call.cmd === 'docker' && call.args[0] === 'info' && call.args.includes('{{json .Runtimes}}')
+  )
+  assert.equal(dockerInfoCalls.length, 1, 'shared mode rechecks the live dockerd runtime list')
 })
 
 test('an update to a release without the Containers overlay is refused in preflight', async () => {

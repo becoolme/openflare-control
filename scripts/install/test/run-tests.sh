@@ -119,6 +119,7 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
+    OPENFLARE_TRUST_MODE \
     OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
@@ -154,7 +155,16 @@ set_valid_inputs() {
   OPENFLARE_CONTAINER_RUNTIME=runsc
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_TRUST_MODE=single-owner
   OPENFLARE_STANDALONE_RUNTIME=runsc
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  INSTALLER_STORED_TRUST_MODE=''
+  INSTALLER_STORED_STANDALONE_RUNTIME=''
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
+  INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_TRUST_SWITCH=none
+  INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
   OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
   INSTALLER_DOCKER_SOCKET_GID=''
@@ -819,6 +829,12 @@ test_standalone_containers_inputs_env_and_compose() {
   installer_parse_args --enable-containers --enable-standalone-containers --standalone-runtime runc --
   assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'enable flag parsing' || return 1
   assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'runtime flag parsing' || return 1
+  installer_init_defaults
+  installer_parse_args --trust-mode=shared --
+  assert_eq shared "$OPENFLARE_TRUST_MODE" 'trust mode flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_TRUST_MODE:-0}" 'trust mode marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --enable-containers --enable-standalone-containers --standalone-runtime runc --
   assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}" 'enable flag marked explicit' || return 1
   installer_init_defaults
   installer_parse_args --standalone-runtime=runsc --disable-standalone-containers --
@@ -836,6 +852,15 @@ test_standalone_containers_inputs_env_and_compose() {
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
   OPENFLARE_STANDALONE_RUNTIME=kata
   expect_failure_with 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' validate_input_configuration || return 1
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  validate_input_configuration
+  OPENFLARE_TRUST_MODE=shared
+  expect_failure_with '--standalone-runtime runc is rejected with --trust-mode shared' validate_input_configuration || return 1
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  validate_input_configuration
+  OPENFLARE_TRUST_MODE=badger
+  expect_failure_with 'OPENFLARE_TRUST_MODE must be single-owner or shared' validate_input_configuration || return 1
+  OPENFLARE_TRUST_MODE=single-owner
   OPENFLARE_STANDALONE_RUNTIME=runc
   validate_input_configuration
 
@@ -865,9 +890,15 @@ test_standalone_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' || return 1
+  assert_content_line "$content" 'OPENFLARE_TRUST_MODE=single-owner' || return 1
   assert_content_line "$content" 'OF_STANDALONE_RUNTIME=runc' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_ENFORCE_DISK_QUOTA=0' || return 1
   assert_content_line "$content" 'OF_TLS_BIND=192.0.2.20' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=1
+  content=$(render_env_content)
+  assert_content_line "$content" 'OF_STANDALONE_RUNTIME_FALLBACK=1' || return 1
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
   content=$(render_env_content)
   if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|OF_STANDALONE_)'; then
@@ -893,8 +924,22 @@ test_standalone_containers_inputs_env_and_compose() {
   assert_eq 1 "$OPENFLARE_ENABLE_CONTAINERS" 'reconfigure keeps containers' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'reconfigure keeps standalone' || return 1
   assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'reconfigure keeps standalone runtime' || return 1
+  assert_eq single-owner "$OPENFLARE_TRUST_MODE" 'reconfigure keeps trust mode' || return 1
   assert_eq 192.0.2.20 "$OF_TLS_BIND" 'reconfigure keeps the specific edge bind' || return 1
   validate_input_configuration
+
+  # A runtime value produced by the automatic single-owner fallback is not
+  # frozen as an expert choice: the next reconfigure prefers runsc again.
+  printf 'OF_STANDALONE_RUNTIME_FALLBACK=1\n' >>"$OPENFLARE_ENV_FILE"
+  set_valid_inputs
+  use_isolated_install_paths standalone
+  reset_tracked_input_marks
+  for mark in OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_RUNTIME     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME; do
+    printf -v "INPUT_EXPLICIT_$mark" '%s' 0
+  done
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq runsc "$OPENFLARE_STANDALONE_RUNTIME" 'fallback runtime re-resolves to the runsc preference' || return 1
 
   # compose_command layers the standalone overlay after the containers one
   # and refuses a release that predates it.
@@ -926,8 +971,9 @@ test_standalone_containers_inputs_env_and_compose() {
   ) || { test_fail 'standalone removal errored'; return 1; }
   assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
 
-  # Preflight: the standalone runtime must be registered even when the
-  # Containers dev runtime is runc.
+  # Preflight: an explicitly selected standalone runtime is an expert
+  # override and must be registered even when the Containers dev runtime is
+  # runc. (Without the explicit selection, single-owner mode falls back.)
   local sock="$TEST_TMP/sa.sock"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
   (
@@ -935,6 +981,7 @@ test_standalone_containers_inputs_env_and_compose() {
     OPENFLARE_CONTAINER_RUNTIME=runc
     OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
     OPENFLARE_STANDALONE_RUNTIME=runsc
+    INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1
     installer_controlled_docker() { printf '{"runc":{}}\n'; }
     preflight_containers
   ) >/dev/null 2>"$TEST_TMP/standalone-preflight.err" && {
@@ -945,6 +992,218 @@ test_standalone_containers_inputs_env_and_compose() {
     test_fail "unexpected standalone preflight failure: $(cat "$TEST_TMP/standalone-preflight.err")"
     return 1
   }
+  set_valid_inputs
+}
+
+test_standalone_trust_preflight() {
+  test_begin 'standalone trust tiers control runtime fallback and disk quota enforcement'
+  set_valid_inputs
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_CONTAINER_RUNTIME=runc
+  OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  local sock="$TEST_TMP/trust.sock"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
+  local mounts="$TEST_TMP/trust.mounts"
+  cat >"$mounts" <<'EOF'
+/dev/root / ext4 rw,relatime 0 0
+/dev/data /var/lib/docker xfs rw,relatime,pquota 0 0
+EOF
+
+  # Keep the docker stub inline in each subshell: eval through a local shell
+  # variable is unnecessarily brittle in the test harness.
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=0
+    RUNTIMES='{"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    command_exists() { [[ $1 == docker ]]; }
+    port_in_use() { return 1; }
+    stat() { printf '998\n'; }
+    preflight_containers
+    printf '%s|%s|%s' "$OPENFLARE_STANDALONE_RUNTIME" "$INSTALLER_STANDALONE_RUNTIME_FALLBACK" "$INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA" >"$TEST_TMP/trust-result"
+  ) >/dev/null 2>"$TEST_TMP/trust-fallback.err" || {
+    test_fail "single-owner fallback preflight failed: $(cat "$TEST_TMP/trust-fallback.err")"
+    return 1
+  }
+  assert_eq 'runc|1|1' "$(cat "$TEST_TMP/trust-result")" 'single-owner falls back to runc and detects XFS pquota' || return 1
+
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    OPENFLARE_TRUST_MODE=shared
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    RUNTIMES='{"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/trust-shared-runtime.err" && {
+    test_fail 'shared mode accepted missing runsc'
+    return 1
+  }
+  grep -Fq 'shared trust mode requires Docker with gVisor runsc' "$TEST_TMP/trust-shared-runtime.err" || {
+    test_fail "unexpected shared runtime error: $(cat "$TEST_TMP/trust-shared-runtime.err")"
+    return 1
+  }
+
+  cat >"$mounts" <<'EOF'
+/dev/root / ext4 rw,relatime 0 0
+/dev/data /var/lib/docker ext4 rw,relatime 0 0
+EOF
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    OPENFLARE_TRUST_MODE=shared
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    RUNTIMES='{"runsc":{"runtimeArgs":["--network=host"]},"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/trust-shared-quota.err" && {
+    test_fail 'shared mode accepted a non-XFS Docker data root'
+    return 1
+  }
+  grep -Fq 'E_CONTAINERS_DISK_QUOTA' "$TEST_TMP/trust-shared-quota.err" || {
+    test_fail "unexpected shared quota error: $(cat "$TEST_TMP/trust-shared-quota.err")"
+    return 1
+  }
+
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    OPENFLARE_TRUST_MODE=single-owner
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1
+    RUNTIMES='{"runsc":{"runtimeArgs":["--network=host"]},"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    command_exists() { [[ $1 == docker ]]; }
+    port_in_use() { return 1; }
+    stat() { printf '998\n'; }
+    preflight_containers
+    printf '%s' "$INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA" >"$TEST_TMP/trust-quota-off"
+  ) >/dev/null 2>"$TEST_TMP/trust-single-quota.err" || {
+    test_fail "single-owner preflight failed without quota support: $(cat "$TEST_TMP/trust-single-quota.err")"
+    return 1
+  }
+  assert_eq 0 "$(cat "$TEST_TMP/trust-quota-off")" 'single-owner continues without quota enforcement' || return 1
+  grep -Fq 'container diskMb is not enforced' "$TEST_TMP/trust-single-quota.err" || {
+    test_fail 'single-owner quota warning missing'
+    return 1
+  }
+  set_valid_inputs
+}
+
+test_trust_tightening_preflight_leaves_env_untouched() {
+  test_begin 'shared-tier preflight failure leaves the existing env file untouched'
+  set_valid_inputs
+  use_isolated_install_paths trust-preflight-untouched
+  mkdir -p "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"
+  cat >"$OPENFLARE_ENV_FILE" <<EOF
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT
+OPENFLARE_ENV_FILE=$OPENFLARE_ENV_FILE
+OPENFLARE_TRUST_MODE=single-owner
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_ENFORCE_DISK_QUOTA=0
+COMPOSE_PROFILES=tls,containers
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/trust-preflight.before"
+
+  if (
+    command_exists() { return 1; }
+    resolve_tls_bind_or_die() { :; }
+    preflight_platform_gate() { :; }
+    preflight_all() { die_unavailable 'E_CONTAINERS_DISK_QUOTA' 'shared quota missing'; }
+    write_env_configuration() { printf 'OPENFLARE_TRUST_MODE=shared\n' >>"$OPENFLARE_ENV_FILE"; }
+    installer_main --non-interactive --stage configure --reconfigure --trust-mode shared --enable-containers --enable-standalone-containers
+  ) >"$TEST_TMP/trust-preflight.out" 2>"$TEST_TMP/trust-preflight.err"; then
+    test_fail 'shared-tier tightening unexpectedly passed a failing preflight'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_DISK_QUOTA' "$TEST_TMP/trust-preflight.err" || {
+    test_fail "unexpected preflight error: $(cat "$TEST_TMP/trust-preflight.err")"
+    return 1
+  }
+  if ! cmp -s "$TEST_TMP/trust-preflight.before" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'env file changed even though shared-tier preflight failed'
+    return 1
+  fi
+  set_valid_inputs
+}
+
+test_trust_switch_confirmation_and_noop_derivation() {
+  test_begin 'trust tier switches require confirmation and report runner flag consequences'
+  set_valid_inputs
+  use_isolated_install_paths trust-switch
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  : >"$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  INSTALLER_DRY_RUN=0
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=1
+  installer_is_interactive() { return 1; }
+
+  INSTALLER_STORED_TRUST_MODE=single-owner
+  INSTALLER_STORED_STANDALONE_RUNTIME=runc
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=0
+  OPENFLARE_TRUST_MODE=shared
+  INSTALLER_ASSUME_YES=0
+  expect_failure_with 'changing --trust-mode in non-interactive mode requires --yes' standalone_confirm_trust_switch_or_die || return 1
+  INSTALLER_ASSUME_YES=1
+  standalone_confirm_trust_switch_or_die 2>"$TEST_TMP/trust-tighten.err"
+  assert_eq tightening "$INSTALLER_TRUST_SWITCH" 'single-owner to shared is tightening' || return 1
+  assert_eq 0 "$INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED" 'runtime and quota derivation changes flags' || return 1
+  grep -Fq 'every standalone app will be recreated' "$TEST_TMP/trust-tighten.err" || {
+    test_fail "tightening did not explain app recreation: $(cat "$TEST_TMP/trust-tighten.err")"
+    return 1
+  }
+
+  INSTALLER_STORED_TRUST_MODE=shared
+  INSTALLER_STORED_STANDALONE_RUNTIME=runsc
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=1
+  OPENFLARE_TRUST_MODE=single-owner
+  INSTALLER_ASSUME_YES=0
+  expect_failure_with 'changing --trust-mode in non-interactive mode requires --yes' standalone_confirm_trust_switch_or_die || return 1
+  INSTALLER_ASSUME_YES=1
+  standalone_confirm_trust_switch_or_die 2>"$TEST_TMP/trust-loosen.err"
+  assert_eq loosening "$INSTALLER_TRUST_SWITCH" 'shared to single-owner is loosening' || return 1
+  assert_eq 1 "$INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED" 'keeping runsc and quota leaves flags unchanged' || return 1
+  grep -Fq 'runner flags do not change, so no app restarts are expected' "$TEST_TMP/trust-loosen.err" || {
+    test_fail "loosening did not explain unchanged runner flags: $(cat "$TEST_TMP/trust-loosen.err")"
+    return 1
+  }
+  grep -Fq 'no longer safe for mutually untrusted deployers' "$TEST_TMP/trust-loosen.err" || {
+    test_fail 'loosening did not print the untrusted-deployer warning'
+    return 1
+  }
+
+  OPENFLARE_TRUST_MODE=shared
+  standalone_confirm_trust_switch_or_die
+  assert_eq none "$INSTALLER_TRUST_SWITCH" 'same-tier reconfigure is a no-op' || return 1
   set_valid_inputs
 }
 
@@ -1268,6 +1527,7 @@ OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
 OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
+OPENFLARE_TRUST_MODE=shared
 EOF
   unset OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL OPENFLARE_PUBLIC_IPV4
   OPENFLARE_ENABLE_UPDATER=0
@@ -1287,6 +1547,7 @@ EOF
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
   assert_eq 300000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'stored scale-to-zero idle timeout' || return 1
+  assert_eq shared "$OPENFLARE_TRUST_MODE" 'stored trust mode' || return 1
 
   OPENFLARE_BASE_DOMAIN=explicit.example
   INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1
@@ -5311,7 +5572,13 @@ doctor_test_run() {
       printf 'docker %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
       case $1 in
         ps) printf '%s\n' "$DOCTOR_TEST_PS" ;;
-        info) printf '/var/lib/docker\n' ;;
+        info)
+          if [[ $* == *Runtimes* ]]; then
+            printf '%s\n' "${DOCTOR_TEST_RUNTIMES:-{\"runc\":{}}}"
+          else
+            printf '/var/lib/docker\n'
+          fi
+          ;;
         exec)
           case "$*" in
             *'test -w /backups'*) return 0 ;;
@@ -5418,6 +5685,7 @@ test_doctor_healthy_install_passes() {
   doctor_test_run
   assert_eq 0 "$DOCTOR_TEST_RC" "healthy doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^PASS  containers +11 containers running or healthy' || return 1
+  doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
   doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
@@ -5491,6 +5759,44 @@ test_doctor_failures_exit_nonzero() {
   assert_eq 1 "$DOCTOR_TEST_RC" 'failed upload exit code' || return 1
   doctor_test_expect_line '^FAIL  backup-dest +offsite r2 \(bucket of-backups\): last upload failed: AccessDenied for \[redacted\]' || return 1
   doctor_test_assert_no_secrets || return 1
+}
+
+test_doctor_standalone_trust_reporting() {
+  test_begin 'doctor reports standalone trust mode, sandbox and quota enforcement'
+  doctor_test_fixture doctor-trust
+  sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,containers/' "$OPENFLARE_ENV_FILE"
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OPENFLARE_TRUST_MODE=shared
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_ENFORCE_DISK_QUOTA=1
+EOF
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  local mounts="$TEST_TMP/doctor-trust.mounts"
+  cat >"$mounts" <<'EOF'
+/dev/root / ext4 rw,relatime 0 0
+/dev/data /var/lib/docker xfs rw,relatime,pquota 0 0
+EOF
+  INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+  DOCTOR_TEST_RUNTIMES='{"runsc":{},"runc":{}}'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "shared trust doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  trust +mode shared; effective flags: --runtime runsc --enforce-disk-quota' || return 1
+
+  sed -i.bak 's/^OF_STANDALONE_ENFORCE_DISK_QUOTA=.*/OF_STANDALONE_ENFORCE_DISK_QUOTA=0/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'missing shared quota proof fails doctor' || return 1
+  doctor_test_expect_line '^FAIL  standalone-quota +shared trust mode lacks the installer disk-quota proof' || return 1
+
+  sed -i.bak -e 's/^OPENFLARE_TRUST_MODE=.*/OPENFLARE_TRUST_MODE=single-owner/' -e 's/^OF_STANDALONE_RUNTIME=.*/OF_STANDALONE_RUNTIME=runc/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" 'single-owner runc is a warning, not a doctor failure' || return 1
+  doctor_test_expect_line '^PASS  trust +mode single-owner; effective flags: --runtime runc --allow-runc-single-owner' || return 1
+  doctor_test_expect_line '^WARN  standalone-runtime +single-owner host uses runc' || return 1
+  unset INSTALLER_STANDALONE_MOUNTS_FILE
 }
 
 test_doctor_warnings_and_missing_env() {
@@ -5731,6 +6037,7 @@ OPENFLARE_CONSOLE_HOST=console.example.com
 OPENFLARE_ACME_EMAIL=admin@example.com
 OPENFLARE_ENABLE_UPDATER=1
 OPENFLARE_ENABLE_CONTAINERS=0
+OPENFLARE_TRUST_MODE=shared
 OPENFLARE_CONFIG_ROOT=/srv/openflare
 EOF
   local out
@@ -5739,11 +6046,11 @@ EOF
     installer_init_defaults
     installer_parse_args --config "$answer" --non-interactive
     installer_resolve_derived_paths
-    printf '%s|%s|%s|%s|%s|%s' \
+    printf '%s|%s|%s|%s|%s|%s|%s' \
       "$OPENFLARE_VERSION" "$OPENFLARE_BASE_DOMAIN" "$OPENFLARE_CONSOLE_HOST" \
-      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE"
+      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_TRUST_MODE" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE"
   )
-  assert_eq 'v1.2.3|example.com|console.example.com|1|/srv/openflare|/srv/openflare/.env' "$out" \
+  assert_eq 'v1.2.3|example.com|console.example.com|1|shared|/srv/openflare|/srv/openflare/.env' "$out" \
     'answer file values were not applied'
 
   printf 'OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=fixture-token\n' >"$answer"
@@ -6221,6 +6528,9 @@ main() {
   test_atomic_writes
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose
+  test_standalone_trust_preflight
+  test_trust_tightening_preflight_leaves_env_untouched
+  test_trust_switch_confirmation_and_noop_derivation
   test_containers_preflight_fails_closed
   test_standalone_containers_inputs_env_and_compose
   test_standalone_public_tcp_inputs_and_env
@@ -6278,6 +6588,7 @@ main() {
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
   test_doctor_failures_exit_nonzero
+  test_doctor_standalone_trust_reporting
   test_doctor_warnings_and_missing_env
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate

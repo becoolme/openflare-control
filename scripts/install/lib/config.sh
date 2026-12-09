@@ -34,6 +34,8 @@ INSTALLER_ENV_KNOWN_KEY_LIST=(
   OPENFLARE_ENABLE_CONTAINERS OF_CONTAINER_INTERCEPTOR_IMAGE OF_CONTAINER_RUNTIME
   OF_CONTAINER_ALLOW_RUNC_DEV OF_DOCKER_SOCKET_GID
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS OF_STANDALONE_RUNTIME
+  OF_STANDALONE_RUNTIME_FALLBACK
+  OPENFLARE_TRUST_MODE OF_STANDALONE_ENFORCE_DISK_QUOTA
   OF_STANDALONE_PUBLIC_TCP_ADDRESS OF_STANDALONE_PUBLIC_TCP_PORTS
   WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OPENFLARE_API_HOST PLANE_API_HOST
   OF_TLS_EMAIL PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
@@ -249,6 +251,27 @@ reconfigure_load_existing_nonsecrets() {
     return 0
   fi
 
+  # Capture the previous effective runner posture before loading values into
+  # the inputs. The switch confirmation compares these stored flags with the
+  # post-preflight derivation so it can tell the operator honestly whether
+  # applications will be recreated.
+  INSTALLER_STORED_TRUST_MODE=''
+  INSTALLER_STORED_STANDALONE_RUNTIME=''
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
+  INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=0
+  if dotenv_get "$OPENFLARE_ENV_FILE" OPENFLARE_TRUST_MODE; then
+    INSTALLER_STORED_TRUST_MODE=$DOTENV_VALUE
+  fi
+  if dotenv_get "$OPENFLARE_ENV_FILE" OF_STANDALONE_RUNTIME; then
+    INSTALLER_STORED_STANDALONE_RUNTIME=$DOTENV_VALUE
+  fi
+  if dotenv_get "$OPENFLARE_ENV_FILE" OF_STANDALONE_ENFORCE_DISK_QUOTA; then
+    INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=$DOTENV_VALUE
+  fi
+  if dotenv_get "$OPENFLARE_ENV_FILE" OF_STANDALONE_RUNTIME_FALLBACK && [[ $DOTENV_VALUE == 1 ]]; then
+    INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=1
+  fi
+
   reconfigure_load_env_key OPENFLARE_VERSION OPENFLARE_VERSION
   if [[ -z ${OPENFLARE_VERSION:-} ]]; then
     reconfigure_load_env_key OPENFLARE_VERSION OPENFLARE_IMAGE_TAG
@@ -274,7 +297,15 @@ reconfigure_load_existing_nonsecrets() {
   reconfigure_load_env_key OPENFLARE_CONTAINER_RUNTIME OF_CONTAINER_RUNTIME
   reconfigure_load_env_key OPENFLARE_CONTAINER_ALLOW_RUNC_DEV OF_CONTAINER_ALLOW_RUNC_DEV
   reconfigure_load_env_key OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_ENABLE_STANDALONE_CONTAINERS
-  reconfigure_load_env_key OPENFLARE_STANDALONE_RUNTIME OF_STANDALONE_RUNTIME
+  reconfigure_load_env_key OPENFLARE_TRUST_MODE OPENFLARE_TRUST_MODE
+  # A fallback-generated runc value is not an expert runtime choice. Start
+  # from the runsc preference again so a later reconfigure can use runsc when
+  # the operator has installed it; explicit runtime input always wins.
+  if [[ $INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK == 1 ]] && ! input_is_explicit OPENFLARE_STANDALONE_RUNTIME; then
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+  else
+    reconfigure_load_env_key OPENFLARE_STANDALONE_RUNTIME OF_STANDALONE_RUNTIME
+  fi
   reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OF_STANDALONE_PUBLIC_TCP_ADDRESS
   reconfigure_load_env_key OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS OF_STANDALONE_PUBLIC_TCP_PORTS
   reconfigure_load_env_key PLANE_RESERVED_WORKER_LABELS PLANE_RESERVED_WORKER_LABELS
@@ -862,6 +893,11 @@ render_env_content() {
   content+="OPENFLARE_UPDATE_CHANNEL=$update_channel"$'\n'
   content+="OPENFLARE_UPDATER_URL=$OPENFLARE_UPDATER_URL"$'\n'
   content+="OPENFLARE_ENABLE_GIT_DEPLOY=$OPENFLARE_ENABLE_GIT_DEPLOY"$'\n'
+  case ${OPENFLARE_TRUST_MODE:-single-owner} in
+    single-owner|shared) ;;
+    *) die_input 'E_ENV_RENDER' "OPENFLARE_TRUST_MODE must be single-owner or shared, got $OPENFLARE_TRUST_MODE" ;;
+  esac
+  content+="OPENFLARE_TRUST_MODE=${OPENFLARE_TRUST_MODE:-single-owner}"$'\n'
   # Containers keys exist only when enabled: the default env stays unchanged.
   # OPENFLARE_ENABLE_CONTAINERS=1 also tells the updater and reconcile hook to
   # layer docker-compose.all-in-one.containers.yml on every compose call.
@@ -877,6 +913,10 @@ render_env_content() {
     if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
       content+='OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1'$'\n'
       content+="OF_STANDALONE_RUNTIME=$OPENFLARE_STANDALONE_RUNTIME"$'\n'
+      if [[ ${INSTALLER_STANDALONE_RUNTIME_FALLBACK:-0} == 1 ]]; then
+        content+='OF_STANDALONE_RUNTIME_FALLBACK=1'$'\n'
+      fi
+      content+="OF_STANDALONE_ENFORCE_DISK_QUOTA=${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}"$'\n'
       # Public TCP stays off (no key) unless an address was given.
       if [[ -n ${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-} ]]; then
         content+="OF_STANDALONE_PUBLIC_TCP_ADDRESS=$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS"$'\n'
@@ -991,6 +1031,7 @@ validate_rendered_env_or_die() {
     OPENFLARE_TRAEFIK_STATIC_CONFIG OPENFLARE_TRAEFIK_DYNAMIC_DIR
     OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_PUBLIC_IPV4
     OPENFLARE_ACME_EMAIL WORKERS_DOMAIN OPENFLARE_CONSOLE_HOST CONSOLE_HOST OF_TLS_EMAIL
+    OPENFLARE_TRUST_MODE
     OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
     OF_PORT WORKERS_DNS_PORT PLANE_RESERVED_WORKER_LABELS COMPOSE_PROFILES
     OPENFLARE_UPDATER_URL
