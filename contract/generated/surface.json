@@ -5343,13 +5343,15 @@
             "values": [
               "manual",
               "scheduled",
-              "pre-deploy"
+              "pre-deploy",
+              "host-change"
             ]
           },
           "values": [
             "manual",
             "scheduled",
-            "pre-deploy"
+            "pre-deploy",
+            "host-change"
           ]
         },
         {
@@ -5733,13 +5735,15 @@
             "values": [
               "manual",
               "scheduled",
-              "pre-deploy"
+              "pre-deploy",
+              "host-change"
             ]
           },
           "values": [
             "manual",
             "scheduled",
-            "pre-deploy"
+            "pre-deploy",
+            "host-change"
           ]
         },
         {
@@ -15964,13 +15968,15 @@
             "values": [
               "manual",
               "scheduled",
-              "pre-deploy"
+              "pre-deploy",
+              "host-change"
             ]
           },
           "values": [
             "manual",
             "scheduled",
-            "pre-deploy"
+            "pre-deploy",
+            "host-change"
           ]
         },
         {
@@ -26205,13 +26211,15 @@
             "values": [
               "manual",
               "scheduled",
-              "pre-deploy"
+              "pre-deploy",
+              "host-change"
             ]
           },
           "values": [
             "manual",
             "scheduled",
-            "pre-deploy"
+            "pre-deploy",
+            "host-change"
           ]
         },
         {

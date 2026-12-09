@@ -1,7 +1,12 @@
 import { createPrivateKey, createSign } from 'node:crypto'
-import { conciseText, GitHubApiError } from './errors.mjs'
-import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from './job.mjs'
-import { hasControlCharacters } from './text.mjs'
+import {
+  conciseText,
+  GitHubApiError,
+  isValidCommitSha,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+  hasControlCharacters,
+} from 'openflare-runner-core'
 import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
 /** @typedef {{ method: string, token: string, body?: Record<string, unknown>, failureCode: string, step: string }} GitHubRequest */

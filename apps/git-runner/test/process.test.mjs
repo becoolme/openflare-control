@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { SpawnProcessRunner } from '../lib/process.mjs'
+import { SpawnProcessRunner } from 'openflare-runner-core'
 
 test('process runner captures stdout and stderr without a shell', async () => {
   const runner = new SpawnProcessRunner()
