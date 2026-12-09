@@ -636,6 +636,7 @@ export async function driveContainerMigrationOnce(
           })
         )
       } catch (error) {
+        // ignore: the thrown error becomes a retryable FAILED step result that settleExecution persists and audits
         result = { status: 'FAILED', error: errorFromThrown(error) }
       }
     }

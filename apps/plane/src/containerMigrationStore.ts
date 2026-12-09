@@ -317,15 +317,23 @@ export function createPostgresContainerMigrationStore(pool: Pool): ContainerMigr
             ),
         })
       } finally {
+        let unlockFailed = false
         if (locked) {
-          await client
+          unlockFailed = await client
             .query('select pg_advisory_unlock(hashtext($1), hashtext($2))', [
               ADVISORY_LOCK_NAMESPACE,
               migrationId,
             ])
-            .catch(() => {})
+            .then(
+              () => false,
+              () => true
+            )
         }
-        client.release()
+        // A session advisory lock lives as long as the connection. If the
+        // unlock failed, destroy the connection instead of returning it to the
+        // pool: ending the session drops the lock, while a pooled connection
+        // would keep holding it and block every later drive of this migration.
+        client.release(unlockFailed)
       }
     },
   }
