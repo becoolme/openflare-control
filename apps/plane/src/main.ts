@@ -12,6 +12,7 @@ import { renewCellPublicationIfDue } from 'openflare-control'
 import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
+import { DirContainerUploadStore } from './containerUploadStore.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
@@ -334,6 +335,30 @@ const browserRunArtifactStore = new DirBrowserRunArtifactStore(
 const d1TransferArtifactStore = new DirD1TransferArtifactStore(
   env('PLANE_D1_TRANSFER_ARTIFACT_DIR', './data/d1-transfer-artifacts')
 )
+const containerUploadStore = new DirContainerUploadStore(
+  env('PLANE_CONTAINER_UPLOAD_DIR', './data/container-uploads')
+)
+const imageBuilds = {
+  enabled: process.env.PLANE_IMAGE_BUILDS === '1',
+  uploadMaxBytes: intEnv(
+    'PLANE_CONTAINER_UPLOAD_MAX_BYTES',
+    100 * 1024 * 1024,
+    1024 * 1024,
+    1024 * 1024 * 1024
+  ),
+  uploadTtlMs: intEnv(
+    'PLANE_CONTAINER_UPLOAD_TTL_MS',
+    24 * 60 * 60 * 1000,
+    60_000,
+    30 * 24 * 60 * 60 * 1000
+  ),
+  uploadStorageBytes: intEnv(
+    'PLANE_CONTAINER_UPLOAD_STORAGE_BYTES',
+    5 * 1024 * 1024 * 1024,
+    1024 * 1024,
+    1024 * 1024 * 1024 * 1024
+  ),
+}
 const d1TransferArtifactMaxBytes = Number(
   process.env.PLANE_D1_TRANSFER_MAX_BYTES ?? 256 * 1024 * 1024
 )
@@ -459,6 +484,8 @@ const app = createApp({
   browserRunArtifactMaxBytes,
   d1TransferArtifactStore,
   d1TransferArtifactMaxBytes,
+  containerUploadStore,
+  imageBuilds,
   maxBundleBytes,
   retention,
   // Optional integration: GITHUB_WEBHOOK_SECRET_FILE is preferred by
@@ -543,7 +570,8 @@ if (retention.sweepMs > 0) {
         retention,
         assetStore,
         browserRunArtifactStore,
-        d1TransferArtifactStore
+        d1TransferArtifactStore,
+        containerUploadStore
       )
     )
   }, retention.sweepMs)

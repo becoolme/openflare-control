@@ -55,21 +55,22 @@ exits `1` when any check fails and `0` otherwise (warnings alone keep `0`), so
 it can gate a cron job or a monitoring probe. With `--repair-updater` or
 `--reconfigure` it is a usage error (exit 64).
 
-| Check          | What it verifies                                                                                                                                                                                                                                                                                                  |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`       | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                             |
-| `containers`   | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner` and `updater` are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.                                                              |
-| `memory`       | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                            |
-| `disk`         | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                             |
-| `clock`        | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                       |
-| `dns`          | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails. |
-| `tls`          | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                        |
-| `edge-cell`    | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                       |
-| `plane-api`    | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                          |
-| `cell-plane`   | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                          |
-| `runner-plane` | `backup-runner` (and `git-runner` with `gitdeploy`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                               |
-| `backup-jobs`  | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                  |
-| `backup-dest`  | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set; every enabled offsite destination's newest upload report is `done`.                                                                                                                                                      |
+| Check            | What it verifies                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`         | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                                                                 |
+| `containers`     | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner` and `updater` are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.                                                                                                  |
+| `standalone-tcp` | With Standalone containers on, reports the public TCP address and host port range, or warns when it is off with the `install.sh --reconfigure --standalone-public-tcp-address <address>` command that enables it. An explicit `off` opt-out passes. The line reminds the operator to allow the TCP range in the host firewall / cloud security group. |
+| `memory`         | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                                                                |
+| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                                                                 |
+| `clock`          | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                                                           |
+| `dns`            | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails.                                     |
+| `tls`            | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                                                            |
+| `edge-cell`      | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                                                           |
+| `plane-api`      | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                                                              |
+| `cell-plane`     | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                                                              |
+| `runner-plane`   | `backup-runner` (and `git-runner` with `gitdeploy`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                                                                   |
+| `backup-jobs`    | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                                                      |
+| `backup-dest`    | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set; every enabled offsite destination's newest upload report is `done`.                                                                                                                                                                                          |
 
 Doctor is read-only. It takes no install lock, writes nothing, never creates
 plane resources and never starts, stops or recreates a container. It does not
@@ -121,9 +122,26 @@ sudo ofctl install --non-interactive --config answers.env
 | `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                        |
 | `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                         |
 | `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                               |
+| `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                             |
+| `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                               |
+| `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                   |
+| `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.               |
+| `ofctl restore --prepare ARCHIVE`                  | Verifies the archive sha256, decrypts into a private staging directory, validates `manifest.json`, `plane.pgdump`, `state/.env` and the release pin, and writes a `0600` restore plan. Changes nothing on the host.                                                    |
+| `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                  |
 | `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused. |
 
-Every mutating command takes the installer lock and honours the updater
+`ofctl backup` is a terminal front end for the same manual backup job the
+console enqueues. `ofctl restore` prepares first, then applies; the prepared
+plan records the exact archive digest and the archive is re-verified before
+anything is written, so swapping the file after validation is refused. Apply
+needs the release checkout's `scripts/restore.sh` (found under
+`OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
+override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
+have no surviving installation, it is the one command that does not load the
+installation or enforce release alignment; it does refuse a non-empty config
+root exactly like the existing procedure.
+
+Every other mutating command takes the installer lock and honours the updater
 exclusion check. `--dry-run` prints the same refusals and the planned Compose
 invocations without changing the host. Non-TTY input or `--json` never implies
 `--yes`.
@@ -354,6 +372,28 @@ counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
 deadline-passed ops that can never be dispatched;
 `browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
 removed before deletion) so the action is observable.
+
+### Container build uploads
+
+Image-build upload intake is disabled unless `PLANE_IMAGE_BUILDS=1`. While
+disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`; no
+build queue or deployment source exists yet.
+
+- `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
+  plane-private object store for gzip-compressed build contexts, separate from
+  static assets and runtime bundles.
+- `PLANE_CONTAINER_UPLOAD_MAX_BYTES` (default `104857600`, 100 MiB): maximum
+  compressed request body. Declared larger lengths are rejected before streaming
+  and the stream is still capped while it is read.
+- `PLANE_CONTAINER_UPLOAD_TTL_MS` (default `86400000`, 24 hours): lifetime of
+  an upload row/object. The retention sweep expires rows in bounded batches and
+  removes their objects plus orphaned upload objects.
+- `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
+  platform-default upload-storage quota. A team's `uploadStorageBytes` quota
+  overrides it; `null` means this default and `0` disables uploads for the team.
+
+The upload bytes are operational data, not static assets. They are not part of
+the asset store and are not exposed through any download endpoint.
 
 ## Cutting a release
 

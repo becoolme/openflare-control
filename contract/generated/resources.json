@@ -1095,6 +1095,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/uploads",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1204,6 +1209,11 @@
           "repo": "control",
           "id": "container-rollback",
           "source": "contract/definitions/container-rollback.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-upload-intake",
+          "source": "contract/definitions/container-upload-intake.v1.json"
         },
         {
           "repo": "control",
@@ -3189,6 +3199,109 @@
       "testDefinitions": [],
       "bindingScenarios": [],
       "parserCases": []
+    },
+    {
+      "id": "member-api-keys",
+      "owner": "member-api-keys",
+      "api": [
+        {
+          "key": "DELETE /api/v1/auth/member-api-keys/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "DELETE /api/v1/member-api-keys/{id}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/auth/member-api-keys",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/member-api-keys",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/member-api-keys/policy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/auth/member-api-keys",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/member-api-keys/policy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "member-api-keys",
+          "source": "contract/definitions/member-api-keys.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.GET_api_v1_member_api_keys.query.login.null",
+        "derived.operation.GET_api_v1_member_api_keys.query.login.omit",
+        "derived.operation.GET_api_v1_member_api_keys.query.login.wrong-type",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.null",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.omit",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.pattern-negative",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.expiresAt.wrong-type",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.label.above-max-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.label.below-min-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.label.max-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.label.min-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.label.null",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.label.omit",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.label.wrong-type",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.password.above-max-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.password.below-min-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.password.max-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.password.min-length",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.password.null",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.password.omit",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.password.wrong-type",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].invalid-choice",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].null",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].omit",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.scopes[].wrong-type",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].null",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].omit",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].pattern-negative",
+        "derived.operation.POST_api_v1_auth_member_api_keys.body.teamIds[].wrong-type",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.enabled.null",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.enabled.omit",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.enabled.wrong-type",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.above-max",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.below-min",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.max",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.min",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.null",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.omit",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxExpiryDays.wrong-type",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.above-max",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.below-min",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.max",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.min",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.null",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.omit",
+        "derived.operation.PUT_api_v1_member_api_keys_policy.body.maxKeysPerMember.wrong-type"
+      ]
     },
     {
       "id": "members",
@@ -5710,6 +5823,11 @@
           "repo": "control",
           "id": "binding-examples",
           "source": "contract/definitions/binding-examples.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-upload-intake",
+          "source": "contract/definitions/container-upload-intake.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -5752,6 +5870,13 @@
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.requestsMonth.null",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.requestsMonth.omit",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.requestsMonth.wrong-type",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.above-max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.below-min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.max",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.min",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.null",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.omit",
+        "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.uploadStorageBytes.wrong-type",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.workersMax.above-max",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.workersMax.below-min",
         "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.workersMax.max",
@@ -6551,7 +6676,12 @@
         }
       ],
       "bindings": [],
-      "runtime": [],
+      "runtime": [
+        {
+          "variant": "Json",
+          "schema": "openflare:snapshot-protocol/src/compute_desired.rs#JsonBinding"
+        }
+      ],
       "runtimeSchemas": [
         "openflare:snapshot-protocol/src/compute_desired.rs#WorkerDesired",
         "openflare:snapshot-protocol/src/compute_desired.rs#PreviewDesired",
