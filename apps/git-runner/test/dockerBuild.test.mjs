@@ -1,4 +1,4 @@
-import { stageCapture } from '../lib/stageLogs.mjs'
+import { stageCapture, Redactor } from 'openflare-runner-core'
 import { randomBytes } from 'node:crypto'
 import { inspect } from 'node:util'
 import test from 'node:test'
@@ -11,7 +11,6 @@ import {
   dockerNetworkCreateArguments,
   dockerRunArguments,
 } from '../lib/dockerBuild.mjs'
-import { Redactor } from '../lib/redaction.mjs'
 import { testConfig, testInstallationToken, testJob, testToken } from './helpers.mjs'
 
 const resources = testConfig().build
@@ -566,7 +565,7 @@ test('archives both ends of a failed build with short, multiline and trusted cre
   const runner = fakeDockerRunner({ runResult: { code: 2, stdout, stderr } })
   /** @type {object[]} */
   const captures = []
-  /** @type {import('../lib/stageLogs.mjs').RecordOutput} */
+  /** @type {import('openflare-runner-core').RecordOutput} */
   const recordOutput = async (stage, result) => {
     captures.push({ stage, ...stageCapture(result, env, redactor) })
   }

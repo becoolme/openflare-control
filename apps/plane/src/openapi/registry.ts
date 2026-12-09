@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
+import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/memberApiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
 import { signInInput } from '../admin/authSessions.js'
 import {
@@ -109,6 +110,35 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const MemberApiKey = named(
+  'MemberApiKey',
+  z.looseObject({
+    id: z.string(),
+    login: z.string(),
+    label: z.string(),
+    prefix: z.string(),
+    scopes: z.array(z.string()),
+    teams: z.array(z.string()).nullable(),
+    createdAt: timestamp,
+    expiresAt: timestamp,
+    revokedAt: timestamp,
+    lastUsedAt: timestamp,
+  }),
+  'Member API key metadata. Only the display prefix is stored and returned; the token hash and plaintext never are.'
+)
+
+export const MemberApiKeyPolicy = named(
+  'MemberApiKeyPolicy',
+  z.looseObject({
+    enabled: z.boolean(),
+    maxExpiryDays: z.number().int(),
+    maxKeysPerMember: z.number().int(),
+    updatedAt: timestamp,
+    updatedBy: z.string().nullable(),
+  }),
+  'Operator policy governing member API keys.'
 )
 
 export const ListedCertificate = named(
@@ -294,7 +324,7 @@ export const VolumeBackup = named(
     volumeName: z.string(),
     containerName: z.string(),
     opId: z.string().nullable(),
-    kind: z.enum(['manual', 'scheduled', 'pre-deploy']),
+    kind: z.enum(['manual', 'scheduled', 'pre-deploy', 'host-change']),
     status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
     destinationId: z.string().nullable(),
     objectKey: z.string().nullable(),
@@ -366,7 +396,7 @@ export const Identity = named(
   'Identity',
   z.looseObject({
     login: z.string(),
-    authType: z.enum(['master', 'member', 'api-key']),
+    authType: z.enum(['master', 'member', 'api-key', 'member-key']),
     key: z
       .looseObject({
         id: z.string(),
@@ -396,6 +426,13 @@ export const Team = named(
         cpuMsMonth: z.number().nullable(),
         workersMax: z.number().nullable(),
         previewsMax: z.number().nullable().optional(),
+        uploadStorageBytes: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Compressed build-context bytes retained across uploads; null uses the platform default, zero disables uploads.'
+          ),
       })
       .optional(),
   })
@@ -655,6 +692,17 @@ export const Container = named(
     createdAt: timestamp,
     updatedAt: timestamp,
   })
+)
+
+export const ContainerUpload = named(
+  'ContainerUpload',
+  z.looseObject({
+    uploadId: z.string().regex(/^upl_[0-9a-f]{24}$/),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    bytes: z.number().int().nonnegative(),
+    expiresAt: z.string(),
+  }),
+  'A short-lived compressed build-context upload. Context bytes are never returned.'
 )
 
 export const ContainerDeployment = named(
@@ -922,6 +970,8 @@ export interface OperationContract {
   query?: z.ZodObject
   /** JSON request body, validated by the handler with exactly this schema. */
   body?: z.ZodType
+  /** Non-JSON streaming request body. */
+  rawBody?: { contentType: string; description?: string }
   /** The handler accepts an empty body (`readJsonOrEmpty`). */
   bodyOptional?: boolean
   /** The `data` member of the success envelope. */
@@ -1061,6 +1111,26 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Revoke an API key',
     response: z.looseObject({ revoked: z.literal(true) }),
   },
+  // ------------------------------------------------------ member API keys
+  'GET /api/v1/member-api-keys': {
+    summary: 'List member API keys',
+    description: 'Master-token administration view; `login` may filter to one member.',
+    query: z.object({ login: z.string().optional() }),
+    response: z.looseObject({ keys: z.array(MemberApiKey) }),
+  },
+  'DELETE /api/v1/member-api-keys/:id': {
+    summary: "Revoke a member's API key",
+    response: z.looseObject({ revoked: z.literal(true) }),
+  },
+  'GET /api/v1/member-api-keys/policy': {
+    summary: 'Read the member API key policy',
+    response: z.looseObject({ policy: MemberApiKeyPolicy }),
+  },
+  'PUT /api/v1/member-api-keys/policy': {
+    summary: 'Update the member API key policy',
+    body: memberApiKeyPolicyInput,
+    response: z.looseObject({ policy: MemberApiKeyPolicy }),
+  },
   // ---------------------------------------------------------------- teams
   'GET /api/v1/teams': {
     summary: 'List teams',
@@ -1081,7 +1151,8 @@ export const contracts: Record<string, OperationContract> = {
     description:
       '`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. ' +
       '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
-      '`previewsMax` is a hard limit on concurrent live previews.',
+      '`previewsMax` is a hard limit on concurrent live previews. ' +
+      '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -1568,6 +1639,26 @@ export const contracts: Record<string, OperationContract> = {
       }),
     ]),
   },
+  'GET /api/v1/auth/member-api-keys': {
+    summary: 'List the calling member’s API keys',
+    response: z.looseObject({
+      keys: z.array(MemberApiKey),
+      policy: MemberApiKeyPolicy,
+      requiresPassword: z.boolean(),
+    }),
+  },
+  'POST /api/v1/auth/member-api-keys': {
+    summary: 'Create a member API key',
+    description:
+      'The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password.',
+    body: createMemberApiKeyInput,
+    status: 201,
+    response: z.looseObject({ key: MemberApiKey.extend({ token: z.string() }) }),
+  },
+  'DELETE /api/v1/auth/member-api-keys/:id': {
+    summary: 'Revoke one of the calling member’s API keys',
+    response: z.looseObject({ revoked: z.literal(true) }),
+  },
   'GET /api/v1/auth/mfa': {
     summary: "Describe the caller's second factors",
     description:
@@ -1921,6 +2012,17 @@ export const contracts: Record<string, OperationContract> = {
       deploymentId: z.string().nullable(),
       preview: Preview.nullable(),
     }),
+  },
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads': {
+    summary: 'Upload a compressed container build context',
+    description:
+      'Accepts a gzip-compressed tar stream. The plane stores it in the short-lived build-context object store under a server-minted key; this slice does not yet enqueue builds.',
+    rawBody: {
+      contentType: 'application/gzip',
+      description: 'gzip-compressed tar build context, capped by the plane upload limit',
+    },
+    status: 201,
+    response: ContainerUpload,
   },
   // ----------------------------------------------------------- containers
   [`GET ${C}`]: {

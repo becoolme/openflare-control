@@ -279,7 +279,7 @@ export function defaultStopContainer(templateId: string | null): boolean {
 }
 
 export interface MintOptions {
-  kind: 'manual' | 'scheduled' | 'pre-deploy'
+  kind: 'manual' | 'scheduled' | 'pre-deploy' | 'host-change'
   /** Policy settings, when the volume has one. */
   stopContainer?: boolean
   destinationId?: string | null

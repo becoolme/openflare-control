@@ -1,11 +1,15 @@
-import { shellQuote, maskBuildOutput } from './stageLogs.mjs'
+import {
+  shellQuote,
+  maskBuildOutput,
+  conciseText,
+  RunnerError,
+  isValidRootDirectory,
+  buildLogTailMetadata,
+  redactedLogTail,
+  hasControlCharacters,
+  chownTree,
+} from 'openflare-runner-core'
 import { isAbsolute } from 'node:path'
-import { conciseText, RunnerError } from './errors.mjs'
-import { isValidRootDirectory } from './job.mjs'
-import { buildLogTailMetadata, redactedLogTail } from './logTail.mjs'
-import { hasControlCharacters } from './text.mjs'
-import { chownTree } from './workspace.mjs'
-
 /** `uid:gid`, both numeric — never a name the image could resolve to root. */
 const BUILD_USER = /^([0-9]{1,10}):([0-9]{1,10})$/
 
@@ -35,7 +39,7 @@ const BUILD_USER = /^([0-9]{1,10}):([0-9]{1,10})$/
 /**
  * Feed quoted assignments only to the container shell after Docker starts.
  * Values never enter the Docker client's environment, argv or inspect output.
- * @param {import('./job.mjs').BuildVariable[]} items
+ * @param {import('openflare-runner-core').BuildVariable[]} items
  */
 export function buildEnvironmentInput(items) {
   if (!Array.isArray(items) || items.length > 64)
@@ -64,7 +68,7 @@ export function buildEnvironmentInput(items) {
   return lines.join('\n') + '\n'
 }
 
-/** @param {import('./job.mjs').GitDeploymentJob} job */
+/** @param {import('openflare-runner-core').GitDeploymentJob} job */
 export function containerWorkdir(job) {
   if (!isValidRootDirectory(job.rootDirectory)) {
     throw new RunnerError('BUILD_INPUT_INVALID', 'job root directory is invalid', { step: 'build' })
@@ -77,7 +81,7 @@ export function containerWorkdir(job) {
  * are intentionally shell fragments controlled by repository binding
  * configuration; they never execute through a host shell.
  *
- * @param {import('./job.mjs').GitDeploymentJob} job
+ * @param {import('openflare-runner-core').GitDeploymentJob} job
  * @returns {string}
  */
 export function buildScriptForJob(job) {
@@ -104,7 +108,7 @@ function validateBindPath(path, name) {
  * caller-controlled environment or mounts are accepted here by design.
  *
  * @param {{ image: string, resources: DockerBuildResources }} options
- * @param {{ job: import('./job.mjs').GitDeploymentJob, repoDir: string, artifactDir: string }} request
+ * @param {{ job: import('openflare-runner-core').GitDeploymentJob, repoDir: string, artifactDir: string }} request
  * @returns {DockerBuildSpec}
  */
 export function createDockerBuildSpec(options, request) {
@@ -328,7 +332,7 @@ export async function prepareBuildMounts(spec, chown = chownTree) {
 /** Real Docker CLI executor. Tests inject a mock process runner; no Docker is required. */
 export class DockerBuildExecutor {
   /**
-   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('./process.mjs').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void> }} options
+   * @param {{ processRunner: { run(command: string, args: readonly string[], options?: object): Promise<import('openflare-runner-core').ProcessResult> }, dockerBinary?: string, image: string, resources: DockerBuildResources, redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean }, hostEnv?: Record<string, string | undefined>, chown?: (path: string, uid: number, gid: number) => Promise<void> }} options
    */
   constructor(options) {
     this.processRunner = options.processRunner
@@ -345,7 +349,7 @@ export class DockerBuildExecutor {
    * @param {number} timeoutMs
    * @param {AbortSignal} [signal]
    * @param {{stdin?:string}} [input]
-   * @returns {Promise<import('./process.mjs').ProcessResult>}
+   * @returns {Promise<import('openflare-runner-core').ProcessResult>}
    */
   async runDocker(args, timeoutMs, signal, input = {}) {
     return this.processRunner.run(this.dockerBinary, args, {
@@ -357,7 +361,7 @@ export class DockerBuildExecutor {
     })
   }
 
-  /** @param {import('./process.mjs').ProcessResult} result @param {string} operation */
+  /** @param {import('openflare-runner-core').ProcessResult} result @param {string} operation */
   failureDetail(result, operation) {
     const detail = conciseText(this.redactor?.redact(result.stderr || result.stdout) ?? '', 400)
     return `${operation} exited with code ${result.code ?? 'unknown'}${detail ? `: ${detail}` : ''}`
@@ -371,7 +375,7 @@ export class DockerBuildExecutor {
    * and only the end of each stream is kept because that is where build
    * failures explain themselves.
    *
-   * @param {import('./process.mjs').ProcessResult} result
+   * @param {import('openflare-runner-core').ProcessResult} result
    * @returns {{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }}
    */
   logTails(result) {
@@ -386,7 +390,7 @@ export class DockerBuildExecutor {
    * Execute one untrusted build inside a one-shot container on a per-job
    * network. Cleanup of both container and network is unconditional.
    *
-   * @param {{ job: import('./job.mjs').GitDeploymentJob, repoDir: string, artifactDir: string, signal?: AbortSignal, recordOutput?: import('./stageLogs.mjs').RecordOutput, buildEnvironment?: import('./job.mjs').BuildVariable[] }} request
+   * @param {{ job: import('openflare-runner-core').GitDeploymentJob, repoDir: string, artifactDir: string, signal?: AbortSignal, recordOutput?: import('openflare-runner-core').RecordOutput, buildEnvironment?: import('openflare-runner-core').BuildVariable[] }} request
    * @returns {Promise<{ stdoutTail: string, stderrTail: string, outputTruncated: boolean }>}
    */
   async execute(request) {

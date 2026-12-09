@@ -7,9 +7,8 @@ import {
   logTailText,
   redactedLogTail,
   stripAnsiSequences,
-} from '../lib/logTail.mjs'
-import { Redactor } from '../lib/redaction.mjs'
-
+  Redactor,
+} from 'openflare-runner-core'
 const ESC = '\u001b'
 const BEL = '\u0007'
 

@@ -1,9 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { gitBaseEnvironment, GitCloner, isPreviewFetchRef } from '../lib/gitClone.mjs'
-import { isValidCommitSha, isValidGitHubOwner, isValidGitHubRepositoryName } from '../lib/job.mjs'
-import { stageCapture } from '../lib/stageLogs.mjs'
-import { Redactor } from '../lib/redaction.mjs'
+import {
+  isValidCommitSha,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+  stageCapture,
+  Redactor,
+} from 'openflare-runner-core'
 import { testCommitSha, testInstallationToken } from './helpers.mjs'
 
 const publicDnsLookup = async () => [{ address: '93.184.216.34', family: 4 }]
@@ -59,7 +63,7 @@ function fakeGitRunner(options = {}) {
 
 /** @param {ReturnType<typeof fakeGitRunner>} runner
  * @param {Redactor} [redactor]
- * @param {import('../lib/stageLogs.mjs').RecordOutput} [recordOutput] */
+ * @param {import('openflare-runner-core').RecordOutput} [recordOutput] */
 async function cloneWith(runner, redactor = new Redactor(), recordOutput) {
   const cloner = new GitCloner({
     processRunner: runner,
@@ -284,7 +288,7 @@ test('retains command-specific clone output and masks ephemeral Git authenticati
   const credential = Buffer.from('x-access-token:' + testInstallationToken).toString('base64')
   /** @type {Record<string, ReturnType<typeof stageCapture>>} */
   const capture = {}
-  /** @type {import('../lib/stageLogs.mjs').RecordOutput} */
+  /** @type {import('openflare-runner-core').RecordOutput} */
   const record = async (stage, result) => {
     capture[stage] = stageCapture(result, [], redactor)
   }

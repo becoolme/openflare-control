@@ -24,13 +24,97 @@ finish_stage() {
   exit 0
 }
 
+
+# Trust-tier transitions change the runner flag vector. The runner hashes
+# those flags into every standalone instance spec, so a real flag change means
+# recreation on the next reconcile. Confirm after preflight (when the effective
+# fallback and quota probe are known) but before DNS, env, checkout or compose
+# mutations.
+standalone_confirm_trust_switch_or_die() {
+  [[ ${INSTALLER_RECONFIGURE:-0} == 1 ]] || return 0
+  [[ -n ${INSTALLER_STORED_TRUST_MODE:-} || -f ${OPENFLARE_ENV_FILE:-/nonexistent} ]] || return 0
+
+  local stored=${INSTALLER_STORED_TRUST_MODE:-single-owner}
+  local target=${OPENFLARE_TRUST_MODE:-single-owner}
+  [[ $stored != "$target" ]] || {
+    INSTALLER_TRUST_SWITCH=none
+    INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
+    return 0
+  }
+
+  local standalone_enabled=${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}
+  local stored_runtime=${INSTALLER_STORED_STANDALONE_RUNTIME:-runsc}
+  local stored_quota=${INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA:-0}
+  local new_flags stored_flags reply
+  new_flags=$(standalone_runner_flags_for "${OPENFLARE_STANDALONE_RUNTIME:-runsc}" "${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}")
+  stored_flags=$(standalone_runner_flags_for "$stored_runtime" "$stored_quota")
+  INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
+  [[ $new_flags == "$stored_flags" ]] && INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=1
+
+  if [[ $target == shared ]]; then
+    INSTALLER_TRUST_SWITCH=tightening
+    log_warn "trust mode change: $stored -> shared tightens Standalone container isolation"
+    if [[ $standalone_enabled != 1 ]]; then
+      log_info 'Standalone containers are disabled, so no application recreation is needed for this switch'
+    elif ((INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED)); then
+      log_info "effective runner flags already match the shared tier ($new_flags); no standalone app recreation is expected"
+    else
+      log_warn 'every standalone app will be recreated; apps with volumes will restart briefly, and images relying on kernel features gVisor lacks may fail to start'
+    fi
+  else
+    INSTALLER_TRUST_SWITCH=loosening
+    log_warn "trust mode change: $stored -> single-owner is a security downgrade"
+    log_warn 'after this switch the host is no longer safe for mutually untrusted deployers'
+    if [[ $standalone_enabled != 1 ]]; then
+      log_info 'Standalone containers are disabled, so no application recreation is needed for this switch'
+    elif ((INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED)); then
+      log_info "runsc and quota enforcement remain effective ($new_flags); runner flags do not change, so no app restarts are expected"
+    else
+      log_warn 'every standalone app will be recreated; apps with volumes will restart briefly'
+    fi
+  fi
+
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info 'dry-run: would require confirmation for the trust mode switch'
+    return 0
+  fi
+  if installer_is_interactive; then
+    printf 'Apply trust mode change from %s to %s? type yes: ' "$stored" "$target" >/dev/tty
+    IFS= read -r reply </dev/tty || reply=''
+    [[ $reply == yes ]] || \
+      die_input 'E_TRUST_SWITCH_CONFIRMATION' 'trust mode change was not confirmed; nothing was applied' "$INSTALLER_EXIT_NOINPUT"
+    return 0
+  fi
+  [[ ${INSTALLER_ASSUME_YES:-0} == 1 ]] || \
+    die_input 'E_TRUST_SWITCH_CONFIRMATION' 'changing --trust-mode in non-interactive mode requires --yes; nothing was applied' "$INSTALLER_EXIT_NOINPUT"
+}
+
 print_install_summary() {
   integration_gaps_fail
   printf 'Console: https://%s\n' "$OPENFLARE_CONSOLE_HOST"
   printf 'User: admin\n'
   printf 'Password variable: CONSOLE_AUTH_PASSWORD in %s\n' "$OPENFLARE_ENV_FILE"
   printf 'Worker base: *.%s\n' "$OPENFLARE_WORKER_BASE_DOMAIN"
+  printf 'Trust mode: %s\n' "${OPENFLARE_TRUST_MODE:-single-owner}"
   if [[ ${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0} == 1 ]]; then
+    printf 'Standalone runtime: %s\n' "${OPENFLARE_STANDALONE_RUNTIME:-runsc}"
+    printf 'Standalone runner flags: %s\n' "$(standalone_runner_flags_for "${OPENFLARE_STANDALONE_RUNTIME:-runsc}" "${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0}")"
+    if [[ ${INSTALLER_STANDALONE_RUNTIME_FALLBACK:-0} == 1 ]]; then
+      printf 'WARNING: gVisor runsc is not registered; Standalone containers use runc without a sandbox (single-owner only).\n'
+    fi
+    if [[ ${INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA:-0} == 1 ]]; then
+      printf 'Standalone disk quota: enforced\n'
+    else
+      printf 'WARNING: Standalone container diskMb is not enforced on this Docker data root.\n'
+    fi
+    if [[ ${INSTALLER_TRUST_SWITCH:-none} == loosening ]]; then
+      printf 'WARNING: trust mode is now single-owner; this host is no longer safe for untrusted deployers.\n'
+      if [[ ${INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED:-0} == 1 ]]; then
+        printf 'Runner flags did not change; no standalone app restarts are expected from the tier switch.\n'
+      fi
+    elif [[ ${INSTALLER_TRUST_SWITCH:-none} == tightening && ${INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED:-0} == 0 ]]; then
+      printf 'Standalone apps will be recreated by the runner because the effective runtime flags changed.\n'
+    fi
     local public_tcp_address=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
     local public_tcp_ports=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
     if [[ -n $public_tcp_address && $public_tcp_address != off ]]; then
@@ -46,6 +130,7 @@ print_install_summary() {
   if [[ ${INSTALLER_EDGE_CHECK_ORIGIN_ONLY:-0} == 1 ]]; then
     printf 'EDGE_CHECK_ORIGIN_ONLY\n'
   fi
+  print_host_change_backup_summary
   if [[ -n ${INSTALLER_EDGE_PROBE_RESIDUAL:-} ]]; then
     printf 'EDGE_PROBE_RESIDUAL: %s\n' "$INSTALLER_EDGE_PROBE_RESIDUAL"
   fi
@@ -654,6 +739,14 @@ installer_import_acme_json_or_die() {
   log_info 'acme.json certificate import complete'
 }
 
+installer_apply_configuration_or_die() {
+  prepare_config_layout
+  # Point of no return for a runner-flag change: the backup must finish before
+  # .env is rewritten or any container restarts.
+  installer_host_change_backup_or_die
+  write_env_configuration
+}
+
 installer_run_install() {
   installer_init_core
   installer_init_defaults
@@ -703,6 +796,7 @@ installer_run_install() {
     assert_full_install_integrations
   fi
   preflight_all
+  standalone_confirm_trust_switch_or_die
   postgres_volume_recovery_guard_or_die
   installer_updater_exclusion_check
   detect_public_ipv4
@@ -728,8 +822,7 @@ installer_run_install() {
     finish_stage checkout
   fi
 
-  prepare_config_layout
-  write_env_configuration
+  installer_apply_configuration_or_die
   if [[ $INSTALLER_STAGE == configure ]]; then
     finish_stage configure
   fi

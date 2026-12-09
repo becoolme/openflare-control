@@ -73,11 +73,13 @@ jobs:
           git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}"
           node scripts/openapi-diff.mjs --base-ref FETCH_HEAD
       - run: pnpm --filter openflare-advisory-feed test
+      - run: pnpm --filter openflare-runner-core test
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test
       - run: pnpm --filter openflare-backup-runner test
       - run: pnpm --filter openflare-app-build test
+      - run: pnpm --filter openflare-build-cache test
       # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
       # harness must run explicitly because node --test does not discover it.
       - run: bash scripts/install/test/run-tests.sh

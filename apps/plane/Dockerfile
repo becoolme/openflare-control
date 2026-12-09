@@ -9,6 +9,10 @@ COPY packages/advisory-feed/package.json packages/advisory-feed/
 COPY packages/control/tsconfig.json packages/control/tsconfig.build.json packages/control/
 COPY packages/control/src packages/control/src
 COPY apps/plane/package.json apps/plane/
+# The plane's e2e sources import openflare-runner-core (a devDependency) and
+# `tsc` compiles them, so its declarations must exist. Its `prepare` script
+# generates them during install, so the whole package lands before install.
+COPY packages/runner-core packages/runner-core
 RUN pnpm install --frozen-lockfile --prod=false
 COPY packages/control packages/control
 COPY packages/advisory-feed packages/advisory-feed
@@ -44,7 +48,7 @@ COPY --from=build /src/apps/plane/dist ./dist
 # directories; a missing image-side mount point would be created root-owned and
 # writes would fail with EACCES for the `node` user. Same for the sqlite
 # metrics volume (PLANE_METRICS_DIR default).
-RUN mkdir -p /data/bundles /data/assets /data/browser-artifacts /var/lib/openflare/plane-metrics \
+RUN mkdir -p /data/bundles /data/assets /data/browser-artifacts /data/container-uploads /var/lib/openflare/plane-metrics \
   && chown -R node:node /data /var/lib/openflare
 USER node
 EXPOSE 8787

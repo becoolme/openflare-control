@@ -1,6 +1,6 @@
 /**
- * Minimal Node type surface used by this dependency-free JavaScript app. The
- * runner intentionally has no runtime or test dependency tree; these local
+ * Minimal Node type surface used by this JavaScript app. The runner
+ * intentionally has no external runtime or test dependency tree; these local
  * declarations exist only so `tsc --checkJs` remains a meaningful static gate.
  */
 
