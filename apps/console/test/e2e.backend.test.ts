@@ -1367,7 +1367,7 @@ maybe('console backend e2e (real plane + real console server)', () => {
       [
         `/api/v1/cells/${cell}/hyperdrive`,
         'hyperdrive',
-        { teamId: team, name: 'e2e-hd', origin: 'postgres://host/db' },
+        { teamId: team, name: 'e2e-hd', origin: 'postgres://db.example.com/db' },
       ],
     ]
     for (const [path, label, body] of resources) {

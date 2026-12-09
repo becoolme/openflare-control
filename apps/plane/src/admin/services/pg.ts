@@ -1,6 +1,8 @@
 import type { Hono } from 'hono'
 import { z } from 'zod'
+import { isIP } from 'node:net'
 import { OfControlError } from 'openflare-control'
+import { blockedEgressHost, normalizeHostname, unbracketIpLiteral } from '../../outboundUrl.js'
 import {
   type AdminDeps,
   generatedId,
@@ -41,6 +43,34 @@ function validEndpoint(value: string): boolean {
   }
 }
 
+function isClusterOrUnqualifiedHost(host: string): boolean {
+  const lower = normalizeHostname(host)
+  if (!lower) return true
+  if (isIP(unbracketIpLiteral(lower)) !== 0) return false
+  if (
+    lower.endsWith('.svc') ||
+    lower.endsWith('.svc.cluster.local') ||
+    lower.endsWith('.cluster.local')
+  ) {
+    return true
+  }
+  return !lower.includes('.')
+}
+
+function assertPublicPgEndpoint(value: string): void {
+  if (!validEndpoint(value)) {
+    throw new OfControlError(
+      400,
+      'PG endpoint must be an http(s) URL without credentials, query, or fragment'
+    )
+  }
+  if (process.env.OF_ALLOW_PRIVATE_PG_ORIGIN === '1') return
+  const hostname = new URL(value).hostname
+  if (blockedEgressHost(hostname, 'public') || isClusterOrUnqualifiedHost(hostname)) {
+    throw new OfControlError(400, 'PG endpoint host is not allowed by the egress policy')
+  }
+}
+
 export function registerPgService(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells/:cellId/pg', async (c) => {
     const team = c.req.query('teamId')
@@ -71,12 +101,7 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         .strict(),
       await readJson(c)
     )
-    if (!validEndpoint(body.endpoint)) {
-      throw new OfControlError(
-        400,
-        'PG endpoint must be an http(s) URL without credentials, query, or fragment'
-      )
-    }
+    await assertPublicPgEndpoint(body.endpoint)
     const id = generatedId(`${cell}:${body.teamId}:pg:${body.name}`)
     await requireTeam(deps, body.teamId)
     const inserted = await deps.pool.query(
@@ -156,11 +181,8 @@ export function registerPgService(app: Hono, deps: AdminDeps): void {
         .refine((value) => Object.keys(value).length > 0, 'at least one field is required'),
       await readJson(c)
     )
-    if (body.endpoint !== undefined && !validEndpoint(body.endpoint)) {
-      throw new OfControlError(
-        400,
-        'PG endpoint must be an http(s) URL without credentials, query, or fragment'
-      )
+    if (body.endpoint !== undefined) {
+      await assertPublicPgEndpoint(body.endpoint)
     }
     const pgId = parse(resourceId, c.req.param('pgId'))
     return withAdvisoryLocks(deps, [`pg:ofpg:${pgId}`], async (lockClient) => {
