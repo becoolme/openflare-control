@@ -46,6 +46,7 @@ vars) for compatibility with existing cells and must not be renamed casually.
 | `apps/console`     | Web console: generated Nuxt SPA + same-origin API proxy service ([docs/console.md](docs/console.md))                     |
 | `deploy/k8s`       | Kustomize base, components and an example overlay for one cell                                                           |
 | `scripts`          | Render/invariant gate (`of-k8s-check`), image build, pinned workerd fetch, sanitization and sync gates                   |
+| `integrations`     | Thin agent plugin manifests (remote MCP endpoint and metadata) published from this repository                            |
 | `docs`             | Architecture, Kubernetes, API, operations, conformance and migration notes                                               |
 
 ## Try it: the whole platform in one command
@@ -77,6 +78,31 @@ answers `127.0.0.1`. It is not a general resolver and does not affect other
 domains. See [the all-in-one guide](deploy/docker/all-in-one/README.md#local-worker-hostnames)
 for ports, verification, removal and custom-domain setup.
 
+### Developer CLI vs operator CLI
+
+`of` (in [becoolme/openflare](https://github.com/becoolme/openflare)) is the
+developer CLI. It runs on your laptop, embeds a local runtime and deploys
+workers; it never drives a production server.
+
+`ofctl` is the operator CLI for a self-hosted Docker all-in-one server. It is
+released by this repository, under the same release tag and the same signing
+as the images, and runs as root on the server it manages. It installs the
+stack, reports status, starts/stops services, streams logs, reads and changes
+non-secret configuration, backs up and restores, delegates upgrades to the
+updater and removes the stack:
+
+```sh
+curl -fsSL <stable-url>/install | sh   # installs ofctl, then runs ofctl install
+sudo ofctl status
+sudo ofctl upgrade
+```
+
+The historical `install.sh` asset remains as a compatibility shim: it forwards
+`doctor`, `status`, `start`, `stop`, `restart`, `logs`, `upgrade` and
+`uninstall` to `ofctl`, and a flag-only invocation still runs the install
+flow. See [operations](docs/operations.md#operator-cli-ofctl) and
+[upgrades](docs/upgrades.md#terminal-upgrades-with-ofctl).
+
 Two or three minutes later:
 
 ```sh
@@ -107,7 +133,7 @@ curl -H "Host: <hostname-printed-by-hello>" http://127.0.0.1:8080/
 ```
 
 The console is on [http://127.0.0.1:8788](http://127.0.0.1:8788)
-(`admin:` + the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
+(sign in as `admin` with the `CONSOLE_AUTH_PASSWORD` in `.env`); the management API on
 `127.0.0.1:8787`. `docker compose -f docker-compose.all-in-one.yml down -v`
 removes everything including the volumes.
 
@@ -139,9 +165,10 @@ linux/amd64 …` first, then compose uses the local images) or build for
   — which needs the sibling openflare checkout (`OPENFLARE_DIR`) and the
   pinned workerd binary (`node scripts/of-fetch-workerd.mjs --arch linux-x64`).
   CI exercises that path on every PR so it cannot rot.
-- The **plane-only** compose (`docker-compose.yml`) is a control-plane
-  smoke test without a cell — snapshots are signed but nothing executes
-  them. Prefer the all-in-one for evaluation.
+- The **plane-only** compose (`docker-compose.yml`) is a development and
+  smoke-test stack without a cell — snapshots are signed but nothing executes
+  them. It requires `POSTGRES_PASSWORD` and ships no database credential.
+  Prefer the all-in-one for evaluation.
 
 ## Deploy on Kubernetes
 
@@ -225,12 +252,16 @@ cell API is in [docs/api.md](docs/api.md).
 - The management API requires a separate, at-least-32-character
   `PLANE_ADMIN_TOKEN`; it never falls back to a cell token, so a leaked cell
   credential cannot become a management credential.
-- The console accepts the installation administrator over HTTP Basic
-  (`admin:<CONSOLE_AUTH_PASSWORD>`, at least 16 characters). Administrators
-  can issue personal credentials in Settings → Team members. Members sign
-  in with their own login and see Workers in their assigned teams. The
-  console forwards scoped credentials to the plane, which applies the role
-  on each request. The health check is public.
+- Browsers sign in to the console on `/sign-in`: the installation
+  administrator as `admin` with `CONSOLE_AUTH_PASSWORD` (at least 16
+  characters), members with their own login and personal credential (issued
+  in Settings → Team members). The plane verifies the credentials and issues
+  a revocable session; the console keeps it in an HttpOnly, `SameSite=Strict`
+  cookie (`__Host-of_session` over HTTPS) and forwards it to the plane, which
+  applies the principal's permissions on each request. Failed sign-ins are
+  rate limited, sessions expire after 12 hours idle or 7 days, and sign-out
+  or revocation takes effect immediately. The health check is public. See
+  [docs/console.md](docs/console.md#sign-in-and-sessions).
 - Desired snapshots are Ed25519-signed over canonical JSON v2; the key is
   derived from `PLANE_SIGNING_SECRET` and its public key must be listed in each
   component's `trustedKeys`. Cells reject replayed, tampered, mis-scoped or

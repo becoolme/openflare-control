@@ -6,6 +6,10 @@ import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { z } from 'zod'
 import { readBody, readJson, sha256 } from '../admin/context.js'
+import { FailureBudget, insertAuditEvent } from '../audit.js'
+import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
+import { loadStepUpPolicy } from '../stepUp/enforce.js'
+import { requiredStepUp } from '../stepUp/policy.js'
 import {
   createPinnedLookup,
   resolvesGloballyRoutable,
@@ -20,6 +24,11 @@ import {
   type McpPrincipal,
   type McpPrincipalDeps,
 } from './principal.js'
+
+/** Refusal on the consent page for a member credential while the step-up
+ * policy protects `mcp.consent.approve`. */
+export const MEMBER_CONSENT_NEEDS_STEP_UP =
+  'Approving an MCP client needs a second-factor confirmation, which a pasted member credential cannot provide. Ask an administrator to approve it with the admin token or an API key, or to allow member credentials in the step-up policy.'
 
 export type McpDnsLookup = OutboundDnsLookup
 
@@ -46,6 +55,9 @@ export interface McpOauthConfig {
   rateLimit?: Partial<McpRateLimitConfig>
   sandboxMaxConcurrent?: number
   sandboxMaxConcurrentPerPrincipal?: number
+  /** Process-wide cap per minute on audit rows for refused MCP execute calls
+   * (denied operation or unknown route). Default 300. */
+  refusalAuditBudget?: number
 }
 
 export interface OAuthTokenRecord {
@@ -547,7 +559,7 @@ ${hidden}
 <input id="credential" name="credential" type="password" autocomplete="off" required>
 <button type="submit">Authorize</button>
 </form>
-<p class="muted">Accepted credentials: a master admin token, operator API key (<code>ofk_…</code>), member credential (<code>ofm_…</code>), or worker token (<code>ofw_…</code>).</p>
+<p class="muted">Accepted credentials: a master admin token, operator API key (<code>ofk_…</code>), member credential (<code>ofm_…</code>, only for members without two-factor authentication), or worker token (<code>ofw_…</code>).</p>
 </main></body></html>`
 }
 
@@ -846,6 +858,8 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
   const app = new Hono()
   const rateLimits = { ...DEFAULT_RATE_LIMIT, ...config.rateLimit }
   const rateLimiter = new FixedWindowRateLimiter()
+  /** Caps refusal events like the management API's credential failures. */
+  const refusalBudget = new FailureBudget(300, 60_000)
   const rateLimitExceeded = (c: Context, bucket: string, limit: number): Response | null => {
     if (rateLimiter.hit(`${bucket}:${clientIp(c, config)}`, limit, rateLimits.windowMs)) {
       return null
@@ -1085,6 +1099,81 @@ export function createOAuthApp(deps: McpPrincipalDeps, config: McpOauthConfig): 
         ),
         401
       )
+    }
+    // A member with a second factor cannot delegate its bare credential.
+    if (principal.type === 'member' && !(await memberCredentialUsable(deps.pool, principal.id))) {
+      if (refusalBudget.take())
+        await insertAuditEvent(deps.pool, {
+          actorKind: 'member',
+          actorId: principal.id,
+          action: 'auth.member_credential.refused',
+          resourceKind: 'auth',
+          resourceId: principal.id,
+          outcome: 'denied',
+          sourceIp: clientIp(c, config),
+          details: { reason: 'second_factor_enrolled', route: '/oauth/authorize', clientId },
+        }).catch((error: unknown) =>
+          console.error(
+            '[openflare-plane] audit write failed:',
+            error instanceof Error ? error.message : error
+          )
+        )
+      c.header('cache-control', 'no-store')
+      return c.html(
+        authorizationPage(
+          authParams,
+          client.clientName,
+          urls.resource,
+          redirectUri,
+          MEMBER_CREDENTIAL_REQUIRES_SESSION.message
+        ),
+        403
+      )
+    }
+    // Approving an MCP client is the step-up action `mcp.consent.approve`.
+    // This page takes a pasted credential, not a console session, so there is
+    // no second factor to confirm with: a member credential is refused while
+    // the policy protects the action, unless member credentials are allowed
+    // to skip step-up. The admin token and API keys are not step-up
+    // principals (issuing them is itself protected).
+    if (principal.type === 'member') {
+      const policy = await loadStepUpPolicy(deps.pool)
+      const required = requiredStepUp('mcp.consent.approve', policy)
+      if (required && !policy.memberBearerAllowed) {
+        if (refusalBudget.take())
+          await insertAuditEvent(deps.pool, {
+            actorKind: 'member',
+            actorId: principal.id,
+            action: 'auth.step_up.denied',
+            resourceKind: 'auth',
+            resourceId: principal.id,
+            outcome: 'denied',
+            sourceIp: clientIp(c, config),
+            details: {
+              stepUpAction: 'mcp.consent.approve',
+              mode: required.mode,
+              reason: 'member_credential',
+              route: '/oauth/authorize',
+              clientId,
+            },
+          }).catch((error: unknown) =>
+            console.error(
+              '[openflare-plane] audit write failed:',
+              error instanceof Error ? error.message : error
+            )
+          )
+        c.header('cache-control', 'no-store')
+        return c.html(
+          authorizationPage(
+            authParams,
+            client.clientName,
+            urls.resource,
+            redirectUri,
+            MEMBER_CONSENT_NEEDS_STEP_UP
+          ),
+          403
+        )
+      }
     }
 
     const code = `mcp_code_${base64url(randomBytes(32))}`

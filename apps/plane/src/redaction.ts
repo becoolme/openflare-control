@@ -9,7 +9,7 @@
  *    replaced in their raw, URL-encoded, JSON-escaped and base64 forms, and a
  *    multiline secret is also masked line by line;
  *  - pattern masking: credential shapes that are dangerous regardless of
- *    origin (URL userinfo, OpenFlare `ofk_/ofm_/ofw_` tokens, GitHub tokens,
+ *    origin (URL userinfo, OpenFlare `ofk_/ofm_/ofp_/ofs_/ofw_` tokens, GitHub tokens,
  *    JWTs, Bearer/Basic headers, PEM private keys, AWS access key ids).
  *
  * `sanitizeJson` walks a JSON value: values under credential-named keys
@@ -19,8 +19,8 @@
  * (`looksLikeCredential`); notifications (`redactJson`) mask in place so the
  * surrounding text stays readable.
  *
- * The git-runner ships as its own image and keeps a small JS copy of the
- * pattern layer (apps/git-runner/lib/redaction.mjs).
+ * The runners ship as their own images and use the shared JavaScript runner
+ * redactor in packages/runner-core/src/redaction.mjs.
  */
 
 export const REDACTED = '[redacted]'
@@ -74,7 +74,7 @@ const PATTERNS: ReadonlyArray<[RegExp, string]> = [
   ],
   // scheme://user:pass@host — keep the scheme and host for debuggability.
   [/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@:'"<>]+(?::[^\s/@'"<>]*)?@/gi, '$1[redacted]@'],
-  [/\bof[kmw]_[0-9a-f]{16,}\b/g, '[redacted-openflare-token]'],
+  [/\bof[kmpsw]_[0-9a-f]{16,}\b/g, '[redacted-openflare-token]'],
   [/\bwhsec_[A-Za-z0-9_-]{16,}\b/g, '[redacted-webhook-secret]'],
   [/github_pat_[A-Za-z0-9_]{20,}/g, '[redacted-github-token]'],
   [/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, '[redacted-github-token]'],

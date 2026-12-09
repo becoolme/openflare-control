@@ -171,7 +171,7 @@ OPENFLARE_WORKER_BASE_DOMAIN=example.com
 - `example.com` 的 Universal SSL 不覆盖它；
 - DNS-01 还可能落在不同 zone/token 权限边界内。
 
-拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。当前 console 使用 Basic Auth，风险较低；未来若引入 Cookie 会话，必须使用独立 worker 根域或严格的 `__Host-` Cookie 约束。
+拆域的额外安全理由是 Cookie 隔离：同一根域下的 worker 可以设置 `Domain=example.com` Cookie，影响 console 或其他子域。console 的登录会话使用 `__Host-of_session` Cookie（`Secure`、`Path=/`、不带 `Domain`），子域 worker 无法覆盖它；仍建议 worker 使用独立根域。
 
 ### 6.3 保留子域名
 
@@ -543,6 +543,20 @@ Traefik 证书库确实可能通过 wildcard SNI 匹配复用证书，但这个�
 - 备份方案需要包含 ACME account key 和证书材料；
 - ACME storage 丢失后可以重新签发，但会消耗 CA rate limit，不应作为正常路径。
 
+### 8.5 从现有 Traefik `acme.json` 导入证书
+
+搬迁既有 Traefik 部署时，可以避免在迁移当天重新签发全部域名：
+
+```sh
+sudo ./install.sh ... --import-acme-json /srv/traefik/acme.json
+```
+
+- installer 在安装完成后把文件通过 stdin 流式传给 plane 容器内的一次性导入器；源文件只读，不会进入 release checkout 或镜像，也不会写日志。
+- 只导入覆盖当前安装已配置（或通过 `hostname` 显式声明为“正在配置”）域名的证书；其余条目在 `skipped`/`invalid` 报告中列出，私钥不会出现在响应或日志里。
+- 私钥与 worker secret 一样使用 `PLANE_SECRETS_KEY` 加密存储；`tls-materializer` 将证书写入 Traefik file provider，并由现有 router 按 SNI 直接使用。
+- 导入证书进入续期接管窗口（`PLANE_CERT_RENEWAL_TAKEOVER_DAYS`，默认 7 天）后会被移出 Traefik 配置，由正常 ACME 流程在过期前完成续期。
+- `--import-acme-json-dry-run` 只报告将导入的内容；管理 API 的 `POST /api/v1/certificates/import?dryRun=1` 提供同样的能力。完整规则见 [acme-json-import.md](acme-json-import.md)。
+
 ## 9. Traefik 配置设计
 
 ### 9.1 file provider only，移除 Docker socket 依赖
@@ -810,6 +824,7 @@ OPENFLARE_ENABLE_GIT_DEPLOY=0
 | `OPENFLARE_GITHUB_WEBHOOK_SECRET_PATH`  | installer 复制到 `/var/lib/openflare/secrets` 并作为 compose file secret 挂载                                                                                      |
 | `OPENFLARE_CONFIG_ROOT`                 | `/var/lib/openflare`                                                                                                                                               |
 | `OPENFLARE_ENV_FILE`                    | `/var/lib/openflare/.env`                                                                                                                                          |
+| `OPENFLARE_OFCTL_PATH`                  | 同名持久化 key；已安装 `ofctl` 的宿主机路径，updater 升级成功后校验并原子替换该文件，默认 `/usr/local/bin/ofctl`                                                   |
 | `OPENFLARE_TRAEFIK_STATIC_CONFIG`       | compose mount 路径                                                                                                                                                 |
 | `OPENFLARE_TRAEFIK_DYNAMIC_DIR`         | compose mount 路径                                                                                                                                                 |
 
@@ -849,21 +864,50 @@ preflight 在启用时 fail closed：dockerd 未注册所选 runtime（默认 `r
 
 `--enable-standalone-containers` 在 Containers cell 运行时之上打开 Standalone 常驻容器（自带域名的长期服务）。它**必须**与 `--enable-containers` 同时启用，否则 validation 以 `E_CONTAINERS_INPUT` 拒绝（“requires --enable-containers”）。关闭时（默认）`.env` 不写入下表任何 key，compose 模型与未启用前逐字节一致。启用后 installer、updater、reconcile hook 都会在 containers overlay **之后**再叠加 `docker-compose.all-in-one.standalone-containers.yml`（复用 `containers` profile，不新增 profile）。
 
-| installer 输入 / flag                                                         | 持久化 `.env` key                        | 默认值/取值                                                                                                                                                |
-| ----------------------------------------------------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers`   | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                                                                                    |
-| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`（单一所有者主机的显式 opt-in：租户镜像与宿主内核之间无沙箱）                                                                |
-| `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS` / `--standalone-public-tcp-address` | `OF_STANDALONE_PUBLIC_TCP_ADDRESS`       | 空（默认，公网 TCP 关闭）。设置为租户连接用的 IP 或域名后，独立容器（如 PostgreSQL、Redis）可按端口申请公网 TCP 暴露；不终止 TLS，需在宿主防火墙放行端口池 |
-| `OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS` / `--standalone-public-tcp-ports`     | `OF_STANDALONE_PUBLIC_TCP_PORTS`         | `20000-20999`（默认；需 ≥ 1024，最多 8192 个端口）                                                                                                         |
+| installer 输入 / flag                                                         | 持久化 `.env` key                        | 默认值/取值                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` / `--enable-standalone-containers`   | `OPENFLARE_ENABLE_STANDALONE_CONTAINERS` | `0`（默认）/`1`；`--disable-standalone-containers` 关闭                                                                                                                                                                                                                                                                                                              |
+| `OPENFLARE_TRUST_MODE` / `--trust-mode`                                       | `OPENFLARE_TRUST_MODE`                   | `single-owner`（默认）/`shared`；描述宿主是否会把 Standalone 容器交给不可信的多租户负载，升级与 `--reconfigure` 都保留该值                                                                                                                                                                                                                                           |
+| `OPENFLARE_STANDALONE_RUNTIME` / `--standalone-runtime`                       | `OF_STANDALONE_RUNTIME`                  | `runsc`（默认，gVisor）/`runc`；`single-owner` 在未显式选择 runtime 且 runsc 缺失时回退 runc并警告，`shared` 永远拒绝 runc                                                                                                                                                                                                                                           |
+| （preflight 自动回退标记）                                                    | `OF_STANDALONE_RUNTIME_FALLBACK`         | 仅在 runsc 缺失而自动回退 runc 时写 `1`；reconfigure 会重新优先探测 runsc，不会把自动回退误当作专家 runtime 选择                                                                                                                                                                                                                                                     |
+| （preflight 自动探测）                                                        | `OF_STANDALONE_ENFORCE_DISK_QUOTA`       | `1`/`0`；仅当 Docker data root 位于挂载了 `pquota`/`prjquota` 的 XFS 时为 `1`，runner 据此传 `--enforce-disk-quota`；`shared` 必须为 `1`                                                                                                                                                                                                                             |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS` / `--standalone-public-tcp-address` | `OF_STANDALONE_PUBLIC_TCP_ADDRESS`       | 全新安装启用 Standalone 时默认使用探测到的公网 IPv4（`OPENFLARE_PUBLIC_IPV4`），端口池默认开启但不会暴露任何容器，直到容器所有者在控制台打开端口；显式传 `off`（或 `OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=off`）关闭并写入 `.env`，`--reconfigure` / 升级保持已存值（空值仍为关闭）。也可设为租户连接用的 IP 或域名；不终止 TLS，需在宿主防火墙/云安全组放行端口池 |
+| `OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS` / `--standalone-public-tcp-ports`     | `OF_STANDALONE_PUBLIC_TCP_PORTS`         | `20000-20999`（默认；需 ≥ 1024，最多 8192 个端口）                                                                                                                                                                                                                                                                                                                   |
+| `OF_TLS_BIND`（环境变量；无独立 flag）                                        | `OF_TLS_BIND`                            | 启用 Standalone 时必须为本机特定 IPv4；未设置时 installer 用主 egress route 的源地址自动检测。显式 `0.0.0.0` 会被拒绝，因为 docker-proxy 通配监听会抢占未来 per-environment bridge gateway 的 `:80`                                                                                                                                                                  |
+
+公网 TCP 默认值只作用于全新安装：`--reconfigure`、`--disable-standalone-containers` 和 updater 升级都不会静默打开它。若探测/指定的公网 IPv4 不在本机接口上，只有当操作者显式提供 `--public-ipv4`（即确认 NAT / 端口转发）时才用作对外地址，否则保持关闭并打印原因。安装摘要与 `doctor` 会打印公网 TCP 的地址、端口池和防火墙放行提醒；控制台的 Public TCP 提示会给出 `install.sh --reconfigure --standalone-public-tcp-address <address>` 命令。
 
 overlay 内容与权限边界：
 
 - 新增 `of-container-runner`（与 `of-container-agent` 同一镜像，uid/gid 10001，宿主机网络命名空间，只读 rootfs）。**只有** agent 和 runner 挂载 `/var/run/docker.sock` 并持有 `NET_ADMIN`；runner 不开 TCP 监听、不发布任何宿主机端口。
 - 投递目录 `/run/openflare/standalone`（`cell-standalone` volume，0700）由 cell-controller 写 `assignment.json`、runner 写 `status.json`；cell-init 仅在启用时给 `cell-controller.toml` 追加 `[standalone] dir = "/run/openflare/standalone"`，cell-controller 据此上报 `capabilities.standaloneContainers`。
-- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 of-host（与 of-host 默认 `runtime_dir` 一致，两者同为 OF_UID:OF_GID，组可读）。
+- 运行时目录 `/run/openflare/containers`（`cell-standalone-sockets` volume，0750）存放 runner 创建的每端口 unix socket，以只读方式挂进 of-host 和 of-tcp-ingress（与 of-host 默认 `runtime_dir` 一致，三者同为 OF_UID:OF_GID，组可读写 socket；挂载本身无需可写）。
 - runner 只读挂载 `cell-run`（`/run/of/render-inputs`）读取容器 secret 与 registry 凭据。
 
-preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime（即使 Containers 本身用 `runc` dev 模式，默认的 `runsc` 也必须注册）。`--reconfigure`、edge-mode 切换与 updater 升级都从 `.env` 读取该开关并保持叠加；updater 在目标 release 缺少 standalone overlay 时于 preflight 拒绝升级（不动 checkout）。关闭 Standalone 时 installer 定向移除残留的 `of-container-runner` 容器。
+preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
+
+- `single-owner` 适合整机只由一个运营者控制的宿主。默认优先使用 `runsc`；如果 operator 没有显式传 `--standalone-runtime` 且 dockerd 未注册 `runsc`，installer 会明确警告“无沙箱”，回退到 `runc` 并继续。Docker data root 不在带 project quota（`pquota`/`prjquota`）的 XFS 上时也会继续，但警告租户 `diskMb` 不会强制执行；检测到支持时持久化 `OF_STANDALONE_ENFORCE_DISK_QUOTA=1`，runner 才传 `--enforce-disk-quota`。
+- `shared` 适合同机承载不可信或多租户负载的宿主。`runsc` 必须已经注册，`--standalone-runtime runc` 在 validation 阶段即被拒绝；磁盘配额强制执行同样是硬门槛，Docker data root 不是带 `pquota`/`prjquota` 的 XFS 时 preflight fail closed。这个 tier 防的是租户镜像逃逸/资源抢占被静默降级，而不是替代 Containers 既有的 egress interceptor、digest pin、seccomp/capability 边界。
+- 显式 `--standalone-runtime` 仍是专家 override；但在 `shared` 下不能用它把 runtime 改成 `runc`。
+- `.env` 中的 `OPENFLARE_TRUST_MODE`、runtime 与配额证明在 `--reconfigure` 和升级中保留。updater 在变更 checkout/compose 前检查 shared tier：env 被削弱为 `runc`、缺少配额证明，或 live dockerd 没有 `runsc` 时，升级在 preflight 失败。目标 release 缺少 standalone overlay 时也会拒绝升级（不动 checkout）。
+- `ofctl doctor` 会打印 trust mode 和有效 runner flags（例如 `--runtime runsc --enforce-disk-quota`）；Standalone 启用时还核对 runtime、live `runsc` 注册和配额执行状态。`single-owner` 下缺失沙箱/配额是 `WARN`，`shared` 下是 `FAIL`。
+
+切换 tier 使用 `--reconfigure --trust-mode <tier>`。切换前 installer 先按目标 tier 做完整 preflight；失败时退出且不写 `.env`。因为 runner 把 runtime 与磁盘配额 flag 哈希进每个实例规格，有效 flags 改变时下一次 reconcile 会重建所有 Standalone app：无 volume 的 app 蓝绿替换，有 volume 的 app 会短暂停止后重启，可写层丢弃但 volume 保留。无论收紧还是放宽，安装器都会先说明这些后果并要求确认：交互终端输入 `yes`，非交互运行必须显式传 `--yes`。
+
+`single-owner -> shared` 是收紧：preflight 必须先证明 `runsc` 已注册且磁盘配额可执行，镜像若依赖 gVisor 不支持的 kernel 特性可能在切换后无法启动。`shared -> single-owner` 是放宽安全的显式降级，summary 会警告该宿主不再适合不可信部署者；如果 `runsc` 仍注册且配额仍可执行，有效 runner flags 不变，output 会明确说明不会因这次切换重启 app。相同 tier 的 reconfigure 是 no-op，不改变 runner flags，也不重建 app。
+
+关闭 Standalone 时 installer 定向移除残留的 `of-container-runner` 容器。
+
+#### 宿主级变更前的 Standalone 卷备份
+
+改变 `of-container-runner` 的派生 flags（`--standalone-runtime`、`--allow-runc-single-owner`、`--enforce-disk-quota`）会让 runner 重建每个 Standalone 容器。`--reconfigure` 在派生 flags 与 `.env` 中现有值不同时，先对 cell 上每个存活的 Standalone 卷各做一次备份，成功后才写 `.env` 并重启 runner；flags 没变的 reconfigure 不会触发备份。
+
+- 备份通过 `docker compose exec` 在 plane 容器内执行，复用已有的卷备份 mint/wait 路径和 `PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS` 超时语义；不使用网络 API，也不需要新凭据。
+- 每个卷恰好一份备份，不受该卷的备份策略影响；备份完成后标记为 `protected`，保留策略永不删除，审计日志记录 `host-change` 原因和本次 flags 变更摘要。
+- 默认 `--host-change-backup stop`：先短暂停止应用，让数据库在静止状态下备份；这次变更本来也会重启应用。希望不额外停机时用 `--host-change-backup live`。
+- 备份失败、超时、没有配置 `OPENFLARE_BACKUP_AGE_RECIPIENTS`（卷备份从来不会以明文写入）、空间不足或被拒绝时，installer 直接中止：`.env` 和正在运行的容器保持原样。
+- `--skip-host-change-backup` 显式跳过；交互模式需要输入 `yes` 确认，非交互模式还需要 `--yes`，并在最终 summary 中以 `HOST_CHANGE_BACKUP_SKIPPED=1` 标出。
+- 成功的备份会以 `HOST_CHANGE_BACKUP volume=… backup=… status=DONE bytes=… sha256=…` 列入 summary。恢复仍是显式运维动作：从 console Backups → Apps 取得下载链接，或用 `scripts/restore-volume.sh` 配合 summary 中的 volume id 和 sha256 执行 `--prepare`，再 `--apply --confirm`。
 
 兼容性要求：
 
@@ -876,15 +920,21 @@ preflight 在启用时额外要求 dockerd 已注册 Standalone 所选 runtime�
 
 ### 11.1 发布方式
 
-`install.sh` 必须按 release versioning，不能只依赖 `main` 分支脚本。
+`ofctl` 必须按 release versioning，不能只依赖 `main` 分支脚本。
 
 推荐方式：
 
-1. release workflow 上传 `install.sh`；
-2. 同时上传 `install.sh.sha256`；
-3. 固定入口是一个很小的 bootstrap：解析版本、下载对应 asset、校验 sha256、执行。
+1. release workflow 上传自包含的 `ofctl` 和兼容 shim `install.sh`；
+2. 同时上传两者的 `.sha256` 与 `.sigstore.json`；
+3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
 
-支持：
+推荐的一行安装：
+
+```sh
+curl -fsSL <stable-url>/install | sh
+```
+
+兼容入口仍然可用：
 
 ```sh
 OPENFLARE_VERSION=vX.Y.Z bash install.sh
@@ -893,9 +943,9 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 供应链边界必须写清：
 
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
-- installer 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
+- installer/updater 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
@@ -941,7 +991,7 @@ flags 优先于环境变量；非交互模式缺必填项时 fail fast。
 受支持的重复执行方式只有一种：
 
 ```sh
-bash install.sh --reconfigure [需要变更的 flags]
+sudo ofctl install --reconfigure [需要变更的 flags]
 ```
 
 语义必须准确理解：
@@ -1084,21 +1134,23 @@ Worker base: *.example.com
 
 如果 DNS 或证书还未就绪，明确输出状态和下一步，不得打印“安装成功”。
 
-### 11.8 安装后自检：`install.sh doctor`
+### 11.8 安装后自检：`ofctl doctor`
 
 安装完成后，可随时运行只读自检（`--doctor` 为等价写法）：
 
 ```sh
-sudo bash install.sh doctor
+sudo ofctl doctor
 ```
 
-它读取权威 env 文件，逐项输出 `PASS` / `WARN` / `FAIL`，每个 `WARN` / `FAIL` 后附一行 `->` 修复提示。检查项：
+历史入口 `install.sh doctor` 通过兼容 shim 转发。它读取权威 env 文件，逐项输出 `PASS` / `WARN` / `FAIL`，每个 `WARN` / `FAIL` 后附一行 `->` 修复提示。检查项：
 
 - DNS：console / api / webhook 主机名和 worker 泛域名探测名解析到本机。
 - TLS：证书有效，且距到期不少于 14 天。
 - 链路：edge → cell、cell → plane（publication ACK）、backup-runner / git-runner → plane。
 - 备份：备份任务近况、`/backups` 可写、offsite 目标最近一次上传结果。
 - 主机：时钟偏差（对比 HTTPS `Date` 头）、磁盘、内存、容器健康状态。
+- Standalone trust tier：`OPENFLARE_TRUST_MODE` 是 `single-owner` 还是 `shared`；启用 Standalone 时同时核对 runtime 沙箱与磁盘配额执行状态。
+- Standalone：启用时公网 TCP 是否开启、对外地址与端口池，以及防火墙放行提醒。
 
 任何 `FAIL` 都会让退出码为 1，可直接用于 cron 或监控。doctor 不加安装锁，不写任何文件，不创建 plane 资源，也不重启容器；输出中的密钥值一律打码。各项阈值详见 [operations.md](operations.md#post-install-doctor-docker-all-in-one)。
 
@@ -1525,7 +1577,7 @@ openflare-git-builder   # ephemeral build image
 - runner 为每个 job 创建独立 Docker network 和容器。build 容器只挂载该 job 的 `repo:/work/repo` 与 `artifact:/out`，环境只剩 `CI/HOME/OPENFLARE_ROOT_DIRECTORY`；没有 Docker socket、plane token/admin token、GitHub App key 或 runner 控制面凭据。容器使用只读 rootfs、`--cap-drop=ALL`、no-new-privileges、CPU/memory/pids/输出/超时限制。
 - `GIT_BUILDER_EGRESS=internal` 是默认：job network 是 Docker internal network，无外部出口。`bridge` 只在 operator 明确配置时使用普通 bridge 出口；当前没有按域名 allowlist。不要把 `bridge` 描述成默认或无风险行为。
 - artifact verify 只在可信 runner 内执行，由 runner 镜像自带的 `/usr/local/bin/of` 以无 shell argv 调用；builder 或 artifact 中的可执行文件永远不被信任。
-- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `e9749349934cdd40e430b1afa5cc2cb6465b322c`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
+- 两份镜像都从 `scripts/release/openflare-cli-lock.env` 记录的 exact commit 构建 `of`/`of-bundler`。当前 pin 是 `dbd8df01db143e5320ed2aa613bf51cc7012886e`（upstream `main`；artifact-capable lineage 是其可达祖先，且包含 `vrt` → `of` 重命名后的 `of-local` 包）且标记 `upstream-fetchable`；若 pin 回退到 pending 或不可获取状态，release train 必须失败，不能用 latest、分支头或公开旧版二进制替代。
 - updater 的 release image intersection 覆盖完整十二镜像 train，包括 `openflare-git-runner` 与 `openflare-git-builder`。builder 不作为常驻 compose service rollout；updater 在启用 `gitdeploy` 时直接 pull 该镜像，并把 builder/runner digest 一并写入 target/converged/canonical `image-digests.txt` evidence。
 
 启用要求：
@@ -1552,11 +1604,18 @@ GitHub 自动部署不改变 worker hostname 模型：
 release workflow 需要额外上传：
 
 ```text
+ofctl
+ofctl.sha256
+ofctl.sigstore.json
+install
+install.sha256
+install.sigstore.json
 install.sh
 install.sh.sha256
+install.sh.sigstore.json
 ```
 
-必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
+`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 
@@ -1566,18 +1625,19 @@ install.sh.sha256
 
 ### 17.3 版本一致性
 
-`install.sh`、compose file、image tag、updater 预期必须来自同一个 release tag。不能让 latest installer 安装一个和它不兼容的旧 compose 结构。
+`ofctl`、`install.sh`、compose file、image tag、updater 预期必须来自同一个 release tag。不能让 latest installer 安装一个和它不兼容的旧 compose 结构。
 
 ## 18. 文件级实施清单
 
 | 文件/目录                                                   | 改动                                                                                                                                         |
 | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `scripts/install.sh`                                        | 新增 release-aware 一键安装器                                                                                                                |
+| `scripts/ofctl`                                             | 新增 release-aware operator CLI 入口                                                                                                         |
+| `scripts/install-bootstrap.sh`                              | 新增加密传输、sha256 校验与安装后执行 `ofctl install` 的一行 bootstrap                                                                       |
+| `scripts/install.sh`                                        | 保留为兼容 shim，转发 operator 子命令                                                                                                        |
 | `scripts/all-in-one-setup.mjs`                              | 支持域名/ACME/config root 参数，保留 secrets                                                                                                 |
 | `scripts/all-in-one-reconcile.mjs`                          | 新增 updater/升级后的受控配置 reconcile                                                                                                      |
 | `deploy/docker/all-in-one/traefik/traefik.template.yml`     | 新增静态配置模板                                                                                                                             |
 | `deploy/docker/all-in-one/traefik/edge-routes.template.yml` | 新增 file-provider 路由模板                                                                                                                  |
-| `deploy/docker/all-in-one/traefik/tenant-ingress.yml`       | 移除或改为 legacy/dev 示例，停止描述 first-handshake per-SNI                                                                                 |
 | `docker-compose.all-in-one.yml`                             | 改为挂载生成的 static/dynamic config；移除 Traefik Docker provider/socket-proxy 依赖；传入 Cloudflare file secrets；updater 挂载 config root |
 | `apps/plane/src/admin/context.ts`                           | hostname/base domain normalization 和 validation helper                                                                                      |
 | `apps/plane/src/admin/workers.ts`                           | managed hostname claim、reserved label、冲突 409                                                                                             |
@@ -1688,7 +1748,8 @@ CI 中不依赖真实 Let’s Encrypt，使用 Pebble 或等价 ACME test CA：
 - 新增 required env 时 preflight fail closed；
 - reconcile 成功后升级继续；
 - reconcile 失败触发 rollback；
-- updater-drill 覆盖该场景。
+- updater-drill 覆盖该场景；
+- 真实上一版本（N-1/N-2）带数据升级到候选版本，数据、凭据、密钥、绑定、审计与回滚点全部存活（`scripts/e2e-upgrade.mjs`，见 [upgrades.md](upgrades.md#previous-release-upgrade-e2e)）。
 
 ## 20. 负路径设计
 

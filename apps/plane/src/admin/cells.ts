@@ -4,7 +4,15 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import { collectRenderInputs } from '../renderInputs.js'
 import { validateCellEndpoints } from '../cellEndpoints.js'
-import { type AdminDeps, cellId, mapCell, parse, readJson, rows } from './context.js'
+import {
+  type AdminDeps,
+  cellId,
+  mapCell,
+  parse,
+  readJson,
+  requireMasterToken,
+  rows,
+} from './context.js'
 
 export function registerCells(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/cells', async (c) => {
@@ -34,7 +42,11 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
   // Issue (or rotate) the cell's pull credential. The plaintext is returned
   // exactly once and only the sha256 is stored — there is no GET for it, and
   // a rotation invalidates the previous token on the next cell poll.
+  // Master-only (also a master-only segment in the API-key matrix): the cell
+  // token is the sole credential for the internal render-inputs and r2-mounts
+  // pulls, which carry decrypted tenant secrets.
   app.post('/api/v1/cells/:cellId/token', async (c) => {
+    requireMasterToken(c, deps)
     const cell = c.req.param('cellId')
     parse(cellId, cell)
     const [exists] = await rows(deps, 'select 1 from plane_cells where cell_id=$1', [cell])
@@ -154,6 +166,18 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Lock the cell before anything else. A missing cell must 404 before
+      // the cleanup runs, not after it commits, and the lock serialises this
+      // delete with writers that follow the same cell-lock convention (cell
+      // publish, resource delete and activation): a resource they create
+      // before this lock is granted is removed with the cell, and one they
+      // create afterwards starts from a fresh cell row.
+      const locked = await client.query('select 1 from plane_cells where cell_id=$1 for update', [
+        cell,
+      ])
+      if (locked.rowCount === 0) {
+        throw new OfControlError(404, 'Cell not found', 'OF_CELL_NOT_FOUND')
+      }
       // Standalone containers carry no cascade from the cell, and their
       // runtime teardown (signed container tombstones, volume retention)
       // needs the cell itself. Deleting the cell underneath them would leave
@@ -179,6 +203,10 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_cell_ops where cell_id=$1', [cell])
       await client.query('delete from plane_logs where cell_id=$1', [cell])
       await client.query('delete from plane_vectorize_indexes where cluster_id=$1', [cell])
+      // R2 remote mounts are the only table holding encrypted credentials and
+      // they have no FK to the bucket or the cell, so a bucket delete alone
+      // leaves the credentials behind forever.
+      await client.query('delete from plane_r2_mounts where cell_id=$1', [cell])
       // Cluster-scoped resources carry no cascade FK — without these a
       // re-created cell id resurrects the old cell's resource catalog.
       await client.query('delete from plane_hyperdrives where cluster_id=$1', [cell])
@@ -189,9 +217,18 @@ export function registerCells(app: Hono, deps: AdminDeps): void {
       await client.query('delete from plane_k2_streams where cluster_id=$1', [cell])
       await client.query('delete from plane_pg_tenants where cluster_id=$1', [cell])
       await client.query('delete from plane_cell_resources where cell_id=$1', [cell])
-      const deleted = await client.query('delete from plane_cells where cell_id=$1', [cell])
+      // Only soft-deleted containers remain after the guard. Their volume
+      // retention and tombstones are meaningful only while the cell can still
+      // receive them; keeping them would hand a re-created cell id volumes
+      // that point at a node that no longer exists. Deleting the container
+      // cascades deployments, secrets, volumes, runtime rows, public ports and
+      // volume-backup policies. Volume-backup history rows have no FK and are
+      // left in place.
+      await client.query('delete from plane_cell_container_status where cluster_id=$1', [cell])
+      await client.query('delete from plane_container_deletions where cluster_id=$1', [cell])
+      await client.query('delete from plane_containers where cluster_id=$1', [cell])
+      await client.query('delete from plane_cells where cell_id=$1', [cell])
       await client.query('commit')
-      if (deleted.rowCount === 0) throw new OfControlError(404, 'Cell not found')
       // The metrics store is not transactional with Postgres: drop the cell's
       // series once its catalog is gone.
       // A failure here must not turn the committed delete into a 500.

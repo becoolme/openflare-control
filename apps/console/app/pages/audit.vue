@@ -17,13 +17,18 @@ definePageMeta({
 
 const PAGE_SIZE = 100
 
+const route = useRoute()
+const queryValue = (key: string) =>
+  typeof route.query[key] === 'string' ? (route.query[key] as string) : ''
+
 const filters = reactive<AuditFilters>({
-  since: '',
-  until: '',
-  team: '',
-  action: '',
-  actor: '',
-  outcome: '',
+  since: queryValue('since'),
+  until: queryValue('until'),
+  team: queryValue('team'),
+  action: queryValue('action'),
+  actor: queryValue('actor'),
+  resource: queryValue('resource'),
+  outcome: queryValue('outcome'),
 })
 const events = ref<AuditEvent[]>([])
 const nextCursor = ref<string | null>(null)
@@ -56,6 +61,17 @@ function reset() {
 const exportHref = (format: 'csv' | 'json') =>
   '/api/v1/audit-events' + auditQuery(filters, { format })
 
+// Reading the audit log is a step-up action: a plain download link cannot
+// carry the confirmation, so the export goes through stepUpDownload.
+async function exportAudit(format: 'csv' | 'json') {
+  error.value = null
+  try {
+    await stepUpDownload(exportHref(format), `audit-events.${format}`)
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
 const fmtTime = (value: string) => new Date(value).toLocaleString()
 const toggle = (id: string) => (expanded.value = expanded.value === id ? null : id)
 
@@ -75,8 +91,8 @@ onMounted(() => load())
         </p>
       </div>
       <div style="display: flex; gap: 8px">
-        <a class="btn btn-s btn-sm" data-export="csv" :href="exportHref('csv')" download>Export CSV</a>
-        <a class="btn btn-s btn-sm" data-export="json" :href="exportHref('json')" download>Export JSON</a>
+        <UiButton size="sm" data-export="csv" @click="exportAudit('csv')">Export CSV</UiButton>
+        <UiButton size="sm" data-export="json" @click="exportAudit('json')">Export JSON</UiButton>
       </div>
     </div>
 
@@ -87,6 +103,7 @@ onMounted(() => load())
         <label class="control-field">Team<input v-model="filters.team" class="inp" name="team" placeholder="team id"></label>
         <label class="control-field">Action<input v-model="filters.action" class="inp" name="action" placeholder="api_key.* or worker.deploy"></label>
         <label class="control-field">Actor<input v-model="filters.actor" class="inp" name="actor" placeholder="member:alice, api_key, admin"></label>
+        <label class="control-field">Resource<input v-model="filters.resource" class="inp" name="resource" placeholder="mcp_access_request:…, worker:team:name"></label>
         <label class="control-field">Outcome
           <UiSelect v-model="filters.outcome" aria-label="Outcome">
             <option value="">any</option>

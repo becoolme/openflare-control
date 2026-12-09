@@ -16,8 +16,9 @@ it is **not** trusted as proof of content.
 The `Release images` workflow records the digest of every train image from the
 same buildx metadata produced by the push itself. It never re-resolves a
 mutable tag after pushing. Strict stable tags publish `image-digests.txt`
-beside `install.sh`; strict rc tags (`vX.Y.Z-rc.N`) publish the same digest
-asset without publishing the stable installer bundle.
+beside `install.sh` and the self-contained operator CLI `ofctl`; strict rc tags
+(`vX.Y.Z-rc.N`) publish the same digest asset without publishing the stable
+installer bundle.
 
 The complete train has twelve entries:
 
@@ -107,8 +108,9 @@ unit is **upstream reference + digest + tests/docs**:
 3. Update every compose/e2e/drill occurrence in the same commit.
 4. Update the inventory table above.
 5. Run `node --test scripts/test/image-pinning.test.mjs` and the installer
-   test suite. The regression test fails if a mutable third-party default or
-   an inventory drift is reintroduced.
+   test suite. The regression test discovers every compose YAML file in the
+   repository — including dev, e2e and CI overlays — and fails if a mutable
+   third-party default or an inventory drift is reintroduced.
 
 If an operator override such as `TRAEFIK_IMAGE` or `S3_IMAGE` is used, it must
 also be digest-pinned. A mutable override in the rendered installer compose
@@ -130,11 +132,13 @@ release means.
 
 ## Signature verification
 
-`install.sh.sha256` remains a transport/TOFU integrity check only. It detects
-corruption and accidental asset mismatch; it does not authenticate the release.
-Release authentication is sigstore keyless signing, implemented end to end:
+`install.sh.sha256` and `ofctl.sha256` remain transport/TOFU integrity checks
+only. They detect corruption and accidental asset mismatch; they do not
+authenticate the release. Release authentication is sigstore keyless signing,
+implemented end to end:
 
-1. `release-images.yml` keyless-signs `install.sh` and `image-digests.txt`
+1. `release-images.yml` keyless-signs `install.sh`, `ofctl`, the `install`
+   bootstrap and `image-digests.txt`
    with GitHub Actions OIDC (`cosign sign-blob`) and publishes the
    `.sigstore.json` bundles as release assets in the same upload transaction
    as the evidence itself. The digest record additionally carries a signed
@@ -142,16 +146,17 @@ Release authentication is sigstore keyless signing, implemented end to end:
    train image is also signed by digest (`cosign sign`) as defense in depth
    for consumers that verify images directly; the installer/updater chain
    below does not depend on image signatures.
-2. Operators verify `install.sh` before execution with an independently
+2. Operators verify the asset they execute (`ofctl`, or the `install.sh` shim)
+   before execution with an independently
    installed cosign — the external trust bootstrap — requiring certificate
    issuer `https://token.actions.githubusercontent.com` and the exact identity
    `https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag>`:
 
    ```sh
-   cosign verify-blob --bundle install.sh.sigstore.json \
+   cosign verify-blob --bundle ofctl.sigstore.json \
      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
      --certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/<tag> \
-     install.sh
+     ofctl
    ```
 
    Exactness is the replay/downgrade defense: a bundle legitimately signed
@@ -175,13 +180,21 @@ Release authentication is sigstore keyless signing, implemented end to end:
    discovery treats a release without a well-formed bundle as incomplete —
    unsigned releases go invisible rather than being silently accepted
    (evidence gate `image-digests-train-v2-sigstore`).
-5. Failure is fatal everywhere. The typed error taxonomy distinguishes a
+5. After the platform converges, the updater also verifies and replaces the
+   installed host `ofctl` from the target tag. The published `ofctl.sha256`
+   is checked first, then the `ofctl.sigstore.json` bundle with the same
+   pinned verifier and exact tag identity. Only after both pass are the bytes
+   atomically renamed over the CLI path from the deployment env
+   (`OPENFLARE_OFCTL_PATH`). The unsigned-evidence escape hatch does not
+   apply to this replacement because the CLI executes as root on the host;
+   a failure is logged and leaves the existing binary in place.
+6. Failure is fatal everywhere else. The typed error taxonomy distinguishes a
    missing bundle asset, a malformed bundle, a wrong signer identity, content
    tampering, verifier unavailability/pin mismatch and commit-binding
    mismatches, because each has a different operator response.
 
-Trust-chain shape: the operator-verified `install.sh` authenticates the
-installer; the embedded pin authenticates the cosign binary; cosign
+Trust-chain shape: the operator-verified `ofctl` (or `install.sh`) authenticates
+the installer; the embedded pin authenticates the cosign binary; cosign
 authenticates the sigstore bundle; the bundle authenticates the digest
 record; the digest record authenticates the pulled images. The updater image
 is itself digest-verified release-train content, so its embedded pin is

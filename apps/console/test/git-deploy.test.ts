@@ -161,6 +161,7 @@ describe('git deploy validation and formatting', () => {
       repository: ' openflare-test/demo ',
       branch: ' main ',
       rootDirectory: ' ',
+      watchPaths: ' packages/shared/**,docs/** ',
       installCommand: ' ',
       buildCommand: 'pnpm build',
     }
@@ -170,6 +171,7 @@ describe('git deploy validation and formatting', () => {
       repository: 'openflare-test/demo',
       branch: 'main',
       rootDirectory: '.',
+      watchPaths: ['packages/shared/**', 'docs/**'],
       installCommand: null,
       buildCommand: 'pnpm build',
     })
@@ -182,12 +184,13 @@ describe('git deploy validation and formatting', () => {
     expect(gitDeploymentTone('FAILED')).toBe('err')
     expect(gitDeploymentTone('QUEUED')).toBe('warn')
     expect(gitDeploymentTone('BUILDING')).toBe('info')
+    expect(gitDeploymentTone('SKIPPED')).toBe('neu')
     expect(shortCommitSha(job.commitSha)).toBe('0123456')
     expect(gitDeploymentError(job)).toBe('BUILD_FAILED: pnpm build exited 1')
   })
 
   it('mirrors the plane terminal status set and cancel-requested semantics', () => {
-    for (const terminal of ['SUCCEEDED', 'FAILED', 'SUPERSEDED', 'CANCELED']) {
+    for (const terminal of ['SUCCEEDED', 'FAILED', 'SUPERSEDED', 'CANCELED', 'SKIPPED']) {
       expect(isTerminalGitDeploymentStatus(terminal)).toBe(true)
     }
     for (const active of ['QUEUED', 'CLONING', 'BUILDING', 'UPLOADING', 'DEPLOYING', 'VERIFYING']) {
@@ -532,6 +535,7 @@ describe('forge (GitLab/Gitea) bindings', () => {
       repository: ' platform/web/site ',
       branch: 'main',
       rootDirectory: '.',
+      watchPaths: '',
       installCommand: '',
       buildCommand: '',
     }

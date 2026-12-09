@@ -9,7 +9,7 @@ umask 077
 TEST_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd -P)
 INSTALLER_ROOT=$(cd -- "$TEST_DIR/../.." >/dev/null 2>&1 && pwd -P)
 # shellcheck source=/dev/null
-for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor flow; do
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
   . "$INSTALLER_ROOT/install/lib/$module.sh"
 done
 
@@ -88,6 +88,24 @@ file_mode() {
   fi
 }
 
+sha256_hex() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
+write_fake_ofctl_asset() {
+  local dir=$1
+  mkdir -p "$dir"
+  cat >"$dir/ofctl" <<'EOF'
+#!/bin/sh
+printf 'FAKE_OFCTL:%s:%s\n' "${OPENFLARE_VERSION:-}" "$*"
+EOF
+  chmod 755 "$dir/ofctl"
+}
+
 reset_tracked_input_marks() {
   local var
   for var in \
@@ -101,7 +119,8 @@ reset_tracked_input_marks() {
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS \
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY \
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE \
-    OF_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
+    OPENFLARE_TRUST_MODE \
+    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS; do
     printf -v "INPUT_EXPLICIT_$var" '%s' 0
   done
 }
@@ -120,6 +139,8 @@ set_valid_inputs() {
   INSTALLER_VERBOSE=0
   INSTALLER_NON_INTERACTIVE=1
   INSTALLER_RECONFIGURE=0
+  INSTALLER_HOST_CHANGE_BACKUP_MODE=stop
+  INSTALLER_SKIP_HOST_CHANGE_BACKUP=0
   INSTALLER_SKIP_DNS_CHECK=0
   INSTALLER_DNS_CHECK_SKIPPED=0
   INSTALLER_ASSUME_YES=0
@@ -136,7 +157,16 @@ set_valid_inputs() {
   OPENFLARE_CONTAINER_RUNTIME=runsc
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=0
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_TRUST_MODE=single-owner
   OPENFLARE_STANDALONE_RUNTIME=runsc
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  INSTALLER_STORED_TRUST_MODE=''
+  INSTALLER_STORED_STANDALONE_RUNTIME=''
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
+  INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_TRUST_SWITCH=none
+  INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
   OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
   INSTALLER_DOCKER_SOCKET_GID=''
@@ -155,6 +185,7 @@ set_valid_inputs() {
   OPENFLARE_GIT_VERIFY_PROBE=public
   OF_PORT=8080
   WORKERS_DNS_PORT=15353
+  OF_TLS_BIND=''
   OPENFLARE_SCALE_TO_ZERO=1
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000
   unset COMPOSE_WAIT_TIMEOUT_SECONDS 2>/dev/null || true
@@ -170,6 +201,8 @@ set_valid_inputs() {
   OPENFLARE_ACME_CA_SERVER=https://acme-v02.api.letsencrypt.org/directory
   OPENFLARE_ACME_CA_CERTIFICATES=''
   OPENFLARE_ACME_CA_SERVER_NAME=''
+  OPENFLARE_IMPORT_ACME_JSON=''
+  OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=0
   TRAEFIK_LOG_LEVEL=WARN
   INSTALLER_ACME_CA_CERTIFICATES=()
   INSTALLER_ACME_CA_HOST_CERTIFICATES=()
@@ -179,6 +212,7 @@ set_valid_inputs() {
   OPENFLARE_CLOUDFLARE_DNS_API_TOKEN=dns_token_abcdefghijklmnopqrstuvwxyz
   OPENFLARE_PUBLIC_IPV4=8.8.8.8
   OPENFLARE_INSTALL_DIR="$TEST_TMP/install"
+  OPENFLARE_OFCTL_PATH="$TEST_TMP/bin/ofctl"
   OPENFLARE_CONFIG_ROOT="$TEST_TMP/config"
   OPENFLARE_ENV_FILE="$OPENFLARE_CONFIG_ROOT/.env"
   OPENFLARE_TRAEFIK_STATIC_CONFIG="$OPENFLARE_CONFIG_ROOT/config/traefik.yml"
@@ -590,6 +624,192 @@ test_containers_inputs_env_and_compose() {
   set_valid_inputs
 }
 
+test_host_change_backup_flag_changes() {
+  test_begin 'host-change backup runs only when the derived runner flags change'
+  set_valid_inputs
+  use_isolated_install_paths host-change-flags
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+
+  host_change_backup_plan
+  assert_eq 0 "$HOST_CHANGE_BACKUP_REQUIRED" 'unchanged flags need no backup' || return 1
+
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'runtime change needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'runtime: runsc -> runc'* ]] || {
+    test_fail "runtime change missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'allow-runc-single-owner: 0 -> 1'* ]] || {
+    test_fail "derived runc flag missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+
+  # A fresh enable has no live standalone volumes to protect and must not
+  # block the first reconfigure on backup readiness.
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+EOF
+  host_change_backup_plan
+  assert_eq 0 "$HOST_CHANGE_BACKUP_REQUIRED" 'enabling standalone needs no backup' || return 1
+
+  # Disabling standalone stops the runner; the volumes still exist, so the
+  # existing installation is backed up before the feature goes away.
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  host_change_backup_plan
+  assert_eq 1 "$HOST_CHANGE_BACKUP_REQUIRED" 'disabling standalone needs a backup' || return 1
+  [[ $HOST_CHANGE_BACKUP_CHANGE == *'standalone: enabled -> disabled'* ]] || {
+    test_fail "disable change missing from summary: $HOST_CHANGE_BACKUP_CHANGE"
+    return 1
+  }
+  set_valid_inputs
+}
+
+test_host_change_backup_invocation_and_failure() {
+  test_begin 'host-change backup invokes the plane before env writes and aborts on failure'
+  set_valid_inputs
+  use_isolated_install_paths host-change-invoke
+  mkdir -p "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  INSTALLER_TMPDIR="$TEST_TMP/host-change-invoke"
+  mkdir -p "$INSTALLER_TMPDIR"
+  local log="$TEST_TMP/host-change-invoke.log"
+  : >"$log"
+
+  local order="$TEST_TMP/host-change-order.log"
+  : >"$order"
+  (
+    prepare_config_layout() { printf 'prepare\n' >>"$order"; }
+    installer_host_change_backup_or_die() { printf 'backup\n' >>"$order"; }
+    write_env_configuration() { printf 'write\n' >>"$order"; }
+    installer_apply_configuration_or_die
+  ) || { test_fail 'configuration ordering harness failed'; return 1; }
+  assert_eq $'prepare\nbackup\nwrite' "$(cat "$order")" 'backup runs before the env write' || return 1
+
+  : >"$order"
+  INSTALLER_DRY_RUN=0
+  (
+    compose_command() {
+      printf 'compose:' >>"$log"
+      printf ' %s' "$@" >>"$log"
+      printf '\n' >>"$log"
+      printf 'HOST_CHANGE_BACKUP volume=vol_a backup=vbk_a status=DONE bytes=10 sha256=%s\n' "$(printf 'a%.0s' {1..64})"
+      printf 'HOST_CHANGE_BACKUP_OK count=1 mode=stop durationMs=1\n'
+    }
+    installer_host_change_backup_or_die
+    printf 'summary=%s\n' "${HOST_CHANGE_BACKUP_SUMMARY[0]}" >"$TEST_TMP/host-change-summary.txt"
+  ) || { test_fail 'host-change backup invocation failed'; return 1; }
+  grep -Fq 'compose: exec -T plane node /app/dist/hostChangeBackup.js --change runtime: runsc -> runc, allow-runc-single-owner: 0 -> 1 --mode stop' "$log" || {
+    test_fail "unexpected host-change backup command: $(cat "$log")"
+    return 1
+  }
+  grep -Fq 'HOST_CHANGE_BACKUP volume=vol_a backup=vbk_a status=DONE' "$TEST_TMP/host-change-summary.txt" || {
+    test_fail "backup summary not captured: $(cat "$TEST_TMP/host-change-summary.txt")"
+    return 1
+  }
+
+  local before
+  before=$(sha256_hex "$OPENFLARE_ENV_FILE")
+  : >"$log"
+  if (
+    compose_command() {
+      printf 'compose: %s\n' "$*" >>"$log"
+      printf 'host-change-backup: Host-change backups need OPENFLARE_BACKUP_AGE_RECIPIENTS with at least one age1 recipient\n' >&2
+      return 1
+    }
+    installer_host_change_backup_or_die
+  ) >"$TEST_TMP/host-change-fail.out" 2>"$TEST_TMP/host-change-fail.err"; then
+    test_fail 'host-change backup failure was not fatal'
+    return 1
+  fi
+  grep -Fq 'E_HOST_CHANGE_BACKUP' "$TEST_TMP/host-change-fail.err" || {
+    test_fail "missing host-change failure code: $(cat "$TEST_TMP/host-change-fail.err")"
+    return 1
+  }
+  grep -Fq 'OPENFLARE_BACKUP_AGE_RECIPIENTS' "$TEST_TMP/host-change-fail.err" || {
+    test_fail "missing age-recipient failure detail: $(cat "$TEST_TMP/host-change-fail.err")"
+    return 1
+  }
+  assert_eq "$before" "$(sha256_hex "$OPENFLARE_ENV_FILE")" 'failed backup leaves env byte-identical' || return 1
+  if grep -Eq ' up( |$)' "$log"; then
+    test_fail "failed backup restarted containers: $(cat "$log")"
+    return 1
+  fi
+
+  # Unchanged flags do not call the plane at all.
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  : >"$log"
+  (
+    compose_command() { printf 'unexpected compose call: %s\n' "$*" >>"$log"; }
+    installer_host_change_backup_or_die
+  ) || { test_fail 'unchanged-flag reconfigure failed'; return 1; }
+  [[ ! -s $log ]] || { test_fail "unchanged flags called compose: $(cat "$log")"; return 1; }
+  set_valid_inputs
+}
+
+test_host_change_backup_skip_confirmation() {
+  test_begin '--skip-host-change-backup requires confirmation and is summarised'
+  set_valid_inputs
+  use_isolated_install_paths host-change-skip
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  INSTALLER_SKIP_HOST_CHANGE_BACKUP=1
+  INSTALLER_DRY_RUN=0
+  INSTALLER_TMPDIR="$TEST_TMP/host-change-skip"
+  mkdir -p "$INSTALLER_TMPDIR"
+
+  expect_failure_with 'E_HOST_CHANGE_BACKUP_SKIP_CONFIRMATION' \
+    installer_host_change_backup_or_die || return 1
+
+  (
+    INSTALLER_ASSUME_YES=1
+    compose_command() { printf 'unexpected compose call: %s\n' "$*" >>"$TEST_TMP/host-change-skip.log"; }
+    installer_host_change_backup_or_die
+    [[ $HOST_CHANGE_BACKUP_SKIPPED == 1 ]]
+    print_host_change_backup_summary >"$TEST_TMP/host-change-skip.summary"
+  ) || { test_fail 'confirmed skip did not take effect'; return 1; }
+  if [[ -s $TEST_TMP/host-change-skip.log ]]; then
+    test_fail "confirmed skip still called compose: $(cat "$TEST_TMP/host-change-skip.log")"
+    return 1
+  fi
+  local summary
+  summary=$(cat "$TEST_TMP/host-change-skip.summary")
+  [[ $summary == *'HOST_CHANGE_BACKUP_SKIPPED=1'* ]] || {
+    test_fail "skip not noted in summary: $summary"
+    return 1
+  }
+  set_valid_inputs
+}
+
 test_containers_enable_on_existing_install() {
   test_begin 'enabling containers on an existing install only adds keys and keeps every secret'
   set_valid_inputs
@@ -752,6 +972,11 @@ test_standalone_public_tcp_inputs_and_env() {
   assert_eq 203.0.113.10 "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" 'address flag parsing' || return 1
   assert_eq 21000-21099 "$OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS" 'ports = form parsing' || return 1
   assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-0}" 'address marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --enable-containers --enable-standalone-containers \
+    --standalone-public-tcp-address off --
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" 'off opt-out flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-0}" 'off opt-out marked explicit' || return 1
 
   set_valid_inputs
   use_isolated_install_paths standalone-public-tcp
@@ -762,7 +987,7 @@ test_standalone_public_tcp_inputs_and_env() {
   local bad
   for bad in 'http://203.0.113.10' '203.0.113.10:5432' 'a b' '-bad.example'; do
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=$bad
-    expect_failure_with 'must be an IP address or host name' validate_input_configuration || return 1
+    expect_failure_with 'must be an IP address, host name or off' validate_input_configuration || return 1
   done
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=db.example.com
   for bad in 20000 80-90 30000-20000 20000-70000; do
@@ -792,12 +1017,240 @@ test_standalone_public_tcp_inputs_and_env() {
   set_valid_inputs
 }
 
+test_standalone_public_tcp_default_and_opt_out() {
+  test_begin 'standalone public TCP: default-on with the detected IPv4, off opt-out, reconfigure preserve and NAT guard'
+  local content out
+
+  # Fresh install, Standalone enabled, no flag: advertise the detected public
+  # IPv4 and the default pool.
+  set_valid_inputs
+  reset_tracked_input_marks
+  use_isolated_install_paths standalone-public-tcp-default
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { [[ $1 == 8.8.8.8 ]]; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq 8.8.8.8 "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'fresh install defaults public TCP to the detected public IPv4' || return 1
+  assert_eq 20000-20999 "$OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS" \
+    'fresh install keeps the default port pool' || return 1
+  validate_input_configuration
+  collect_or_generate_secrets
+  INSTALLER_DOCKER_SOCKET_GID=998
+  content=$(render_env_content)
+  validate_rendered_env_or_die "$content"
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_ADDRESS=8.8.8.8' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999' || return 1
+  unset -f ipv4_address_is_local
+
+  # Unacknowledged NAT / split horizon: the resolved address is not local and
+  # the operator did not supply it, so public TCP stays off and says why.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-nat
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=198.51.100.20
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { return 1; }
+  out="$TEST_TMP/standalone-public-tcp-nat.err"
+  resolve_standalone_public_tcp_or_die 2>"$out"
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'unacknowledged NAT leaves public TCP off' || return 1
+  grep -Fq 'public TCP stays off' "$out" || {
+    test_fail "NAT guard did not explain why public TCP stayed off: $(cat "$out")"
+    return 1
+  }
+
+  # The same non-local address is advertised only when the operator supplied it
+  # explicitly, which is the existing NAT acknowledgement.
+  INSTALLER_PUBLIC_IPV4_SOURCE=explicit
+  resolve_standalone_public_tcp_or_die
+  assert_eq 198.51.100.20 "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'explicit public IPv4 acknowledges NAT and is advertised' || return 1
+  unset -f ipv4_address_is_local
+
+  # An explicit address always wins over the detected default.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-explicit
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=db.example.com
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=203.0.113.10
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { return 0; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq db.example.com "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'explicit address is not replaced by the detected default' || return 1
+  unset -f ipv4_address_is_local
+
+  # Explicit opt-out is validated, kept as `off`, persisted, and not overridden
+  # by an explicit public IPv4.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-off
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=off
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_PUBLIC_IPV4_SOURCE=explicit
+  resolve_standalone_public_tcp_or_die
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'off opt-out is not overridden by an explicit public IPv4' || return 1
+  validate_input_configuration
+  collect_or_generate_secrets
+  content=$(render_env_content)
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_ADDRESS=off' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999' || return 1
+
+  # Standalone disabled: off is harmless, a real address still fails, and no
+  # public TCP keys are rendered.
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  validate_input_configuration
+  content=$(render_env_content)
+  if printf '%s\n' "$content" | grep -Eq '^OF_STANDALONE_PUBLIC_TCP_'; then
+    test_fail 'public TCP keys rendered while Standalone is disabled'
+    return 1
+  fi
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+  INSTALLER_RECONFIGURE=0
+  expect_failure_with 'requires --enable-standalone-containers' validate_input_configuration || return 1
+
+  # Reconfigure keeps a stored opt-out instead of turning the default back on.
+  set_valid_inputs
+  reset_tracked_input_marks
+  use_isolated_install_paths standalone-public-tcp-reconfigure
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_VERSION=v1.2.3
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_PUBLIC_TCP_ADDRESS=off
+OF_STANDALONE_PUBLIC_TCP_PORTS=20000-20999
+EOF
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=0
+  OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  OPENFLARE_PUBLIC_IPV4=203.0.113.10
+  INSTALLER_PUBLIC_IPV4_SOURCE=explicit
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure loads the stored opt-out' || return 1
+  ipv4_address_is_local() { return 0; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq off "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure does not turn a stored opt-out back on' || return 1
+  unset -f ipv4_address_is_local
+
+  # Reconfigure on an existing install with an empty stored address stays off.
+  cat >"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_VERSION=v1.2.3
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+EOF
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  OPENFLARE_ENABLE_CONTAINERS=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  reconfigure_load_existing_nonsecrets
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure loads an empty stored address' || return 1
+  resolve_standalone_public_tcp_or_die
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'reconfigure does not default an empty address on' || return 1
+
+  # A plain installer rerun on an existing installation is not a fresh install,
+  # so it also keeps the empty stored state instead of enabling the pool.
+  set_valid_inputs
+  use_isolated_install_paths standalone-public-tcp-existing
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  printf 'OPENFLARE_VERSION=v1.2.3\n' >"$OPENFLARE_ENV_FILE"
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=''
+  INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=0
+  INSTALLER_RECONFIGURE=0
+  OPENFLARE_PUBLIC_IPV4=8.8.8.8
+  INSTALLER_PUBLIC_IPV4_SOURCE=detected
+  ipv4_address_is_local() { return 0; }
+  resolve_standalone_public_tcp_or_die
+  assert_eq '' "$OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS" \
+    'an existing installation is not changed silently' || return 1
+  unset -f ipv4_address_is_local
+
+  set_valid_inputs
+}
+
+test_install_summary_reports_standalone_public_tcp() {
+  test_begin 'install summary reports the standalone public TCP address, pool and firewall reminder'
+  set_valid_inputs
+  INTEGRATION_GAPS=()
+  OPENFLARE_CONSOLE_HOST=console.example.com
+  OPENFLARE_WORKER_BASE_DOMAIN=example.com
+  OPENFLARE_ENV_FILE="$TEST_TMP/summary.env"
+  INSTALLER_DNS_CHECK_SKIPPED=0
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10
+  OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=21000-21099
+  local out
+  out=$(print_install_summary)
+  printf '%s\n' "$out" | grep -Fq \
+    'Public TCP: 203.0.113.10 ports 21000-21099 (allow this TCP range in the host firewall / cloud security group)' || {
+    test_fail "summary lacks the public TCP address, pool and firewall reminder: $out"
+    return 1
+  }
+  OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=off
+  out=$(print_install_summary)
+  printf '%s\n' "$out" | grep -Fq \
+    'Public TCP: off (enable with install.sh --reconfigure --standalone-public-tcp-address <address>)' || {
+    test_fail "summary lacks the disable hint: $out"
+    return 1
+  }
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+  out=$(print_install_summary)
+  if printf '%s\n' "$out" | grep -Fq 'Public TCP'; then
+    test_fail "summary mentions public TCP while Standalone is disabled: $out"
+    return 1
+  fi
+  set_valid_inputs
+}
+
 test_standalone_containers_inputs_env_and_compose() {
   test_begin 'standalone containers: requires containers, persists keys, layers its overlay'
   installer_init_defaults
   installer_parse_args --enable-containers --enable-standalone-containers --standalone-runtime runc --
   assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'enable flag parsing' || return 1
   assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'runtime flag parsing' || return 1
+  installer_init_defaults
+  installer_parse_args --trust-mode=shared --
+  assert_eq shared "$OPENFLARE_TRUST_MODE" 'trust mode flag parsing' || return 1
+  assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_TRUST_MODE:-0}" 'trust mode marked explicit' || return 1
+  installer_init_defaults
+  installer_parse_args --enable-containers --enable-standalone-containers --standalone-runtime runc --
   assert_eq 1 "${INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}" 'enable flag marked explicit' || return 1
   installer_init_defaults
   installer_parse_args --standalone-runtime=runsc --disable-standalone-containers --
@@ -817,6 +1270,35 @@ test_standalone_containers_inputs_env_and_compose() {
   expect_failure_with 'OPENFLARE_STANDALONE_RUNTIME must be runsc or runc' validate_input_configuration || return 1
   OPENFLARE_STANDALONE_RUNTIME=runc
   validate_input_configuration
+  OPENFLARE_TRUST_MODE=shared
+  expect_failure_with '--standalone-runtime runc is rejected with --trust-mode shared' validate_input_configuration || return 1
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  validate_input_configuration
+  OPENFLARE_TRUST_MODE=badger
+  expect_failure_with 'OPENFLARE_TRUST_MODE must be single-owner or shared' validate_input_configuration || return 1
+  OPENFLARE_TRUST_MODE=single-owner
+  OPENFLARE_STANDALONE_RUNTIME=runc
+  validate_input_configuration
+
+  # The edge wildcard is the exact production conflict: docker-proxy on
+  # 0.0.0.0:80 covers future per-environment bridge gateways. Explicitly
+  # insisting on it fails closed; leaving it unset resolves the primary egress
+  # IPv4 and persists that specific bind in the installer-owned env file.
+  OF_TLS_BIND=0.0.0.0
+  expect_failure_with 'OF_TLS_BIND=0.0.0.0 conflicts with Standalone containers' validate_input_configuration || return 1
+  OF_TLS_BIND='not-an-ip'
+  expect_failure_with 'OF_TLS_BIND must be a specific IPv4 address' validate_input_configuration || return 1
+  OF_TLS_BIND=''
+  local resolved_file="$TEST_TMP/standalone-tls-bind"
+  (
+    detect_primary_egress_ipv4() { printf '192.0.2.20'; }
+    tls_bind_address_is_local() { [[ $1 == 192.0.2.20 ]]; }
+    resolve_tls_bind_or_die
+    printf '%s' "$OF_TLS_BIND" >"$resolved_file"
+  ) || { test_fail 'OF_TLS_BIND auto-detection failed'; return 1; }
+  OF_TLS_BIND=$(cat "$resolved_file")
+  assert_eq 192.0.2.20 "$OF_TLS_BIND" 'standalone auto-detects the edge bind address' || return 1
+
   mkdir -p "$OPENFLARE_CONFIG_ROOT"
   collect_or_generate_secrets
   INSTALLER_DOCKER_SOCKET_GID=998
@@ -824,8 +1306,15 @@ test_standalone_containers_inputs_env_and_compose() {
   content=$(render_env_content)
   validate_rendered_env_or_die "$content"
   assert_content_line "$content" 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1' || return 1
+  assert_content_line "$content" 'OPENFLARE_TRUST_MODE=single-owner' || return 1
   assert_content_line "$content" 'OF_STANDALONE_RUNTIME=runc' || return 1
+  assert_content_line "$content" 'OF_STANDALONE_ENFORCE_DISK_QUOTA=0' || return 1
+  assert_content_line "$content" 'OF_TLS_BIND=192.0.2.20' || return 1
   assert_content_line "$content" 'COMPOSE_PROFILES=tls,containers' || return 1
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=1
+  content=$(render_env_content)
+  assert_content_line "$content" 'OF_STANDALONE_RUNTIME_FALLBACK=1' || return 1
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
   content=$(render_env_content)
   if printf '%s\n' "$content" | grep -Eq '^(OPENFLARE_ENABLE_STANDALONE_CONTAINERS|OF_STANDALONE_)'; then
@@ -851,7 +1340,22 @@ test_standalone_containers_inputs_env_and_compose() {
   assert_eq 1 "$OPENFLARE_ENABLE_CONTAINERS" 'reconfigure keeps containers' || return 1
   assert_eq 1 "$OPENFLARE_ENABLE_STANDALONE_CONTAINERS" 'reconfigure keeps standalone' || return 1
   assert_eq runc "$OPENFLARE_STANDALONE_RUNTIME" 'reconfigure keeps standalone runtime' || return 1
+  assert_eq single-owner "$OPENFLARE_TRUST_MODE" 'reconfigure keeps trust mode' || return 1
+  assert_eq 192.0.2.20 "$OF_TLS_BIND" 'reconfigure keeps the specific edge bind' || return 1
   validate_input_configuration
+
+  # A runtime value produced by the automatic single-owner fallback is not
+  # frozen as an expert choice: the next reconfigure prefers runsc again.
+  printf 'OF_STANDALONE_RUNTIME_FALLBACK=1\n' >>"$OPENFLARE_ENV_FILE"
+  set_valid_inputs
+  use_isolated_install_paths standalone
+  reset_tracked_input_marks
+  for mark in OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_RUNTIME     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME; do
+    printf -v "INPUT_EXPLICIT_$mark" '%s' 0
+  done
+  INSTALLER_RECONFIGURE=1
+  reconfigure_load_existing_nonsecrets
+  assert_eq runsc "$OPENFLARE_STANDALONE_RUNTIME" 'fallback runtime re-resolves to the runsc preference' || return 1
 
   # compose_command layers the standalone overlay after the containers one
   # and refuses a release that predates it.
@@ -883,8 +1387,9 @@ test_standalone_containers_inputs_env_and_compose() {
   ) || { test_fail 'standalone removal errored'; return 1; }
   assert_eq 'rm -f -- ctr-plane-loopback ' "$(cat "$log")" 'standalone keeps the runner' || return 1
 
-  # Preflight: the standalone runtime must be registered even when the
-  # Containers dev runtime is runc.
+  # Preflight: an explicitly selected standalone runtime is an expert
+  # override and must be registered even when the Containers dev runtime is
+  # runc. (Without the explicit selection, single-owner mode falls back.)
   local sock="$TEST_TMP/sa.sock"
   python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
   (
@@ -892,6 +1397,7 @@ test_standalone_containers_inputs_env_and_compose() {
     OPENFLARE_CONTAINER_RUNTIME=runc
     OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
     OPENFLARE_STANDALONE_RUNTIME=runsc
+    INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1
     installer_controlled_docker() { printf '{"runc":{}}\n'; }
     preflight_containers
   ) >/dev/null 2>"$TEST_TMP/standalone-preflight.err" && {
@@ -902,6 +1408,218 @@ test_standalone_containers_inputs_env_and_compose() {
     test_fail "unexpected standalone preflight failure: $(cat "$TEST_TMP/standalone-preflight.err")"
     return 1
   }
+  set_valid_inputs
+}
+
+test_standalone_trust_preflight() {
+  test_begin 'standalone trust tiers control runtime fallback and disk quota enforcement'
+  set_valid_inputs
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_CONTAINER_RUNTIME=runc
+  OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  local sock="$TEST_TMP/trust.sock"
+  python3 -c 'import socket,sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$sock"
+  local mounts="$TEST_TMP/trust.mounts"
+  cat >"$mounts" <<'EOF'
+/dev/root / ext4 rw,relatime 0 0
+/dev/data /var/lib/docker xfs rw,relatime,pquota 0 0
+EOF
+
+  # Keep the docker stub inline in each subshell: eval through a local shell
+  # variable is unnecessarily brittle in the test harness.
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=0
+    RUNTIMES='{"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    command_exists() { [[ $1 == docker ]]; }
+    port_in_use() { return 1; }
+    stat() { printf '998\n'; }
+    preflight_containers
+    printf '%s|%s|%s' "$OPENFLARE_STANDALONE_RUNTIME" "$INSTALLER_STANDALONE_RUNTIME_FALLBACK" "$INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA" >"$TEST_TMP/trust-result"
+  ) >/dev/null 2>"$TEST_TMP/trust-fallback.err" || {
+    test_fail "single-owner fallback preflight failed: $(cat "$TEST_TMP/trust-fallback.err")"
+    return 1
+  }
+  assert_eq 'runc|1|1' "$(cat "$TEST_TMP/trust-result")" 'single-owner falls back to runc and detects XFS pquota' || return 1
+
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    OPENFLARE_TRUST_MODE=shared
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    RUNTIMES='{"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/trust-shared-runtime.err" && {
+    test_fail 'shared mode accepted missing runsc'
+    return 1
+  }
+  grep -Fq 'shared trust mode requires Docker with gVisor runsc' "$TEST_TMP/trust-shared-runtime.err" || {
+    test_fail "unexpected shared runtime error: $(cat "$TEST_TMP/trust-shared-runtime.err")"
+    return 1
+  }
+
+  cat >"$mounts" <<'EOF'
+/dev/root / ext4 rw,relatime 0 0
+/dev/data /var/lib/docker ext4 rw,relatime 0 0
+EOF
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    OPENFLARE_TRUST_MODE=shared
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    RUNTIMES='{"runsc":{"runtimeArgs":["--network=host"]},"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    preflight_containers
+  ) >/dev/null 2>"$TEST_TMP/trust-shared-quota.err" && {
+    test_fail 'shared mode accepted a non-XFS Docker data root'
+    return 1
+  }
+  grep -Fq 'E_CONTAINERS_DISK_QUOTA' "$TEST_TMP/trust-shared-quota.err" || {
+    test_fail "unexpected shared quota error: $(cat "$TEST_TMP/trust-shared-quota.err")"
+    return 1
+  }
+
+  (
+    INSTALLER_DOCKER_SOCKET_PATH=$sock
+    INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+    OPENFLARE_TRUST_MODE=single-owner
+    OPENFLARE_STANDALONE_RUNTIME=runsc
+    INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1
+    RUNTIMES='{"runsc":{"runtimeArgs":["--network=host"]},"runc":{}}'
+    installer_controlled_docker() {
+      case "$*" in
+        *Runtimes*) printf '%s\n' "$RUNTIMES" ;;
+        *DockerRootDir*) printf '/var/lib/docker\n' ;;
+      esac
+    }
+    command_exists() { [[ $1 == docker ]]; }
+    port_in_use() { return 1; }
+    stat() { printf '998\n'; }
+    preflight_containers
+    printf '%s' "$INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA" >"$TEST_TMP/trust-quota-off"
+  ) >/dev/null 2>"$TEST_TMP/trust-single-quota.err" || {
+    test_fail "single-owner preflight failed without quota support: $(cat "$TEST_TMP/trust-single-quota.err")"
+    return 1
+  }
+  assert_eq 0 "$(cat "$TEST_TMP/trust-quota-off")" 'single-owner continues without quota enforcement' || return 1
+  grep -Fq 'container diskMb is not enforced' "$TEST_TMP/trust-single-quota.err" || {
+    test_fail 'single-owner quota warning missing'
+    return 1
+  }
+  set_valid_inputs
+}
+
+test_trust_tightening_preflight_leaves_env_untouched() {
+  test_begin 'shared-tier preflight failure leaves the existing env file untouched'
+  set_valid_inputs
+  use_isolated_install_paths trust-preflight-untouched
+  mkdir -p "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_INSTALL_DIR"
+  cat >"$OPENFLARE_ENV_FILE" <<EOF
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_CONFIG_ROOT=$OPENFLARE_CONFIG_ROOT
+OPENFLARE_ENV_FILE=$OPENFLARE_ENV_FILE
+OPENFLARE_TRUST_MODE=single-owner
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_ENFORCE_DISK_QUOTA=0
+COMPOSE_PROFILES=tls,containers
+EOF
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  cp "$OPENFLARE_ENV_FILE" "$TEST_TMP/trust-preflight.before"
+
+  if (
+    command_exists() { return 1; }
+    resolve_tls_bind_or_die() { :; }
+    preflight_platform_gate() { :; }
+    preflight_all() { die_unavailable 'E_CONTAINERS_DISK_QUOTA' 'shared quota missing'; }
+    write_env_configuration() { printf 'OPENFLARE_TRUST_MODE=shared\n' >>"$OPENFLARE_ENV_FILE"; }
+    installer_main --non-interactive --stage configure --reconfigure --trust-mode shared --enable-containers --enable-standalone-containers
+  ) >"$TEST_TMP/trust-preflight.out" 2>"$TEST_TMP/trust-preflight.err"; then
+    test_fail 'shared-tier tightening unexpectedly passed a failing preflight'
+    return 1
+  fi
+  grep -Fq 'E_CONTAINERS_DISK_QUOTA' "$TEST_TMP/trust-preflight.err" || {
+    test_fail "unexpected preflight error: $(cat "$TEST_TMP/trust-preflight.err")"
+    return 1
+  }
+  if ! cmp -s "$TEST_TMP/trust-preflight.before" "$OPENFLARE_ENV_FILE"; then
+    test_fail 'env file changed even though shared-tier preflight failed'
+    return 1
+  fi
+  set_valid_inputs
+}
+
+test_trust_switch_confirmation_and_noop_derivation() {
+  test_begin 'trust tier switches require confirmation and report runner flag consequences'
+  set_valid_inputs
+  use_isolated_install_paths trust-switch
+  mkdir -p "$OPENFLARE_CONFIG_ROOT"
+  : >"$OPENFLARE_ENV_FILE"
+  INSTALLER_RECONFIGURE=1
+  INSTALLER_DRY_RUN=0
+  OPENFLARE_ENABLE_CONTAINERS=1
+  OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+  OPENFLARE_STANDALONE_RUNTIME=runsc
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=1
+  installer_is_interactive() { return 1; }
+
+  INSTALLER_STORED_TRUST_MODE=single-owner
+  INSTALLER_STORED_STANDALONE_RUNTIME=runc
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=0
+  OPENFLARE_TRUST_MODE=shared
+  INSTALLER_ASSUME_YES=0
+  expect_failure_with 'changing --trust-mode in non-interactive mode requires --yes' standalone_confirm_trust_switch_or_die || return 1
+  INSTALLER_ASSUME_YES=1
+  standalone_confirm_trust_switch_or_die 2>"$TEST_TMP/trust-tighten.err"
+  assert_eq tightening "$INSTALLER_TRUST_SWITCH" 'single-owner to shared is tightening' || return 1
+  assert_eq 0 "$INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED" 'runtime and quota derivation changes flags' || return 1
+  grep -Fq 'every standalone app will be recreated' "$TEST_TMP/trust-tighten.err" || {
+    test_fail "tightening did not explain app recreation: $(cat "$TEST_TMP/trust-tighten.err")"
+    return 1
+  }
+
+  INSTALLER_STORED_TRUST_MODE=shared
+  INSTALLER_STORED_STANDALONE_RUNTIME=runsc
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=1
+  OPENFLARE_TRUST_MODE=single-owner
+  INSTALLER_ASSUME_YES=0
+  expect_failure_with 'changing --trust-mode in non-interactive mode requires --yes' standalone_confirm_trust_switch_or_die || return 1
+  INSTALLER_ASSUME_YES=1
+  standalone_confirm_trust_switch_or_die 2>"$TEST_TMP/trust-loosen.err"
+  assert_eq loosening "$INSTALLER_TRUST_SWITCH" 'shared to single-owner is loosening' || return 1
+  assert_eq 1 "$INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED" 'keeping runsc and quota leaves flags unchanged' || return 1
+  grep -Fq 'runner flags do not change, so no app restarts are expected' "$TEST_TMP/trust-loosen.err" || {
+    test_fail "loosening did not explain unchanged runner flags: $(cat "$TEST_TMP/trust-loosen.err")"
+    return 1
+  }
+  grep -Fq 'no longer safe for mutually untrusted deployers' "$TEST_TMP/trust-loosen.err" || {
+    test_fail 'loosening did not print the untrusted-deployer warning'
+    return 1
+  }
+
+  OPENFLARE_TRUST_MODE=shared
+  standalone_confirm_trust_switch_or_die
+  assert_eq none "$INSTALLER_TRUST_SWITCH" 'same-tier reconfigure is a no-op' || return 1
   set_valid_inputs
 }
 
@@ -972,6 +1690,15 @@ test_env_rendering() {
   assert_content_line "$content" 'OPENFLARE_UPDATE_CHANNEL=stable' || return 1
   assert_content_line "$content" 'OPENFLARE_CLOUDFLARE_EDGE_MODE=dns-only' || return 1
   assert_content_line "$content" 'OPENFLARE_TRAEFIK_TRUSTED_IPS=' || return 1
+  assert_content_line "$content" "OPENFLARE_OFCTL_PATH=$TEST_TMP/bin/ofctl" || return 1
+  local saved_ofctl_path=$OPENFLARE_OFCTL_PATH
+  OPENFLARE_OFCTL_PATH='relative/ofctl'
+  expect_failure_with 'OPENFLARE_OFCTL_PATH must be absolute' validate_input_configuration || return 1
+  OPENFLARE_OFCTL_PATH='/usr/local/bin/operator'
+  expect_failure_with 'OPENFLARE_OFCTL_PATH must name the /ofctl executable' validate_input_configuration || return 1
+  OPENFLARE_OFCTL_PATH="$OPENFLARE_INSTALL_DIR/ofctl"
+  expect_failure_with 'OPENFLARE_OFCTL_PATH must be outside the exact release checkout' validate_input_configuration || return 1
+  OPENFLARE_OFCTL_PATH=$saved_ofctl_path
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO=1' || return 1
   assert_content_line "$content" 'OPENFLARE_SCALE_TO_ZERO_IDLE_MS=600000' || return 1
   assert_content_line "$content" "OPENFLARE_BACKUP_AGE_RECIPIENTS=''" || return 1
@@ -1225,6 +1952,7 @@ OF_PORT=18080
 WORKERS_DNS_PORT=15354
 OPENFLARE_SCALE_TO_ZERO=0
 OPENFLARE_SCALE_TO_ZERO_IDLE_MS=300000
+OPENFLARE_TRUST_MODE=shared
 EOF
   unset OPENFLARE_VERSION OPENFLARE_BASE_DOMAIN OPENFLARE_WORKER_BASE_DOMAIN OPENFLARE_CONSOLE_HOST OPENFLARE_ACME_EMAIL OPENFLARE_PUBLIC_IPV4
   OPENFLARE_ENABLE_UPDATER=0
@@ -1244,6 +1972,7 @@ EOF
   assert_eq 15354 "$WORKERS_DNS_PORT" 'stored worker-dns port override' || return 1
   assert_eq 0 "$OPENFLARE_SCALE_TO_ZERO" 'stored scale-to-zero switch' || return 1
   assert_eq 300000 "$OPENFLARE_SCALE_TO_ZERO_IDLE_MS" 'stored scale-to-zero idle timeout' || return 1
+  assert_eq shared "$OPENFLARE_TRUST_MODE" 'stored trust mode' || return 1
 
   OPENFLARE_BASE_DOMAIN=explicit.example
   INPUT_EXPLICIT_OPENFLARE_BASE_DOMAIN=1
@@ -4976,6 +5705,22 @@ test_release_image_digest_enforcement() {
   expect_failure_with 'malformed release image digest evidence line' \
     compose_validate_release_image_digest_asset_or_die "$asset_dir/mutable.txt" || return 1
 
+  # A missing release asset is the same operator-facing failure as any other
+  # unverifiable evidence: no pull may proceed on a silent empty/default file.
+  compose_fetch_release_image_digests_missing_asset_fixture() {
+    curl() {
+      printf '%s\n' 'curl: (22) The requested URL returned error: 404' >&2
+      return 22
+    }
+    compose_fetch_release_image_digests_or_die
+  }
+  expect_failure_with 'unable to download the release image digest evidence' \
+    compose_fetch_release_image_digests_missing_asset_fixture || return 1
+  if ! grep -Fq 'refusing to pull unverifiable release images' "$TEST_TMP/expect.err"; then
+    test_fail 'missing release asset failure does not explain the fail-closed operator decision'
+    return 1
+  fi
+
   # Static rendering fails before any pull when a third-party mutable tag
   # enters the compose model.
   if ! (
@@ -5066,10 +5811,12 @@ EOF_REPAIR
   local log="$TEST_TMP/repair-compose.log"
   : >"$log"
   if ! (
+    INSTALLER_DRY_RUN=0
     REPAIR_CONTAINERS_ENABLED=1
     REPAIR_STANDALONE_CONTAINERS_ENABLED=1
     installer_controlled_environment_exec() {
       printf 'keys=%s\n' "$1" >>"$log"
+      printf 'profiles=%s\n' "${COMPOSE_PROFILES:-}" >>"$log"
       printf '%s\n' "$@" >>"$log"
       printf 'OPENFLARE_IMAGE_TAG=%s\n' "${OPENFLARE_IMAGE_TAG:-missing}" >>"$log"
     }
@@ -5086,11 +5833,11 @@ EOF_REPAIR
     test_fail "repair compose omitted the standalone overlay: $(cat "$log")"
     return 1
   }
-  grep -Fqx -- 'update' "$log" && grep -Fqx -- 'containers' "$log" || {
+  grep -Fqx -- 'profiles=update,containers' "$log" || {
     test_fail "repair compose did not enable exactly the updater and containers profiles: $(cat "$log")"
     return 1
   }
-  grep -Fq 'keys=OPENFLARE_IMAGE_TAG' "$log" || {
+  grep -Fq 'keys=COMPOSE_PROFILES:OPENFLARE_IMAGE_TAG' "$log" || {
     test_fail "repair compose did not deliberately pass the target tag override: $(cat "$log")"
     return 1
   }
@@ -5250,7 +5997,13 @@ doctor_test_run() {
       printf 'docker %s\n' "$*" >>"$DOCTOR_TEST_CALLS"
       case $1 in
         ps) printf '%s\n' "$DOCTOR_TEST_PS" ;;
-        info) printf '/var/lib/docker\n' ;;
+        info)
+          if [[ $* == *Runtimes* ]]; then
+            printf '%s\n' "${DOCTOR_TEST_RUNTIMES:-{\"runc\":{}}}"
+          else
+            printf '/var/lib/docker\n'
+          fi
+          ;;
         exec)
           case "$*" in
             *'test -w /backups'*) return 0 ;;
@@ -5351,12 +6104,35 @@ test_doctor_cli_parsing() {
   INSTALLER_DOCTOR=0
 }
 
+test_doctor_reports_standalone_public_tcp() {
+  test_begin 'doctor reports standalone public TCP state and the firewall reminder'
+  doctor_test_fixture doctor-standalone-tcp
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\nOF_STANDALONE_PUBLIC_TCP_ADDRESS=203.0.113.10\nOF_STANDALONE_PUBLIC_TCP_PORTS=21000-21099\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "standalone public TCP doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  standalone-tcp +public TCP 203.0.113.10 ports 21000-21099 \(allow this TCP range in the host firewall / cloud security group\)' || return 1
+
+  doctor_test_fixture doctor-standalone-tcp-off
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\nOF_STANDALONE_PUBLIC_TCP_ADDRESS=off\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "standalone public TCP opt-out exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  standalone-tcp +public TCP off \(operator opt-out\)' || return 1
+
+  doctor_test_fixture doctor-standalone-tcp-empty
+  printf 'OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1\n' >>"$OPENFLARE_ENV_FILE"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "standalone public TCP off exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^WARN  standalone-tcp +public TCP is off' || return 1
+  doctor_test_expect_line 'standalone-public-tcp-address <address>' || return 1
+}
+
 test_doctor_healthy_install_passes() {
   test_begin 'doctor reports PASS on a healthy install, exits 0 and never prints secrets'
   doctor_test_fixture doctor-healthy
   doctor_test_run
   assert_eq 0 "$DOCTOR_TEST_RC" "healthy doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
   doctor_test_expect_line '^PASS  containers +11 containers running or healthy' || return 1
+  doctor_test_expect_line '^PASS  trust +mode single-owner \(Standalone containers disabled\)' || return 1
   doctor_test_expect_line '^PASS  memory ' || return 1
   doctor_test_expect_line '^PASS  disk ' || return 1
   doctor_test_expect_line '^PASS  clock +clock skew 4s' || return 1
@@ -5430,6 +6206,44 @@ test_doctor_failures_exit_nonzero() {
   assert_eq 1 "$DOCTOR_TEST_RC" 'failed upload exit code' || return 1
   doctor_test_expect_line '^FAIL  backup-dest +offsite r2 \(bucket of-backups\): last upload failed: AccessDenied for \[redacted\]' || return 1
   doctor_test_assert_no_secrets || return 1
+}
+
+test_doctor_standalone_trust_reporting() {
+  test_begin 'doctor reports standalone trust mode, sandbox and quota enforcement'
+  doctor_test_fixture doctor-trust
+  sed -i.bak 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls,gitdeploy,containers/' "$OPENFLARE_ENV_FILE"
+  cat >>"$OPENFLARE_ENV_FILE" <<'EOF'
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+OPENFLARE_TRUST_MODE=shared
+OF_STANDALONE_RUNTIME=runsc
+OF_STANDALONE_ENFORCE_DISK_QUOTA=1
+EOF
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  local mounts="$TEST_TMP/doctor-trust.mounts"
+  cat >"$mounts" <<'EOF'
+/dev/root / ext4 rw,relatime 0 0
+/dev/data /var/lib/docker xfs rw,relatime,pquota 0 0
+EOF
+  INSTALLER_STANDALONE_MOUNTS_FILE=$mounts
+  DOCTOR_TEST_RUNTIMES='{"runsc":{},"runc":{}}'
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" "shared trust doctor exit code ($(cat "$DOCTOR_TEST_OUT"))" || return 1
+  doctor_test_expect_line '^PASS  trust +mode shared; effective flags: --runtime runsc --enforce-disk-quota' || return 1
+
+  sed -i.bak 's/^OF_STANDALONE_ENFORCE_DISK_QUOTA=.*/OF_STANDALONE_ENFORCE_DISK_QUOTA=0/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 1 "$DOCTOR_TEST_RC" 'missing shared quota proof fails doctor' || return 1
+  doctor_test_expect_line '^FAIL  standalone-quota +shared trust mode lacks the installer disk-quota proof' || return 1
+
+  sed -i.bak -e 's/^OPENFLARE_TRUST_MODE=.*/OPENFLARE_TRUST_MODE=single-owner/' -e 's/^OF_STANDALONE_RUNTIME=.*/OF_STANDALONE_RUNTIME=runc/' "$OPENFLARE_ENV_FILE"
+  rm -f "$OPENFLARE_ENV_FILE.bak"
+  doctor_test_run
+  assert_eq 0 "$DOCTOR_TEST_RC" 'single-owner runc is a warning, not a doctor failure' || return 1
+  doctor_test_expect_line '^PASS  trust +mode single-owner; effective flags: --runtime runc --allow-runc-single-owner' || return 1
+  doctor_test_expect_line '^WARN  standalone-runtime +single-owner host uses runc' || return 1
+  unset INSTALLER_STANDALONE_MOUNTS_FILE
 }
 
 test_doctor_warnings_and_missing_env() {
@@ -5616,6 +6430,922 @@ EOF_FAKE_COSIGN
   return 0
 }
 
+test_ofctl_fixture_installation() {
+  local name=$1
+  local config_name=${2:-config}
+  local root="$TEST_TMP/$name"
+  mkdir -p "$root/install" "$root/$config_name"
+  chmod 700 "$root/$config_name"
+  : >"$root/install/docker-compose.all-in-one.yml"
+  : >"$root/install/docker-compose.all-in-one.containers.yml"
+  : >"$root/install/docker-compose.all-in-one.standalone-containers.yml"
+  cat >"$root/$config_name/.env" <<EOF
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_INSTALL_DIR=$root/install
+OPENFLARE_CONFIG_ROOT=$root/$config_name
+OPENFLARE_ENV_FILE=$root/$config_name/.env
+OPENFLARE_CONSOLE_HOST=console.example.com
+OPENFLARE_ENABLE_UPDATER=1
+OPENFLARE_ENABLE_GIT_DEPLOY=0
+OPENFLARE_ENABLE_CONTAINERS=1
+OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1
+COMPOSE_PROFILES=tls,update
+EOF
+  chmod 600 "$root/$config_name/.env"
+  printf '%s' "$root"
+}
+
+test_ofctl_version_and_shim_dispatch() {
+  test_begin 'ofctl version and install.sh subcommand shim'
+  local out
+  out=$(OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.3 ofctl_print_version)
+  assert_eq 'v1.2.3' "$out" 'ofctl --version prints the embedded release tag'
+  if ! installer_ofctl_subcommand install; then
+    test_fail 'install is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand status; then
+    test_fail 'status is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand config; then
+    test_fail 'config is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand backup; then
+    test_fail 'backup is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if ! installer_ofctl_subcommand restore; then
+    test_fail 'restore is not recognised as an ofctl subcommand'
+    return 1
+  fi
+  if installer_ofctl_subcommand '--release-tag'; then
+    test_fail 'a historical installer flag was misread as a subcommand'
+    return 1
+  fi
+}
+
+test_ofctl_config_file_replay() {
+  test_begin 'ofctl install --config replays non-secret answers and refuses secrets'
+  local answer="$TEST_TMP/ofctl-answer.env"
+  cat >"$answer" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_BASE_DOMAIN=example.com
+OPENFLARE_CONSOLE_HOST=console.example.com
+OPENFLARE_ACME_EMAIL=admin@example.com
+OPENFLARE_ENABLE_UPDATER=1
+OPENFLARE_ENABLE_CONTAINERS=0
+OPENFLARE_TRUST_MODE=shared
+OPENFLARE_CONFIG_ROOT=/srv/openflare
+EOF
+  local out
+  out=$(
+    unset OPENFLARE_CONFIG_ROOT OPENFLARE_ENV_FILE OPENFLARE_INSTALL_DIR
+    installer_init_defaults
+    installer_parse_args --config "$answer" --non-interactive
+    installer_resolve_derived_paths
+    printf '%s|%s|%s|%s|%s|%s|%s' \
+      "$OPENFLARE_VERSION" "$OPENFLARE_BASE_DOMAIN" "$OPENFLARE_CONSOLE_HOST" \
+      "$OPENFLARE_ENABLE_UPDATER" "$OPENFLARE_TRUST_MODE" "$OPENFLARE_CONFIG_ROOT" "$OPENFLARE_ENV_FILE"
+  )
+  assert_eq 'v1.2.3|example.com|console.example.com|1|shared|/srv/openflare|/srv/openflare/.env' "$out" \
+    'answer file values were not applied'
+
+  printf 'OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN=fixture-token\n' >"$answer"
+  expect_failure_with 'must not contain secret key' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_init_core
+      installer_init_defaults
+      installer_parse_args --config "$2"
+    ' _ "$INSTALLER_ROOT" "$answer"
+
+  printf 'OPENFLARE_UNKNOWN_INPUT=1\n' >"$answer"
+  expect_failure_with 'unknown answer-file key' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_init_core
+      installer_init_defaults
+      installer_parse_args --config "$2"
+    ' _ "$INSTALLER_ROOT" "$answer"
+}
+
+test_ofctl_compose_resolution() {
+  test_begin 'ofctl resolves the same compose root, env file, overlays and profiles'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-compose)
+  local out
+  out=$(
+    OPENFLARE_CONFIG_ROOT="$root/config"
+    OPENFLARE_ENV_FILE="$root/config/.env"
+    installation_load_or_die
+    installation_resolve_overlays_or_die
+    installation_compose_argv
+    printf '%s\n' "${INSTALLATION_COMPOSE_ARGS[@]}"
+    printf 'profiles=%s\n' "$(installation_effective_profiles)"
+  )
+  local expected
+  expected=$(cat <<EOF
+--project-directory
+$root/install
+--env-file
+$root/config/.env
+-f
+$root/install/docker-compose.all-in-one.yml
+-f
+$root/install/docker-compose.all-in-one.containers.yml
+-f
+$root/install/docker-compose.all-in-one.standalone-containers.yml
+profiles=tls,update,containers
+EOF
+)
+  assert_eq "$expected" "$out" 'compose resolution drifted from the env-file contract'
+}
+
+test_ofctl_status_json_and_shim() {
+  test_begin 'ofctl status is read-only and install.sh forwards to it'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-status)
+  local out
+  local ofctl_test_root=$root
+  out=$(
+    installer_controlled_docker() {
+      case $1 in
+        ps)
+          if printf '%s\n' "$@" | grep -q 'com.docker.compose.service=updater'; then
+            return 0
+          fi
+          printf 'plane|ctr-plane|running|Up 1 minute (healthy)\n'
+          ;;
+        *) return 0 ;;
+      esac
+    }
+    ofctl_certificate_not_after() { printf 'Jan  1 00:00:00 2030 GMT'; }
+    installer_main status --json --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'"releaseTag":"v1.2.3"'* || $out != *'"service":"plane"'* || $out != *'"health":"healthy"'* ]]; then
+    test_fail "status JSON is incomplete: $out"
+    return 1
+  fi
+  if [[ $out == *fixture-secret* ]]; then
+    test_fail 'status leaked a secret value'
+    return 1
+  fi
+}
+
+test_ofctl_release_alignment_guard() {
+  test_begin 'ofctl refuses day-2 actions across releases'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-alignment)
+  expect_failure_with 'installation is pinned to v1.2.3' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.4
+      OPENFLARE_CONFIG_ROOT=$2/config
+      OPENFLARE_ENV_FILE=$2/config/.env
+      installation_load_or_die
+      installation_require_alignment_or_die
+    ' _ "$INSTALLER_ROOT" "$root"
+  (
+    INSTALLATION_STORED_VERSION=v1.2.3
+    OPENFLARE_INSTALLER_RELEASE_TAG=v1.2.3
+    installation_require_alignment_or_die
+  )
+  # upgrade is the deliberate cross-release path
+  (
+    installation_require_alignment_or_die() { die_input 'E_RELEASE_MISMATCH' 'alignment must not run for upgrade'; }
+    installer_acquire_install_lock() { return 0; }
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_begin_cross_release_mutation
+  )
+}
+
+test_ofctl_foreign_stack_guard() {
+  test_begin 'foreign compose project is refused before any mutation'
+  local root="$TEST_TMP/ofctl-foreign"
+  mkdir -p "$root/config"
+  chmod 700 "$root/config"
+  expect_failure_with 'E_FOREIGN_STACK' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_controlled_docker() {
+        if [[ $1 == ps ]]; then printf "deadbeef\n"; return 0; fi
+        return 0
+      }
+      command_exists() { [[ $1 == docker ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+      OPENFLARE_CONFIG_ROOT=$2/config
+      OPENFLARE_ENV_FILE=$2/config/.env
+      installation_foreign_stack_guard_or_die
+    ' _ "$INSTALLER_ROOT" "$root"
+  : >"$root/config/.env"
+  (
+    installer_controlled_docker() {
+      if [[ $1 == ps ]]; then printf 'deadbeef\n'; return 0; fi
+      return 0
+    }
+    command_exists() { [[ $1 == docker ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+    OPENFLARE_CONFIG_ROOT="$root/config"
+    OPENFLARE_ENV_FILE="$root/config/.env"
+    installation_foreign_stack_guard_or_die
+  )
+}
+
+test_ofctl_uninstall_dry_run_keeps_data() {
+  test_begin 'ofctl uninstall --dry-run prints the plan and keeps volumes and config'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-uninstall)
+  local out
+  local ofctl_test_root=$root
+  out=$(
+    exec 2>&1
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_cmd_uninstall --dry-run --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'docker compose'* || $out != *'down --remove-orphans'* ]]; then
+    test_fail "dry-run did not print the compose down plan: $out"
+    return 1
+  fi
+  [[ -f $root/config/.env ]] || {
+    test_fail 'dry-run removed the config root'
+    return 1
+  }
+}
+
+test_ofctl_upgrade_delegates_to_updater() {
+  test_begin 'ofctl upgrade starts and streams the updater job'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade)
+  local counter="$root/status-count"
+  : >"$counter"
+  local out
+  local ofctl_test_root=$root
+  OFCTL_TEST_COUNTER=$counter
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_request() {
+      case "$1 $2" in
+        'POST /v1/update')
+          printf '{"data":{"job":{"id":"job1","status":"QUEUED","targetVersion":"v1.2.4"}}}'
+          ;;
+        'GET /v1/jobs/job1')
+          local count
+          count=$(wc -l <"$OFCTL_TEST_COUNTER" 2>/dev/null || printf 0)
+          if [[ $count -eq 0 ]]; then
+            printf '{"data":{"job":{"id":"job1","status":"RUNNING","step":"preflight"}}}'
+          else
+            printf '{"data":{"job":{"id":"job1","status":"SUCCEEDED","step":"done"}}}'
+          fi
+          printf 'x\n' >>"$OFCTL_TEST_COUNTER"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_upgrade --to v1.2.4 --config-root "$ofctl_test_root/config" --env-file "$ofctl_test_root/config/.env"
+  )
+  if [[ $out != *'upgrade v1.2.4: RUNNING (preflight)'* || $out != *'upgrade v1.2.4 succeeded'* ]]; then
+    test_fail "upgrade did not stream the updater job: $out"
+    return 1
+  fi
+  rm -f -- "$root/config/.install.lock"
+
+  expect_failure_with 'E_UPGRADE_FAILED' \
+    bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      installer_updater_exclusion_check() { return 0; }
+      ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+      ofctl_updater_request() {
+        case "$1 $2" in
+          "POST /v1/update") printf "{\"data\":{\"job\":{\"id\":\"job2\",\"status\":\"QUEUED\"}}}" ;;
+          "GET /v1/jobs/job2") printf "{\"data\":{\"job\":{\"id\":\"job2\",\"status\":\"FAILED\",\"step\":\"pull\",\"error\":\"fixture pull failed\"}}}" ;;
+          *) return 1 ;;
+        esac
+      }
+      OFCTL_POLL_INTERVAL=0
+      ofctl_cmd_upgrade --to v1.2.4 --config-root "$2/config" --env-file "$2/config/.env"
+    ' _ "$INSTALLER_ROOT" "$root"
+}
+
+test_ofctl_json_field_parsing() {
+  test_begin 'ofctl reads updater JSON without greedy nested-key matches'
+  local out
+  out=$(
+    body='{"data":{"job":{"status":"RUNNING","step":"preflight"}},"decoy":{"status":"FAILED"},"id":"abc"}'
+    ofctl_json_string_field "$body" status || printf '<absent>'
+    printf '|'
+    ofctl_json_string_field "$body" step || printf '<absent>'
+    printf '|'
+    ofctl_json_string_field "$body" id || printf '<absent>'
+  )
+  assert_eq 'RUNNING|preflight|abc' "$out" 'a decoy nested key won over the response envelope'
+
+  if ofctl_json_string_field 'this is not json' status; then
+    test_fail 'unparseable JSON was treated as a readable field'
+    return 1
+  fi
+  if ofctl_json_string_field '{"data":{"job":{"status":"RUNNING"}}}' missing; then
+    test_fail 'an absent field was reported as success'
+    return 1
+  fi
+}
+
+test_ofctl_config_get_and_set() {
+  test_begin 'ofctl config reads and writes only non-secret day-2 configuration'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-config)
+  printf 'OPENFLARE_BASE_DOMAIN=old.example.com\n' >>"$root/config/.env"
+  local out
+
+  out=$(
+    ofctl_cmd_config get OPENFLARE_BASE_DOMAIN \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq 'old.example.com' "$out" 'config get reads the stored value' || return 1
+  out=$(
+    ofctl_cmd_config get OPENFLARE_VERSION \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq 'v1.2.3' "$out" 'config get accepts the OPENFLARE_IMAGE_TAG alias' || return 1
+  out=$(
+    ofctl_cmd_config get CONSOLE_HOST --json \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '{"key":"OPENFLARE_CONSOLE_HOST","value":"console.example.com"}' "$out" \
+    'config get --json output' || return 1
+
+  expect_failure_with 'E_CONFIG_SECRET' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config get POSTGRES_PASSWORD --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_KEY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config get OPENFLARE_NOT_SETTABLE --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_SECRET' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set POSTGRES_PASSWORD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_VERSION' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_VERSION v9.9.9 --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_IDENTITY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_CONFIG_ROOT /srv/elsewhere --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'E_CONFIG_KEY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_NOT_SETTABLE value --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  expect_failure_with 'must be proxied or dns-only' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_config set OPENFLARE_CLOUDFLARE_EDGE_MODE mixed --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  local captured="$root/config-set-probe"
+  out=$(
+    CAPTURE=$captured
+    installer_run_install() {
+      printf '%s|%s|%s' "$*" "$OPENFLARE_BASE_DOMAIN" "${INSTALLER_DRY_RUN:-0}" >"$CAPTURE"
+    }
+    ofctl_cmd_config set OPENFLARE_BASE_DOMAIN new.example.com \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '--reconfigure|new.example.com|0' "$(cat "$captured")" \
+    'config set reaches the installer reconfigure path with the new value' || return 1
+  if grep -q 'new.example.com' "$root/config/.env"; then
+    test_fail 'config set bypassed the reconfigure path and wrote the env file itself'
+    return 1
+  fi
+
+  out=$(
+    CAPTURE=$captured
+    installer_run_install() {
+      printf '%s|%s|%s' "$*" "$OPENFLARE_BASE_DOMAIN" "${INSTALLER_DRY_RUN:-0}" >"$CAPTURE"
+    }
+    ofctl_cmd_config set OPENFLARE_BASE_DOMAIN dry.example.com --dry-run \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  )
+  assert_eq '--reconfigure|dry.example.com|1' "$(cat "$captured")" \
+    'config set --dry-run still reaches the installer reconfigure validation' || return 1
+}
+
+test_ofctl_backup_delegates_to_plane() {
+  test_begin 'ofctl backup enqueues the existing job and verifies the copied artifact'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-backup)
+  local artifact='openflare-backup-2026-01-01T00-00-00-000Z-manual-aaaaaaaaaaaaaaaaaaaaaaaaaa.tar.gz'
+  local source="$root/artifact-src"
+  printf 'artifact-bytes\n' >"$source"
+  local sha
+  sha=$(sha256_hex "$source")
+  local out
+  out=$(
+    ROOT=$root ARTIFACT="$artifact" SHA=$sha
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf 'ctr-plane'; }
+    ofctl_plane_request() {
+      case "$1 $2" in
+        'POST /api/v1/backups')
+          printf '{"data":{"id":"job1","status":"pending"}}'
+          ;;
+        'GET /api/v1/backups/job1')
+          printf '{"data":{"backup":{"id":"job1","status":"done","artifactFile":"%s","artifactSha256":"%s"}}}' \
+            "$ARTIFACT" "$SHA"
+          ;;
+        *) return 1 ;;
+      esac
+    }
+    installer_controlled_docker() {
+      if [[ $1 == cp ]]; then
+        cp "$ROOT/artifact-src" "$3"
+        return 0
+      fi
+      return 0
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_backup --output "$ROOT/backups" \
+      --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+  )
+  if [[ $out != *"backup job1 complete: $root/backups/$artifact"* ]]; then
+    test_fail "backup did not report the verified artifact: $out"
+    return 1
+  fi
+  [[ -f "$root/backups/$artifact" ]] || {
+    test_fail 'backup did not copy the artifact'
+    return 1
+  }
+  [[ "$(sha256_hex "$root/backups/$artifact")" == "$sha" ]] || {
+    test_fail 'copied artifact bytes changed'
+    return 1
+  }
+  assert_eq "$sha  $artifact" "$(cat "$root/backups/$artifact.sha256")" \
+    'backup writes a sidecar from the verified local bytes' || return 1
+
+  expect_failure_with 'E_BACKUP_FAILED' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf "ctr-plane"; }
+    ofctl_plane_request() {
+      case "$1 $2" in
+        "POST /api/v1/backups") printf "{\"data\":{\"id\":\"job3\",\"status\":\"pending\"}}" ;;
+        "GET /api/v1/backups/job3") printf "{\"data\":{\"backup\":{\"id\":\"job3\",\"status\":\"failed\",\"error\":\"fixture failure\"}}}" ;;
+        *) return 1 ;;
+      esac
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_backup --output "$2/backups-failed" --config-root "$2/config" --env-file "$2/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  # The copy is verified against the job's digest and a mismatch is fatal.
+  expect_failure_with 'E_BACKUP_VERIFY' bash -c '
+    INSTALLER_ROOT=$1
+    ROOT=$2 ARTIFACT=$3
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    printf "different-bytes\n" >"$ROOT/wrong-src"
+    ofctl_begin_mutation() { return 0; }
+    compose_container_for_service() { printf "ctr-plane"; }
+    ofctl_plane_request() {
+      case "$1 $2" in
+        "POST /api/v1/backups") printf "{\"data\":{\"id\":\"job4\",\"status\":\"pending\"}}" ;;
+        "GET /api/v1/backups/job4") printf "{\"data\":{\"backup\":{\"id\":\"job4\",\"status\":\"done\",\"artifactFile\":\"%s\",\"artifactSha256\":\"%s\"}}}" "$ARTIFACT" "$(printf "%064d" 0)" ;;
+        *) return 1 ;;
+      esac
+    }
+    installer_controlled_docker() {
+      if [[ $1 == cp ]]; then cp "$ROOT/wrong-src" "$3"; return 0; fi
+      return 0
+    }
+    OFCTL_POLL_INTERVAL=0
+    ofctl_cmd_backup --output "$ROOT/backups-wrong" --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+  ' _ "$INSTALLER_ROOT" "$root" "$artifact" || return 1
+
+  # --dry-run never talks to the plane.
+  out=$(
+    ROOT=$root
+    ofctl_begin_mutation() { return 0; }
+    ofctl_plane_request() { printf 'PLANE_WAS_CALLED'; return 1; }
+    ofctl_cmd_backup --dry-run --output "$ROOT/backups-dry" \
+      --config-root "$ROOT/config" --env-file "$ROOT/config/.env" 2>&1
+  )
+  if [[ $out == *PLANE_WAS_CALLED* || $out != *'would enqueue one manual backup job'* ]]; then
+    test_fail "backup --dry-run did not stay read-only: $out"
+    return 1
+  fi
+}
+
+write_restore_fixture_archive() {
+  local dir=$1
+  mkdir -p "$dir/payload/state" "$dir/payload/bundles" "$dir/payload/assets"
+  cat >"$dir/payload/manifest.json" <<'EOF'
+{
+  "format": 1,
+  "jobId": "aaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "kind": "manual",
+  "startedAt": "2026-01-01T00:00:00.000Z",
+  "database": "of_plane",
+  "entries": ["plane.pgdump", "bundles", "assets", "state"]
+}
+EOF
+  printf 'PGDMP fixture custom-format dump\n' >"$dir/payload/plane.pgdump"
+  cat >"$dir/payload/state/.env" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_CONFIG_ROOT=/var/lib/openflare
+OPENFLARE_ENV_FILE=/var/lib/openflare/.env
+POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
+PLANE_SECRETS_KEY=0123456789abcdef0123456789abcdef
+PLANE_SIGNING_SECRET=0123456789abcdef0123456789abcdef
+EOF
+  tar -czf "$dir/backup.tar.gz" -C "$dir/payload" .
+  local sha
+  sha=$(sha256_hex "$dir/backup.tar.gz")
+  printf '%s  backup.tar.gz\n' "$sha" >"$dir/backup.tar.gz.sha256"
+  printf '%s' "$sha"
+}
+
+test_ofctl_restore_prepare_and_confirm() {
+  test_begin 'ofctl restore validates into staging and applies only an unchanged plan'
+  # Earlier tests leave OPENFLARE_ENV_FILE exported in this shell; restore
+  # refuses an env-file override, so shadow it for this test and its children.
+  local OPENFLARE_ENV_FILE=''
+  local root="$TEST_TMP/ofctl-restore"
+  mkdir -p "$root"
+  local sha plan="$root/plan.json"
+  sha=$(write_restore_fixture_archive "$root")
+  local out
+  out=$(
+    exec 2>&1
+    ofctl_cmd_restore --prepare "$root/backup.tar.gz" --plan-out "$plan" \
+      --config-root "$root/newconfig"
+  )
+  [[ -f $plan ]] || {
+    test_fail 'prepare did not write a restore plan'
+    return 1
+  }
+  if [[ $out != *'nothing on the host was changed'* ]]; then
+    test_fail "prepare did not announce its read-only result: $out"
+    return 1
+  fi
+  if [[ -e "$root/newconfig" ]]; then
+    test_fail 'prepare created the restore target config root'
+    return 1
+  fi
+  grep -Fq "\"archiveSha256\": \"$sha\"" "$plan" || {
+    test_fail 'plan does not record the verified archive digest'
+    return 1
+  }
+
+  local fake="$root/fake-restore.sh" applied="$root/applied"
+  cat >"$fake" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$FAKE_RESTORE_OUT"
+EOF
+  chmod 755 "$fake"
+  (
+    export FAKE_RESTORE_OUT=$applied
+    OPENFLARE_RESTORE_SCRIPT=$fake
+    ofctl_cmd_restore --confirm --plan "$plan" --config-root "$root/newconfig"
+  ) || {
+    test_fail 'restore --confirm did not apply the prepared plan'
+    return 1
+  }
+  assert_eq "$root/backup.tar.gz --sha256 $sha" "$(cat "$applied")" \
+    'confirm passes the archive and its prepared digest to restore.sh' || return 1
+
+  expect_failure_with 'already exists' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  # The plan is bound to the exact archive bytes.
+  printf 'x' >>"$root/backup.tar.gz"
+  expect_failure_with 'E_RESTORE_CHECKSUM' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --confirm --plan "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+
+  # Missing checksum refuses unless --skip-verify; prepare never writes.
+  local unsafedir="$root/unverified"
+  mkdir -p "$unsafedir/payload/state"
+  printf '{"format":1}\n' >"$unsafedir/payload/manifest.json"
+  printf 'PGDMP fixture\n' >"$unsafedir/payload/plane.pgdump"
+  cat >"$unsafedir/payload/state/.env" <<'EOF'
+OPENFLARE_IMAGE_TAG=v1.2.3
+OPENFLARE_CONFIG_ROOT=/var/lib/openflare
+OPENFLARE_ENV_FILE=/var/lib/openflare/.env
+POSTGRES_PASSWORD=0123456789abcdef0123456789abcdef
+PLANE_SECRETS_KEY=0123456789abcdef0123456789abcdef
+PLANE_SIGNING_SECRET=0123456789abcdef0123456789abcdef
+EOF
+  tar -czf "$unsafedir/backup.tar.gz" -C "$unsafedir/payload" .
+  expect_failure_with 'no checksum' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$unsafedir" || return 1
+
+  # Payload shape is validated, not just the checksum.
+  local badmagic="$root/badmagic"
+  mkdir -p "$badmagic/payload/state"
+  printf '{"format":1}\n' >"$badmagic/payload/manifest.json"
+  printf 'NOTPG\n' >"$badmagic/payload/plane.pgdump"
+  cp "$unsafedir/payload/state/.env" "$badmagic/payload/state/.env"
+  tar -czf "$badmagic/backup.tar.gz" -C "$badmagic/payload" .
+  printf '%s  backup.tar.gz\n' "$(sha256_hex "$badmagic/backup.tar.gz")" >"$badmagic/backup.tar.gz.sha256"
+  expect_failure_with 'not a PostgreSQL custom-format dump' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$badmagic" || return 1
+
+  # A non-empty target is refused before anything is staged or applied.
+  mkdir -p "$root/full"
+  printf 'occupied\n' >"$root/full/existing"
+  expect_failure_with 'E_RESTORE_TARGET_NOT_EMPTY' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz" --plan-out "$2/full-plan.json" --config-root "$3"
+  ' _ "$INSTALLER_ROOT" "$root" "$root/full" || return 1
+
+  # An age header without an identity is refused before decrypting.
+  local aged="$root/aged"
+  mkdir -p "$aged"
+  printf 'age-encryption.org/v1\nnot-a-real-age-file\n' >"$aged/backup.tar.gz.age"
+  printf '%s  x\n' "$(sha256_hex "$aged/backup.tar.gz.age")" >"$aged/backup.tar.gz.age.sha256"
+  expect_failure_with 'E_RESTORE_DECRYPT' bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_cmd_restore --prepare "$2/backup.tar.gz.age" --plan-out "$2/plan.json" --config-root "$2/newconfig"
+  ' _ "$INSTALLER_ROOT" "$aged" || return 1
+}
+
+test_ofctl_purge_guard_and_confirmation() {
+  test_begin 'ofctl purge requires an explicit confirmation and refuses unsafe roots'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-purge openflare)
+
+  local dangerous
+  for dangerous in '' '/' '/etc' '/var' '/var/lib' '/srv/data' '/var/lib/openflare/../openflare'; do
+    expect_failure_with 'E_CONFIG_PATH' bash -c '
+      INSTALLER_ROOT=$1
+      for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+        . "$INSTALLER_ROOT/install/lib/$module.sh"
+      done
+      ofctl_assert_purge_root_safe_or_die "$2"
+    ' _ "$INSTALLER_ROOT" "$dangerous" || return 1
+  done
+
+  bash -c '
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    ofctl_assert_purge_root_safe_or_die "$2"
+  ' _ "$INSTALLER_ROOT" "$root/openflare" || {
+    test_fail 'a dedicated OpenFlare config root was refused'
+    return 1
+  }
+
+  # --yes answers ordinary prompts, never a purge, and a non-TTY run has no
+  # typed confirmation either.
+  expect_failure_with 'E_CONFIRMATION_REQUIRED' bash -c '
+    exec </dev/null
+    INSTALLER_ROOT=$1
+    for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+      . "$INSTALLER_ROOT/install/lib/$module.sh"
+    done
+    installer_updater_exclusion_check() { return 0; }
+    installation_compose_run() { printf "COMPOSE_RAN\n"; }
+    ofctl_cmd_uninstall --purge-data --yes --config-root "$2/openflare" --env-file "$2/openflare/.env"
+  ' _ "$INSTALLER_ROOT" "$root" || return 1
+  [[ -d $root/openflare ]] || {
+    test_fail 'a refused purge removed the config root'
+    return 1
+  }
+
+  # The explicit separate flag is the scripted path.
+  local out
+  out=$(
+    installer_updater_exclusion_check() { return 0; }
+    installation_compose_run() { printf 'COMPOSE_RAN\n'; }
+    ofctl_cmd_uninstall --purge-data --confirm-purge \
+      --config-root "$root/openflare" --env-file "$root/openflare/.env"
+  ) || {
+    test_fail '--purge-data --confirm-purge failed'
+    return 1
+  }
+  if [[ $out != *'COMPOSE_RAN'* ]]; then
+    test_fail "purge did not run compose down: $out"
+    return 1
+  fi
+  [[ ! -e $root/openflare ]] || {
+    test_fail 'confirmed purge left the config root in place'
+    return 1
+  }
+}
+
+test_ofctl_upgrade_enable_updater_holds_lock() {
+  test_begin 'ofctl upgrade --enable-updater holds one lock across reconfigure and job'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade-enable)
+  sed -e 's/^OPENFLARE_ENABLE_UPDATER=.*/OPENFLARE_ENABLE_UPDATER=0/' \
+    -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls/' \
+    "$root/config/.env" >"$root/config/.env.next"
+  mv -f "$root/config/.env.next" "$root/config/.env"
+  chmod 600 "$root/config/.env"
+
+  local probe="$root/lock-probe" reconfigured="$root/reconfigure-probe"
+  (
+    installer_run_install() {
+      installer_acquire_install_lock
+      printf 'reconfigured\n' >"$reconfigured"
+    }
+    installer_updater_exclusion_check() { return 0; }
+    ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+    ofctl_updater_start_job_or_die() {
+      if [[ -n ${INSTALLER_LOCK_DIR:-} && -f $INSTALLER_LOCK_DIR ]]; then
+        printf 'locked\n' >"$probe"
+      else
+        printf 'unlocked\n' >"$probe"
+      fi
+      printf 'job1'
+    }
+    ofctl_updater_stream_job_or_die() { printf 'streamed %s\n' "$1"; }
+    ofctl_cmd_upgrade --enable-updater --to v1.2.4 \
+      --config-root "$root/config" --env-file "$root/config/.env"
+  ) || {
+    test_fail 'upgrade --enable-updater failed'
+    return 1
+  }
+  assert_eq 'reconfigured' "$(cat "$reconfigured" 2>/dev/null || printf '')" \
+    'the reconfigure path did not run'
+  assert_eq 'locked' "$(cat "$probe" 2>/dev/null || printf '')" \
+    'the lock was not held when the upgrade job started'
+}
+
+test_ofctl_bootstrap_installs_and_execs() {
+  test_begin 'one-line bootstrap verifies sha256, installs ofctl and runs install'
+  local root="$TEST_TMP/ofctl-bootstrap"
+  local tmpdir="$root/tmpdir"
+  mkdir -p "$root/releases" "$root/bin" "$tmpdir"
+
+  write_fake_ofctl_asset "$root/releases/v9.9.9"
+  printf '%s  ofctl\n' "$(sha256_hex "$root/releases/v9.9.9/ofctl")" \
+    >"$root/releases/v9.9.9/ofctl.sha256"
+
+  local out
+  out=$(
+    TMPDIR="$tmpdir" \
+      OPENFLARE_VERSION=v9.9.9 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" --base-domain example.com
+  )
+  if [[ $out != *'FAKE_OFCTL:v9.9.9:install --base-domain example.com'* ]]; then
+    test_fail "bootstrap did not install and run ofctl install: $out"
+    return 1
+  fi
+  [[ -x $root/bin/ofctl ]] || {
+    test_fail 'bootstrap did not install an executable ofctl'
+    return 1
+  }
+  local leftovers
+  leftovers=$(find "$root/bin" -maxdepth 1 -name 'ofctl.new.*' -print)
+  [[ -z $leftovers ]] || {
+    test_fail "bootstrap left a staged install behind: $leftovers"
+    return 1
+  }
+  [[ -z $(ls -A "$tmpdir") ]] || {
+    test_fail 'bootstrap leaked its temporary directory'
+    return 1
+  }
+
+  # A checksum file holding only the digest is accepted.
+  write_fake_ofctl_asset "$root/releases/v9.9.8"
+  printf '%s\n' "$(sha256_hex "$root/releases/v9.9.8/ofctl")" \
+    >"$root/releases/v9.9.8/ofctl.sha256"
+  out=$(
+    TMPDIR="$tmpdir" \
+      OPENFLARE_VERSION=v9.9.8 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh"
+  )
+  [[ $out == *'FAKE_OFCTL:v9.9.8:install'* ]] || {
+    test_fail "hash-only checksum file was rejected: $out"
+    return 1
+  }
+
+  # A checksum that names another file is refused instead of verified.
+  write_fake_ofctl_asset "$root/releases/v9.9.7"
+  printf '%s  not-ofctl\n' "$(sha256_hex "$root/releases/v9.9.7/ofctl")" \
+    >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with 'not the ofctl asset' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+
+  # Malformed checksum files fail closed before any execution.
+  printf 'deadbeef  ofctl\n' >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with '64-character sha256 digest' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  printf '%s  ofctl\n%s  ofctl\n' \
+    "$(sha256_hex "$root/releases/v9.9.7/ofctl")" \
+    "$(sha256_hex "$root/releases/v9.9.7/ofctl")" \
+    >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with 'more than one entry' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+
+  # A digest that does not match the downloaded bytes is fatal.
+  printf 'not the asset\n' >"$root/other-asset"
+  printf '%s  ofctl\n' "$(sha256_hex "$root/other-asset")" \
+    >"$root/releases/v9.9.7/ofctl.sha256"
+  expect_failure_with 'sha256 verification failed' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.7 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+
+  # Base URL allow-list: plain http is only for an explicitly ported loopback
+  # authority, and userinfo is always refused.
+  expect_failure_with 'refusing an insecure release base URL' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=http://example.com/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'refusing an insecure release base URL' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=http://127.0.0.1/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'refusing an insecure release base URL' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=http://127.0.0.1.evil:8080/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'refusing a release base URL that embeds userinfo' \
+    env OPENFLARE_VERSION=v9.9.9 OPENFLARE_RELEASE_BASE_URL=https://user@example.com/releases \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh"
+}
+
 main() {
   test_cli_precedence
   test_validation_and_normalization
@@ -5627,9 +7357,17 @@ main() {
   test_atomic_writes
   test_dotenv_secret_preservation
   test_containers_inputs_env_and_compose
+  test_standalone_trust_preflight
+  test_trust_tightening_preflight_leaves_env_untouched
+  test_trust_switch_confirmation_and_noop_derivation
   test_containers_preflight_fails_closed
   test_standalone_containers_inputs_env_and_compose
   test_standalone_public_tcp_inputs_and_env
+  test_host_change_backup_flag_changes
+  test_host_change_backup_invocation_and_failure
+  test_host_change_backup_skip_confirmation
+  test_standalone_public_tcp_default_and_opt_out
+  test_install_summary_reports_standalone_public_tcp
   test_containers_enable_on_existing_install
   test_containers_disable_guard
   test_reconfigure_fallback_and_precedence
@@ -5683,7 +7421,9 @@ main() {
   test_repair_updater
   test_doctor_cli_parsing
   test_doctor_healthy_install_passes
+  test_doctor_reports_standalone_public_tcp
   test_doctor_failures_exit_nonzero
+  test_doctor_standalone_trust_reporting
   test_doctor_warnings_and_missing_env
   test_compose_wait_state_machine
   test_compose_feature_removal_and_traefik_recreate
@@ -5696,9 +7436,55 @@ main() {
   test_postgres_volume_recovery_guard
   test_release_image_digest_enforcement
   test_sigstore_verification
+  test_ofctl_version_and_shim_dispatch
+  test_ofctl_config_file_replay
+  test_ofctl_compose_resolution
+  test_ofctl_status_json_and_shim
+  test_ofctl_release_alignment_guard
+  test_ofctl_foreign_stack_guard
+  test_ofctl_uninstall_dry_run_keeps_data
+  test_ofctl_json_field_parsing
+  test_ofctl_config_get_and_set
+  test_ofctl_backup_delegates_to_plane
+  test_ofctl_restore_prepare_and_confirm
+  test_ofctl_purge_guard_and_confirmation
+  test_ofctl_upgrade_enable_updater_holds_lock
+  test_ofctl_upgrade_delegates_to_updater
+  test_ofctl_bootstrap_installs_and_execs
+  test_acme_json_import_inputs
 
   printf 'tests: %d, failures: %d\n' "$TESTS_RUN" "$TESTS_FAILED"
   ((TESTS_FAILED == 0))
+}
+
+test_acme_json_import_inputs() {
+  test_begin 'acme.json import flags parse and validate read-only input'
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  local source="$TEST_TMP/acme.json"
+  printf '{"le":{"Certificates":[]}}\n' >"$source"
+  installer_init_defaults
+  installer_parse_args --import-acme-json "$source" --import-acme-json-dry-run
+  assert_eq "$source" "$OPENFLARE_IMPORT_ACME_JSON" 'acme.json path parsing' || return 1
+  assert_eq 1 "$OPENFLARE_IMPORT_ACME_JSON_DRY_RUN" 'acme.json dry-run parsing' || return 1
+  validate_acme_import_input_or_die
+
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  OPENFLARE_IMPORT_ACME_JSON="$TEST_TMP/missing.json"
+  expect_failure_with 'E_ACME_IMPORT' validate_acme_import_input_or_die || return 1
+
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  ln -s "$source" "$TEST_TMP/acme-link.json"
+  OPENFLARE_IMPORT_ACME_JSON="$TEST_TMP/acme-link.json"
+  expect_failure_with 'must not be a symlink' validate_acme_import_input_or_die || return 1
+
+  set_valid_inputs
+  INSTALLER_STAGE=install
+  : >"$TEST_TMP/empty-acme.json"
+  OPENFLARE_IMPORT_ACME_JSON="$TEST_TMP/empty-acme.json"
+  expect_failure_with 'must not be empty' validate_acme_import_input_or_die || return 1
 }
 
 main "$@"

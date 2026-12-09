@@ -456,6 +456,7 @@ test(
     assert.deepEqual(materializer.profiles, ['tls'])
     assert.equal(materializer.environment?.OF_CELL_ID, 'fixture-cell')
     assert.equal(materializer.environment?.TRAEFIK_DYNAMIC_DIR, '/dynamic-out')
+    assert.equal(materializer.environment?.TRAEFIK_DYNAMIC_CONTAINER_DIR, '/dynamic')
     // A failed route render must surface as unhealthy, not pass silently.
     const marker = materializer.environment?.TLS_MATERIALIZER_FAILURE_FILE
     assert.equal(marker, '/tmp/openflare-tls-materializer.failed')
@@ -482,25 +483,22 @@ test(
 )
 
 test(
-  'plane database URL is file-first with a byte-exact backward-compat env pass',
+  'plane database URL is file-backed only, with no env credential pass',
   { skip: skipCompose },
   () => {
     const fixture = writeFixture()
     const { text, model } = renderCompose(fixture.envFile, ['tls'])
     const plane = model.services.plane
 
-    // M9 transitional contract: images up to v0.7.4 read DATABASE_URL only,
-    // so the prebuilt quickstart cannot boot without the env pass. Newer plane
-    // builds prefer the file. The env value must be the byte-exact composite
-    // derived from the SAME password — never an independently specified
-    // credential that could drift or rotate out of sync.
+    // The file-secret mechanism is the only credential path. The old
+    // backward-compat DATABASE_URL env pass for images up to v0.7.4 is gone:
+    // this compose file supports only plane images that read the mounted file.
     assert.equal(
       plane.environment?.DATABASE_URL,
-      'postgresql://of:fixture-postgres-password@postgres:5432/of_plane',
-      'plane DATABASE_URL must be the exact composite of the persisted POSTGRES_PASSWORD'
+      undefined,
+      'plane must not receive DATABASE_URL through its environment'
     )
     for (const [key, value] of Object.entries(plane.environment ?? {})) {
-      if (key === 'DATABASE_URL') continue
       assert.equal(
         String(value).includes('fixture-postgres-password'),
         false,
@@ -523,15 +521,13 @@ test(
       false,
       'database URL content leaked into the compose model'
     )
-    // The backward-compat env pass renders the composite exactly once — the
-    // plane env line. The raw password was always in the model through the
-    // postgres service env, so reassembly adds no marginal exposure; the
-    // invariant that matters is the composite never appearing anywhere else.
-    const compositeOccurrences = text.split('fixture-postgres-password@postgres').length - 1
+    // The raw password still reaches the postgres service environment because
+    // the upstream image requires it, but no plane or active-profile service
+    // may assemble it into a second database URL.
     assert.equal(
-      compositeOccurrences,
-      1,
-      'composite credential must appear exactly once (the plane backward-compat env line)'
+      text.includes('fixture-postgres-password@postgres'),
+      false,
+      'composite database credential must not appear in the compose model'
     )
   }
 )
@@ -645,7 +641,7 @@ test(
 
     const runner = model.services['git-runner']
     assert.ok(runner, 'git-runner missing from gitdeploy render')
-    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.11.1')
+    assert.equal(runner.image, 'ghcr.io/becoolme/openflare-git-runner:v0.13.0')
     assert.equal(runner.ports, undefined, 'git-runner must not be publicly exposed')
     assert.equal(runner.environment?.GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
     assert.equal(plane.environment?.PLANE_GIT_RUNNER_TOKEN_FILE, '/run/secrets/git_runner_token')
@@ -657,7 +653,7 @@ test(
     assert.equal(runner.environment?.GIT_RUNNER_PLANE_URL, 'http://plane:8787')
     assert.equal(
       runner.environment?.GIT_BUILDER_IMAGE,
-      'ghcr.io/becoolme/openflare-git-builder:v0.11.1'
+      'ghcr.io/becoolme/openflare-git-builder:v0.13.0'
     )
     assert.equal(runner.environment?.GIT_RUNNER_WORKER_BASE_DOMAIN, 'example.com')
     assert.equal(runner.environment?.GIT_BUILDER_EGRESS, 'internal')
@@ -858,13 +854,14 @@ test('compose source declares fail-closed mounts and file-backed secrets', () =>
   )
   assert.equal(databaseUrl.environment, undefined)
   const planeEnv = source.services.plane.environment ?? {}
-  // The backward-compat env pass is only acceptable as the derived composite:
-  // interpolation from the SAME fail-closed POSTGRES_PASSWORD the postgres
-  // service consumes, never an independent value that could drift.
+  // Only the file path may select the credential. The old backward-compat
+  // env pass assembled POSTGRES_PASSWORD into a second database URL and is
+  // no longer part of the supported image set.
+  assert.equal(planeEnv.DATABASE_URL, undefined, 'compose source plane must not set DATABASE_URL')
   assert.equal(
-    planeEnv.DATABASE_URL,
-    'postgresql://of:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/of_plane',
-    'compose source DATABASE_URL must be the exact derived composite interpolation'
+    JSON.stringify(planeEnv).includes('POSTGRES_PASSWORD'),
+    false,
+    'compose source plane environment must not interpolate POSTGRES_PASSWORD'
   )
   assert.equal(planeEnv.DATABASE_URL_FILE, '/run/secrets/database_url')
   assert.ok(

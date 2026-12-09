@@ -12,7 +12,10 @@ describe('console proxy surface', () => {
   })
 
   it('injects the admin token server-side and strips cookies', () => {
-    expect(source).toContain('createProxy({ planeUrl, adminToken })')
+    expect(source).toMatch(/createProxy\(\{\s*planeUrl,\s*adminToken,/)
+    // Legacy Basic requests say so, letting the plane refuse an admin with
+    // a second factor.
+    expect(source).toContain("extraHeaders: { [LEGACY_BASIC_HEADER]: 'admin' }")
     expect(proxySource).toContain('authorization = `Bearer ${adminToken}`')
     expect(proxySource).toContain('delete headers.cookie')
   })
@@ -20,6 +23,13 @@ describe('console proxy surface', () => {
   it('streams bodies instead of buffering them in memory', () => {
     expect(source).not.toContain('readBody(')
     expect(proxySource).toContain("duplex = 'half'")
+  })
+
+  it('serves static files through the stream-error-safe helper', () => {
+    // A read error after the stat checks used to be an unhandled `error`
+    // event; the helper owns that path (see test/static-files.test.ts).
+    expect(source).toContain("from './staticFiles.mjs'")
+    expect(source).toContain('createStaticFiles(publicDir)')
   })
 
   it('proxies update control only through the internal updater with a server-side token', () => {

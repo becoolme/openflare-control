@@ -163,6 +163,7 @@ function withoutTenants(state: OfStandaloneState, evicted: ReadonlySet<string>):
     ),
     containers: state.containers.filter((c) => !evicted.has(c.tenantId)),
     containerDeletions: state.containerDeletions,
+    ...(state.containerDeletionIds ? { containerDeletionIds: state.containerDeletionIds } : {}),
   }
 }
 
@@ -270,6 +271,12 @@ export async function signAndRecordCellPublication(
         issuedAt: new Date(signed.envelope.issuedAt),
         expiresAt: new Date(signed.envelope.expiresAt),
       })
+      // Container tombstones are batched at the runtime bound. Record the
+      // rows this revision carries so the next publication continues with
+      // the remainder; a rejected/expired publication releases them again.
+      if (standalone?.containerDeletionIds?.length) {
+        await tx.recordContainerDeletionDelivery?.(args.revision, standalone.containerDeletionIds)
+      }
       const evictedTenants = [...evicted].sort()
       if (evictedTenants.length > 0) {
         log.error(

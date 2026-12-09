@@ -20,10 +20,13 @@ const crumbs = computed(() => route.meta.crumbs?.(route) ?? [])
       <ShellSideNav :active="route.meta.nav" />
       <div class="nav-scrim" @click="navOpen = false"></div>
       <main class="main">
+        <LegacyAuthBanner />
+        <AdvisoryNotice />
         <MetricAlertBanner />
         <slot />
       </main>
       <UiToasts />
+      <StepUpDialog />
     </div>
   </div>
 </template>

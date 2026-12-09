@@ -7,19 +7,23 @@ tiny Node service that serves it and proxies the plane API on the same origin.
 
 ```text
 browser ──▶ console:8788
-              ├─ /_nuxt/*, /workers, /d1, ...   static SPA (200.html fallback)
+              ├─ /sign-in, /_nuxt/*             sign-in page and static bundle (public)
+              ├─ /workers, /d1, ...             SPA pages (signed-in sessions only)
               ├─ /console-healthz               liveness
-              └─ /api/v1/*                      proxy to PLANE_URL
-                                                (server injects the admin token;
+              ├─ /console-auth/state            which sign-in mode is active
+              └─ /api/v1/*                      proxy to PLANE_URL with the
+                                                session (`Authorization: Session …`;
                                                 /api/internal/* is never exposed)
 ```
 
-- The browser never receives the management token; it is injected by
-  `apps/console/server/main.mjs`.
-- `CONSOLE_AUTH_PASSWORD` is required and at least 16 characters — every
-  request except `/console-healthz` needs HTTP Basic (`admin:<password>`). The
-  console is a full management gateway, so it never serves an unauthenticated
-  request.
+- The browser never receives the management token or its session token. The
+  console server keeps the session token in an HttpOnly cookie and forwards it
+  to the plane, which authorizes every request as the signed-in principal.
+- `CONSOLE_AUTH_PASSWORD` (at least 16 characters) is the administrator's
+  sign-in password. The **plane** verifies it, so both the plane and the
+  console read it (`CONSOLE_AUTH_PASSWORD` or `CONSOLE_AUTH_PASSWORD_FILE`).
+  Every request except `/console-healthz`, `/console-auth/state`, the sign-in
+  page and the static bundle needs a session.
 - No CORS configuration is needed because the UI and API are same-origin.
 - `PLANE_URL` defaults to `http://127.0.0.1:8787`.
 - `PLANE_ADMIN_TOKEN` is required and at least 32 characters — the plane
@@ -28,9 +32,232 @@ browser ──▶ console:8788
 - Static output is `apps/console/.output/public`; the Docker image copies it to
   `/app/public`.
 
+## API type contract
+
+`app/composables/useConsoleApi.ts` is the Console's only runtime API layer; it
+declares the request and response shapes pages consume. The Plane publishes
+`docs/openapi.json`, and `scripts/generate-console-openapi-types.mjs` generates
+`app/types/generated/plane-openapi.v1.ts` from it.
+
+The generated schema is the source of truth for resources that have a
+published component. `app/types/console-openapi-contract.ts` asserts the
+assignment between each generated schema and its Console type, and `nuxi
+typecheck` checks those assertions. `test/openapi-generated-contract.test.ts`
+requires every exported Console API type to be either schema-backed in that
+file or listed there as console-only. Add a contract entry when a published
+schema gains a Console consumer; keep console-only shapes explicit with the
+reason they have no schema.
+
+There is no generated operation client: the Console server proxies calls and
+`useConsoleApi.ts` owns the request paths and bodies, so
+`pnpm contract:console-types` regenerates only the schema types.
+
+## Sign-in and sessions
+
+Browsers sign in on `/sign-in`:
+
+- **Administrator:** login `admin` and `CONSOLE_AUTH_PASSWORD`. The session
+  has the installation administrator's permissions.
+- **Team member:** the member login and the `ofm_` credential issued in
+  Settings → Team members. The session has exactly that member's team roles;
+  member sessions only load `/workspace`.
+
+The console posts the credentials to the plane (`POST /api/v1/auth/sign-in`),
+which returns a one-time `ofs_` session token and stores only its SHA-256. The
+console puts the token in a cookie and never shows it to the page:
+
+| Origin                                        | Cookie                                                               |
+| --------------------------------------------- | -------------------------------------------------------------------- |
+| HTTPS (TLS socket, or a trusted proxy)        | `__Host-of_session`; `HttpOnly; Secure; SameSite=Strict; Path=/`     |
+| Plain HTTP on `localhost`/`127.0.0.0/8`/`::1` | `of_session`; `HttpOnly; SameSite=Strict; Path=/` (development only) |
+| Any other plain-HTTP origin                   | sign-in refused with `400 OF_CONSOLE_INSECURE_ORIGIN`                |
+
+The browser's `Origin` decides as well as the `Host` header: an `https:`
+Origin always gets `__Host-of_session`, and the plain `of_session` cookie
+needs both a loopback Host and (when the request has one) a loopback `http:`
+Origin. An HTTPS console only ever reads `__Host-of_session`; a plain
+`of_session` (which a sibling subdomain could plant) is ignored there.
+
+- Sessions end after 12 hours idle (`PLANE_CONSOLE_SESSION_IDLE_TTL_S`) or 7
+  days in total (`PLANE_CONSOLE_SESSION_TTL_S`), whichever comes first. Both
+  are plane settings in seconds.
+- Sign-out, revoking a session (Settings → Sign-in sessions, or Workspace for
+  members) and rotating or revoking a member credential take effect on the
+  next request. Changing `CONSOLE_AUTH_PASSWORD` (or `PLANE_ADMIN_TOKEN`)
+  ends every admin session once the plane restarts with the new value. A signed-out navigation is redirected to
+  `/sign-in?next=<page>`; an API call gets `401 OF_SESSION_REQUIRED` or
+  `OF_SESSION_INVALID`.
+- Every state-changing request, including sign-in and sign-out, must carry
+  `x-openflare-console-request: 1`; the console answers `403` without it.
+- Failed sign-ins are limited per login at one client address, and per
+  client address (IPv6 per /64): after five failures in five minutes the
+  plane answers `429` with `Retry-After`. The lockout starts at one minute
+  and doubles up to one hour. Failures elsewhere do not lock a user out from
+  their own address. Across all addresses, 50 failures for one login within
+  an hour lock that login everywhere for 15 minutes (doubling up to an hour).
+  The limits are kept in the plane process's memory.
+- Sign-ins, failures, sign-outs and revocations are recorded in the audit log
+  as `auth.sign_in`, `auth.sign_in_failed`, `auth.sign_out` and
+  `auth.session.revoked`.
+
+Behind a TLS reverse proxy, set `CONSOLE_TRUST_PROXY=true` so the console
+reads `X-Forwarded-Proto` (to issue the Secure cookie) and the last
+`X-Forwarded-For` hop (for the session's address, the sign-in rate limit and
+the per-address second-factor limit). Only set it when the proxy overwrites
+those headers and the console port is not reachable around it; otherwise a
+client can choose its own address for every attempt. The all-in-one compose file sets it for its Traefik
+edge.
+
+### Two-factor authentication
+
+Settings → Two-factor authentication (Workspace for members) adds passkeys,
+an authenticator app, or both. The first factor of either kind issues 10
+recovery codes; the console shows them once, with **Copy** and **Download**.
+The plane keeps only their hashes; Settings shows how many are left.
+
+Authenticator app:
+
+1. **Set up authenticator app** asks for your current password (members:
+   your member credential), then shows a QR code and the key as text. The
+   setup expires after 10 minutes.
+2. Enter the 6-digit code from the app and select **Turn on**. The console
+   replaces the session cookie with a new one.
+
+Passkeys (needs `CONSOLE_PUBLIC_ORIGIN`, below):
+
+1. **Add passkey** asks for a name (for example "Alice laptop": the admin
+   login is shared, so the name tells operators apart in the audit log) and
+   your current password, then opens the browser's passkey prompt. The
+   authenticator must verify you (PIN, fingerprint or face). The console then
+   replaces the session cookie with a new one.
+2. Add several passkeys (up to 20), for example one per device. **Rename**
+   changes a name; **Remove** removes one.
+
+**Regenerate recovery codes** and each **Remove** ask for a proof first: a
+passkey, a code from the app, or a recovery code. Removing the last factor
+also deletes the recovery codes and signs out your other sessions; removing
+one of several does neither.
+
+With a factor enrolled, sign-in has a second step after the password. The
+console offers the passkey first when you have one and this browser can use
+it, then the authenticator app, then **Use a recovery code**. Each recovery
+code works once. Until that step succeeds the session can only finish or cancel
+the sign-in: pages redirect back to `/sign-in` and API calls get
+`403 OF_SECOND_FACTOR_REQUIRED`. A successful verification replaces the
+session cookie with a new one. Failed codes are limited per client address
+(`429` with `Retry-After`): failures at another address do not lock yours.
+There is also an account-wide ceiling (50 failures an hour across all
+addresses, then a lock from 15 minutes up to a day) that does lock every
+address, yours included. When it trips, the plane sends the
+`auth.second_factor.locked` notification: someone has the password, so
+change it (for a member, rotate the member credential).
+
+Once a member turns on two-factor authentication, the member credential only
+signs in here. API calls with it as a Bearer token get
+`403 OF_MEMBER_CREDENTIAL_REQUIRES_SESSION`, the MCP authorize page refuses
+it, and MCP clients authorized with it are disconnected. For scripts, create a member API key (`ofp_`) in the **API keys** panel,
+limited to the teams and scopes needed.
+API keys and the admin token are not asked for a code.
+
+#### Member API keys
+
+Members manage personal automation keys in Workspace → Security → **API keys**.
+Creation asks for the current member credential when the member has no second
+factor; with a factor it requires a verified session and may ask for the shared
+step-up confirmation. The plaintext `ofp_` key is shown once. Keys require an
+expiry and can be restricted to a subset of the member's teams and resource
+scopes. They never become broader than the member's current access, and
+revoking a key, removing a team, changing a role or disabling/resetting the
+member takes effect immediately.
+
+#### Passkeys and `CONSOLE_PUBLIC_ORIGIN`
+
+A passkey is bound to one site. Set `CONSOLE_PUBLIC_ORIGIN` on the control
+plane to the console's origin exactly as the browser's address bar shows it,
+for example `https://console.example.com` (no path). Its
+host is the WebAuthn relying party ID, and the plane accepts passkey
+responses only from that origin. It must be `https://`, or `http://localhost`
+(and `*.localhost`) for development; IP addresses cannot hold passkeys. When
+it is unset, Settings and the sign-in screen hide passkeys and say why; when
+it is set but invalid, the plane refuses to start. The console also hides
+passkeys, with a reason, on a page that is not a secure context, in a browser
+without WebAuthn, or when it is opened at another address than
+`CONSOLE_PUBLIC_ORIGIN`.
+
+**Changing `CONSOLE_PUBLIC_ORIGIN` changes the relying party ID**, so every
+existing passkey stops working: browsers offer it only on the old origin. A
+user who has an authenticator app or a recovery code signs in with it, removes
+the old passkeys and adds new ones. A user whose only factor is a passkey and
+who has no recovery code left is locked out: the administrator resets a
+member (`DELETE /api/v1/members/{login}/mfa`), and the admin's own factor is
+cleared with the break-glass command in
+[operations.md](operations.md#admin-second-factor-break-glass). Before moving
+the console, make sure everyone has a recovery code or a second kind of
+factor.
+
+The plane keeps each passkey's public key, credential ID and signature
+counter, never anything secret. A counter that goes backwards (a sign of a
+cloned authenticator) is refused, except for authenticators that always
+report zero, as synced passkeys do. Challenges are kept by the plane, valid
+for 5 minutes, bound to the session and purpose that asked, and used once.
+
+The administrator can reset a member who lost every factor
+(`DELETE /api/v1/members/{login}/mfa`, which removes the app, passkeys and
+recovery codes), which also ends that member's sessions. An administrator who lost the app and every recovery code uses the
+break-glass command in [operations.md](operations.md#admin-second-factor-break-glass).
+
+### Step-up: "Confirm it's you"
+
+With a factor enrolled, some management actions ask for it again before
+they run. When the plane answers `403 OF_STEP_UP_REQUIRED`, the console opens
+one shared **Confirm it's you** dialog naming the action (for example
+"Delete a worker") and offers a passkey first, then the authenticator app,
+then a recovery code. After a successful confirmation the console retries the
+request once; cancelling leaves the action undone and shows
+"Not confirmed: … was cancelled." Requests waiting behind the dialog are
+confirmed one at a time; a confirmation also lets waiting actions in the
+grace window through.
+
+The administrator chooses what asks, in Settings → **Step-up**:
+
+- **Preset**: Recommended (identity, credentials, secrets, destructive data
+  and installation changes), Strict (every change) or Off (only the
+  always-protected actions). A preset resets every action; changing one
+  action afterwards shows **Custom**.
+- **Per action**, grouped by category: **Off**, **Within grace** (a
+  confirmation in the last few minutes covers it) or **Every time** (each
+  request asks, and the confirmation covers that one request). Actions marked
+  **Always protected** (changing this policy, adding or removing a factor,
+  regenerating recovery codes, resetting a member's factor) cannot be Off.
+- **Grace minutes** (1–60, default 5).
+- **Require a second factor**: not required, for the admin, or for everyone.
+  A session that must enroll can only reach the security settings until it
+  adds a factor; the console sends it to Settings → Two-factor
+  authentication.
+- **Ask for the second factor at sign-in** (on by default). Turned off, sign-in
+  takes the password alone and protected actions still ask.
+- **Let member credentials run protected actions without a step-up.** A
+  member's `ofm_` credential used as a Bearer token cannot answer the dialog,
+  so protected actions refuse it unless this is on.
+
+Saving the policy is itself always protected, so the dialog asks first. The
+admin token, API keys, worker tokens and MCP clients are never asked: issuing
+each of them is protected instead.
+
+### Legacy Basic auth (deprecated)
+
+`CONSOLE_LEGACY_BASIC_AUTH=true` restores the previous HTTP Basic gate
+(`admin:<CONSOLE_AUTH_PASSWORD>`, or `<login>:<ofm_ credential>` for members)
+for one transition period. The console then injects the admin token for the
+administrator as before, shows a deprecation banner, and has no sign-out or
+session revocation. Unset it to switch to sign-in sessions. The mode will be
+removed in a later release. Basic auth stops working for any login with a second factor, since a
+browser prompt cannot carry the code: the console answers `401` until the
+factor is removed or `CONSOLE_LEGACY_BASIC_AUTH` is unset.
+
 ## Worker API tokens
 
-In **Worker → Settings → Worker API tokens**, choose a label, expiry and permissions. Copy the generated bearer once. CI can call the same `/api/v1` origin as the console with this token. The plane enforces the token’s Worker and granted operations. The normal browser session uses the configured administrator credentials.
+In **Worker → Settings → Worker API tokens**, choose a label, expiry and permissions. Copy the generated bearer once. CI can call the same `/api/v1` origin as the console with this token. The plane enforces the token’s Worker and granted operations. The browser itself uses a sign-in session (see above).
 
 For a code deployment, set `WORKER_API` to the full `/api/v1/cells/{cell}/teams/{team}/workers/{worker}` URL and supply the token through the CI secret store. Read the active version before preparing the request.
 
@@ -67,8 +294,9 @@ export PLANE_ADMIN_TOKEN="$(openssl rand -hex 32)"
 export PLANE_SIGNING_SECRET="$(openssl rand -hex 32)"
 export PLANE_SECRETS_KEY="$(openssl rand -hex 32)"
 export CONSOLE_AUTH_PASSWORD="$(openssl rand -hex 16)"
+export POSTGRES_PASSWORD="$(openssl rand -hex 16)"
 docker compose up -d --build
-# UI:    http://127.0.0.1:8788  (Basic auth: admin / $CONSOLE_AUTH_PASSWORD)
+# UI:    http://127.0.0.1:8788  (sign in as admin with $CONSOLE_AUTH_PASSWORD)
 # Plane: http://127.0.0.1:8787
 # All three ports bind loopback by default; PLANE_BIND / CONSOLE_BIND /
 # POSTGRES_BIND expose them deliberately when needed.
@@ -78,6 +306,7 @@ Local development:
 
 ```sh
 pnpm --filter openflare-plane build
+# the plane needs CONSOLE_AUTH_PASSWORD too: it verifies the admin sign-in
 pnpm --filter openflare-console dev          # Nuxt dev server
 # or serve the generated build through the proxy:
 pnpm --filter openflare-console build

@@ -3,12 +3,14 @@
 import { NAV_ICONS } from './icons'
 
 export const LOCAL_NAV_ICONS = {
+  Apps: '<rect x="3" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5"/><path d="M17.25 13.5v7.5M13.5 17.25H21"/>',
   BrowserRun: '<circle cx="12" cy="12" r="8"/><path d="M4 12h16M8 8l-3 4 3 4M16 8l3 4-3 4"/>',
   Audit:
     '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 11h6M10 15h6M10 19h3"/><path d="M4 7v14"/>',
   Hosts:
     '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4M7 12l3-3 2 2 4-4"/>',
   Notifications: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  Alerts: '<path d="M12 3l10 17H2z"/><path d="M12 10v4M12 17.5v.5"/>',
 } as const
 
 /** Generated design icons plus the hand-maintained ones. */

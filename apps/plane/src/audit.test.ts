@@ -145,6 +145,10 @@ describe('auditMiddleware', () => {
       if (!auth) return c.json({ error: 'unauthorized' }, 401)
       if (auth === 'Bearer master') c.set('auditActor', { kind: 'admin', id: 'master' })
       if (auth === 'Bearer viewer') return c.json({ error: 'forbidden' }, 403)
+      if (auth === 'Bearer refused') {
+        auditHint(c, { action: 'auth.member_credential.refused', budgeted: true })
+        return c.json({ error: 'forbidden' }, 403)
+      }
       await next()
     })
     hono.get('/api/v1/teams', (c) => c.json({ ok: true }))
@@ -173,7 +177,9 @@ describe('auditMiddleware', () => {
       headers: { ...master, 'x-request-id': 'req-123' },
     })
     expect(res.status).toBe(201)
-    expect(res.headers.get('x-request-id')).toBe('req-123')
+    const requestId = res.headers.get('x-request-id')
+    expect(requestId).toMatch(/^[0-9a-f]{24}$/)
+    expect(requestId).not.toBe('req-123')
     expect(events()).toEqual([
       expect.objectContaining({
         actorKind: 'admin',
@@ -182,8 +188,13 @@ describe('auditMiddleware', () => {
         action: 'thing.create',
         resourceId: 'thing-1',
         outcome: 'success',
-        requestId: 'req-123',
-        details: expect.objectContaining({ label: 'x', password: REDACTED, status: 201 }),
+        requestId,
+        details: expect.objectContaining({
+          label: 'x',
+          password: REDACTED,
+          status: 201,
+          parentRequestId: 'req-123',
+        }),
       }),
     ])
   })
@@ -236,6 +247,20 @@ describe('auditMiddleware', () => {
     const { hono, events } = app({ failureBudget: 2 })
     for (let i = 0; i < 5; i++) await hono.request('/api/v1/teams')
     expect(events()).toHaveLength(2)
+  })
+
+  it('caps budgeted refusals like credential failures, but not other denials', async () => {
+    const { hono, events } = app({ failureBudget: 2 })
+    for (let i = 0; i < 5; i++)
+      await hono.request('/api/v1/teams', { headers: { authorization: 'Bearer refused' } })
+    expect(events()).toHaveLength(2)
+    expect(events()[0]).toMatchObject({
+      action: 'auth.member_credential.refused',
+      outcome: 'denied',
+    })
+    for (let i = 0; i < 3; i++)
+      await hono.request('/api/v1/teams', { headers: { authorization: 'Bearer viewer' } })
+    expect(events()).toHaveLength(5)
   })
 
   it('honors X-Forwarded-For only behind a trusted proxy', async () => {

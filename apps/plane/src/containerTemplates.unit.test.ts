@@ -2,11 +2,18 @@ import { describe, expect, it } from 'vitest'
 import {
   CONTAINER_TEMPLATES,
   assertTemplateImage,
+  containerTemplate,
   createFromTemplateInput,
   expandTemplate,
   generateTemplatePassword,
+  resolveTemplateVersion,
   tagInMajor,
+  templateCatalogEntry,
   templateConnection,
+  templateRetirement,
+  templateSupportsEngine,
+  visibleContainerTemplates,
+  type ContainerTemplate,
 } from './containerTemplates.js'
 import { assertContainerSpec, createContainerInput, specFromCreate } from './containerSpec.js'
 
@@ -249,6 +256,71 @@ describe('container templates', () => {
       public: 'redis://:pw@203.0.113.10:20001',
       cli: "redis-cli -h 203.0.113.10 -p 20001 -a 'pw'",
     })
+  })
+
+  it('hides templates whose minEngine is newer than the running plane', () => {
+    expect(visibleContainerTemplates('0.11.0')).toEqual([])
+    expect(visibleContainerTemplates('0.12.0').map((t) => t.id)).toEqual([
+      'postgres',
+      'redis',
+      'mysql',
+      'mariadb',
+      'mongodb',
+    ])
+    const future = {
+      ...containerTemplate('postgres')!,
+      minEngine: '99.0.0',
+    } satisfies ContainerTemplate
+    expect(templateSupportsEngine(future, '0.12.1')).toBe(false)
+    expect(templateSupportsEngine(future, '99.0.0')).toBe(true)
+    expect(() =>
+      expandTemplate(
+        createFromTemplateInput.parse({ name: 'db', template: { id: 'postgres', major: '18' } }),
+        'p'.repeat(32),
+        '0.11.0'
+      )
+    ).toThrow(/requires OpenFlare 0.12.0 or newer/)
+  })
+
+  it('follows retirement replacements for new installs and exposes the notice', () => {
+    const template = {
+      ...containerTemplate('postgres')!,
+      versions: [
+        {
+          major: '18',
+          image: 'postgres:18',
+          retired: { replacement: '19', notice: 'PostgreSQL 18 is retired.' },
+        },
+        { major: '19', image: 'postgres:19', default: true },
+      ],
+    } satisfies ContainerTemplate
+    expect(resolveTemplateVersion(template, '18')).toEqual({
+      major: '19',
+      image: 'postgres:19',
+      default: true,
+    })
+    expect(templateRetirement(template, '18')).toEqual({
+      replacement: '19',
+      notice: 'PostgreSQL 18 is retired.',
+    })
+    expect(templateRetirement(containerTemplate('postgres')!, '18')).toBeNull()
+  })
+
+  it('publishes declared inputs and outputs in the catalog', () => {
+    const postgres = templateCatalogEntry(containerTemplate('postgres')!)
+    expect(postgres.minEngine).toBe('0.12.0')
+    expect(postgres.inputs.database).toMatchObject({ kind: 'database', env: 'POSTGRES_DB' })
+    expect(postgres.inputs.password).toMatchObject({
+      kind: 'password',
+      env: 'POSTGRES_PASSWORD',
+    })
+    expect(postgres.outputs.host).toMatchObject({ kind: 'host' })
+    expect(postgres.outputs.url).toMatchObject({ kind: 'url' })
+    expect(postgres.outputs.environment).toEqual({ DATABASE_URL: 'url' })
+    const redis = templateCatalogEntry(containerTemplate('redis')!)
+    expect(redis.defaults).toEqual({ volumeGb: 5, instance: 'basic', persistence: true })
+    expect(redis.inputs.database).toBeUndefined()
+    expect(redis.outputs.user).toBeUndefined()
   })
 
   it('generates 32-char alphanumeric passwords', () => {

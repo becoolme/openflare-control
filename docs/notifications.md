@@ -28,17 +28,25 @@ the management API described below.
 
 ## Events
 
-| Type               | Scope  | Severity      | Source                                                                                                                           |
-| ------------------ | ------ | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `deploy.succeeded` | team   | info          | Git deployment reaches `SUCCEEDED` (`completeGitDeployment`).                                                                    |
-| `deploy.failed`    | team   | error         | Git deployment reaches `FAILED`: the runner reports a failure, or the lease expires after the attempt became externally visible. |
-| `backup.failed`    | global | error         | The backup runner reports a job with `outcome != done` or with any failed offsite upload.                                        |
-| `upgrade.failed`   | global | error         | **Not emitted yet.** See [Gaps](#gaps).                                                                                          |
-| `cert.expiring`    | team   | warning       | Periodic check: a custom hostname certificate expires within `PLANE_CERT_EXPIRY_WARN_DAYS` (default 14).                         |
-| `cert.failed`      | team   | error         | The TLS verification sweep moves a custom hostname to `FAILED`.                                                                  |
-| `cell.offline`     | global | error         | The `cell_silent` metrics alert fires (a cell stopped reporting).                                                                |
-| `cell.recovered`   | global | info          | The `cell_silent` alert resolves.                                                                                                |
-| `quota.threshold`  | team   | warning/error | Periodic check: monthly `requests` or `cpuMs` usage crosses 80% (warning) or 100% (error) of the team quota.                     |
+| Type                                   | Scope  | Severity      | Source                                                                                                                                               |
+| -------------------------------------- | ------ | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deploy.succeeded`                     | team   | info          | Git deployment reaches `SUCCEEDED` (`completeGitDeployment`).                                                                                        |
+| `deploy.failed`                        | team   | error         | Git deployment reaches `FAILED`: the runner reports a failure, or the lease expires after the attempt became externally visible.                     |
+| `backup.failed`                        | global | error         | The backup runner reports a job with `outcome != done` or with any failed offsite upload.                                                            |
+| `upgrade.failed`                       | global | error         | **Not emitted yet.** See [Gaps](#gaps).                                                                                                              |
+| `cert.expiring`                        | team   | warning       | Periodic check: a custom hostname certificate expires within `PLANE_CERT_EXPIRY_WARN_DAYS` (default 14).                                             |
+| `cert.failed`                          | team   | error         | The TLS verification sweep moves a custom hostname to `FAILED`.                                                                                      |
+| `cell.offline`                         | global | error         | The `cell_silent` metrics alert fires (a cell stopped reporting).                                                                                    |
+| `cell.recovered`                       | global | info          | The `cell_silent` alert resolves.                                                                                                                    |
+| `alert.firing`                         | team   | warning       | A user-defined metric alert rule starts firing; platform-global rules fan out to global channels only.                                               |
+| `alert.resolved`                       | team   | info          | A firing user-defined alert recovers, or its rule is disabled or deleted.                                                                            |
+| `quota.threshold`                      | team   | warning/error | Periodic check: monthly `requests` or `cpuMs` usage crosses 80% (warning) or 100% (error) of the team quota.                                         |
+| `auth.mfa.enrolled`                    | global | warning       | A console principal enrolls an authenticator app or registers a passkey (with its nickname, never key material).                                     |
+| `auth.mfa.removed`                     | global | warning       | A console principal removes its authenticator app or a passkey, or the admin resets a member's second factors (`DELETE /api/v1/members/:login/mfa`). |
+| `auth.recovery_code.used`              | global | warning       | A second-factor recovery code is used (sign-in, factor removal or code regeneration). The code itself is never included.                             |
+| `auth.second_factor.locked`            | global | error         | The account-wide second-factor attempt ceiling locks a console principal on every address (once per lock). Someone holds the password: rotate it.    |
+| `auth.second_factor.repeated_failures` | global | warning       | Repeated second-factor checks (sign-in or step-up) fail for a console principal from one address, which is now locked for a while.                   |
+| `auth.mfa.break_glass`                 | global | error         | The admin's second factor is cleared with `node dist/mfaBreakGlass.js` inside the plane container.                                                   |
 
 A `test` event is sent only by the "send test" endpoint. Nobody can subscribe
 to it.

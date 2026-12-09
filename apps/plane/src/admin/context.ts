@@ -20,10 +20,21 @@ export interface AdminDeps {
   metrics: import('../metrics/store.js').MetricsStore
   bundleStore: BundleStore
   adminToken?: string
+  /** Console admin password (CONSOLE_AUTH_PASSWORD[_FILE]). Absent: admin
+      sign-in through `POST /api/v1/auth/sign-in` is disabled. */
+  consolePassword?: string
+  /** Console session lifetimes; defaults in admin/authSessions.ts. */
+  consoleSessions?: { idleTtlMs?: number; absoluteTtlMs?: number }
+  /** The console's public origin (CONSOLE_PUBLIC_ORIGIN): the only origin
+      passkeys are accepted from; its host is the WebAuthn RP ID. Absent:
+      passkeys are unavailable. */
+  consolePublicOrigin?: string
   /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
   gitRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
+  /** GitHub API overrides for the clone-free detection preview. */
+  gitDetection?: import('../gitDetectionPreview.js').GitDetectionPreviewDeps
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   signing?: SnapshotSigningContext
@@ -46,13 +57,29 @@ export interface AdminDeps {
   /** age X25519 recipients container volume archives are sealed to
       (OPENFLARE_BACKUP_AGE_RECIPIENTS). Empty: volume backups are refused. */
   backupAgeRecipients?: readonly string[]
+  /** How long a deploy waits for its pre-deploy volume backups before
+      failing (PLANE_PRE_DEPLOY_BACKUP_TIMEOUT_MS, default 15 minutes). */
+  preDeployBackupTimeoutMs?: number
   /** Plane-private quick-action artifact bytes (large browser-run results). */
   browserRunArtifactStore?: import('../browserRunArtifacts.js').BrowserRunArtifactStore
   /** Plane-private D1 transfer artifact bytes (export dumps / import scripts). */
   d1TransferArtifactStore?: import('../d1TransferArtifacts.js').D1TransferArtifactStore
   d1TransferArtifactMaxBytes?: number
+  /** Short-lived compressed build-context object bytes. */
+  containerUploadStore?: import('../containerUploadStore.js').ContainerUploadStore
+  /** Image-build feature flag and upload-intake limits. Disabled when absent. */
+  imageBuilds?: {
+    enabled?: boolean
+    uploadMaxBytes?: number
+    uploadTtlMs?: number
+    /** Platform default for team `uploadStorageBytes`; null in the quota row uses this. */
+    uploadStorageBytes?: number
+  }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
+  /** Signed release-advisory feed. Absent in tests that do not exercise it;
+      the route then reports a neutral 503 instead of inventing advisories. */
+  advisories?: import('../advisories.js').AdvisoryService
   /** Honor X-Forwarded-For for audit source addresses (PLANE_TRUST_PROXY=1).
       Only safe when every request reaches the plane through a proxy that
       overwrites the header. */
@@ -60,12 +87,12 @@ export interface AdminDeps {
   /** Tag → digest resolution for standalone container images. Defaults to
       an anonymous, SSRF-pinned OCI registry lookup. */
   resolveImageDigest?: import('../imageResolver.js').ResolveImageDigest
-  /** TLS verification lifecycle for custom hostnames. Absent in tests that
-      do not exercise it: the on-demand endpoint then fails closed with 503
-      and hostnames simply expose no TLS state. */
   /** Notification transports (SMTP, webhook egress policy). Absent: email
       channels are rejected and webhooks use the production policy. */
   notifications?: import('../notifications/outbox.js').NotificationsConfig
+  /** TLS verification lifecycle for custom hostnames. Absent in tests that
+      do not exercise it: the on-demand endpoint then fails closed with 503
+      and hostnames simply expose no TLS state. */
   tlsVerification?: {
     probe: import('../tlsProbe.js').TlsProbeFn
     probeConfig: import('../tlsProbe.js').TlsProbeConfig
@@ -73,6 +100,8 @@ export interface AdminDeps {
     /** Sweep cadence — read paths derive verdict staleness from it. */
     intervalMs: number
   }
+  /** Imported-certificate takeover window, in days. Defaults to 7. */
+  certificateTakeoverDays?: number
 }
 
 export {
@@ -116,10 +145,58 @@ export const opExpiresAt = z.number().int().min(0).max(4_102_444_800).optional()
 export const hostname = z.string().min(1).max(1024)
 export { ofQuotaSchema as quotas } from 'openflare-control'
 
-export function isAdminToken(got: string, expected: string): boolean {
+declare module 'hono' {
+  interface ContextVariableMap {
+    /** Set by the /api/v1/* auth middleware for the master principal: the
+        master bearer token or an admin console session. */
+    masterPrincipal?: boolean
+  }
+}
+
+/** Whether the authenticated caller is the master principal. Master-only
+ * gates use this instead of re-reading the Authorization header, so an
+ * admin console session (`Authorization: Session …`) and the master token
+ * are interchangeable. */
+export function isMaster(c: Context): boolean {
+  return c.get('masterPrincipal') === true
+}
+
+export function isAdminToken(got: string, expected: string | undefined): boolean {
+  if (!got || !expected) return false
   const a = createHash('sha256').update(got).digest()
   const b = createHash('sha256').update(expected).digest()
-  return !!expected && !!got && timingSafeEqual(a, b)
+  return timingSafeEqual(a, b)
+}
+
+/** The configured master token as a string. Comparisons still go through
+ * {@link isAdminToken}; this is only for derivations such as the console
+ * credential fingerprint key. */
+export function adminTokenValue(deps: Pick<AdminDeps, 'adminToken'>): string {
+  return deps.adminToken ?? ''
+}
+
+/**
+ * Hard master-token gate for routes that issue, list or revoke credentials
+ * (cell pull tokens, edge tokens, worker `ofw_` tokens), the audit log,
+ * key management, CLI approval and the step-up policy. It runs inside the
+ * handler, independent of the API-key scope matrix, so no API key (even
+ * `*`), member or worker token can pass if that matrix changes. The master
+ * token and an admin console session both qualify.
+ */
+export function requireMasterToken(
+  c: Context,
+  deps: Pick<AdminDeps, 'adminToken'>,
+  code = 'OF_CREDENTIAL_MASTER_ONLY',
+  message = 'Issuing or managing credentials requires the master admin token'
+): void {
+  // An admin console session resolves to the master principal; it carries no
+  // Bearer header, so honour the resolved principal before the header check.
+  if (isMaster(c)) return
+  const header = c.req.header('authorization') ?? ''
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  if (!isAdminToken(token, deps.adminToken)) {
+    throw new OfControlError(403, message, code)
+  }
 }
 
 /**
@@ -307,6 +384,12 @@ export const mapTeam = (r: Row) => ({
           ...(r.previews_max === undefined
             ? {}
             : { previewsMax: r.previews_max == null ? null : n(r.previews_max) }),
+          ...(r.upload_storage_bytes === undefined
+            ? {}
+            : {
+                uploadStorageBytes:
+                  r.upload_storage_bytes == null ? null : n(r.upload_storage_bytes),
+              }),
         },
       }),
 })

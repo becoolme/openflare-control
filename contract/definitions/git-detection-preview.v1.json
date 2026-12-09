@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 1,
+  "id": "git-detection-preview",
+  "version": 1,
+  "owner": "git-deploy",
+  "inputCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview",
+      "io": "query",
+      "fields": ["branch", "installationId", "repositoryName", "repositoryOwner", "rootDirectory"],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod query schema gitDetectionPreviewQuery in admin/gitDetectionPreview.ts, imported by both the handler and OpenAPI registry; apps/plane/src/gitDetectionPreview.test.ts covers owner/name/branch/root validation through the route and the GitHub tree walk."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/git-deploy/detection-preview",
+      "fields": [
+        "commitSha",
+        "dockerfilePresent",
+        "portHint",
+        "portHintSource",
+        "plan.error.checked[]",
+        "plan.error.code",
+        "plan.error.message",
+        "plan.ok",
+        "plan.plan.detection.build",
+        "plan.plan.detection.confidence",
+        "plan.plan.detection.evidence[]",
+        "plan.plan.detection.framework",
+        "plan.plan.detection.hasPublicDir",
+        "plan.plan.detection.install",
+        "plan.plan.detection.lockfile",
+        "plan.plan.detection.manifestFiles[]",
+        "plan.plan.detection.outputDir",
+        "plan.plan.detection.outputMode",
+        "plan.plan.detection.packageManager",
+        "plan.plan.detection.packageManagerVersion",
+        "plan.plan.detection.port",
+        "plan.plan.detection.runtimeVersion",
+        "plan.plan.detection.start",
+        "plan.plan.detection.templateId",
+        "plan.plan.dockerfile",
+        "plan.plan.dockerfilePath",
+        "plan.plan.dockerignore",
+        "plan.plan.dockerignorePath",
+        "plan.plan.evidence[]",
+        "plan.plan.port",
+        "plan.plan.strategy",
+        "plan.plan.strategyVersion",
+        "plan.plan.templateId"
+      ],
+      "owner": "git-deploy",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema GitDetectionPreview in openapi/registry.ts; apps/plane/src/gitDetectionPreview.test.ts runs the same planAppBuild package against a mocked GitHub API, proves no clone endpoint is called, asserts only allowlisted files are read, and checks the Dockerfile EXPOSE port hint."
+    }
+  ]
+}

@@ -74,7 +74,7 @@ export const OF_CELL_CAPABILITY_KEYS = [
   /** `{"type":"versionMetadata"}` bindings plus the `activeVersion`
    * `tag`/`createdAt` wire fields. */
   'versionMetadata',
-  /** Generic JSON literal bindings. Absent on the pinned reference cell. */
+  /** Generic JSON literal bindings (`{"type":"json"}`). */
   'jsonBindings',
   /** `{"type":"browser"}` bindings render a service binding to the
    * `facade-browser` system worker (Browser Rendering `/v1/*` over the
@@ -125,6 +125,8 @@ export const OF_CELL_CAPABILITY_KEYS = [
    * both cell-controller and of-container-runner support it; the plane
    * refuses to mint a volume backup op onto a cell without it. */
   'containerVolumeBackup',
+  /** `CONTAINER_EXEC` mediated read-only fixed-template ops execute on this cell. */
+  'containerExec',
 ] as const
 
 /** Body of the non-boolean `standaloneContainersPublicTcp` capability: the

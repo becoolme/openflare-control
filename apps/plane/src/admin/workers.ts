@@ -38,7 +38,9 @@ import {
   buildRuntimeBundle,
   verifyRuntimeBundle,
   OF_DEFAULT_QUOTAS,
-  OF_MAX_JSON_BINDING_BYTES,
+  OF_MAX_JSON_BINDING_DEPTH,
+  checkOfJsonBindingValue,
+  type OfJsonBindingIssue,
   OF_MAX_IDENTIFIER_LEN,
   OF_MAX_WORKER_ENV_ENTRIES,
   OF_MAX_WORKER_ENV_VALUE_BYTES,
@@ -85,6 +87,7 @@ import {
   workerId,
   workerName,
 } from './context.js'
+import { assertTeamWorkerQuota, lockTeamWorkerQuota } from '../teamQuotas.js'
 
 export const versionBody = z
   .object({
@@ -286,6 +289,14 @@ const configFields = [
   'containers',
 ] as const
 
+const jsonIssueMessage: Record<OfJsonBindingIssue, string> = {
+  'not-json': 'Use a valid binding name and a non-string JSON value',
+  'non-finite': 'JSON numbers must be finite',
+  'too-deep': `JSON value nests deeper than ${OF_MAX_JSON_BINDING_DEPTH} levels`,
+  'lone-surrogate': 'JSON strings and keys must be well-formed UTF-16 (no lone surrogates)',
+  'too-large': 'JSON value exceeds 16 KiB',
+}
+
 // Validate without rebuilding the object: JSON binding names and nested property
 // names (including "__proto__") are data, and must survive a configuration edit.
 const jsonVariableMap = z
@@ -303,13 +314,9 @@ const jsonVariableMap = z
         })
         continue
       }
-      const encoded = JSON.stringify(value, (_, item) => {
-        if (typeof item === 'number' && !Number.isFinite(item))
-          ctx.addIssue({ code: 'custom', path: [name], message: 'JSON numbers must be finite' })
-        return item
-      })
-      if (Buffer.byteLength(encoded, 'utf8') > OF_MAX_JSON_BINDING_BYTES)
-        ctx.addIssue({ code: 'custom', path: [name], message: 'JSON value exceeds 16 KiB' })
+      const checked = checkOfJsonBindingValue(value)
+      if (!checked.ok)
+        ctx.addIssue({ code: 'custom', path: [name], message: jsonIssueMessage[checked.issue] })
     }
   })
 
@@ -553,9 +560,17 @@ export async function createVersionInTransaction(
       stringVars[name] = value
       continue
     }
-    const encoded = JSON.stringify(value)
-    if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > OF_MAX_JSON_BINDING_BYTES) {
-      throw new OfControlError(400, `vars.${name} exceeds the JSON binding limit`)
+    const checked = checkOfJsonBindingValue(value)
+    if (!checked.ok) {
+      const reason =
+        checked.issue === 'non-finite'
+          ? 'must contain only finite numbers'
+          : checked.issue === 'too-deep'
+            ? `nests deeper than ${OF_MAX_JSON_BINDING_DEPTH} levels`
+            : checked.issue === 'lone-surrogate'
+              ? 'contains a lone UTF-16 surrogate'
+              : 'exceeds the JSON binding limit'
+      throw new OfControlError(400, `vars.${name} ${reason}`)
     }
     jsonVars[name] = value
   }
@@ -1458,6 +1473,12 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
+      // Serialize Worker creation per team, then decide the quota before the
+      // insert. An existing id is a retry or conflict, not a new placement, so
+      // it skips the quota check and keeps its idempotent response.
+      await lockTeamWorkerQuota(client, body.teamId)
+      const alreadyExists = await client.query('select 1 from plane_workers where id=$1', [id])
+      if ((alreadyExists.rowCount ?? 0) === 0) await assertTeamWorkerQuota(client, body.teamId)
       const inserted = await client.query(
         `insert into plane_workers (id, team_id, cluster_id, name, entrypoint, compatibility_date, creation_key, creation_template)
          values ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -1604,7 +1625,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
       deps,
       `select hostname, status, kind, route_enabled, route_revision, verified_at as "verifiedAt", verification_token as "verificationToken",
         verification_expires_at as "verificationExpiresAt", tls_status, tls_error, tls_error_kind,
-        tls_checked_at, cert_expires_at from plane_hostnames where worker_id=$1`,
+        tls_checked_at, cert_expires_at, tls_action_required, tls_next_retry_at
+          from plane_hostnames where worker_id=$1`,
       [id]
     )
     return c.json({
@@ -1639,6 +1661,8 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             tls_error_kind,
             tls_checked_at,
             cert_expires_at,
+            tls_action_required,
+            tls_next_retry_at,
             ...host
           }) => ({
             ...(route_enabled === false ? { routeEnabled: false } : {}),
@@ -1647,7 +1671,15 @@ export function registerWorkers(app: Hono, deps: AdminDeps): void {
             ...(verifiedAt ? { verifiedAt } : {}),
             ...(verificationToken ? { verificationToken, verificationExpiresAt } : {}),
             ...mapTlsWireFields(
-              { tls_status, tls_error, tls_error_kind, tls_checked_at, cert_expires_at },
+              {
+                tls_status,
+                tls_error,
+                tls_error_kind,
+                tls_checked_at,
+                cert_expires_at,
+                tls_action_required,
+                tls_next_retry_at,
+              },
               deps.tlsVerification?.intervalMs
             ),
           })

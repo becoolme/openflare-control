@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { workerPath } from '~/utils/workerPath'
+import { declaredContainerClasses } from '~/utils/containers'
 import { apiDeployTemplate, type DeploySourceInput } from '~/composables/useConsoleApi'
 /**
  * Worker detail shell. Resolves the real worker by name (no fixture
@@ -13,6 +14,7 @@ const router = useRouter()
 const name = computed(() => String((route.params as { name?: string }).name))
 const { detail, pending, error, notFound, refresh } = useWorkerDetail(name)
 const { activeCell, cells } = useCellSelection()
+const { has } = useCellCapabilities()
 const action = useAction()
 
 watch([name, activeCell, () => route.query.team], () => void refresh(), { immediate: true })
@@ -27,6 +29,10 @@ const tabs = computed(() => [
   { label: 'Files', name: 'workers-name-files', path: '/files' },
   { label: 'Domains', name: 'workers-name-domains', path: '/domains' },
   { label: 'Analytics', name: 'workers-name-analytics', path: '/analytics' },
+  // Only when the active version declares `[[containers]]` and the cell runs them.
+  ...(has('containers') && declaredContainerClasses(detail.value).length > 0
+    ? [{ label: 'Containers', name: 'workers-name-containers', path: '/containers' }]
+    : []),
   { label: 'Settings', name: 'workers-name-settings', path: '/settings' },
 ].map((tab) => ({ ...tab, to: detail.value ? workerPath(detail.value.worker, tab.path) : '/workers' })))
 // Tabs that reload their own data after a deploy. Remounting them on every new

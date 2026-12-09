@@ -1,13 +1,21 @@
-import { stageCapture } from './stageLogs.mjs'
+import {
+  stageCapture,
+  conciseText,
+  failurePayloadForError,
+  PlaneApiError,
+  RunnerError,
+  isValidCommitSha,
+  validateArtifactDeploymentResult,
+  validateGitDeploymentJob,
+  buildLogTailMetadata,
+  CANCELED_ERROR_CODE,
+  LeaseSupervisor,
+  systemClock,
+} from 'openflare-runner-core'
 import { join } from 'node:path'
 import { isPreviewFetchRef } from './gitClone.mjs'
-import { conciseText, failurePayloadForError, PlaneApiError, RunnerError } from './errors.mjs'
-import { validateArtifactDeploymentResult, validateGitDeploymentJob } from './job.mjs'
-import { buildLogTailMetadata } from './logTail.mjs'
 import { GitHubProvider } from './providers/github.mjs'
 import { GitProviderRegistry } from './providers/index.mjs'
-import { CANCELED_ERROR_CODE, LeaseSupervisor, systemClock } from './supervision.mjs'
-
 /**
  * Preview coordinates the plane attached to a pull request preview job, or
  * null for a regular branch deployment. Only an https URL is used as a commit
@@ -104,10 +112,10 @@ export class GitRunnerService {
    *     verifyDeployment(input: object): Promise<unknown>,
    *   },
    *   workspaceManager: { create(deploymentId: string): Promise<{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> }> },
-   *   redactor: import('./redaction.mjs').Redactor,
+   *   redactor: import('openflare-runner-core').Redactor,
    *   logger: { info(message: string): void, warn(message: string): void, error(message: string): void },
    *   sleep?: (ms: number) => Promise<void>,
-   *   clock?: import('./supervision.mjs').RunnerClock,
+   *   clock?: import('openflare-runner-core').RunnerClock,
    * }} options
    */
   constructor(options) {
@@ -128,6 +136,8 @@ export class GitRunnerService {
     this.stopRequested = false
     /** @type {AbortController | null} */
     this.activeAbortController = null
+    /** @type {ReturnType<typeof setInterval> | null} */
+    this.commitStatusTimer = null
   }
 
   /** @param {unknown} error */
@@ -139,37 +149,105 @@ export class GitRunnerService {
   }
 
   /**
-   * Commit status is advisory. A missing forge permission or transient API
-   * failure is logged but never changes the authoritative plane job result.
+   * Deliver at most one plane-queued commit status. The plane owns the
+   * durable queue and retry schedule; the runner owns the forge credential.
+   * Delivery is advisory: a failure is reported back and never changes the
+   * authoritative plane job result.
    *
-   * @param {import('./job.mjs').GitDeploymentJob} job
-   * @param {import('./providers/index.mjs').GitProvider | null} provider
-   * @param {import('./providers/index.mjs').GitCloneCredential | null} credential
-   * @param {import('./providers/index.mjs').CommitStatusState} state
-   * @param {string} description
+   * @returns {Promise<{ claimed: boolean, delivered?: boolean, statusId?: string }>}
    */
-  async reportCommitStatus(job, provider, credential, state, description) {
-    if (!this.config.commitStatusEnabled || !provider || !credential) return
-    // Previews report under their own context so a PR shows the preview
-    // result next to (not instead of) any production deployment status.
-    const preview = previewOfJob(/** @type {{ ref?: unknown, metadata?: unknown }} */ (job))
+  async runCommitStatusOnce() {
+    if (!this.config.commitStatusEnabled) return { claimed: false }
+    const delivery = await this.planeClient.claimCommitStatus(
+      this.config.runnerId,
+      this.providers.ids()
+    )
+    if (!delivery) return { claimed: false }
+    const statusId = String(delivery.statusId)
+    // The provider contract only needs repository scope plus its credential
+    // source; the delivery row carries exactly those fields.
+    const job = /** @type {import('openflare-runner-core').GitDeploymentJob} */ ({
+      deploymentId: delivery.deploymentId ?? 'commit-status',
+      provider: delivery.provider,
+      installationId: delivery.installationId ?? null,
+      connectionId: delivery.connectionId ?? null,
+      ...(delivery.connection ? { connection: delivery.connection } : {}),
+      repositoryOwner: delivery.repoOwner,
+      repositoryName: delivery.repoName,
+      repository: `${delivery.repoOwner}/${delivery.repoName}`,
+      commitSha: delivery.commitSha,
+    })
+    /** @type {import('./providers/index.mjs').GitProvider} */
+    let provider
     try {
-      await provider.reportCommitStatus(job, credential, {
-        state,
-        context: preview ? 'openflare/preview' : 'openflare/git-deploy',
-        description,
-        targetUrl:
-          preview && state === 'success' && preview.url
-            ? preview.url
-            : this.config.consoleBaseUrl
-              ? `${this.config.consoleBaseUrl}/workers/${encodeURIComponent(job.workerName)}`
-              : null,
-      })
+      // Same shape checks as a claimed deployment job before any credential
+      // is minted or a forge URL is built from plane-supplied fields.
+      provider = this.providers.forJob(job)
+      if (!isValidCommitSha(job.commitSha)) {
+        throw new RunnerError('PLANE_JOB_INVALID', 'commit status delivery has an invalid commit', {
+          step: 'claim',
+        })
+      }
     } catch (error) {
-      this.logger.warn(
-        `${provider.displayName} commit status update failed: ${this.formatErrorForLog(error)}`
-      )
+      const message = conciseText(this.formatErrorForLog(error), 500)
+      await this.planeClient
+        .finishCommitStatus(statusId, this.config.runnerId, {
+          delivered: false,
+          error: message,
+          permanent: true,
+        })
+        .catch(() => {})
+      this.logger.warn(`commit status delivery failed: ${message}`)
+      return { claimed: true, delivered: false, statusId }
     }
+    try {
+      const credential = await provider.createCloneCredential(job)
+      for (const secret of credential.secrets) this.redactor.add(secret)
+      await provider.reportCommitStatus(job, credential, {
+        state: /** @type {import('./providers/index.mjs').CommitStatusState} */ (delivery.state),
+        description: String(delivery.description),
+        context: String(delivery.context),
+        targetUrl: typeof delivery.targetUrl === 'string' ? delivery.targetUrl : null,
+      })
+      await this.planeClient.finishCommitStatus(statusId, this.config.runnerId, {
+        delivered: true,
+      })
+      return { claimed: true, delivered: true, statusId }
+    } catch (error) {
+      const message = conciseText(this.formatErrorForLog(error), 500)
+      try {
+        await this.planeClient.finishCommitStatus(statusId, this.config.runnerId, {
+          delivered: false,
+          error: message,
+        })
+      } catch (reportError) {
+        // The plane sweeper reclaims the lease if the result cannot be
+        // recorded; never let status bookkeeping escape into the job loop.
+        this.logger.error(
+          `failed to record commit status delivery result: ${this.formatErrorForLog(reportError)}`
+        )
+      }
+      this.logger.warn(`commit status delivery failed: ${message}`)
+      return { claimed: true, delivered: false, statusId }
+    }
+  }
+
+  /** Poll the commit-status outbox alongside (not inside) the job loop. */
+  startCommitStatusPolling() {
+    if (!this.config.commitStatusEnabled || this.commitStatusTimer) return
+    let inFlight = false
+    this.commitStatusTimer = setInterval(() => {
+      // A slow forge must not stack overlapping claims behind each other.
+      if (inFlight) return
+      inFlight = true
+      void this.runCommitStatusOnce()
+        .catch((error) => {
+          this.logger.error(`commit status poll failed: ${this.formatErrorForLog(error)}`)
+        })
+        .finally(() => {
+          inFlight = false
+        })
+    }, this.config.pollIntervalMs)
   }
 
   /**
@@ -332,7 +410,7 @@ export class GitRunnerService {
     const abortController = new AbortController()
     this.activeAbortController = abortController
     if (this.stopRequested) abortController.abort()
-    /** @type {import('./stageLogs.mjs').RecordOutput} */
+    /** @type {import('openflare-runner-core').RecordOutput} */
     const recordOutput = async (stage, output) => {
       if (
         !this.planeClient.putStageLog ||
@@ -377,6 +455,11 @@ export class GitRunnerService {
     let provider = null
     /** @type {import('./providers/index.mjs').GitCloneCredential | null} */
     let credential = null
+    // Every secret this job registers on the shared redactor. Installation
+    // tokens are minted per job, so they are removed in `finally`; the
+    // long-lived redactor must hold only the runner's static secrets.
+    /** @type {Set<string>} */
+    const jobSecrets = new Set()
     let deployStarted = false
     /** @type {{ versionId: string, artifactDigest: string, planeRevision: number, metadata?: Record<string, unknown>, verification?: unknown } | null} */
     let deployed = null
@@ -391,8 +474,10 @@ export class GitRunnerService {
 
       provider = this.providers.forJob(job)
       credential = await provider.createCloneCredential(job)
-      for (const secret of credential.secrets) this.redactor.add(secret)
-      await this.reportCommitStatus(job, provider, credential, 'pending', 'deployment started')
+      for (const secret of credential.secrets) {
+        jobSecrets.add(secret)
+        this.redactor.add(secret)
+      }
 
       /**
        * Transition responses carry the same lease/cancellation fields as
@@ -418,6 +503,11 @@ export class GitRunnerService {
       const previewFetchRef = previewOfJob(
         /** @type {{ ref?: unknown, metadata?: unknown }} */ (job)
       )?.fetchRef
+      const cloneSource = provider.cloneSource(job, credential)
+      for (const secret of cloneSource.secrets) {
+        jobSecrets.add(secret)
+        this.redactor.add(secret)
+      }
       await this.cloner.cloneExactCommit({
         owner: job.repositoryOwner,
         repo: job.repositoryName,
@@ -426,7 +516,7 @@ export class GitRunnerService {
         destination: workspace.repoDir,
         homeDir: workspace.homeDir,
         installationToken: credential.token,
-        source: provider.cloneSource(job, credential),
+        source: cloneSource,
         ...(previewFetchRef ? { fetchRef: previewFetchRef } : {}),
         signal: abortController.signal,
       })
@@ -574,7 +664,6 @@ export class GitRunnerService {
         message: 'deployment succeeded',
         metadata,
       })
-      await this.reportCommitStatus(job, provider, credential, 'success', 'deployment succeeded')
       this.logger.info(`deployment ${job.deploymentId} succeeded`)
       return { claimed: true, outcome: 'succeeded', deploymentId: job.deploymentId }
     } catch (error) {
@@ -592,13 +681,6 @@ export class GitRunnerService {
       supervisor.stop()
       const failure = this.failureForExecutionError(error, supervisor, { deployStarted, deployed })
       const failureReported = await this.reportJobFailure(job, failure)
-      await this.reportCommitStatus(
-        job,
-        provider,
-        credential,
-        failure.errorCode === 'RUNNER_INTERNAL_ERROR' ? 'error' : 'failure',
-        `deployment failed: ${failure.errorCode}`
-      )
       this.logger.error(
         `deployment ${job.deploymentId} failed: ${failure.errorCode}: ${failure.errorMessage}`
       )
@@ -619,6 +701,7 @@ export class GitRunnerService {
           this.logger.error(`workspace cleanup failed: ${this.formatErrorForLog(error)}`)
         }
       }
+      for (const secret of jobSecrets) this.redactor.remove(secret)
     }
   }
 
@@ -661,19 +744,31 @@ export class GitRunnerService {
 
   /** Run continuously until `stop()` is called. Claim/API errors back off by one poll interval. */
   async run() {
-    while (!this.stopRequested) {
-      try {
-        const result = await this.runOnce()
-        if (result.claimed) continue
-      } catch (error) {
-        this.logger.error(`git-runner poll failed: ${this.formatErrorForLog(error)}`)
+    this.startCommitStatusPolling()
+    try {
+      while (!this.stopRequested) {
+        try {
+          const result = await this.runOnce()
+          if (result.claimed) continue
+        } catch (error) {
+          this.logger.error(`git-runner poll failed: ${this.formatErrorForLog(error)}`)
+        }
+        await this.sleep(this.config.pollIntervalMs)
       }
-      await this.sleep(this.config.pollIntervalMs)
+    } finally {
+      if (this.commitStatusTimer) {
+        clearInterval(this.commitStatusTimer)
+        this.commitStatusTimer = null
+      }
     }
   }
 
   stop() {
     this.stopRequested = true
+    if (this.commitStatusTimer) {
+      clearInterval(this.commitStatusTimer)
+      this.commitStatusTimer = null
+    }
     this.activeAbortController?.abort()
   }
 }

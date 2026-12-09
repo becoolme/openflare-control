@@ -11,7 +11,14 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { chromium, type Browser, type Page } from 'playwright'
-import { api, AUTH, bootHarness, PASSWORD, seedResourceSample, type Harness } from './harness.js'
+import {
+  adminCookie,
+  api,
+  bootHarness,
+  seedResourceSample,
+  type Harness,
+  signedInContext,
+} from './harness.js'
 import { startFakeCell, type FakeCell } from './fakeCell.js'
 // @ts-expect-error -- plane has no exported types entrypoint for its src
 import { createSecretsCipher } from '../../plane/src/secretsCipher.js'
@@ -53,7 +60,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
     const res = await fetch(`http://127.0.0.1:${h.consolePort}${path}`, {
       method,
       headers: {
-        authorization: AUTH,
+        cookie: await adminCookie(h.consolePort),
         'x-openflare-console-request': '1',
         'content-type': 'application/json',
         ...headers,
@@ -168,9 +175,7 @@ describe.skipIf(!run)('console browser e2e: durable objects, workflows, binding 
   })
 
   async function openPage(path: string): Promise<Page> {
-    const ctx = await browser.newContext({
-      httpCredentials: { username: 'admin', password: PASSWORD },
-    })
+    const ctx = await signedInContext(browser, h.consolePort)
     const page = await ctx.newPage()
     page.on('pageerror', (err) => console.error('[pageerror]', String(err).slice(0, 200)))
     // no `networkidle`: pages that poll never reach network silence. The SPA

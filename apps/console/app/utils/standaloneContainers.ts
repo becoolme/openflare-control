@@ -111,6 +111,7 @@ export interface StandaloneContainer {
   runtime?: StandaloneRuntime | null
   secrets?: string[]
   activeDeploymentId?: string | null
+  rollbackRetention?: number
   /** True when the image's configured user is root (uid 0); null = unknown. */
   runsAsRoot?: boolean | null
   /** False when the cell cannot enforce disk quotas for this container. */
@@ -143,6 +144,29 @@ export interface TemplateConnection {
   cli: string
 }
 
+export interface StandaloneTlsAudit {
+  version?: number
+  status?: 'ok' | 'failed' | 'unknown'
+  error?: string | null
+  checkedAt?: string
+  hostnames?: {
+    hostname: string
+    status: string
+    error: string | null
+    errorKind: string | null
+    certExpiresAt: string | null
+    actionRequired: boolean
+  }[]
+}
+
+export interface PreDeployBackup {
+  backupId: string
+  volumeId: string
+  status: string
+  bytes: number | null
+  sha256: string | null
+}
+
 export interface StandaloneDeployment {
   deploymentId: string
   /** CREATE, CONFIG, RESTART, ROLLBACK, … */
@@ -150,11 +174,33 @@ export interface StandaloneDeployment {
   createdBy?: string | null
   active?: boolean
   createdAt: string
+  freezeState?: 'frozen' | 'legacy'
+  imageDigest?: string | null
+  envKeys?: string[]
   spec?: { image?: string; imageDigest?: string | null } | null
+  /** Post-deploy TLS evidence; null when no verified custom domain existed. */
+  tlsAudit?: StandaloneTlsAudit | null
+  /** Volume backups a deploy waited for before it started. */
+  preDeployBackups?: PreDeployBackup[]
   /** Older mocked shape. */
   status?: string
   image?: string
   reason?: string | null
+}
+
+export interface ContainerRollbackEnvDiff {
+  frozenWins: string[]
+  removedSince: string[]
+  addedSince: string[]
+}
+
+export interface ContainerRollbackPlan {
+  activeDeploymentId: string | null
+  targetDeploymentId: string
+  rollbackable: boolean
+  mode: 'in-place' | 'redeploy-pinned' | 're-pull-digest' | 'rebuild-from-commit' | null
+  reason: string | null
+  explanation: string
 }
 
 export interface StandaloneDomain {
@@ -164,6 +210,15 @@ export interface StandaloneDomain {
   status?: string
   kind?: string
   verification?: { name: string; value: string; expiresAt?: string | null } | null
+  /** TLS verification lifecycle, absent while the plane has never probed. */
+  tlsStatus?: 'ACTIVE' | 'PENDING' | 'FAILED' | null
+  tlsError?: string | null
+  tlsErrorKind?: string | null
+  tlsCheckedAt?: string | null
+  certExpiresAt?: string | null
+  tlsActionRequired?: boolean
+  tlsNextRetryAt?: string | null
+  tlsStale?: boolean
 }
 
 export interface StandaloneInstance {
@@ -452,10 +507,22 @@ function hcOnTcpHttp(d: ContainerSpecDraft): boolean {
   )
 }
 
+/** Names that collide with static pages under `/apps` (`/apps/new`,
+ *  `/apps/registry-credentials`). The plane accepts them, but the console could
+ *  not open such an app, so the create form refuses them. */
+export const RESERVED_APP_NAMES: readonly string[] = ['new', 'registry-credentials']
+export function isReservedAppName(name: string): boolean {
+  return RESERVED_APP_NAMES.includes(name)
+}
+function reservedAppNameError(name: string): string {
+  return `"${name}" is reserved by the console; pick another name.`
+}
+
 export function createErrors(d: CreateDraft): string[] {
   const errors: string[] = []
   if (!DNS_LABEL.test(d.name))
     errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
+  else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
   if (d.project && !DNS_LABEL.test(d.project))
     errors.push('Project name must be a lowercase DNS label.')
   if (d.environment && !DNS_LABEL.test(d.environment))
@@ -617,8 +684,21 @@ export function containerStatusTone(
   }
 }
 
+/** Console list of standalone containers, shown to users as Apps. */
+export const APPS_PAGE = '/apps'
+export const NEW_APP_PAGE = '/apps/new'
+
+/** Console page of one app (a standalone container); `sub` is a tab path such as `/logs`. */
 export function standalonePath(c: { name: string; teamId: string }, sub = ''): string {
-  return `/containers/s/${encodeURIComponent(c.name)}${sub}?team=${encodeURIComponent(c.teamId)}`
+  return `${APPS_PAGE}/${encodeURIComponent(c.name)}${sub}?team=${encodeURIComponent(c.teamId)}`
+}
+
+/** Where an app's code comes from. Only prebuilt images exist today; upload
+ *  and repository sources are added by the phases that implement them. */
+export type AppSource = 'image'
+
+export function appSource(_row: { image?: string | null }): AppSource {
+  return 'image'
 }
 
 export function standaloneApiPath(cell: string, teamId: string, name?: string): string {
@@ -689,6 +769,96 @@ export function templatesApiPath(cell: string, teamId: string): string {
   return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/container-templates`
 }
 
+/* ---------- compose import ---------- */
+
+export interface ComposeIssue {
+  severity: 'error' | 'warning'
+  code: string
+  service?: string
+  path: string
+  message: string
+}
+
+export interface ComposeServicePreview {
+  name: string
+  composeName: string
+  image: string
+  command?: string[]
+  args?: string[]
+  env: { name: string; value: string }[]
+  secrets: { name: string }[]
+  ports: {
+    name: string
+    containerPort: number
+    protocol: 'tcp'
+    published: number | null
+    hostIp: string | null
+  }[]
+  volumes: { name: string; mountPath: string; readOnly: boolean; sizeGb: number; source: string }[]
+  dependsOn: { service: string; condition: string }[]
+  healthcheck?: {
+    test: string[]
+    intervalSecs: number
+    timeoutSecs: number
+    retries: number
+    startPeriodSecs: number
+  }
+  restartPolicy: RestartPolicy
+  replicas: number
+  readonlyRootfs: boolean
+  networkMode: string | null
+  pid: string | null
+}
+
+export interface ComposeFieldDiff {
+  field: string
+  from: unknown
+  to: unknown
+}
+
+export interface ComposePreviewService {
+  name: string
+  composeName: string
+  action: 'create' | 'conflict'
+  changes: ComposeFieldDiff[]
+  service: ComposeServicePreview
+}
+
+export interface ComposePreview {
+  revision: string
+  compose: { name: string | null; project: string; environment: string }
+  services: ComposePreviewService[]
+  skippedServices: string[]
+  issues: ComposeIssue[]
+  canDeploy: boolean
+}
+
+export interface ComposeDeployResult {
+  revision: string
+  compose: { name: string | null; project: string; environment: string }
+  services: {
+    name: string
+    composeName: string
+    container: StandaloneContainer & { name: string; teamId: string }
+    deployment: StandaloneDeployment
+    revision: number | null
+  }[]
+  skippedServices: string[]
+  issues: ComposeIssue[]
+}
+
+export function composeImportApiPath(cell: string, teamId: string, action: 'import' | 'deploy') {
+  return `/api/v1/cells/${encodeURIComponent(cell)}/teams/${encodeURIComponent(teamId)}/compose/${action}`
+}
+
+/** One-line summary of a diff value; arrays and objects are JSON. */
+export function composeDiffValue(value: unknown): string {
+  if (value === null || value === undefined) return '—'
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return JSON.stringify(value)
+}
+
 export function templateDraftFor(
   t: ContainerTemplateInfo,
   prev?: Partial<TemplateDraft>
@@ -711,6 +881,7 @@ export function templateErrors(d: TemplateDraft): string[] {
   const errors: string[] = []
   if (!DNS_LABEL.test(d.name))
     errors.push('Name must be a lowercase DNS label (a–z, 0–9, "-", at most 63 characters).')
+  else if (isReservedAppName(d.name)) errors.push(reservedAppNameError(d.name))
   if (d.project && !DNS_LABEL.test(d.project))
     errors.push('Project name must be a lowercase DNS label.')
   if (d.environment && !DNS_LABEL.test(d.environment))

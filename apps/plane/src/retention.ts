@@ -18,6 +18,7 @@ import { pruneAssets } from './assetRetention.js'
 import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
+import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -94,12 +95,16 @@ export interface RetentionReport {
   /** PENDING ops whose dispatch deadline passed (never executed). */
   expiredD1OpsDeleted: number
   expiredCellOpsDeleted: number
+  /** Browser Run rows whose sealed runner token was removed before deletion. */
+  browserRunTokensScrubbed: number
   resourceHistoryDeleted: number
   metricsDeleted: number
   assetManifestsDeleted: number
   assetObjectsDeleted: number
   browserArtifactsDeleted: number
   d1TransferArtifactsDeleted: number
+  containerUploadsDeleted: number
+  containerUploadObjectsDeleted: number
   publicationsDeleted: number
   publicationsTruncated: boolean
   auditEventsDeleted: number
@@ -180,9 +185,31 @@ export async function pruneRetention(
   cfg: RetentionConfig,
   assets?: AssetStore,
   browserArtifacts?: BrowserRunArtifactStore,
-  d1TransferArtifacts?: D1TransferArtifactStore
+  d1TransferArtifacts?: D1TransferArtifactStore,
+  containerUploads?: ContainerUploadStore
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
+  // Dead console sessions carry no audit value of their own (sign-in,
+  // sign-out and revocation are audit events); keep them 30 days so the
+  // sessions list can still explain a recent forced sign-out.
+  await pool.query(
+    `delete from plane_console_sessions
+      where coalesce(revoked_at, least(expires_at, idle_expires_at)) < now() - interval '30 days'`
+  )
+  // An abandoned TOTP enrollment (never confirmed) stops being usable after
+  // ten minutes; drop its sealed secret a day later.
+  await pool.query(
+    `delete from plane_mfa_totp where confirmed_at is null and created_at < now() - interval '1 day'`
+  )
+  // WebAuthn challenges live five minutes; one never answered is dead.
+  await pool.query(`delete from plane_mfa_challenges where expires_at < now() - interval '1 hour'`)
+  // Attempt counters only matter while a window or lock is open, except the
+  // principal-wide strikes, which stay until a successful check or a reset.
+  await pool.query(
+    `delete from plane_mfa_attempts
+      where coalesce(locked_until, last_failure_at) < now() - interval '1 day'
+        and (bucket <> '*' or strikes = 0)`
+  )
   await pruneD1QueryInsights(pool)
   // OAuth rows are useful audit state after expiry/revocation, but the sealed
   // delegated management credential is not. Clear it independently of the
@@ -195,6 +222,18 @@ export async function pruneRetention(
     `update plane_oauth_tokens set principal_credential=null
      where principal_credential is not null and (revoked_at is not null or refresh_token_expires_at<=now())`
   )
+  // Browser Run ops carry the runner bearer token so the loopback cell can
+  // call tenant ingress. Terminal rows lose it on ACK; a PENDING row keeps it
+  // only until its dispatch deadline. Scrub independently of the configured
+  // ops window so an unacknowledged op cannot retain the secret for days.
+  const browserRunTokensScrubbed =
+    (
+      await pool.query(
+        `update plane_cell_ops set payload = payload - 'token'
+          where kind='BROWSER_RUN' and payload ? 'token'
+            and (status <> 'PENDING' or (expires_at is not null and expires_at <= now()))`
+      )
+    ).rowCount ?? 0
   let gitStageLogsDeleted = 0
   let logsDeleted = 0
   if (cfg.logRetentionDays > 0) {
@@ -291,6 +330,9 @@ export async function pruneRetention(
     cfg.trafficMinuteHours ?? DEFAULT_TRAFFIC_MINUTE_HOURS,
     cfg.trafficDayDays ?? DEFAULT_TRAFFIC_DAY_DAYS
   )
+  const containerUploadsResult = containerUploads
+    ? await pruneContainerUploads(pool, containerUploads)
+    : { expiredUploads: 0, objectsDeleted: 0 }
   return {
     logsDeleted,
     gitStageLogsDeleted,
@@ -298,6 +340,7 @@ export async function pruneRetention(
     cellOpsDeleted,
     expiredD1OpsDeleted,
     expiredCellOpsDeleted,
+    browserRunTokensScrubbed,
     // Metrics now live in the sqlite store; the fields stay for API shape.
     metricsDeleted: 0,
     resourceHistoryDeleted: 0,
@@ -305,6 +348,8 @@ export async function pruneRetention(
     assetObjectsDeleted: assetsResult.objectsDeleted,
     browserArtifactsDeleted,
     d1TransferArtifactsDeleted,
+    containerUploadsDeleted: containerUploadsResult.expiredUploads,
+    containerUploadObjectsDeleted: containerUploadsResult.objectsDeleted,
     publicationsDeleted: publications.deletedRows,
     publicationsTruncated: publications.truncated,
     auditEventsDeleted,

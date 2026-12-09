@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /** Browser login for `of`: PKCE approve/exchange, one-time codes, master-only approval. */
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -119,6 +119,50 @@ maybe('cli browser login e2e', () => {
       label: 'of on laptop',
     })
     expect(again2.status).toBe(409)
+  })
+
+  it('concurrent approvals for one challenge return one code and one key', async () => {
+    // A random challenge keeps this case repeatable on a database that still
+    // holds approvals from an earlier run.
+    const verifier3 = randomBytes(32).toString('base64url')
+    const challenge3 = createHash('sha256').update(verifier3).digest('base64url')
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const label = `of concurrent ${suffix}`
+    const results = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        call('POST', '/api/v1/cli-auth/approve', { challenge: challenge3, label })
+      )
+    )
+    const approved = results.filter((result) => result.status === 200)
+    const refused = results.filter((result) => result.status === 409)
+    expect(approved).toHaveLength(1)
+    expect(refused).toHaveLength(results.length - 1)
+    for (const result of refused) expect(result.body.error.code).toBe('OF_CLI_AUTH_USED')
+
+    const stored = await pool.query(
+      'select count(*)::int as n from plane_cli_auth_codes where challenge=$1',
+      [challenge3]
+    )
+    expect(stored.rows[0].n).toBe(1)
+
+    // The single surviving code still completes the normal login and mints
+    // exactly one key for the challenge.
+    const keysBefore = await pool.query(
+      'select count(*)::int as n from plane_api_keys where label=$1',
+      [label]
+    )
+    const done = await call(
+      'POST',
+      '/api/v1/cli-auth/exchange',
+      { code: approved[0].body.data.code, verifier: verifier3 },
+      anon
+    )
+    expect(done.status).toBe(200)
+    const keysAfter = await pool.query(
+      'select count(*)::int as n from plane_api_keys where label=$1',
+      [label]
+    )
+    expect(keysAfter.rows[0].n).toBe(keysBefore.rows[0].n + 1)
   })
 
   it('a scoped key cannot approve logins', async () => {

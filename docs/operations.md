@@ -12,37 +12,65 @@ The plane is not on the tenant request path. If it is down, cells keep serving
 their last accepted snapshot until its 24 h expiry, then fail closed (they
 refuse new work rather than serving an unverified document).
 
+## Correlation and error export
+
+Every management request receives a plane-owned `x-request-id` (24 lowercase
+hex characters). A well-formed inbound `x-request-id` is kept only as
+`parentRequestId` in structured logs and audit details; clients cannot choose
+or collide with the plane's own id. Timer-based background work (retention,
+publication renewal, metrics maintenance, notification delivery and the job
+sweeper) starts each unit of work with a fresh id and its job name.
+
+API error responses carry a stable top-level `errorId` (`err_` plus 24
+lowercase hex characters). The console displays that id with the error, and
+the same id appears in the plane's JSON error log. Unknown server faults keep
+their details out of the API response; quote the `errorId` when investigating
+them.
+
+Error export is offline by default. Set `PLANE_ERROR_EXPORT_URL` to an
+absolute `http`/`https` ingestion URL to POST redacted structured error
+reports. The URL must not embed credentials or a fragment; put sink
+credentials in the ingestion endpoint configuration or use a local forwarder.
+Request handling only appends to a bounded in-memory queue (default 100,
+`PLANE_ERROR_EXPORT_QUEUE_MAX`, maximum 10000); one background drain POSTs
+with `PLANE_ERROR_EXPORT_TIMEOUT_MS` (default 5000, maximum 30000). When the
+queue is full the new report is dropped and the host-metric series
+`plane_error_export_overflow_total` increases, so export pressure is visible
+without blocking or unbounding the request path.
+
 ### Post-install doctor (Docker all-in-one)
 
-The release installer has a read-only health report for a one-click install:
+The release CLI has a read-only health report for a one-click install:
 
 ```sh
-sudo bash install.sh doctor        # same as: install.sh --doctor
-sudo bash install.sh doctor --config-root /srv/openflare   # non-default layout
+sudo ofctl doctor        # read-only; exits 1 on FAIL
+sudo ofctl doctor --config-root /srv/openflare   # non-default layout
 ```
 
-It reads the authoritative env file (`<config-root>/.env`, or `--env-file`)
-and prints one line per finding, `PASS`, `WARN` or `FAIL`. Every `WARN` and
-`FAIL` line is followed by a `->` remediation hint. The command exits `1` when
-any check fails and `0` otherwise (warnings alone keep `0`), so it can gate a
-cron job or a monitoring probe. With `--repair-updater` or `--reconfigure` it
-is a usage error (exit 64).
+The historical `install.sh doctor` form still works through the compatibility
+shim. It reads the authoritative env file (`<config-root>/.env`, or
+`--env-file`) and prints one line per finding, `PASS`, `WARN` or `FAIL`. Every
+`WARN` and `FAIL` line is followed by a `->` remediation hint. The command
+exits `1` when any check fails and `0` otherwise (warnings alone keep `0`), so
+it can gate a cron job or a monitoring probe. With `--repair-updater` or
+`--reconfigure` it is a usage error (exit 64).
 
-| Check          | What it verifies                                                                                                                                                                                                                                                                                                  |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`       | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                             |
-| `containers`   | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner` and `updater` are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.                                                              |
-| `memory`       | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                            |
-| `disk`         | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                             |
-| `clock`        | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                       |
-| `dns`          | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails. |
-| `tls`          | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                        |
-| `edge-cell`    | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                       |
-| `plane-api`    | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                          |
-| `cell-plane`   | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                          |
-| `runner-plane` | `backup-runner` (and `git-runner` with `gitdeploy`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                               |
-| `backup-jobs`  | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                  |
-| `backup-dest`  | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set; every enabled offsite destination's newest upload report is `done`.                                                                                                                                                      |
+| Check            | What it verifies                                                                                                                                                                                                                                                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`         | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                                                                 |
+| `containers`     | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner` and `updater` are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.                                                                                                  |
+| `standalone-tcp` | With Standalone containers on, reports the public TCP address and host port range, or warns when it is off with the `install.sh --reconfigure --standalone-public-tcp-address <address>` command that enables it. An explicit `off` opt-out passes. The line reminds the operator to allow the TCP range in the host firewall / cloud security group. |
+| `memory`         | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                                                                |
+| `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                                                                 |
+| `clock`          | Skew against the `Date` header of `https://github.com/`: over 300 s fails (the installer preflight bound), over 30 s warns.                                                                                                                                                                                                                           |
+| `dns`            | Console, API and webhook hosts and a fixed probe name under the worker wildcard (`openflare-doctor-probe.<worker base>`) resolve to this host: `OPENFLARE_PUBLIC_IPV4` in `dns-only` mode, the Cloudflare ranges in `OPENFLARE_TRAEFIK_TRUSTED_IPS` in `proxied` mode, either in `mixed`. Any other answer fails.                                     |
+| `tls`            | The certificate Traefik serves on `127.0.0.1:443` for each of those names verifies for the name, and does not expire within 14 days. Traefik renews 30 days ahead, so 14 days left means renewal has failed for two weeks.                                                                                                                            |
+| `edge-cell`      | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                                                           |
+| `plane-api`      | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                                                              |
+| `cell-plane`     | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                                                              |
+| `runner-plane`   | `backup-runner` (and `git-runner` with `gitdeploy`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                                                                   |
+| `backup-jobs`    | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                                                      |
+| `backup-dest`    | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set; every enabled offsite destination's newest upload report is `done`.                                                                                                                                                                                          |
 
 Doctor is read-only. It takes no install lock, writes nothing, never creates
 plane resources and never starts, stops or recreates a container. It does not
@@ -65,11 +93,123 @@ first-level management name. In a proxied deployment those management records
 must be `proxied=true`; doctor reports the resulting DNS/TLS state but never
 creates records or changes Cloudflare proxy/SSL settings.
 
+## Operator CLI (ofctl)
+
+`ofctl` is the operator entry point for a self-hosted Docker all-in-one
+installation. It ships from this repository under the same release tag as the
+images and runs as root on the server it manages. `of` remains the developer
+CLI and is not involved.
+
+```sh
+# release bootstrap: resolves the tag, verifies ofctl's sha256, installs it
+# to /usr/local/bin/ofctl and runs `ofctl install`
+curl -fsSL <stable-url>/install | sh
+
+# install directly from a verified release asset
+sudo ofctl install --non-interactive \
+  --release-tag vX.Y.Z --base-domain example.com --acme-email admin@example.com
+
+# replay the non-secret answers saved from an earlier install
+sudo ofctl install --non-interactive --config answers.env
+```
+
+| Command                                            | Behaviour                                                                                                                                                                                                                                                              |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ofctl install`                                    | The existing install flow. Interactive prompts by default, `--non-interactive` with flags/env, and `--config FILE` for non-secret answers. Secrets are refused in answer files and on argv.                                                                            |
+| `ofctl status [--json]`                            | Read-only release tag, service state/health, updater state and locally readable certificate expiry. Never takes the install lock.                                                                                                                                      |
+| `ofctl doctor`                                     | The installer's read-only health report; exits 1 on FAIL.                                                                                                                                                                                                              |
+| `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                           |
+| `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                        |
+| `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                         |
+| `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                               |
+| `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                             |
+| `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                               |
+| `ofctl config keys`                                | Lists the keys `config set` accepts.                                                                                                                                                                                                                                   |
+| `ofctl backup [--output DIR]`                      | Enqueues the existing backup-runner manual job through the plane API, streams its state, verifies the artifact sha256 and copies the artifact plus a fresh `.sha256` sidecar to `DIR` (default: the current directory). No second backup implementation.               |
+| `ofctl restore --prepare ARCHIVE`                  | Verifies the archive sha256, decrypts into a private staging directory, validates `manifest.json`, `plane.pgdump`, `state/.env` and the release pin, and writes a `0600` restore plan. Changes nothing on the host.                                                    |
+| `ofctl restore --confirm --plan FILE`              | Re-verifies the archive against the plan and applies it through the release checkout's `scripts/restore.sh`. Destructive: the config root must be empty, exactly like the existing restore procedure.                                                                  |
+| `ofctl uninstall [--purge-data [--confirm-purge]]` | Stops and removes the stack. Keeps volumes and the config root unless `--purge-data` is confirmed by typing `purge` on a terminal, or by the separate `--confirm-purge` flag for a scripted run. `--yes` never confirms a purge; unsafe config-root paths are refused. |
+
+`ofctl backup` is a terminal front end for the same manual backup job the
+console enqueues. `ofctl restore` prepares first, then applies; the prepared
+plan records the exact archive digest and the archive is re-verified before
+anything is written, so swapping the file after validation is refused. Apply
+needs the release checkout's `scripts/restore.sh` (found under
+`OPENFLARE_INSTALL_DIR`, the current directory, or `/opt/openflare`, or
+override it with `OPENFLARE_RESTORE_SCRIPT`). Because a disaster restore may
+have no surviving installation, it is the one command that does not load the
+installation or enforce release alignment; it does refuse a non-empty config
+root exactly like the existing procedure.
+
+Every other mutating command takes the installer lock and honours the updater
+exclusion check. `--dry-run` prints the same refusals and the planned Compose
+invocations without changing the host. Non-TTY input or `--json` never implies
+`--yes`.
+
+A release-packaged `ofctl` carries exactly one release tag. It refuses to
+drive an installation pinned to a different release, except for `upgrade`,
+`doctor` and `status`. To manage a differently pinned installation, run the
+`ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
+
+A successful upgrade also replaces the installed CLI with the target release's
+`ofctl` asset after verifying its published sha256 and sigstore signature with
+the pinned verifier. The destination is the installer-recorded
+`OPENFLARE_OFCTL_PATH` (default `/usr/local/bin/ofctl`), replaced atomically
+through a dedicated mount. If that step fails, the upgrade still succeeds, the
+job log records why, and the mismatch notice from `ofctl upgrade` remains the
+manual fallback.
+
+### Appendix: raw Compose invocations
+
+`ofctl` exists so operators do not have to reconstruct this by hand. The exact
+shape is the base file, then the Containers overlay, then the Standalone
+containers overlay when enabled, with profiles from `COMPOSE_PROFILES` in the
+env file:
+
+```sh
+cd /opt/openflare
+docker compose --project-directory /opt/openflare \
+  --env-file /var/lib/openflare/.env \
+  -f /opt/openflare/docker-compose.all-in-one.yml \
+  -f /opt/openflare/docker-compose.all-in-one.containers.yml \
+  -f /opt/openflare/docker-compose.all-in-one.standalone-containers.yml \
+  ps -a
+```
+
+Use `ofctl` rather than copying this: a missing overlay silently changes the
+topology, and a wrong env file makes Compose interpret a different installation.
+
 ## Transport security (TLS)
+
+> **Trusted proxies and client addresses.** Sign-in throttling and the
+> per-address second-factor attempt limits key on the client address. The
+> console takes it from the last `X-Forwarded-For` hop when
+> `CONSOLE_TRUST_PROXY=true`; the plane takes the first hop when
+> `PLANE_TRUST_PROXY=1` or `PLANE_MCP_TRUST_PROXY=1`. Enable these only behind
+> a proxy that overwrites `X-Forwarded-For` and cannot be bypassed;
+> otherwise a client picks its own address for every attempt and only the
+> per-login and account-wide ceilings still hold.
+
+> **Passkeys need the console's public origin.** Set `CONSOLE_PUBLIC_ORIGIN`
+> in the plane's environment to the console's origin as users type it, for
+> example `https://console.example.com`. It is the WebAuthn relying party:
+> passkeys registered under it work only there. Unset, passkeys are
+> unavailable and the console says so (the authenticator app still works);
+> anything other than a bare `https://` origin with a domain name (or
+> `http://localhost` for development) stops the plane at startup.
+>
+> **Changing `CONSOLE_PUBLIC_ORIGIN` changes the relying party ID**, and every
+> passkey registered under the old one stops working. Users who also have the
+> authenticator app or a recovery code sign in with it and register new
+> passkeys. Users whose only factor is a passkey and who have no recovery
+> code left are locked out: a member needs the admin to reset its second
+> factor, and the admin needs the break-glass reset. Before moving the
+> console, make sure everyone with a passkey still holds recovery codes. See
+> [console.md](console.md#passkeys-and-console_public_origin).
 
 The plane and console speak plain HTTP. Everything on the wire is sensitive:
 bearer tokens authenticate the plane's cell and management APIs, the console's
-HTTP Basic credential gates its proxied management surface, and the cell
+sign-in password and session cookie gate its proxied management surface, and the cell
 channel's render-inputs carries worker **secrets in cleartext** by design (cells
 must inject them as bindings). Therefore:
 
@@ -139,6 +279,17 @@ public registrar propagation, a public CA's external vantage point, or Docker
 NAT/hairpin behavior; those remain operator-visible vantage-point caveats of
 the single-plane probe.
 
+### Importing an existing Traefik ACME store
+
+A migration can import certificates from an existing Traefik `acme.json`
+instead of re-issuing every name. The installer exposes
+`--import-acme-json PATH` and `--import-acme-json-dry-run`, and the management
+API serves `POST /api/v1/certificates/import`. Imported private keys are sealed
+at rest, the `tls-materializer` loads the certificates into Traefik's file
+provider, and the normal ACME resolvers take over renewal a few days before
+expiry. See [acme-json-import.md](acme-json-import.md) for the exact matching,
+reporting and takeover rules.
+
 ## Secrets at rest
 
 `PLANE_SECRETS_KEY` (at least 32 characters) roots the AES-256-GCM cipher for
@@ -172,6 +323,30 @@ Rotation (no downtime):
 Never remove a key that signed a snapshot a cell may still hold: a cell only
 accepts the keys in its config, and an unknown key fails closed.
 
+## Admin second-factor break-glass
+
+If the administrator loses every second factor (authenticator app and
+passkeys) and every recovery code,
+nobody can finish a console sign-in as `admin`. There is no API for this
+case on purpose: clear the factor from a shell inside the plane container,
+which only someone holding the database credential can reach.
+
+```sh
+docker compose --env-file /var/lib/openflare/.env -f docker-compose.all-in-one.yml \
+  exec plane sh -c 'DATABASE_URL=$(cat /run/secrets/database_url) node dist/mfaBreakGlass.js --reset-admin'
+```
+
+From a source checkout, `DATABASE_URL=... pnpm --filter openflare-plane
+mfa:break-glass --reset-admin` runs the same code.
+
+The command deletes the admin's TOTP secret, passkeys and recovery codes, ends every
+admin console session, records a `auth.mfa.reset` audit event
+(`actor_kind=system`, `actor_id=break-glass`, `details.severity=high`) and
+queues the `auth.mfa.break_glass` notification. The admin then signs in with
+the password alone and should enroll a new factor right away
+(Settings → Two-factor authentication). Members who lose their factor are
+reset by the admin with `DELETE /api/v1/members/:login/mfa` instead.
+
 ## Retention
 
 The plane keeps several kinds of operator data, each with a deployment-level
@@ -204,7 +379,31 @@ run. Publication pruning deletes terminal rows beyond the newest N per cell and
 never touches `PENDING`/`PARTIAL` rows (the cell may still resolve them).
 Reducing a window intentionally deletes older metrics/history; the API returns
 counts for each table (`expiredD1OpsDeleted`/`expiredCellOpsDeleted` cover
-deadline-passed ops that can never be dispatched) so the action is observable.
+deadline-passed ops that can never be dispatched;
+`browserRunTokensScrubbed` counts Browser Run rows whose sealed runner token was
+removed before deletion) so the action is observable.
+
+### Container build uploads
+
+Image-build upload intake is disabled unless `PLANE_IMAGE_BUILDS=1`. While
+disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`; no
+build queue or deployment source exists yet.
+
+- `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
+  plane-private object store for gzip-compressed build contexts, separate from
+  static assets and runtime bundles.
+- `PLANE_CONTAINER_UPLOAD_MAX_BYTES` (default `104857600`, 100 MiB): maximum
+  compressed request body. Declared larger lengths are rejected before streaming
+  and the stream is still capped while it is read.
+- `PLANE_CONTAINER_UPLOAD_TTL_MS` (default `86400000`, 24 hours): lifetime of
+  an upload row/object. The retention sweep expires rows in bounded batches and
+  removes their objects plus orphaned upload objects.
+- `PLANE_CONTAINER_UPLOAD_STORAGE_BYTES` (default `5368709120`, 5 GiB):
+  platform-default upload-storage quota. A team's `uploadStorageBytes` quota
+  overrides it; `null` means this default and `0` disables uploads for the team.
+
+The upload bytes are operational data, not static assets. They are not part of
+the asset store and are not exposed through any download endpoint.
 
 ## Cutting a release
 
@@ -231,22 +430,30 @@ deadline-passed ops that can never be dispatched) so the action is observable.
    are resolved, then publishes every `openflare-*` release-train image
    under that tag (cell images built from the pinned `OPENFLARE_CONTRACT_REV`).
    Once the images are out, the workflow's `release-assets` job publishes the
-   self-contained `install.sh`, `install.sh.sha256` and `image-digests.txt`
-   onto the GitHub release — the installer bundle embeds exactly this tag in
-   `OPENFLARE_INSTALLER_RELEASE_TAG`, so installer, compose, images and
-   updater expectations cannot drift apart. `image-digests.txt` is admission
-   evidence, not just audit output: the installer and updater download the
-   exact-tag record and fail closed when post-pull release-train digests do
-   not match it. Strict rc tags publish the same digest asset (without the
-   stable installer bundle) so rc updates follow the same enforcement path.
+   self-contained `ofctl`, the `install.sh` compatibility shim, the small
+   `install` one-line bootstrap, their `.sha256`/`.sigstore.json` pairs and
+   `image-digests.txt` onto the GitHub release — the `ofctl` and `install.sh`
+   bundles embed exactly this tag in `OPENFLARE_INSTALLER_RELEASE_TAG`, so
+   installer, compose, images and updater expectations cannot drift apart. `image-digests.txt` is
+   admission evidence, not just audit output: the installer and updater
+   download the exact-tag record and fail closed when post-pull release-train
+   digests do not match it. Strict rc tags publish the same digest asset
+   (without the stable installer bundle) so rc updates follow the same
+   enforcement path.
    The sha256 asset is a transport/TOFU integrity check, not a supply-chain
    signature. See [image-pinning.md](image-pinning.md) for the enforcement
    model, third-party digest inventory and pin-update procedure.
+   `release-assets` also publishes `upgrade-fixture.json` for the
+   previous-release upgrade e2e. After the workflow completes, the
+   **Upgrade e2e** workflow must pass for the new tag (two previous stable
+   releases upgrading to it) before the release is considered accepted; see
+   [upgrades.md](upgrades.md#previous-release-upgrade-e2e).
 
 3. `--verify` anonymously checks that every image carries the tag, then checks
-   the installer asset contract on the release: all installer assets present, published
-   sha256 matching the asset, embedded tag equal to the release tag, and —
-   when the tag's git objects are available locally — byte-identical
+   the installer asset contract on the release: `install.sh`, `ofctl` and
+   `install` are all present, each published sha256 matches its asset and names
+   exactly that asset, the installer's embedded tag equals the release tag, and
+   — when the tag's git objects are available locally — byte-identical
    reproduction of the deterministic bundle. Missing or misaligned installer
    assets fail the verification. Finally it prints
    exactly what in-panel update checks will resolve to. This matters most

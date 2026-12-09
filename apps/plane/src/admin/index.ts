@@ -1,16 +1,26 @@
 import { authorizeMember, registerMembers } from './members.js'
 import { authorizeApiKey, registerApiKeys } from './apiKeys.js'
+import { authorizeMemberApiKey, registerMemberApiKeys } from './memberApiKeys.js'
 import { CLI_AUTH_EXCHANGE_PATH, registerCliAuth } from './cliAuth.js'
+import {
+  LEGACY_BASIC_HEADER,
+  authorizeSession,
+  legacyBasicPermitted,
+  registerAuthSessions,
+} from './authSessions.js'
+import { registerMfa } from './mfa.js'
 import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
+import { registerContainerUploads } from './containerUploads.js'
 import { registerRegistryCredentials } from './registryCredentials.js'
 import { Hono } from 'hono'
 import { OfControlError } from 'openflare-control'
 import {
   DEFAULT_RESERVED_WORKER_LABELS,
   type AdminDeps,
+  adminTokenValue,
   normalizeBaseDomain,
   normalizeReservedWorkerLabels,
   isAdminToken,
@@ -22,6 +32,7 @@ import { registerFlagship } from './flagship.js'
 import { registerSecretsStore } from './secretsStore.js'
 import { registerCells } from './cells.js'
 import { registerConfig } from './config.js'
+import { registerCertificates } from './certificates.js'
 import { registerLogs } from './logs.js'
 import { registerOps } from './ops.js'
 import { registerPublications } from './publications.js'
@@ -36,6 +47,7 @@ import { registerTeamUsage } from './teamUsage.js'
 import { registerTeams } from './teams.js'
 import { registerWorkers } from './workers.js'
 import { registerGitDeployments } from './gitDeployments.js'
+import { registerGitDetectionPreview } from './gitDetectionPreview.js'
 import { registerEdge } from './edge.js'
 import { registerBackups } from './backups.js'
 import { registerVolumeBackups } from './volumeBackups.js'
@@ -45,6 +57,9 @@ import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
+import { registerStepUp } from './stepUp.js'
+import { stepUpMiddleware } from '../stepUp/enforce.js'
+import { registerSystemAdvisories } from './systemAdvisories.js'
 import {
   OPENAPI_PATH,
   buildOpenApiDocument,
@@ -52,6 +67,8 @@ import {
 } from '../openapi/document.js'
 
 export type { AdminDeps } from './context.js'
+
+const SIGN_IN_PATH = '/api/v1/auth/sign-in'
 
 /**
  * Management API router. Each resource module registers its own routes on the
@@ -78,7 +95,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   // No cell-token fallback: main.ts refuses to boot without a distinct
   // PLANE_ADMIN_TOKEN, so an absent adminToken means a test wired the app
   // directly — fail closed rather than widen the management surface.
-  const expected = normalizedDeps.adminToken ?? ''
+  const expected = adminTokenValue(normalizedDeps)
   // Audit first, so it observes the authorizers' 401/403 verdicts too.
   app.use(
     '/api/v1/*',
@@ -97,18 +114,41 @@ export function createAdminApp(deps: AdminDeps): Hono {
     c.header('Cache-Control', 'no-store')
     // Login-code exchange is authenticated by the PKCE verifier, not a bearer.
     if (c.req.method === 'POST' && c.req.path === CLI_AUTH_EXCHANGE_PATH) return next()
+    // Console sign-in is authenticated by the login + password it carries.
+    if (c.req.method === 'POST' && c.req.path === SIGN_IN_PATH) return next()
     const header = c.req.header('authorization') ?? ''
     const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    if (isAdminToken(token, expected)) c.set('auditActor', { kind: 'admin', id: 'master' })
-    else {
+    if (isAdminToken(token, expected)) {
+      c.set('masterPrincipal', true)
+      c.set('auditActor', { kind: 'admin', id: 'master' })
+      // The console relays a legacy Basic browser login with the admin
+      // token; that login cannot carry a second factor.
+      if (
+        c.req.header(LEGACY_BASIC_HEADER) === 'admin' &&
+        !(await legacyBasicPermitted(normalizedDeps, { kind: 'admin', login: 'admin' }))
+      )
+        throw new OfControlError(
+          401,
+          'Basic credentials are disabled for this login; sign in through the console',
+          'OF_BASIC_AUTH_DISABLED'
+        )
+    } else {
       if (!expected) throw new OfControlError(401, 'Invalid management token')
-      if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
+      if (header.startsWith('Session '))
+        await authorizeSession(c, normalizedDeps, header.slice(8).trim())
+      else if (/^ofk_[0-9a-f]{48}$/.test(token)) await authorizeApiKey(c, normalizedDeps, token)
+      else if (/^ofp_[0-9a-f]{48}$/.test(token))
+        await authorizeMemberApiKey(c, normalizedDeps, token)
       else if (/^ofw_[0-9a-f]{64}$/.test(token))
         await authorizeWorkerToken(c, normalizedDeps, token)
       else await authorizeMember(c, normalizedDeps, header)
     }
     await next()
   })
+  // Step-up: after authentication (the principal is known) and after route
+  // matching (Hono resolves every handler up front, so the catalog action of
+  // the matched route is known here), before any handler runs.
+  app.use('/api/v1/*', stepUpMiddleware(normalizedDeps.pool))
 
   registerCells(app, normalizedDeps)
   registerMembers(app, normalizedDeps)
@@ -121,6 +161,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerEnvironments(app, normalizedDeps)
   registerProjects(app, normalizedDeps)
   registerConfig(app, normalizedDeps)
+  registerCertificates(app, normalizedDeps)
   registerAssets(app, normalizedDeps)
   registerBundles(app, normalizedDeps)
   registerDoClasses(app, normalizedDeps)
@@ -131,6 +172,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerDoAlarmService(app, normalizedDeps)
   registerContainers(app, normalizedDeps)
   registerStandaloneContainers(app, normalizedDeps)
+  registerContainerUploads(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)
   registerStats(app, normalizedDeps)
   registerNotifications(app, normalizedDeps)
@@ -139,13 +181,19 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerOps(app, normalizedDeps)
   registerLogs(app, normalizedDeps)
   registerGitDeployments(app, normalizedDeps)
+  registerGitDetectionPreview(app, normalizedDeps)
   registerEdge(app, normalizedDeps)
   // Before registerBackups: its /backups/:id would capture settings/volumes.
   registerVolumeBackups(app, normalizedDeps)
   registerBackups(app, normalizedDeps)
   registerApiKeys(app, normalizedDeps)
+  registerMemberApiKeys(app, normalizedDeps)
   registerCliAuth(app, normalizedDeps)
+  registerAuthSessions(app, normalizedDeps)
+  registerMfa(app, normalizedDeps)
   registerAudit(app, normalizedDeps)
+  registerStepUp(app, normalizedDeps)
+  registerSystemAdvisories(app, normalizedDeps)
   // Machine-readable description of this surface, behind the same /api/v1
   // auth as everything it describes (any master, API-key or member
   // credential may read it). Built lazily from the final route table.

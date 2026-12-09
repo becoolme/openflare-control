@@ -11,6 +11,7 @@ import {
   hasObviousHostnameInputError,
   hostnameTone,
   relativeAge,
+  relativeDeadline,
   tlsStateView,
   workerUrl,
 } from '~/utils/hostnames'
@@ -293,6 +294,22 @@ describe('tlsStateView', () => {
     }
   })
 
+  it('carries the action-required marker and the automatic retry deadline', () => {
+    const view = tlsStateView(
+      {
+        ...base,
+        tlsStatus: 'FAILED',
+        tlsError: 'x',
+        tlsErrorKind: 'dns',
+        tlsActionRequired: true,
+        tlsNextRetryAt: '2026-01-15T12:08:00Z',
+      },
+      { nowMs: now }
+    )
+    expect(view.actionRequired).toBe(true)
+    expect(view.nextRetryLabel).toBe('retry in 8m')
+  })
+
   it('surfaces staleness without hiding the verdict', () => {
     const view = tlsStateView(
       { ...base, tlsStatus: 'ACTIVE', tlsStale: true, tlsCheckedAt: '2026-01-15T11:00:00Z' },
@@ -300,6 +317,15 @@ describe('tlsStateView', () => {
     )
     expect(view.stale).toBe(true)
     expect(view.state).toBe('active')
+  })
+})
+
+describe('relativeDeadline', () => {
+  const now = new Date('2026-01-15T12:00:00Z').getTime()
+  it('compacts future retry times and marks overdue retries honestly', () => {
+    expect(relativeDeadline('2026-01-15T12:08:00Z', now)).toBe('retry in 8m')
+    expect(relativeDeadline('2026-01-15T13:30:00Z', now)).toBe('retry in 2h')
+    expect(relativeDeadline('2026-01-15T11:59:00Z', now)).toBe('retry due now')
   })
 })
 
@@ -361,6 +387,26 @@ describe('WorkerHostnames TLS lifecycle rendering', () => {
     expect(w.text()).toContain('TLS failed')
     expect(w.text()).toContain('fallback certificate')
     expect(w.text()).toContain('HTTP-01')
+  })
+
+  it('renders action required with the next retry time and emits retry now', async () => {
+    const w = setup({
+      hostnames: [
+        {
+          ...verified,
+          tlsStatus: 'FAILED',
+          tlsErrorKind: 'dns',
+          tlsError: 'the hostname does not resolve',
+          tlsActionRequired: true,
+          tlsNextRetryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+        },
+      ],
+    })
+    expect(w.text()).toContain('action required')
+    expect(w.text()).toContain('retry in 8m')
+    const retry = w.findAll('button').find((b) => b.text() === 'Retry now')!
+    await retry.trigger('click')
+    expect(w.emitted('tlsCheck')).toEqual([['api.example.com']])
   })
 
   it('renders pending with issuance guidance', () => {

@@ -20,7 +20,7 @@
  * This script is the regression fence for source-level invariants that are
  * cheap to check exactly.
  */
-import { lstatSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -70,15 +70,47 @@ const requiredTokens = [
     tokens: ['isPreviewFetchRef(input.fetchRef)', 'GIT_COMMIT_MISMATCH'],
   },
   {
+    file: 'apps/git-runner/lib/egressGuard.mjs',
+    why: 'self-hosted forge egress validates every DNS answer and pins status connections under the private-network policy',
+    tokens: [
+      'export function createPrivateNetworkPinnedLookup',
+      'export async function resolvesUnderPrivateNetworkPolicy',
+      'export function privateNetworkOrPublicIp',
+      '(a === 169 && b === 254)',
+      "literal === '169.254.169.254' || literal === '100.100.100.200'",
+    ],
+  },
+  {
+    file: 'apps/git-runner/lib/providers/forge.mjs',
+    why: 'forge commit statuses use the pinned connect-time lookup and never follow redirects',
+    tokens: [
+      'createPrivateNetworkPinnedLookup',
+      'resolvesUnderPrivateNetworkPolicy',
+      'agent: false',
+      'lookup: input.lookup',
+    ],
+  },
+  {
     file: 'apps/plane/src/admin/apiKeys.ts',
     why: 'API keys are scoped by matched route template and cannot mint themselves',
     tokens: [
       'matchedRoutes',
       'MASTER_ONLY_SEGMENTS',
+      "'api-tokens'",
       'revoked_at is null',
       'expires_at>now()',
       'OF_API_KEY_MASTER_ONLY',
     ],
+  },
+  {
+    file: 'apps/plane/src/admin/cells.ts',
+    why: 'the cell pull token (sole credential for internal secret pulls) is issued only with the master token',
+    tokens: ['requireMasterToken(c, deps)'],
+  },
+  {
+    file: 'apps/plane/src/admin/edge.ts',
+    why: 'edge-router tokens are minted, listed and revoked only with the master token',
+    tokens: ['requireMasterToken(c, deps)'],
   },
   {
     file: 'apps/plane/src/outboundUrl.ts',
@@ -137,22 +169,45 @@ const requiredTokens = [
   },
   {
     file: 'apps/plane/src/admin/workerTokens.ts',
-    why: 'worker tokens remain pinned to exactly one worker and operation grant',
-    tokens: ['worker_id', 'revoked_at is null', 'expires_at>now()', 'url.searchParams.getAll'],
-  },
-  {
-    file: 'apps/plane/src/routes.ts',
-    why: 'internal cell, edge, and backup channels have independent bearer boundaries',
+    why: 'worker tokens remain pinned to exactly one worker and operation grant, are issued only with the master token, and expire within the TTL cap',
     tokens: [
-      'plane_cell_tokens',
-      'plane_edge_tokens',
-      'Invalid backup token',
-      'OF_CELL_MISMATCH',
-      'timingSafeEqual',
+      'worker_id',
+      'revoked_at is null',
+      'expires_at>now()',
+      'url.searchParams.getAll',
+      'requireMasterToken(c, deps)',
+      'WORKER_TOKEN_MAX_TTL_MS',
     ],
   },
   {
     file: 'apps/plane/src/routes.ts',
+    why: 'internal cell, edge, and backup channels have independent bearer boundaries',
+    tokens: ['plane_edge_tokens', 'registerInternalCellRoutes', 'registerInternalBackupRoutes'],
+  },
+  {
+    file: 'apps/plane/src/internal/cellRoutes.ts',
+    why: 'the cell-controller channel keeps a per-cell constant-time bearer boundary',
+    tokens: [
+      'plane_cell_tokens',
+      "c.req.param('clusterId')",
+      'timingSafeEqual',
+      'Invalid cell controller token',
+      'OF_CELL_MISMATCH',
+    ],
+  },
+  {
+    file: 'apps/plane/src/internal/backupRoutes.ts',
+    why: 'the backup-runner channel keeps its own constant-time bearer boundary',
+    tokens: [
+      "app.use('/api/internal/backup/*'",
+      'deps.backupToken',
+      'timingSafeEqual',
+      'Invalid backup token',
+      'OF_BACKUP_UNAUTHORIZED',
+    ],
+  },
+  {
+    file: 'apps/plane/src/internal/cellTelemetryRoutes.ts',
     why: 'cell meter ingest cannot attribute usage to workers outside the reporting cell placement history',
     tokens: [
       'plane_worker_placements',
@@ -299,7 +354,7 @@ const requiredTokens = [
     ],
   },
   {
-    file: 'apps/git-runner/lib/process.mjs',
+    file: 'packages/runner-core/src/process.mjs',
     why: 'runner subprocesses are argv-based, shell-free, time-bounded, and output-capped',
     tokens: ['shell: false', 'maxOutputBytes', 'timeoutMs', 'SIGKILL'],
   },
@@ -310,6 +365,9 @@ const requiredTokens = [
       "GIT_ALLOW_PROTOCOL: 'https'",
       "GIT_TERMINAL_PROMPT: '0'",
       "GIT_CONFIG_GLOBAL: '/dev/null'",
+      "'http.followRedirects'",
+      'GIT_CLONE_HOST_BLOCKED',
+      'resolvesUnderPrivateNetworkPolicy',
       'maxOutputBytes: 128 * 1024',
     ],
   },
@@ -532,8 +590,10 @@ export function scanReleaseSecurity(root = repoRoot) {
     }
   }
 
-  for (const base of ['apps', 'packages/control/src']) {
-    for (const file of walk(join(root, base))) {
+  for (const base of ['apps', 'packages/control/src', 'packages/runner-core/src']) {
+    const basePath = join(root, base)
+    if (!existsSync(basePath)) continue
+    for (const file of walk(basePath)) {
       const rel = relative(root, file)
       const text = readFileSync(file, 'utf8')
       for (const finding of forbiddenFindings(rel, text)) problems.push(`${rel}: ${finding}`)

@@ -30,6 +30,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.auth-sessions.references",
+    "layer": "resource-catalog",
+    "resource": "auth-sessions",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.backups.references",
     "layer": "resource-catalog",
     "resource": "backups",
@@ -75,6 +81,12 @@
     "id": "resource.d1.references",
     "layer": "resource-catalog",
     "resource": "d1",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.domains-tls.references",
+    "layer": "resource-catalog",
+    "resource": "domains-tls",
     "expect": "all-discovered-references-resolve"
   },
   {
@@ -144,6 +156,12 @@
     "expect": "all-discovered-references-resolve"
   },
   {
+    "id": "resource.member-api-keys.references",
+    "layer": "resource-catalog",
+    "resource": "member-api-keys",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
     "id": "resource.members.references",
     "layer": "resource-catalog",
     "resource": "members",
@@ -153,6 +171,12 @@
     "id": "resource.metrics.references",
     "layer": "resource-catalog",
     "resource": "metrics",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.mfa.references",
+    "layer": "resource-catalog",
+    "resource": "mfa",
     "expect": "all-discovered-references-resolve"
   },
   {
@@ -225,6 +249,18 @@
     "id": "resource.service-bindings.references",
     "layer": "resource-catalog",
     "resource": "service-bindings",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.step-up.references",
+    "layer": "resource-catalog",
+    "resource": "step-up",
+    "expect": "all-discovered-references-resolve"
+  },
+  {
+    "id": "resource.system-advisories.references",
+    "layer": "resource-catalog",
+    "resource": "system-advisories",
     "expect": "all-discovered-references-resolve"
   },
   {

@@ -11,7 +11,7 @@ const PAGE_FOR: Record<string, string> = {
   '/': 'index.vue',
   '/workers': 'workers/index.vue',
   '/workflows': 'workflows/index.vue',
-  '/containers': 'containers/index.vue',
+  '/apps': 'apps/index.vue',
   '/projects': 'projects/index.vue',
   '/kv': 'kv/index.vue',
   '/d1': 'd1/index.vue',
@@ -26,6 +26,7 @@ const PAGE_FOR: Record<string, string> = {
   '/api-keys': 'api-keys.vue',
   '/audit': 'audit.vue',
   '/notifications': 'notifications.vue',
+  '/alerts': 'alerts.vue',
   '/settings': 'settings.vue',
   '/binding-resources': 'binding-resources.vue',
   '/browser-run': 'browser-run.vue',
@@ -47,7 +48,7 @@ describe('navigation targets', () => {
     }
   })
 
-  it('has a page for every standalone container tab', () => {
+  it('has a page for every app tab', () => {
     for (const file of [
       'index.vue',
       'deployments.vue',
@@ -58,10 +59,18 @@ describe('navigation targets', () => {
       'volumes.vue',
       'settings.vue',
     ]) {
-      expect(existsSync(`${pages}containers/s/[name]/${file}`), file).toBe(true)
+      expect(existsSync(`${pages}apps/[name]/${file}`), file).toBe(true)
     }
-    expect(existsSync(`${pages}containers/s/[name].vue`)).toBe(true)
-    expect(existsSync(`${pages}containers/new.vue`)).toBe(true)
+    expect(existsSync(`${pages}apps/[name].vue`)).toBe(true)
+    expect(existsSync(`${pages}apps/new.vue`)).toBe(true)
+    expect(existsSync(`${pages}apps/registry-credentials.vue`)).toBe(true)
+  })
+
+  it('keeps one catch-all page for the old /containers URLs', () => {
+    // Everything under /containers is a redirect now (see utils/legacyRoutes.ts).
+    expect(existsSync(`${pages}containers/[...path].vue`)).toBe(true)
+    expect(existsSync(`${pages}containers/index.vue`)).toBe(false)
+    expect(existsSync(`${pages}workers/[name]/containers.vue`)).toBe(true)
   })
 
   it('has a page for every worker tab the detail shell links to', () => {

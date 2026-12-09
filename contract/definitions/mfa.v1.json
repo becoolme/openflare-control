@@ -1,0 +1,1003 @@
+{
+  "schemaVersion": 1,
+  "id": "mfa",
+  "version": 1,
+  "owner": "mfa",
+  "operations": [
+    {
+      "id": "auth.verify",
+      "method": "POST",
+      "path": "/api/v1/auth/verify",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts",
+        "apps/plane/src/stepUpEnforce.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.get",
+      "method": "GET",
+      "path": "/api/v1/auth/mfa",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.start",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.totp.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.recovery-codes.regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "members.mfa.reset",
+      "method": "DELETE",
+      "path": "/api/v1/members/{login}/mfa",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.verify.options",
+      "method": "POST",
+      "path": "/api/v1/auth/verify/options",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts",
+        "apps/plane/src/stepUpEnforce.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.passkeys.options",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys/options",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.passkeys.register",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.passkeys.rename",
+      "method": "PATCH",
+      "path": "/api/v1/auth/mfa/passkeys/{id}",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    },
+    {
+      "id": "auth.mfa.passkeys.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/passkeys/{id}",
+      "source": "admin/mfa.ts#registerMfa",
+      "input": [],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": [
+        "apps/plane/src/mfa.e2e.test.ts",
+        "apps/plane/src/mfa.unit.test.ts",
+        "apps/plane/src/passkeys.e2e.test.ts"
+      ],
+      "description": "TOTP and passkey (WebAuthn) second factors and recovery codes for console principals. Request bodies are the production strict zod schemas in admin/mfa.ts that the OpenAPI registry imports; src/mfa.e2e.test.ts and src/passkeys.e2e.test.ts drive real HTTP requests through createApp against Postgres; src/mfa.unit.test.ts covers the RFC 6238 vectors, the step window and replay."
+    }
+  ],
+  "inputCoverage": [
+    {
+      "operation": "auth.verify",
+      "method": "POST",
+      "path": "/api/v1/auth/verify",
+      "io": "body",
+      "fields": ["<root>"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches; src/stepUpEnforce.e2e.test.ts covers purpose step_up with an action and resource (grace renewal, always-mode tokens) and the binding refusals."
+    },
+    {
+      "operation": "auth.mfa.totp.start",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "io": "body",
+      "fields": ["password"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers the missing, wrong and foreign-credential password cases and the reauth audit rows."
+    },
+    {
+      "operation": "auth.mfa.totp.confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm",
+      "io": "body",
+      "fields": ["code"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/mfa.e2e.test.ts covers accepted codes, wrong, replayed and reused codes, missing bodies and the rate limit."
+    },
+    {
+      "operation": "auth.mfa.totp.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "io": "body",
+      "fields": ["<root>"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+    },
+    {
+      "operation": "auth.mfa.recovery-codes.regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes",
+      "io": "body",
+      "fields": ["<root>"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+    },
+    {
+      "operation": "auth.mfa.passkeys.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/passkeys/{id}",
+      "io": "body",
+      "fields": ["<root>"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+    },
+    {
+      "operation": "auth.mfa.passkeys.rename",
+      "method": "PATCH",
+      "path": "/api/v1/auth/mfa/passkeys/{id}",
+      "io": "body",
+      "fields": ["nickname"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+    },
+    {
+      "operation": "auth.mfa.passkeys.register",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys",
+      "io": "body",
+      "fields": [
+        "nickname",
+        "response.authenticatorAttachment",
+        "response.clientExtensionResults.*",
+        "response.id",
+        "response.rawId",
+        "response.response.attestationObject",
+        "response.response.authenticatorData",
+        "response.response.clientDataJSON",
+        "response.response.publicKey",
+        "response.response.publicKeyAlgorithm",
+        "response.response.transports[]",
+        "response.type"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+    },
+    {
+      "operation": "auth.mfa.passkeys.options",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys/options",
+      "io": "body",
+      "fields": ["password"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches."
+    },
+    {
+      "operation": "auth.verify.options",
+      "method": "POST",
+      "path": "/api/v1/auth/verify/options",
+      "io": "body",
+      "fields": ["action", "purpose", "resource"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production strict zod body schema in admin/mfa.ts (registered in the OpenAPI registry); src/passkeys.e2e.test.ts covers WebAuthn registration and assertion with a software authenticator, challenge reuse, expiry and purpose binding, wrong origin and RP ID, user verification, counter regression and the rate limit; src/mfa.e2e.test.ts covers the code branches; src/stepUpEnforce.e2e.test.ts covers step-up challenges bound to an action and resource and the OF_STEP_UP_ACTION_INVALID refusals."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "auth.verify",
+      "method": "POST",
+      "path": "/api/v1/auth/verify",
+      "fields": [
+        "<root>",
+        "aal",
+        "action",
+        "principal.kind",
+        "principal.login",
+        "purpose",
+        "recoveryCodesRemaining",
+        "resource",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent",
+        "stepUpAt",
+        "stepUpToken",
+        "stepUpTokenExpiresAt",
+        "token"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts); src/stepUpEnforce.e2e.test.ts asserts the step-up envelope (renewed step-up time, single-use token and expiry)."
+    },
+    {
+      "operation": "auth.mfa.get",
+      "method": "GET",
+      "path": "/api/v1/auth/mfa",
+      "fields": [
+        "passkeys.available",
+        "passkeys.items[].backedUp",
+        "passkeys.items[].backupEligible",
+        "passkeys.items[].createdAt",
+        "passkeys.items[].id",
+        "passkeys.items[].lastUsedAt",
+        "passkeys.items[].nickname",
+        "passkeys.items[].transports[]",
+        "passkeys.max",
+        "passkeys.origin",
+        "passkeys.rpId",
+        "passkeys.unavailableMessage",
+        "passkeys.unavailableReason",
+        "recoveryCodes.remaining",
+        "totp.confirmedAt",
+        "totp.enrolled",
+        "totp.pendingExpiresAt"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.totp.start",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp",
+      "fields": ["expiresAt", "otpauthUri", "secret"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.totp.confirm",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/totp/confirm",
+      "fields": [
+        "aal",
+        "enrolled",
+        "recoveryCodes[]",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent",
+        "token"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.totp.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/totp",
+      "fields": ["lastFactor", "recoveryCodesDeleted", "removed", "sessionsRevoked"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.recovery-codes.regenerate",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/recovery-codes",
+      "fields": ["recoveryCodes[]"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "members.mfa.reset",
+      "method": "DELETE",
+      "path": "/api/v1/members/{login}/mfa",
+      "fields": [
+        "login",
+        "passkeysRemoved",
+        "recoveryCodesDeleted",
+        "sessionsRevoked",
+        "totpRemoved"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/mfa.e2e.test.ts asserts the returned envelopes (rotated token and session, enrollment secret and URI, recovery codes, reset counts)."
+    },
+    {
+      "operation": "auth.mfa.passkeys.remove",
+      "method": "DELETE",
+      "path": "/api/v1/auth/mfa/passkeys/{id}",
+      "fields": ["lastFactor", "recoveryCodesDeleted", "removed", "sessionsRevoked"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/passkeys.e2e.test.ts and src/mfa.e2e.test.ts assert the returned envelopes (passkey list and status, rotated token and session, recovery codes, removal and reset counts)."
+    },
+    {
+      "operation": "auth.mfa.passkeys.rename",
+      "method": "PATCH",
+      "path": "/api/v1/auth/mfa/passkeys/{id}",
+      "fields": [
+        "backedUp",
+        "backupEligible",
+        "createdAt",
+        "id",
+        "lastUsedAt",
+        "nickname",
+        "transports[]"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/passkeys.e2e.test.ts and src/mfa.e2e.test.ts assert the returned envelopes (passkey list and status, rotated token and session, recovery codes, removal and reset counts)."
+    },
+    {
+      "operation": "auth.mfa.passkeys.register",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys",
+      "fields": [
+        "aal",
+        "enrolled",
+        "passkey.backedUp",
+        "passkey.backupEligible",
+        "passkey.createdAt",
+        "passkey.id",
+        "passkey.lastUsedAt",
+        "passkey.nickname",
+        "passkey.transports[]",
+        "recoveryCodes[]",
+        "session.aal",
+        "session.createdAt",
+        "session.current",
+        "session.expiresAt",
+        "session.id",
+        "session.idleExpiresAt",
+        "session.ip",
+        "session.lastSeenAt",
+        "session.userAgent",
+        "token"
+      ],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/passkeys.e2e.test.ts and src/mfa.e2e.test.ts assert the returned envelopes (passkey list and status, rotated token and session, recovery codes, removal and reset counts)."
+    },
+    {
+      "operation": "auth.mfa.passkeys.options",
+      "method": "POST",
+      "path": "/api/v1/auth/mfa/passkeys/options",
+      "fields": ["expiresAt"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/passkeys.e2e.test.ts and src/mfa.e2e.test.ts assert the returned envelopes (passkey list and status, rotated token and session, recovery codes, removal and reset counts)."
+    },
+    {
+      "operation": "auth.verify.options",
+      "method": "POST",
+      "path": "/api/v1/auth/verify/options",
+      "fields": ["expiresAt"],
+      "owner": "mfa",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered response schema in openapi/registry.ts; src/passkeys.e2e.test.ts and src/mfa.e2e.test.ts assert the returned envelopes (passkey list and status, rotated token and session, recovery codes, removal and reset counts)."
+    }
+  ],
+  "rootUnionFixtures": [
+    {
+      "operationKey": "POST /api/v1/auth/verify",
+      "part": "body",
+      "cases": [
+        {
+          "label": "totp-code",
+          "value": {
+            "method": "totp",
+            "code": "123456"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "recovery-code",
+          "value": {
+            "method": "recovery",
+            "code": "abcd-efgh"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-assertion",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "public-key",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "step-up-totp",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "step-up-passkey",
+          "value": {
+            "method": "passkey",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "public-key",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-with-code",
+          "value": {
+            "method": "passkey",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "passkey-unknown-credential-type",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "password",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-method",
+          "value": {
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "unknown-method",
+          "value": {
+            "method": "sms",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "extra-key",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "extra": 1
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-unknown-purpose",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "elevate"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-malformed-action",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "Delete worker",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-resource-with-query",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "/api/v1/cells/c1/teams/t1/workers/app?force=1"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "step-up-relative-resource",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "purpose": "step_up",
+            "action": "workers.delete",
+            "resource": "workers/app"
+          },
+          "outcome": "reject"
+        }
+      ],
+      "deriveBranchFields": true
+    },
+    {
+      "operationKey": "DELETE /api/v1/auth/mfa/totp",
+      "part": "body",
+      "cases": [
+        {
+          "label": "totp-code",
+          "value": {
+            "method": "totp",
+            "code": "123456"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "recovery-code",
+          "value": {
+            "method": "recovery",
+            "code": "abcd-efgh"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-assertion",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "public-key",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-with-code",
+          "value": {
+            "method": "passkey",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "passkey-unknown-credential-type",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "password",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-method",
+          "value": {
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "unknown-method",
+          "value": {
+            "method": "sms",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "extra-key",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "extra": 1
+          },
+          "outcome": "reject"
+        }
+      ],
+      "deriveBranchFields": true
+    },
+    {
+      "operationKey": "POST /api/v1/auth/mfa/recovery-codes",
+      "part": "body",
+      "cases": [
+        {
+          "label": "totp-code",
+          "value": {
+            "method": "totp",
+            "code": "123456"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "recovery-code",
+          "value": {
+            "method": "recovery",
+            "code": "abcd-efgh"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-assertion",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "public-key",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-with-code",
+          "value": {
+            "method": "passkey",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "passkey-unknown-credential-type",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "password",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-method",
+          "value": {
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "unknown-method",
+          "value": {
+            "method": "sms",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "extra-key",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "extra": 1
+          },
+          "outcome": "reject"
+        }
+      ],
+      "deriveBranchFields": true
+    },
+    {
+      "operationKey": "DELETE /api/v1/auth/mfa/passkeys/{id}",
+      "part": "body",
+      "cases": [
+        {
+          "label": "totp-code",
+          "value": {
+            "method": "totp",
+            "code": "123456"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "recovery-code",
+          "value": {
+            "method": "recovery",
+            "code": "abcd-efgh"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-assertion",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "public-key",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "passkey-with-code",
+          "value": {
+            "method": "passkey",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "passkey-unknown-credential-type",
+          "value": {
+            "method": "passkey",
+            "response": {
+              "id": "AAAA",
+              "rawId": "AAAA",
+              "type": "password",
+              "response": {
+                "clientDataJSON": "AAAA",
+                "authenticatorData": "AAAA",
+                "signature": "AAAA"
+              }
+            }
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "missing-method",
+          "value": {
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "unknown-method",
+          "value": {
+            "method": "sms",
+            "code": "123456"
+          },
+          "outcome": "reject"
+        },
+        {
+          "label": "extra-key",
+          "value": {
+            "method": "totp",
+            "code": "123456",
+            "extra": 1
+          },
+          "outcome": "reject"
+        }
+      ],
+      "deriveBranchFields": true
+    }
+  ]
+}

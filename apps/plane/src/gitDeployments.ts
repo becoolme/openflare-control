@@ -1,6 +1,5 @@
 import { readBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
 import type { SecretsCipher } from './secretsCipher.js'
-import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
 /**
  * Durable model and queue semantics for managed GitHub push deployments.
  *
@@ -8,1338 +7,142 @@ import type { GitProviderId, GitWebhookEvent } from './gitProviders/types.js'
  * delegated to a trusted runner through the internal API; untrusted build
  * containers never see these rows or credentials.
  */
-import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
-import { enqueueNotification } from './notifications/outbox.js'
 
-export const GIT_DEPLOYMENT_STATUSES = [
-  'QUEUED',
-  'CLONING',
-  'BUILDING',
-  'UPLOADING',
-  'DEPLOYING',
-  'VERIFYING',
-  'SUCCEEDED',
-  'FAILED',
-  'SUPERSEDED',
-  'CANCELED',
-] as const
-export type GitDeploymentStatus = (typeof GIT_DEPLOYMENT_STATUSES)[number]
+import {
+  DEFAULT_GIT_DEPLOYMENT_LEASE_MS,
+  GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
+  GIT_DEPLOYMENT_PROGRESS_STATUSES,
+  GIT_DEPLOYMENT_STATUSES,
+  TERMINAL_GIT_DEPLOYMENT_STATUSES,
+  assertJsonMetadata,
+  canTransitionGitDeployment,
+  isTerminalGitDeploymentStatus,
+  isValidGitBranch,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+  isValidRootDirectory,
+  isValidSecretReference,
+  mapGitDeployment,
+  mapGitDeploymentEvent,
+  mapGitInstallation,
+  mapGitRepositoryBinding,
+  newGitResourceId,
+  normalizeGitDeploymentLeaseMs,
+  normalizeRootDirectory,
+  hasControlCharacters,
+  newResourceId,
+  nullableText,
+  numberValue,
+  providerValue,
+  text,
+  timestamp,
+  type SqlRow,
+  type GitDeploymentDto,
+  type GitDeploymentEventDto,
+  type GitDeploymentProgressStatus,
+  type GitDeploymentStatus,
+  type GitInstallationDto,
+  type GitRepositoryBindingDto,
+  type JsonObject,
+} from './gitDeploymentModel.js'
 
-export const GIT_DEPLOYMENT_PROGRESS_STATUSES = [
-  'CLONING',
-  'BUILDING',
-  'UPLOADING',
-  'DEPLOYING',
-  'VERIFYING',
-] as const
-export type GitDeploymentProgressStatus = (typeof GIT_DEPLOYMENT_PROGRESS_STATUSES)[number]
-
-export const TERMINAL_GIT_DEPLOYMENT_STATUSES = [
-  'SUCCEEDED',
-  'FAILED',
-  'SUPERSEDED',
-  'CANCELED',
-] as const
-
-/** Default lease covers the runner's default ten-minute build with headroom. */
-export const DEFAULT_GIT_DEPLOYMENT_LEASE_MS = 15 * 60_000
-/**
- * A crashed clone/build attempt may be retried because those phases are local
- * to the trusted runner. Later phases are failed instead of re-executed.
- */
-export const GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS = 3
-
-export function normalizeGitDeploymentLeaseMs(
-  value: number | undefined,
-  name = 'gitRunnerLeaseMs'
-): number {
-  const leaseMs = value ?? DEFAULT_GIT_DEPLOYMENT_LEASE_MS
-  if (!Number.isSafeInteger(leaseMs) || leaseMs < 30_000 || leaseMs > 6 * 60 * 60_000) {
-    throw new Error(`${name} must be an integer between 30000 and 21600000`)
-  }
-  return leaseMs
+export {
+  DEFAULT_GIT_DEPLOYMENT_LEASE_MS,
+  GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS,
+  GIT_DEPLOYMENT_PROGRESS_STATUSES,
+  GIT_DEPLOYMENT_STATUSES,
+  TERMINAL_GIT_DEPLOYMENT_STATUSES,
+  assertJsonMetadata,
+  canTransitionGitDeployment,
+  isTerminalGitDeploymentStatus,
+  isValidGitBranch,
+  isValidGitHubOwner,
+  isValidGitHubRepositoryName,
+  isValidRootDirectory,
+  isValidSecretReference,
+  mapGitDeployment,
+  mapGitDeploymentEvent,
+  mapGitInstallation,
+  mapGitRepositoryBinding,
+  newGitResourceId,
+  normalizeGitDeploymentLeaseMs,
+  normalizeRootDirectory,
+  type GitDeploymentDto,
+  type GitDeploymentEventDto,
+  type GitDeploymentProgressStatus,
+  type GitDeploymentStatus,
+  type GitInstallationDto,
+  type GitRepositoryBindingDto,
+  type JsonObject,
 }
 
-const hasControlCharacters = (value: string): boolean => {
-  for (let index = 0; index < value.length; index++) {
-    const code = value.charCodeAt(index)
-    if (code < 32 || code === 127) return true
-  }
-  return false
+import {
+  EXECUTING_GIT_DEPLOYMENT_STATUSES,
+  appendGitDeploymentEvent,
+  expireGitDeploymentLeases,
+  expireGitDeploymentLeasesWithClient,
+  inTransaction,
+  insertDeploymentEvent,
+  assertLeaseActive,
+  assertRunner,
+  deploymentForUpdate,
+  lockGitDeploymentForArtifactAccess,
+  lockWorkerDeploymentQueue,
+  notifyDeploymentOutcome,
+  upsertGitInstallation,
+  type GitDeploymentArtifactAccessOptions,
+  type GitDeploymentExecutionOptions,
+  type GitDeploymentLeaseExpiryResult,
+  type GitInstallationUpsertInput,
+  type GitInstallationUpsertResult,
+} from './gitDeploymentPersistence.js'
+
+export {
+  appendGitDeploymentEvent,
+  expireGitDeploymentLeases,
+  lockGitDeploymentForArtifactAccess,
+  upsertGitInstallation,
+  type GitDeploymentArtifactAccessOptions,
+  type GitDeploymentExecutionOptions,
+  type GitDeploymentLeaseExpiryResult,
+  type GitInstallationUpsertInput,
+  type GitInstallationUpsertResult,
 }
 
-const TRANSITIONS: Record<GitDeploymentStatus, readonly GitDeploymentStatus[]> = {
-  QUEUED: ['CLONING', 'FAILED', 'SUPERSEDED', 'CANCELED'],
-  CLONING: ['BUILDING', 'FAILED', 'CANCELED'],
-  BUILDING: ['UPLOADING', 'FAILED', 'CANCELED'],
-  UPLOADING: ['DEPLOYING', 'FAILED', 'CANCELED'],
-  // VERIFYING is deliberately absent here: the only writer of
-  // DEPLOYING→VERIFYING is the atomic artifact-deploy fence, which performs
-  // the transition inside its own activation/publication transaction. If the
-  // runner-driven endpoint could enter VERIFYING, it could then complete with
-  // fabricated coordinates — defeating the fence.
-  DEPLOYING: ['FAILED', 'CANCELED'],
-  // CANCELED is deliberately absent here: reaching VERIFYING is atomic proof
-  // that activation committed, so an exact pre-activation cancellation can no
-  // longer exist. Post-activation cancellation is an honest manual-review
-  // failure instead.
-  VERIFYING: ['SUCCEEDED', 'FAILED'],
-  SUCCEEDED: [],
-  FAILED: [],
-  SUPERSEDED: [],
-  CANCELED: [],
-}
-
-export function canTransitionGitDeployment(
-  from: GitDeploymentStatus,
-  to: GitDeploymentStatus
-): boolean {
-  return TRANSITIONS[from].includes(to)
-}
-
-export const isTerminalGitDeploymentStatus = (status: GitDeploymentStatus): boolean =>
-  (TERMINAL_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(status)
-
-export type JsonObject = Record<string, unknown>
-type SqlRow = Record<string, unknown>
-
-export interface GitInstallationDto {
-  installationId: string
-  appId: string
-  accountLogin: string
-  accountType: string
-  status: string
-  privateKeySecretRef: string
-  webhookSecretRef: string
-  createdAt: string | null
-  updatedAt: string | null
-  bindings?: number
-}
-
-export interface GitRepositoryBindingDto {
-  hasBuildEnvironment?: boolean
-  bindingId: string
-  provider: GitProviderId
-  /** GitHub App installation (GitHub rows only). */
-  installationId: string | null
-  /** Forge connection (GitLab/Gitea rows only). */
-  connectionId: string | null
-  teamId: string
-  cellId: string
-  workerId: string
-  workerName: string
-  repositoryOwner: string
-  repositoryName: string
-  repository: string
-  branch: string
-  rootDirectory: string
-  installCommand: string | null
-  buildCommand: string | null
-  status: string
-  createdAt: string | null
-  updatedAt: string | null
-  /** Present on binding reads so operators know whether redeploy has a source commit. */
-  latestDeploymentId?: string | null
-  latestCommitSha?: string | null
-}
-
-export interface GitDeploymentDto {
-  deploymentId: string
-  bindingId: string | null
-  provider: GitProviderId
-  deliveryId: string
-  installationId: string | null
-  connectionId: string | null
-  teamId: string
-  cellId: string
-  workerId: string
-  workerName: string
-  repositoryOwner: string
-  repositoryName: string
-  repository: string
-  branch: string
-  ref: string
-  commitSha: string
-  beforeCommitSha: string | null
-  actorLogin: string | null
-  rootDirectory: string
-  installCommand: string | null
-  buildCommand: string | null
-  status: GitDeploymentStatus
-  errorCode: string | null
-  errorMessage: string | null
-  artifactDigest: string | null
-  versionId: string | null
-  planeRevision: number | null
-  logRef: string | null
-  metadata: unknown
-  runnerId: string | null
-  attemptCount: number
-  supersededByDeploymentId: string | null
-  leaseExpiresAt: string | null
-  heartbeatAt: string | null
-  cancelRequestedAt: string | null
-  createdAt: string | null
-  claimedAt: string | null
-  finishedAt: string | null
-  updatedAt: string | null
-}
-
-export interface GitDeploymentEventDto {
-  eventId: number
-  deploymentId: string
-  state: GitDeploymentStatus
-  step: string
-  message: string | null
-  logRef: string | null
-  metadata: unknown
-  createdAt: string | null
-}
-
-const text = (value: unknown): string => (value == null ? '' : String(value))
-const nullableText = (value: unknown): string | null => (value == null ? null : String(value))
-const numberValue = (value: unknown): number => Number(value)
-const nullableNumber = (value: unknown): number | null => (value == null ? null : Number(value))
-const timestamp = (value: unknown): string | null => {
-  if (value == null) return null
-  if (value instanceof Date) return value.toISOString()
-  return new Date(String(value)).toISOString()
-}
-
-/** Rows written before the provider column existed are GitHub rows. */
-const providerValue = (value: unknown): GitProviderId =>
-  (value == null ? 'github' : String(value)) as GitProviderId
-
-export function mapGitInstallation(row: SqlRow): GitInstallationDto {
-  return {
-    installationId: text(row.installation_id),
-    appId: text(row.app_id),
-    accountLogin: text(row.account_login),
-    accountType: text(row.account_type),
-    status: text(row.status),
-    privateKeySecretRef: text(row.private_key_secret_ref),
-    webhookSecretRef: text(row.webhook_secret_ref),
-    createdAt: timestamp(row.created_at),
-    updatedAt: timestamp(row.updated_at),
-    ...(row.bindings === undefined ? {} : { bindings: numberValue(row.bindings) }),
-  }
-}
-
-export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
-  const owner = text(row.repo_owner)
-  const name = text(row.repo_name)
-  return {
-    ...(row.build_environment ? { hasBuildEnvironment: true } : {}),
-    bindingId: text(row.binding_id),
-    provider: providerValue(row.provider),
-    installationId: nullableText(row.installation_id),
-    connectionId: nullableText(row.connection_id),
-    teamId: text(row.team_id),
-    cellId: text(row.cell_id),
-    workerId: text(row.worker_id),
-    workerName: text(row.worker_name),
-    repositoryOwner: owner,
-    repositoryName: name,
-    repository: `${owner}/${name}`,
-    branch: text(row.branch),
-    rootDirectory: text(row.root_directory),
-    installCommand: nullableText(row.install_command),
-    buildCommand: nullableText(row.build_command),
-    status: text(row.status),
-    createdAt: timestamp(row.created_at),
-    updatedAt: timestamp(row.updated_at),
-    ...(row.latest_deployment_id === undefined
-      ? {}
-      : { latestDeploymentId: nullableText(row.latest_deployment_id) }),
-    ...(row.latest_commit_sha === undefined
-      ? {}
-      : { latestCommitSha: nullableText(row.latest_commit_sha) }),
-  }
-}
-
-export function mapGitDeployment(row: SqlRow): GitDeploymentDto {
-  const owner = text(row.repo_owner)
-  const name = text(row.repo_name)
-  return {
-    deploymentId: text(row.deployment_id),
-    bindingId: nullableText(row.binding_id),
-    provider: providerValue(row.provider),
-    deliveryId: text(row.delivery_id),
-    installationId: nullableText(row.installation_id),
-    connectionId: nullableText(row.connection_id),
-    teamId: text(row.team_id),
-    cellId: text(row.cell_id),
-    workerId: text(row.worker_id),
-    workerName: text(row.worker_name),
-    repositoryOwner: owner,
-    repositoryName: name,
-    repository: `${owner}/${name}`,
-    branch: text(row.branch),
-    ref: text(row.ref),
-    commitSha: text(row.commit_sha),
-    beforeCommitSha: nullableText(row.before_commit_sha),
-    actorLogin: nullableText(row.actor_login),
-    rootDirectory: text(row.root_directory),
-    installCommand: nullableText(row.install_command),
-    buildCommand: nullableText(row.build_command),
-    status: text(row.status) as GitDeploymentStatus,
-    errorCode: nullableText(row.error_code),
-    errorMessage: nullableText(row.error_message),
-    artifactDigest: nullableText(row.artifact_digest),
-    versionId: nullableText(row.version_id),
-    planeRevision: nullableNumber(row.plane_revision),
-    logRef: nullableText(row.log_ref),
-    metadata: row.metadata ?? {},
-    runnerId: nullableText(row.runner_id),
-    attemptCount: numberValue(row.attempt_count),
-    supersededByDeploymentId: nullableText(row.superseded_by_deployment_id),
-    leaseExpiresAt: timestamp(row.lease_expires_at),
-    heartbeatAt: timestamp(row.heartbeat_at),
-    cancelRequestedAt: timestamp(row.cancel_requested_at),
-    createdAt: timestamp(row.created_at),
-    claimedAt: timestamp(row.claimed_at),
-    finishedAt: timestamp(row.finished_at),
-    updatedAt: timestamp(row.updated_at),
-  }
-}
-
-export function mapGitDeploymentEvent(row: SqlRow): GitDeploymentEventDto {
-  return {
-    eventId: numberValue(row.event_id),
-    deploymentId: text(row.deployment_id),
-    state: text(row.state) as GitDeploymentStatus,
-    step: text(row.step),
-    message: nullableText(row.message),
-    logRef: nullableText(row.log_ref),
-    metadata: row.metadata ?? {},
-    createdAt: timestamp(row.created_at),
-  }
-}
-
-/** `file:/run/secrets/x` or `env-file:GITHUB_PRIVATE_KEY_FILE`; never the secret itself. */
-export function isValidSecretReference(value: string): boolean {
-  if (value.length > 520 || value.length === 0 || /\s/.test(value)) return false
-  if (value.startsWith('file:/')) {
-    return value.length > 'file:/'.length && value.length <= 'file:/'.length + 512
-  }
-  if (value.startsWith('env-file:')) {
-    return /^[A-Z][A-Z0-9_]{0,127}$/.test(value.slice('env-file:'.length))
-  }
-  return false
-}
-
-export function isValidGitHubOwner(owner: string): boolean {
-  return owner.length <= 39 && /^[A-Za-z0-9][A-Za-z0-9-]*$/.test(owner) && !owner.endsWith('-')
-}
-
-export function isValidGitHubRepositoryName(name: string): boolean {
-  return name.length <= 100 && /^[A-Za-z0-9._-]+$/.test(name) && name !== '.' && name !== '..'
-}
-
-/**
- * Conservative git branch validation. It intentionally rejects whitespace even
- * though git can represent it: managed bindings are operator configuration,
- * and a narrower shape avoids ambiguous refs and shell/logging mistakes.
- */
-export function isValidGitBranch(branch: string): boolean {
-  if (
-    branch.length === 0 ||
-    branch.length > 255 ||
-    /\s/.test(branch) ||
-    hasControlCharacters(branch) ||
-    /[~^:?*[\]\\]/.test(branch) ||
-    branch.startsWith('/') ||
-    branch.endsWith('/') ||
-    branch.includes('//') ||
-    branch.includes('..') ||
-    branch.includes('@{') ||
-    branch === '@'
-  ) {
-    return false
-  }
-  return branch
-    .split('/')
-    .every((part) => part.length > 0 && !part.startsWith('.') && !part.endsWith('.lock'))
-}
-
-export function isValidRootDirectory(value: string): boolean {
-  if (value === '.') return true
-  if (
-    value.length === 0 ||
-    value.length > 1024 ||
-    value.startsWith('/') ||
-    value.endsWith('/') ||
-    value.includes('\\') ||
-    hasControlCharacters(value)
-  ) {
-    return false
-  }
-  return value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
-}
-
-export function normalizeRootDirectory(value: string): string {
-  if (!isValidRootDirectory(value)) {
-    throw new OfControlError(400, 'rootDirectory must be a relative POSIX directory')
-  }
-  return value
-}
-
-export function assertJsonMetadata(metadata: JsonObject | undefined): JsonObject {
-  if (metadata === undefined) return {}
-  let encoded: string | undefined
-  try {
-    encoded = JSON.stringify(metadata)
-  } catch {
-    throw new OfControlError(400, 'metadata must be JSON-serializable')
-  }
-  if (encoded === undefined || Buffer.byteLength(encoded, 'utf8') > 16 * 1024) {
-    throw new OfControlError(400, 'metadata exceeds the 16 KiB limit')
-  }
-  return metadata
-}
-
-const newResourceId = (prefix: string): string =>
-  `${prefix}${randomBytes(16).toString('hex')}`.slice(0, 26)
-
-/** 26-character resource id with a two-letter prefix (shared id shape). */
-export const newGitResourceId = newResourceId
-
-async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect()
-  try {
-    await client.query('begin')
-    const result = await fn(client)
-    await client.query('commit')
-    return result
-  } catch (error) {
-    await client.query('rollback').catch(() => {})
-    throw error
-  } finally {
-    client.release()
-  }
-}
-
-export interface GitInstallationUpsertInput {
-  installationId: string
-  appId: string
-  accountLogin: string
-  accountType: 'User' | 'Organization'
-  status: 'ACTIVE' | 'SUSPENDED' | 'REMOVED'
-  privateKeySecretRef: string
-  webhookSecretRef: string
-}
-
-export interface GitInstallationUpsertResult {
-  installation: GitInstallationDto
-  /** True when the upsert inserted the row, false when it updated an existing one. */
-  created: boolean
-}
-
-/**
- * Insert or update one GitHub App installation, enforcing the credential-tuple
- * invariant for ACTIVE rows.
- *
- * Why the invariant exists: the v1 runtime shape — the compose deployment and
- * the trusted runner — mounts exactly one GitHub App credential pair: a single
- * app private key file used to mint installation tokens and a single webhook
- * secret file used to verify push signatures. Those credentials serve every
- * installation regardless of what each row references, so ACTIVE rows whose
- * (app_id, private_key_secret_ref, webhook_secret_ref) tuples disagree can
- * never authenticate correctly; they would only surface later as opaque
- * webhook signature failures or runner token-minting errors. Rejecting the
- * activation here fails fast at the operator action that caused it. Multiple
- * ACTIVE installations of the SAME GitHub App — which share one tuple by
- * definition — remain valid, and SUSPENDED/REMOVED rows may keep historical
- * tuples because nothing authenticates for them.
- *
- * Why not a schema uniqueness constraint: the shared tuple value is not known
- * in advance, so no UNIQUE index can express "all ACTIVE rows agree on one
- * tuple", and the restriction belongs to the current single-credential
- * runtime rather than to the data model — a future runtime that resolves
- * credentials per installation must be able to lift it without a schema
- * migration. It is therefore a write-path invariant instead.
- *
- * Race safety: the scan and the upsert commit in one transaction behind a
- * SHARE ROW EXCLUSIVE table lock. That mode self-conflicts, so concurrent
- * upserts serialize on the lock instead of racing a check-then-write, and it
- * additionally blocks any incidental direct writer (ROW EXCLUSIVE) until
- * commit while leaving plain reads unimpeded. Every writer takes this one
- * lock as its first statement, so no lock-ordering deadlock exists;
- * installation writes are infrequent operator actions, so the serialization
- * cost is irrelevant. A reactivation is just an upsert whose incoming status
- * is ACTIVE, so it passes through the same check.
- */
-export async function upsertGitInstallation(
-  pool: Pool,
-  input: GitInstallationUpsertInput
-): Promise<GitInstallationUpsertResult> {
-  return inTransaction(pool, async (client) => {
-    await client.query('lock table plane_github_installations in share row exclusive mode')
-    if (input.status === 'ACTIVE') {
-      const conflict = await client.query(
-        `select 1
-           from plane_github_installations
-          where status='ACTIVE'
-            and installation_id <> $1
-            and (app_id <> $2 or private_key_secret_ref <> $3 or webhook_secret_ref <> $4)
-          limit 1`,
-        [input.installationId, input.appId, input.privateKeySecretRef, input.webhookSecretRef]
-      )
-      if ((conflict.rowCount ?? 0) > 0) {
-        // Secret refs are pointers rather than secret material, but the error
-        // still does not echo them: the stable code carries the precise cause.
-        throw new OfControlError(
-          409,
-          'GitHub App credential tuple conflicts with another active installation',
-          'OF_GITHUB_INSTALLATION_CREDENTIAL_CONFLICT'
-        )
-      }
-    }
-    const existing = await client.query(
-      'select 1 from plane_github_installations where installation_id=$1',
-      [input.installationId]
-    )
-    const result = await client.query(
-      `insert into plane_github_installations
-         (installation_id, app_id, account_login, account_type, status,
-          private_key_secret_ref, webhook_secret_ref)
-       values ($1,$2,$3,$4,$5,$6,$7)
-       on conflict (installation_id) do update set
-         app_id=excluded.app_id,
-         account_login=excluded.account_login,
-         account_type=excluded.account_type,
-         status=excluded.status,
-         private_key_secret_ref=excluded.private_key_secret_ref,
-         webhook_secret_ref=excluded.webhook_secret_ref,
-         updated_at=now()
-       returning *`,
-      [
-        input.installationId,
-        input.appId,
-        input.accountLogin,
-        input.accountType,
-        input.status,
-        input.privateKeySecretRef,
-        input.webhookSecretRef,
-      ]
-    )
-    return {
-      installation: mapGitInstallation(result.rows[0] as SqlRow),
-      created: (existing.rowCount ?? 0) === 0,
-    }
-  })
-}
-
-export interface GitDeploymentExecutionOptions {
-  /** Milliseconds a claimed job may go without a claim/state/heartbeat update. */
-  leaseMs?: number
-}
-
-/**
- * Queue mutations for one worker are serialized with a transaction-scoped
- * advisory lock. Row locks alone cannot express "there is no queued row" —
- * that predicate depends on rows another transaction may be about to insert.
- */
-async function lockWorkerDeploymentQueue(client: PoolClient, workerId: string): Promise<void> {
-  await client.query('select pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
-    'openflare-git-deploy-worker',
-    workerId,
-  ])
-}
-
-const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
-  'CLONING',
-  'BUILDING',
-  'UPLOADING',
-  'DEPLOYING',
-  'VERIFYING',
-] as const
-
-const RECLAIMABLE_EXPIRED_STATUSES = new Set<string>(['CLONING', 'BUILDING'])
-
-export interface GitDeploymentLeaseExpiryResult {
-  requeuedDeploymentIds: string[]
-  failedDeploymentIds: string[]
-  canceledDeploymentIds: string[]
-}
-
-interface LeaseExpiryScope {
-  workerId?: string
-}
-
-/**
- * Reconcile expired execution leases inside the caller's transaction.
- *
- * Policy: expired CLONING/BUILDING attempts are safe to requeue (those phases
- * have no plane-visible deployment side effect) up to three claims, but only
- * when no queued replacement exists. UPLOADING and later states are terminal
- * FAILED with RUNNER_LEASE_EXPIRED because re-execution could duplicate an
- * externally visible upload/deploy. Nothing here ever fabricates success.
- */
-/** Enqueue deploy.succeeded / deploy.failed inside the transition's
- * transaction, so the notification commits (or rolls back) with the state. */
-async function notifyDeploymentOutcome(
-  client: PoolClient,
-  row: SqlRow,
-  outcome: 'SUCCEEDED' | 'FAILED',
-  errorCode: string | null,
-  errorMessage: string | null
-): Promise<void> {
-  const deploymentId = text(row.deployment_id)
-  const worker = text(row.worker_name)
-  const repo = `${text(row.repo_owner)}/${text(row.repo_name)}`
-  const commit = text(row.commit_sha).slice(0, 12)
-  const failed = outcome === 'FAILED'
-  await enqueueNotification(
-    client,
-    {
-      type: failed ? 'deploy.failed' : 'deploy.succeeded',
-      teamId: text(row.team_id),
-      title: failed
-        ? `Deployment of ${worker} failed (${errorCode ?? 'UNKNOWN'})`
-        : `Deployed ${worker} from ${repo}@${commit}`,
-      summary: failed
-        ? `Git deployment ${deploymentId} of ${worker} (${repo} ${text(row.branch)}@${commit}) failed: ${errorMessage ?? errorCode ?? 'no error message'}`
-        : `Git deployment ${deploymentId} of ${worker} (${repo} ${text(row.branch)}@${commit}) succeeded.`,
-      data: {
-        deploymentId,
-        worker,
-        cell: text(row.cell_id),
-        repository: repo,
-        branch: text(row.branch),
-        commitSha: text(row.commit_sha),
-        ...(failed ? { errorCode, errorMessage } : { versionId: nullableText(row.version_id) }),
-      },
-      dedupeKey: `deploy:${deploymentId}:${outcome}`,
-    },
-    { inTransaction: true }
-  )
-}
-
-async function expireGitDeploymentLeasesWithClient(
-  client: PoolClient,
-  scope: LeaseExpiryScope = {}
-): Promise<GitDeploymentLeaseExpiryResult> {
-  const values: unknown[] = []
-  let workerFilter = ''
-  if (scope.workerId !== undefined) {
-    values.push(scope.workerId)
-    workerFilter = 'and worker_id=$1'
-  }
-  const candidates = await client.query(
-    `select deployment_id, worker_id
-       from plane_git_deployments
-      where status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
-        and (lease_expires_at is null or lease_expires_at <= now())
-        ${workerFilter}
-      order by worker_id asc, deployment_id asc
-      limit 500`,
-    values
-  )
-
-  const result: GitDeploymentLeaseExpiryResult = {
-    requeuedDeploymentIds: [],
-    failedDeploymentIds: [],
-    canceledDeploymentIds: [],
-  }
-
-  for (const candidate of candidates.rows as SqlRow[]) {
-    const workerId = text(candidate.worker_id)
-    const deploymentId = text(candidate.deployment_id)
-    await lockWorkerDeploymentQueue(client, workerId)
-    const locked = await client.query(
-      `select *, (lease_expires_at is null or lease_expires_at <= now()) as lease_expired
-         from plane_git_deployments
-        where deployment_id=$1
-          and status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
-          and (lease_expires_at is null or lease_expires_at <= now())
-        for update`,
-      [deploymentId]
-    )
-    const row = locked.rows[0] as SqlRow | undefined
-    if (!row) continue
-    const status = text(row.status) as GitDeploymentStatus
-    if (
-      !(EXECUTING_GIT_DEPLOYMENT_STATUSES as readonly string[]).includes(status) ||
-      row.lease_expired !== true
-    ) {
-      continue
-    }
-
-    const attemptCount = numberValue(row.attempt_count)
-    const cancelRequested = row.cancel_requested_at != null
-    const queuedReplacement = await client.query(
-      `select deployment_id
-         from plane_git_deployments
-        where worker_id=$1 and status='QUEUED'
-        order by created_at asc, deployment_id asc
-        limit 1`,
-      [workerId]
-    )
-    const hasQueuedReplacement = (queuedReplacement.rowCount ?? 0) > 0
-    const canRequeue =
-      RECLAIMABLE_EXPIRED_STATUSES.has(status) &&
-      attemptCount < GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS &&
-      !hasQueuedReplacement
-
-    if (cancelRequested && status !== 'VERIFYING') {
-      // Exact cancellation is sound for every pre-VERIFYING state, not just
-      // the reclaimable ones: the activation fence and the VERIFYING
-      // transition commit in one atomic transaction, and the fence rejects
-      // cancel-requested jobs — so observing any earlier state is proof that
-      // no activation ever committed. This holds regardless of whether the
-      // attempt would otherwise have been requeued.
-      await client.query(
-        `update plane_git_deployments
-            set status='CANCELED', error_code='CANCELED',
-                error_message='canceled by operator before runner lease recovery',
-                finished_at=coalesce(finished_at,now()), updated_at=now()
-          where deployment_id=$1`,
-        [deploymentId]
-      )
-      await insertDeploymentEvent(client, deploymentId, {
-        state: 'CANCELED',
-        step: 'lease-expired',
-        message: 'canceled after runner lease expiry',
-        metadata: {
-          previousStatus: status,
-          runnerId: nullableText(row.runner_id),
-          attemptCount,
-        },
-      })
-      result.canceledDeploymentIds.push(deploymentId)
-      continue
-    }
-
-    if (canRequeue) {
-      await client.query(
-        `update plane_git_deployments
-            set status='QUEUED', runner_id=null, claimed_at=null,
-                lease_expires_at=null, heartbeat_at=null,
-                baseline_active_version_id=null,
-                error_code=null, error_message=null, updated_at=now()
-          where deployment_id=$1`,
-        [deploymentId]
-      )
-      await insertDeploymentEvent(client, deploymentId, {
-        state: 'QUEUED',
-        step: 'lease-expired',
-        message: 'runner lease expired; deployment requeued',
-        metadata: {
-          previousStatus: status,
-          runnerId: nullableText(row.runner_id),
-          attemptCount,
-        },
-      })
-      result.requeuedDeploymentIds.push(deploymentId)
-      continue
-    }
-
-    const reason = RECLAIMABLE_EXPIRED_STATUSES.has(status)
-      ? hasQueuedReplacement
-        ? 'a queued replacement exists'
-        : 'the maximum claim attempts were exhausted'
-      : 'execution may have reached an externally visible phase'
-    const errorMessage = `runner lease expired; ${reason}; the job was not requeued`
-    await client.query(
-      `update plane_git_deployments
-          set status='FAILED', error_code='RUNNER_LEASE_EXPIRED', error_message=$2,
-              finished_at=coalesce(finished_at,now()), updated_at=now()
-        where deployment_id=$1`,
-      [deploymentId, errorMessage]
-    )
-    await notifyDeploymentOutcome(client, row, 'FAILED', 'RUNNER_LEASE_EXPIRED', errorMessage)
-    await insertDeploymentEvent(client, deploymentId, {
-      state: 'FAILED',
-      step: 'lease-expired',
-      message: errorMessage,
-      metadata: {
-        previousStatus: status,
-        runnerId: nullableText(row.runner_id),
-        attemptCount,
-        reason,
-      },
-    })
-    result.failedDeploymentIds.push(deploymentId)
-  }
-  return result
-}
-
-/** Sweep expired leases without requiring an operator/runner mutation first. */
-export async function expireGitDeploymentLeases(
-  pool: Pool,
-  scope: LeaseExpiryScope = {}
-): Promise<GitDeploymentLeaseExpiryResult> {
-  return inTransaction(pool, (client) => expireGitDeploymentLeasesWithClient(client, scope))
-}
-
-interface EventInput {
-  state: GitDeploymentStatus
-  step?: string
-  message?: string | null
-  logRef?: string | null
-  metadata?: JsonObject
-}
-
-async function insertDeploymentEvent(
-  client: PoolClient,
-  deploymentId: string,
-  input: EventInput
-): Promise<void> {
-  const metadata = assertJsonMetadata(input.metadata)
-  await client.query(
-    `insert into plane_git_deployment_events
-       (deployment_id, state, step, message, log_ref, metadata)
-     values ($1,$2,$3,$4,$5,$6::jsonb)`,
-    [
-      deploymentId,
-      input.state,
-      input.step ?? '',
-      input.message ?? null,
-      input.logRef ?? null,
-      JSON.stringify(metadata),
-    ]
-  )
-}
-
-/** Append an event inside a caller-owned transaction (used by the artifact deploy fence). */
-export async function appendGitDeploymentEvent(
-  client: PoolClient,
-  deploymentId: string,
-  input: EventInput
-): Promise<void> {
-  await insertDeploymentEvent(client, deploymentId, input)
-}
-
-export interface GitDeploymentArtifactAccessOptions {
-  /** States in which the requested artifact operation is meaningful. */
-  statuses: readonly GitDeploymentStatus[]
-  /** Verb used in the invalid-state error, for example `upload artifacts for`. */
-  action: string
-  /** Artifact deploy must reject a prior cancellation before any activation. */
-  rejectCancelRequested?: boolean
-}
-
-/**
- * Lock one job row and prove runner ownership, a live lease, and an expected
- * state. The artifact endpoints all use this single fence so a scoped runner
- * cannot act for another runner, a terminal job, or a job whose lease has
- * already been lost. The row lock is also the cancellation ordering primitive:
- * when held through activation, cancellation either commits first (and deploy
- * rejects) or waits until the activation transaction has committed.
- */
-export async function lockGitDeploymentForArtifactAccess(
-  client: PoolClient,
-  deploymentId: string,
-  runnerId: string,
-  options: GitDeploymentArtifactAccessOptions
-): Promise<SqlRow> {
-  const row = await deploymentForUpdate(client, deploymentId)
-  const current = text(row.status) as GitDeploymentStatus
-  if (!options.statuses.includes(current)) {
-    throw new OfControlError(
-      409,
-      `cannot ${options.action} deployment in ${current}`,
-      'OF_GIT_DEPLOYMENT_INVALID_STATE'
-    )
-  }
-  assertRunner(row, runnerId)
-  assertLeaseActive(row)
-  if (options.rejectCancelRequested && row.cancel_requested_at != null) {
-    throw new OfControlError(
-      409,
-      'deployment cancellation was requested before activation',
-      'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED'
-    )
-  }
-  return row
-}
-
-export const GIT_WEBHOOK_OUTCOMES = [
-  'ENQUEUED',
-  'DEDUPLICATED',
-  'IGNORED_EVENT',
-  'IGNORED_REF',
-  'IGNORED_DELETION',
-  'IGNORED_REPOSITORY',
-  'IGNORED_BRANCH',
-  'PREVIEW_ENQUEUED',
-  'PREVIEW_DEDUPLICATED',
-  'PREVIEW_AWAITING_APPROVAL',
-  'PREVIEW_BLOCKED',
-  'PREVIEW_CLOSED',
-  'PREVIEW_IGNORED',
-] as const
-export type GitWebhookOutcome = (typeof GIT_WEBHOOK_OUTCOMES)[number]
-
-/** @deprecated Use the provider-neutral {@link GitWebhookEvent}. */
-export type GitHubWebhookInput = GitWebhookEvent
-
-export interface GitWebhookProcessResult {
-  duplicate: boolean
-  outcome: GitWebhookOutcome
-  bindingId: string | null
-  deploymentId: string | null
-  deploymentIds: string[]
-  supersededDeploymentIds: string[]
-  /** Previews moved to TEARDOWN_PENDING; the caller tears them down after commit. */
-  previewTeardownIds?: string[]
-}
-
-/**
- * Pull/merge request handling hook. Absent means previews are not configured
- * on this plane and every pull request event is recorded as IGNORED_EVENT.
- */
-export interface GitWebhookPreviewHandler {
-  handlePullRequest(
-    client: PoolClient,
-    event: GitWebhookEvent & { provider: GitProviderId; connectionId: string | null }
-  ): Promise<{
-    outcome: GitWebhookOutcome
-    bindingId: string | null
-    deploymentIds: string[]
-    supersededDeploymentIds: string[]
-    teardownIds: string[]
-  } | null>
-}
-
-export interface GitWebhookProcessOptions {
-  previews?: GitWebhookPreviewHandler
-}
-
-/** @deprecated Use {@link GitWebhookProcessResult}. */
-export type GitHubWebhookProcessResult = GitWebhookProcessResult
-
-const zeroCommit = (sha: string | null): boolean => sha !== null && /^0{40}$/.test(sha)
-
-/**
- * Claim a delivery receipt and enqueue at most one replacement job per matching worker. Receipt,
- * supersede markers, job, and queue event commit atomically: a crash cannot
- * both acknowledge GitHub and lose the deployment intent.
- */
-export async function processGitWebhook(
-  pool: Pool,
-  event: GitWebhookEvent,
-  options: GitWebhookProcessOptions = {}
-): Promise<GitWebhookProcessResult> {
-  const provider = event.provider ?? 'github'
-  // A delivery is scoped by exactly one of a GitHub App installation or a
-  // forge connection; the other scope is forced to null so a forged payload
-  // field can never widen the binding match.
-  const input = {
-    ...event,
-    provider,
-    installationId: provider === 'github' ? (event.installationId ?? null) : null,
-    connectionId: provider === 'github' ? null : (event.connectionId ?? null),
-  }
-  const metadata = assertJsonMetadata(input.metadata)
-  if (
-    input.eventType === 'push' &&
-    (!(provider === 'github' ? input.installationId : input.connectionId) ||
-      !input.repositoryOwner ||
-      !input.repositoryName ||
-      !input.ref ||
-      !input.commitSha)
-  ) {
-    throw new OfControlError(400, `Invalid ${provider} push webhook payload`)
-  }
-
-  return inTransaction(pool, async (client) => {
-    const inserted = await client.query(
-      `insert into plane_git_webhook_deliveries
-         (delivery_id, event_type, installation_id, repo_owner, repo_name, ref, branch, commit_sha, outcome, provider, connection_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,'RECEIVED',$9,$10)
-       on conflict (delivery_id) do nothing
-       returning delivery_id`,
-      [
-        input.deliveryId,
-        input.eventType,
-        input.installationId ?? null,
-        input.repositoryOwner ?? null,
-        input.repositoryName ?? null,
-        input.ref ?? null,
-        input.branch ?? null,
-        input.commitSha ?? null,
-        input.provider,
-        input.connectionId,
-      ]
-    )
-    if ((inserted.rowCount ?? 0) === 0) {
-      const existing = await client.query(
-        `select outcome, binding_id, deployment_id, deployment_ids
-           from plane_git_webhook_deliveries where delivery_id=$1`,
-        [input.deliveryId]
-      )
-      const row = existing.rows[0] as SqlRow | undefined
-      return {
-        duplicate: true,
-        outcome: text(row?.outcome) as GitWebhookOutcome,
-        bindingId: nullableText(row?.binding_id),
-        deploymentId: nullableText(row?.deployment_id),
-        deploymentIds: Array.isArray(row?.deployment_ids)
-          ? row.deployment_ids.map(String)
-          : row?.deployment_id
-            ? [String(row.deployment_id)]
-            : [],
-        supersededDeploymentIds: [],
-      }
-    }
-
-    const finish = async (
-      outcome: GitWebhookOutcome,
-      bindingId: string | null = null,
-      deploymentId: string | null = null,
-      supersededDeploymentIds: string[] = [],
-      deploymentIds: string[] = []
-    ): Promise<GitWebhookProcessResult> => {
-      await client.query(
-        `update plane_git_webhook_deliveries
-            set outcome=$2, binding_id=$3, deployment_id=$4, deployment_ids=$5, processed_at=now()
-          where delivery_id=$1`,
-        [input.deliveryId, outcome, bindingId, deploymentId, deploymentIds]
-      )
-      return {
-        duplicate: false,
-        outcome,
-        bindingId,
-        deploymentId,
-        deploymentIds,
-        supersededDeploymentIds,
-      }
-    }
-
-    if (input.eventType !== 'push') {
-      if (input.pullRequest && options.previews) {
-        const handled = await options.previews.handlePullRequest(client, input)
-        if (handled) {
-          const result = await finish(
-            handled.outcome,
-            handled.bindingId,
-            handled.deploymentIds[0] ?? null,
-            handled.supersededDeploymentIds,
-            handled.deploymentIds
-          )
-          return { ...result, previewTeardownIds: handled.teardownIds }
-        }
-      }
-      return finish('IGNORED_EVENT')
-    }
-    if (!input.branch) {
-      return finish('IGNORED_REF')
-    }
-    if (zeroCommit(input.commitSha)) {
-      return finish('IGNORED_DELETION')
-    }
-
-    // Push payload validation earlier in this transaction guarantees the
-    // repository coordinates are present for push events.
-    const repositoryOwner = input.repositoryOwner as string
-    const repositoryName = input.repositoryName as string
-    const bindings = await client.query(
-      `select b.*
-         from plane_git_repositories b
-         left join plane_github_installations i on i.installation_id=b.installation_id
-         left join plane_git_connections gc on gc.connection_id=b.connection_id
-        where b.installation_id is not distinct from $1
-          and b.connection_id is not distinct from $5
-          and lower(b.repo_owner)=lower($2)
-          and lower(b.repo_name)=lower($3)
-          and b.provider=$4
-          and b.status='ACTIVE'
-          and coalesce(i.status, gc.status)='ACTIVE'
-        order by b.worker_id asc`,
-      [input.installationId, repositoryOwner, repositoryName, input.provider, input.connectionId]
-    )
-    if (bindings.rows.length === 0) {
-      return finish('IGNORED_REPOSITORY')
-    }
-    const candidates = (bindings.rows as SqlRow[]).filter(
-      (row) => text(row.branch) === input.branch
-    )
-    if (!candidates.length) return finish('IGNORED_BRANCH')
-
-    const jobs: PushJob[] = []
-    let ignored: 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH' = 'IGNORED_REPOSITORY'
-    // The query orders all worker locks consistently across competing pushes.
-    for (const row of candidates) {
-      const result = await enqueueBoundPush(client, row, input, metadata)
-      if (typeof result === 'string') ignored = result
-      else jobs.push(result)
-    }
-    const first = jobs[0]
-    if (!first) return finish(ignored)
-    return finish(
-      jobs.some((j) => j.outcome === 'ENQUEUED') ? 'ENQUEUED' : 'DEDUPLICATED',
-      first.bindingId,
-      first.deploymentId,
-      jobs.flatMap((j) => j.supersededIds),
-      jobs.map((j) => j.deploymentId)
-    )
-  })
-}
-
-/** @deprecated GitHub-era name for {@link processGitWebhook}. */
-export const processGitHubWebhook = processGitWebhook
-
-export interface GitWorkerImport {
-  installationId: string
-  repositoryOwner: string
-  repositoryName: string
-  branch: string
-  commitSha: string
-  rootDirectory: string
-  installCommand?: string
-  buildCommand?: string
-}
-
-/** Called only inside the transaction inserting a brand new Worker and its hostname. */
-export async function queueWorkerImport(
-  client: PoolClient,
-  worker: { id: string; cell: string; team: string; name: string },
-  source: GitWorkerImport,
-  creationKey: string,
-  importDigest: string,
-  sealedEnvironment: string | null
-): Promise<string> {
-  const installation = await client.query(
-    'select status from plane_github_installations where installation_id=$1 for share',
-    [source.installationId]
-  )
-  if (!installation.rows.length) throw new OfControlError(404, 'GitHub installation not found')
-  if (installation.rows[0].status !== 'ACTIVE')
-    throw new OfControlError(409, 'GitHub installation is not active')
-  const binding = await client.query(
-    `insert into plane_git_repositories
-       (binding_id,installation_id,team_id,cell_id,worker_id,worker_name,repo_owner,repo_name,branch,root_directory,install_command,build_command,status,build_environment)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'ACTIVE',$13)
-     on conflict do nothing returning binding_id,worker_id`,
-    [
-      newResourceId('gb'),
-      source.installationId,
-      worker.team,
-      worker.cell,
-      worker.id,
-      worker.name,
-      source.repositoryOwner,
-      source.repositoryName,
-      source.branch,
-      normalizeRootDirectory(source.rootDirectory),
-      source.installCommand ?? null,
-      source.buildCommand ?? null,
-      sealedEnvironment,
-    ]
-  )
-  if (!binding.rows.length)
-    throw new OfControlError(
-      409,
-      'Repository branch is already bound at this root directory',
-      'OF_GIT_BINDING_CONFLICT'
-    )
-  const job = await enqueueBoundPush(
-    client,
-    binding.rows[0],
-    {
-      ...source,
-      provider: 'github',
-      deliveryId: 'worker-import:' + creationKey,
-      eventType: 'worker-import',
-      ref: 'refs/heads/' + source.branch,
-    },
-    { trigger: 'WORKER_IMPORT', importDigest }
-  )
-  if (typeof job === 'string') throw new OfControlError(409, 'Git binding changed during import')
-  return job.deploymentId
-}
-
-export interface PushJob {
-  outcome: 'ENQUEUED' | 'DEDUPLICATED'
-  bindingId: string
-  deploymentId: string
-  supersededIds: string[]
-}
-
-async function enqueueBoundPush(
-  client: PoolClient,
-  candidate: SqlRow,
-  input: GitWebhookEvent,
-  metadata: JsonObject
-): Promise<PushJob | 'IGNORED_REPOSITORY' | 'IGNORED_BRANCH'> {
-  // Serialize queue mutation per worker before touching job rows. The
-  // advisory predicate lock also protects lease recovery, which must reason
-  // about the absence of queued replacements. The binding row lock remains
-  // as the narrower installation/binding ordering primitive.
-  await lockWorkerDeploymentQueue(client, text(candidate.worker_id))
-  // Re-read and revalidate under the row lock: the unlocked snapshot above
-  // may be stale if the operator disabled the binding, moved it to another
-  // repository/branch, or suspended the installation concurrently.
-  const locked = await client.query(
-    `select b.*
-         from plane_git_repositories b
-         left join plane_github_installations i on i.installation_id=b.installation_id
-         left join plane_git_connections gc on gc.connection_id=b.connection_id
-        where b.binding_id=$1
-          and b.status='ACTIVE'
-          and coalesce(i.status, gc.status)='ACTIVE'
-        for update of b`,
-    [candidate.binding_id]
-  )
-  const lockedBinding = locked.rows[0] as SqlRow | undefined
-  if (
-    !lockedBinding ||
-    providerValue(lockedBinding.provider) !== (input.provider ?? 'github') ||
-    nullableText(lockedBinding.installation_id) !== (input.installationId ?? null) ||
-    nullableText(lockedBinding.connection_id) !== (input.connectionId ?? null) ||
-    text(lockedBinding.repo_owner).toLowerCase() !== input.repositoryOwner?.toLowerCase() ||
-    text(lockedBinding.repo_name).toLowerCase() !== input.repositoryName?.toLowerCase()
-  ) {
-    // Disabled, rebound to another installation/repository, or suspended
-    // upstream: the push no longer matches the live binding state.
-    return 'IGNORED_REPOSITORY'
-  }
-  if (text(lockedBinding.branch) !== input.branch) {
-    return 'IGNORED_BRANCH'
-  }
-  return enqueueWorkerDeployment(client, {
-    binding: lockedBinding,
-    workerId: text(lockedBinding.worker_id),
-    workerName: text(lockedBinding.worker_name),
-    branch: text(lockedBinding.branch),
-    deliveryId: input.deliveryId,
-    ref: text(input.ref),
-    commitSha: text(input.commitSha),
-    beforeCommitSha: input.beforeCommitSha ?? null,
-    actorLogin: input.actorLogin ?? null,
-    metadata,
-    buildEnvironment: nullableText(lockedBinding.build_environment),
-    queueLocked: true,
-  })
-}
-
-/** One queued deployment for an exact worker and commit. */
-export interface WorkerDeploymentIntent {
-  /** Repository binding row supplying source scope and build commands. */
-  binding: SqlRow
-  workerId: string
-  workerName: string
-  branch: string
-  deliveryId: string
-  ref: string
-  commitSha: string
-  beforeCommitSha?: string | null
-  actorLogin?: string | null
-  metadata: JsonObject
-  /** Sealed build environment, or null for none (previews never inherit one). */
-  buildEnvironment: string | null
-  /** True when the caller already holds the worker queue advisory lock. */
-  queueLocked?: boolean
-  supersedeMessage?: string
-}
-
-/**
- * Queue a deployment for one worker inside the caller's transaction: dedupe
- * against a QUEUED job for the same commit, insert the job and its queue
- * event, then supersede every other QUEUED job for that worker.
- */
-export async function enqueueWorkerDeployment(
-  client: PoolClient,
-  intent: WorkerDeploymentIntent
-): Promise<PushJob> {
-  const binding = intent.binding
-  if (!intent.queueLocked) await lockWorkerDeploymentQueue(client, intent.workerId)
-  const metadata = assertJsonMetadata(intent.metadata)
-  const existingQueued = await client.query(
-    `select deployment_id, binding_id
-         from plane_git_deployments
-        where worker_id=$1 and commit_sha=$2 and status='QUEUED'
-        order by created_at asc limit 1
-        for update`,
-    [intent.workerId, intent.commitSha]
-  )
-  const queued = existingQueued.rows[0] as SqlRow | undefined
-  if (queued) {
-    return {
-      outcome: 'DEDUPLICATED',
-      bindingId: text(binding.binding_id),
-      deploymentId: text(queued.deployment_id),
-      supersededIds: [],
-    }
-  }
-
-  const deploymentId = newResourceId('gd')
-  const insertedDeployment = await client.query(
-    `insert into plane_git_deployments
-         (deployment_id, binding_id, delivery_id, installation_id,
-          team_id, cell_id, worker_id, worker_name,
-          repo_owner, repo_name, branch, ref, commit_sha, before_commit_sha, actor_login,
-          root_directory, install_command, build_command,
-          status, metadata, build_environment, provider, connection_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED',$19::jsonb,$20,$21,$22)
-       returning *`,
-    [
-      deploymentId,
-      binding.binding_id,
-      intent.deliveryId,
-      binding.installation_id,
-      binding.team_id,
-      binding.cell_id,
-      intent.workerId,
-      intent.workerName,
-      binding.repo_owner,
-      binding.repo_name,
-      intent.branch,
-      intent.ref,
-      intent.commitSha,
-      intent.beforeCommitSha ?? null,
-      intent.actorLogin ?? null,
-      binding.root_directory,
-      binding.install_command,
-      binding.build_command,
-      JSON.stringify(metadata),
-      intent.buildEnvironment,
-      providerValue(binding.provider),
-      binding.connection_id ?? null,
-    ]
-  )
-  const deployment = insertedDeployment.rows[0] as SqlRow
-  await insertDeploymentEvent(client, deploymentId, {
-    state: 'QUEUED',
-    step: 'queue',
-    message: 'deployment queued',
-    metadata: { deliveryId: intent.deliveryId },
-  })
-
-  // Only QUEUED jobs are superseded. A job that already entered CLONING or a
-  // later executing state is allowed to finish; the newly queued replacement
-  // becomes claimable once that execution reaches a terminal state.
-  const superseded = await client.query(
-    `update plane_git_deployments
-          set status='SUPERSEDED',
-              superseded_by_deployment_id=$2,
-              error_code=coalesce(error_code,'SUPERSEDED'),
-              finished_at=coalesce(finished_at,now()),
-              updated_at=now()
-        where worker_id=$1 and status='QUEUED' and deployment_id<>$2
-        returning deployment_id`,
-    [intent.workerId, deploymentId]
-  )
-  const supersededIds = (superseded.rows as SqlRow[]).map((row) => text(row.deployment_id))
-  for (const supersededId of supersededIds) {
-    await insertDeploymentEvent(client, supersededId, {
-      state: 'SUPERSEDED',
-      step: 'queue',
-      message: intent.supersedeMessage ?? 'superseded by a newer push',
-      metadata: { supersededByDeploymentId: deploymentId },
-    })
-  }
-
-  return {
-    outcome: 'ENQUEUED',
-    bindingId: text(deployment.binding_id),
-    deploymentId,
-    supersededIds,
-  }
+import {
+  GIT_WEBHOOK_OUTCOMES,
+  enqueueWorkerDeployment,
+  processGitHubWebhook,
+  processGitWebhook,
+  queueWorkerImport,
+  type GitHubWebhookInput,
+  type GitHubWebhookProcessResult,
+  type GitWebhookOutcome,
+  type GitWebhookPreviewHandler,
+  type GitWebhookProcessOptions,
+  type GitWebhookProcessResult,
+  type GitWorkerImport,
+  type PushJob,
+  type WorkerDeploymentIntent,
+} from './gitWebhookIntake.js'
+
+export {
+  GIT_WEBHOOK_OUTCOMES,
+  enqueueWorkerDeployment,
+  processGitHubWebhook,
+  processGitWebhook,
+  queueWorkerImport,
+  type GitHubWebhookInput,
+  type GitHubWebhookProcessResult,
+  type GitWebhookOutcome,
+  type GitWebhookPreviewHandler,
+  type GitWebhookProcessOptions,
+  type GitWebhookProcessResult,
+  type GitWorkerImport,
+  type PushJob,
+  type WorkerDeploymentIntent,
 }
 
 /**
@@ -1472,49 +275,6 @@ export interface GitDeploymentEventPatch {
   message?: string | null
   logRef?: string | null
   metadata?: JsonObject
-}
-
-function assertRunner(row: SqlRow, runnerId: string | undefined): void {
-  const expected = nullableText(row.runner_id)
-  if (!expected) {
-    throw new OfControlError(
-      409,
-      'deployment is not claimed by a runner',
-      'OF_GIT_DEPLOYMENT_NOT_CLAIMED'
-    )
-  }
-  if (runnerId !== expected) {
-    throw new OfControlError(
-      409,
-      'deployment is owned by a different runner',
-      'OF_GIT_DEPLOYMENT_RUNNER_MISMATCH'
-    )
-  }
-}
-
-function assertLeaseActive(row: SqlRow): void {
-  if (row.lease_expired === true) {
-    throw new OfControlError(
-      409,
-      'deployment runner lease has expired',
-      'OF_GIT_DEPLOYMENT_LEASE_EXPIRED'
-    )
-  }
-}
-
-async function deploymentForUpdate(client: PoolClient, deploymentId: string): Promise<SqlRow> {
-  const result = await client.query(
-    `select *, (lease_expires_at is null or lease_expires_at <= clock_timestamp()) as lease_expired
-       from plane_git_deployments
-      where deployment_id=$1
-      for update`,
-    [deploymentId]
-  )
-  const row = result.rows[0] as SqlRow | undefined
-  if (!row) {
-    throw new OfControlError(404, 'Git deployment not found', 'OF_GIT_DEPLOYMENT_NOT_FOUND')
-  }
-  return row
 }
 
 function assertEventPatch(input: GitDeploymentEventPatch): JsonObject {

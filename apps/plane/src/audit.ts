@@ -15,16 +15,23 @@
  * Secret values never reach the table: request bodies are never read, and
  * every `details` object passes `sanitizeDetails`.
  */
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import type { Context, MiddlewareHandler } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import type { Pool } from 'pg'
 import { looksLikeCredential, REDACTED, sanitizeJson } from './redaction.js'
+import {
+  inboundParentRequestId,
+  logPlaneEvent,
+  mergeObservabilityContext,
+  newRequestId,
+} from './observability.js'
 
 export const AUDIT_ACTOR_KINDS = [
   'admin',
   'api_key',
+  'member_key',
   'mcp',
   'member',
   'worker_token',
@@ -64,6 +71,9 @@ export interface AuditHint {
   resourceId?: string
   actor?: AuditActor
   details?: Record<string, unknown>
+  /** Count a denied request against the credential-failure budget, like a
+   * 401: for refusals any holder of a credential can trigger at will. */
+  budgeted?: boolean
 }
 
 /** Set by MCP `execute` on its in-process management calls (`app.request`'s
@@ -81,9 +91,13 @@ declare module 'hono' {
     auditActor?: AuditActor
     auditHint?: AuditHint
     auditRecorded?: boolean
+    /** The handler wrote every audit row for this request itself (sign-in),
+        including failures; the middleware records nothing. */
+    auditHandled?: boolean
     auditPool?: Pool
     auditTrustProxy?: boolean
     requestId?: string
+    parentRequestId?: string
   }
 }
 
@@ -148,15 +162,19 @@ export async function insertAuditEvent(db: Queryable, event: AuditEvent): Promis
 
 // ---------------------------------------------------------- request context
 
-const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/
-
 export function requestIdOf(c: Context): string {
   const existing = c.get('requestId')
   if (existing) return existing
-  const inbound = c.req.header('x-request-id')
-  const id = inbound && REQUEST_ID.test(inbound) ? inbound : randomBytes(12).toString('hex')
+  const id = newRequestId()
+  const parentRequestId = inboundParentRequestId(c)
   c.set('requestId', id)
+  if (parentRequestId) c.set('parentRequestId', parentRequestId)
+  mergeObservabilityContext({ requestId: id, parentRequestId })
   return id
+}
+
+export function parentRequestIdOf(c: Context): string | undefined {
+  return c.get('parentRequestId') ?? inboundParentRequestId(c)
 }
 
 function unbracket(ip: string): string {
@@ -185,6 +203,12 @@ function auditViaOf(c: Context): AuditVia | undefined {
   return via && via.kind === 'mcp' ? via : undefined
 }
 
+/** Whether this is an MCP `execute` call into the management app. The marker
+ * travels in the in-process env argument, which no HTTP client can set. */
+export function viaMcp(c: Context): boolean {
+  return auditViaOf(c) !== undefined
+}
+
 /** Who is acting: the authorizer's verdict, then the authenticated context
  * variables, then (for rejected credentials) the credential's shape. Never
  * the credential itself. */
@@ -208,8 +232,10 @@ function claimedActor(header: string): AuditActor {
     const login = decoded.match(/^([a-z][a-z0-9_-]{0,62}):/)?.[1]
     return { kind: 'member', id: login ?? '' }
   }
+  if (header.startsWith('Session ')) return { kind: 'member', id: '' }
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (token.startsWith('ofk_')) return { kind: 'api_key', id: '' }
+  if (token.startsWith('ofp_')) return { kind: 'member_key', id: '' }
   if (token.startsWith('ofm_')) return { kind: 'member', id: '' }
   if (token.startsWith('ofw_')) return { kind: 'worker_token', id: '' }
   if (token) return { kind: 'admin', id: '' }
@@ -281,6 +307,16 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/v1/backups/volumes/:volumeId/run': 'backup.volume.run',
   'GET /api/v1/backups/volumes/:volumeId/history': 'backup.volume.history',
   'GET /api/v1/identity': 'member.login',
+  'PUT /api/v1/auth/step-up/policy': 'auth.policy.updated',
+  'POST /api/v1/auth/mfa/totp': 'auth.mfa.enrollment_started',
+  'POST /api/v1/auth/mfa/totp/confirm': 'auth.mfa.enrolled',
+  'DELETE /api/v1/auth/mfa/totp': 'auth.mfa.removed',
+  'POST /api/v1/auth/mfa/recovery-codes': 'auth.recovery_codes.regenerated',
+  'POST /api/v1/auth/mfa/passkeys/options': 'auth.mfa.enrollment_started',
+  'POST /api/v1/auth/mfa/passkeys': 'auth.mfa.enrolled',
+  'PATCH /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.renamed',
+  'DELETE /api/v1/auth/mfa/passkeys/:id': 'auth.mfa.removed',
+  'DELETE /api/v1/members/:login/mfa': 'auth.mfa.reset',
   'POST /api/v1/maintenance/prune': 'retention.prune',
   'POST /api/internal/git-deploy/jobs/:jobId/deploy': 'git_deploy.deploy',
   'POST /api/internal/git-deploy/jobs/:jobId/complete': 'git_deploy.complete',
@@ -303,6 +339,8 @@ const SKIPPED_MUTATIONS = new Set([
   'POST /api/v1/cells/:cellId/queues/:queueId/messages/ack',
   // The audit endpoints record their own events.
   'POST /api/v1/audit-events',
+  // Issues a WebAuthn challenge; the verification that answers it is audited.
+  'POST /api/v1/auth/verify/options',
 ])
 
 /** Reads that are themselves security-relevant. */
@@ -406,18 +444,19 @@ function resourceIdOf(params: Record<string, string>): string {
 
 /** Process-wide cap on credential-failure events so a brute-force or a
  * misconfigured client cannot flood the table. */
-class FailureBudget {
+export class FailureBudget {
   private windowStart = 0
   private used = 0
   constructor(
     private readonly limit: number,
-    private readonly windowMs: number
+    private readonly windowMs: number,
+    private readonly label = 'credential-failure'
   ) {}
   take(now = Date.now()): boolean {
     if (now - this.windowStart >= this.windowMs) {
       if (this.used > this.limit)
         console.warn(
-          `[openflare-plane] audit: ${this.used - this.limit} credential-failure events suppressed`
+          `[openflare-plane] audit: ${this.used - this.limit} ${this.label} events suppressed`
         )
       this.windowStart = now
       this.used = 0
@@ -436,6 +475,24 @@ async function failedCredentialActor(
   header: string
 ): Promise<{ actor: AuditActor; reason: string }> {
   const claimed = claimedActor(header)
+  const session = header.startsWith('Session ') ? header.slice(8).trim() : ''
+  if (/^ofs_[0-9a-f]{64}$/.test(session)) {
+    const {
+      rows: [owner],
+    } = await pool.query(
+      'select principal_kind, login from plane_console_sessions where id_hash=$1',
+      [sha256(session)]
+    )
+    if (owner)
+      return {
+        actor:
+          owner.principal_kind === 'admin'
+            ? { kind: 'admin', id: 'master' }
+            : { kind: 'member', id: String(owner.login) },
+        reason: 'session_expired_or_revoked',
+      }
+    return { actor: { kind: 'system', id: 'anonymous' }, reason: 'unknown_session' }
+  }
   const token = header.startsWith('Bearer ')
     ? header.slice(7).trim()
     : header.startsWith('Basic ')
@@ -448,6 +505,14 @@ async function failedCredentialActor(
     } = await pool.query('select id from plane_api_keys where token_hash=$1', [sha256(token)]))
     if (found)
       return { actor: { kind: 'api_key', id: String(found.id) }, reason: 'revoked_or_expired' }
+  } else if (/^ofp_[0-9a-f]{48}$/.test(token)) {
+    ;({
+      rows: [found],
+    } = await pool.query('select id from plane_member_api_keys where token_hash=$1', [
+      sha256(token),
+    ]))
+    if (found)
+      return { actor: { kind: 'member_key', id: String(found.id) }, reason: 'revoked_or_expired' }
   } else if (/^ofm_[0-9a-f]{64}$/.test(token)) {
     ;({
       rows: [found],
@@ -530,10 +595,10 @@ export function auditMiddleware(options: AuditMiddlewareOptions): MiddlewareHand
     try {
       await recordFromMiddleware(c, options, status, failed ? thrown : c.error, budget)
     } catch (error) {
-      console.error(
-        '[openflare-plane] audit write failed:',
-        error instanceof Error ? error.message : error
-      )
+      logPlaneEvent('error', 'audit write failed', {
+        context: { requestId: requestIdOf(c), parentRequestId: parentRequestIdOf(c) },
+        details: { error: error instanceof Error ? error.message : String(error) },
+      })
     }
     if (failed) throw thrown
   }
@@ -546,6 +611,7 @@ async function recordFromMiddleware(
   error: unknown,
   budget: FailureBudget
 ): Promise<void> {
+  if (c.get('auditHandled')) return
   const method = c.req.method
   const route = matchedRoutes(c).find((r) => r.method !== 'ALL')
   const template = route?.path ?? null
@@ -579,11 +645,14 @@ async function recordFromMiddleware(
         reason,
         method,
         route: template ?? path,
+        ...(parentRequestIdOf(c) ? { parentRequestId: parentRequestIdOf(c) } : {}),
         ...(via ? { via: via.principal, principal: `${actor.kind}:${actor.id}` } : {}),
       },
     })
     return
   }
+
+  if (status === 403 && hint.budgeted && !budget.take()) return
 
   const mutation = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS'
   if (status !== 403) {
@@ -619,6 +688,7 @@ async function recordFromMiddleware(
       method,
       route: template ?? path,
       status,
+      ...(parentRequestIdOf(c) ? { parentRequestId: parentRequestIdOf(c) } : {}),
       ...(errorCode ? { errorCode } : {}),
       ...('claimed' in actor && actor.claimed ? { unverifiedActor: true } : {}),
       ...viaDetails,

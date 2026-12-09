@@ -3,7 +3,7 @@ import type { Context, Hono } from 'hono'
 import { matchedRoutes } from 'hono/route'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, readJson, rows, type Row } from './context.js'
+import { type AdminDeps, parse, readJson, requireMasterToken, rows, type Row } from './context.js'
 import { auditHint } from '../audit.js'
 
 declare module 'hono' {
@@ -66,7 +66,7 @@ export const API_KEY_RESOURCES = [
   'notifications',
 ] as const
 
-const scopeShape = z
+export const apiKeyScopeShape = z
   .array(z.enum(['*', ...API_KEY_RESOURCES.flatMap((r) => [`${r}:read`, `${r}:write`] as const)]))
   .min(1)
   .max(64)
@@ -212,7 +212,13 @@ const GENERIC_CELL_OP_SUBMISSION_SCOPES = [
 ] as const
 
 function keyScopes(c: Context): string[] | null {
-  return c.get('apiKey')?.scopes ?? null
+  const operator = c.get('apiKey')?.scopes
+  if (operator) return operator
+  // Member API keys share the operator-key scope vocabulary. They are still
+  // bounded by the member allow-list first; this only makes asynchronous
+  // operation checks use the same intersection for both credential kinds.
+  const memberKey = c.get('memberApiKey') as { scopes?: unknown } | undefined
+  return Array.isArray(memberKey?.scopes) ? (memberKey.scopes as string[]) : null
 }
 
 function hasScope(scopes: readonly string[], scope: string): boolean {
@@ -254,11 +260,21 @@ export function filterOpsForApiKey<T extends Row>(c: Context, channel: OpChannel
 /** Literal route-template segments that keep a route master-token-only even
  * though an earlier segment names an API-key resource: team membership grants
  * (`/teams/:t/members/:login`), the cell render inputs, which carry
- * decrypted tenant secrets, and the audit log. */
+ * decrypted tenant secrets, the audit log, and every credential-issuing
+ * surface: the cell pull token (`/cells/:c/token`), edge-router tokens
+ * (`/edge/tokens`) and worker `ofw_` tokens (`.../workers/:n/api-tokens`),
+ * plus imported TLS certificates, whose cell endpoint returns decrypted
+ * private keys to the materializer.
+ * Those handlers also re-check the master token themselves. */
 const MASTER_ONLY_SEGMENTS: ReadonlySet<string> = new Set([
   'members',
   'render-inputs',
   'audit-events',
+  'token',
+  'tokens',
+  'api-tokens',
+  'member-api-keys',
+  'certificates',
 ])
 
 /** A parameter or wildcard position in a route template. Never compared
@@ -357,6 +373,10 @@ export function staticScopeRequirement(
   // tenant-chosen name in a parameter position can never impersonate a
   // structural segment.
   const segments = shape
+  // Master-only segments win over every special case below, so a future
+  // route nested under one of them (containers, ops, …) cannot reopen a
+  // credential or secret surface to keys.
+  if (segments.some((s) => MASTER_ONLY_SEGMENTS.has(s))) return none
   const cellPath =
     segments.length >= 4 && segments[0] === 'api' && segments[1] === 'v1' && segments[2] === 'cells'
 
@@ -470,7 +490,7 @@ export function staticScopeRequirement(
   return scope ? anyOf([scope]) : none
 }
 
-async function scopeRequirement(
+export async function scopeRequirement(
   method: string,
   pathname: string,
   shape: readonly string[] | null,
@@ -487,6 +507,19 @@ async function scopeRequirement(
   return scope ? anyOf([scope]) : { type: 'op-unknown' }
 }
 
+export function admittedByScopes(
+  scopes: readonly string[],
+  requirement: ScopeRequirement,
+  wildcardAdmitsUnknown = false
+): boolean {
+  if (requirement.type === 'open') return true
+  if (requirement.type === 'deferred')
+    return requirement.admission.some((scope) => hasScope(scopes, scope))
+  if (requirement.type === 'anyOf')
+    return requirement.scopes.some((scope) => hasScope(scopes, scope))
+  return requirement.type === 'op-unknown' && wildcardAdmitsUnknown && scopes.includes('*')
+}
+
 export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string): Promise<void> {
   const {
     rows: [key],
@@ -500,14 +533,7 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
   const scopes = Array.isArray(key.scopes) ? (key.scopes as string[]) : []
   const url = new URL(c.req.url)
   const requirement = await scopeRequirement(c.req.method, url.pathname, routeShape(c), deps)
-  const admitted =
-    requirement.type === 'open'
-      ? true
-      : requirement.type === 'deferred'
-        ? requirement.admission.some((scope) => hasScope(scopes, scope))
-        : requirement.type === 'anyOf'
-          ? requirement.scopes.some((scope) => hasScope(scopes, scope))
-          : requirement.type === 'op-unknown' && scopes.includes('*')
+  const admitted = admittedByScopes(scopes, requirement, true)
   if (!admitted) {
     const needed = requirement.type === 'anyOf' ? requirement.scopes[0]! : null
     throw new OfControlError(
@@ -538,14 +564,14 @@ export async function authorizeApiKey(c: Context, deps: AdminDeps, token: string
 export const createApiKeyInput = z
   .object({
     label: z.string().min(1).max(80),
-    scopes: scopeShape,
+    scopes: apiKeyScopeShape,
     expiresAt: z.string().datetime({ offset: true }).optional(),
   })
   .strict()
 export const patchApiKeyInput = z
   .object({
     label: z.string().min(1).max(80).optional(),
-    scopes: scopeShape.optional(),
+    scopes: apiKeyScopeShape.optional(),
     expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
   })
   .strict()
@@ -567,19 +593,12 @@ export function registerApiKeys(app: Hono, deps: AdminDeps): void {
   // authenticated — and is then refused, because key management may not be
   // exercised by anything but the master credential.
   app.use('/api/v1/api-keys*', async (c, next) => {
-    const header = c.req.header('authorization') ?? ''
-    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-    const a = createHash('sha256').update(token).digest()
-    const b = createHash('sha256')
-      .update(deps.adminToken ?? '')
-      .digest()
-    if (!deps.adminToken || a.length !== b.length || !a.equals(b)) {
-      throw new OfControlError(
-        403,
-        'API key management requires the master admin token',
-        'OF_API_KEY_MASTER_ONLY'
-      )
-    }
+    requireMasterToken(
+      c,
+      deps,
+      'OF_API_KEY_MASTER_ONLY',
+      'API key management requires the master admin token'
+    )
     await next()
   })
 

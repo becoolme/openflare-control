@@ -37,14 +37,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     heading: 'Compute',
     items: [
       { key: 'Workers', label: 'Workers', to: '/workers' },
+      { key: 'Apps', label: 'Apps', to: '/apps', requires: 'standaloneContainers' },
       { key: 'Workflows', label: 'Workflows', to: '/workflows' },
       { key: 'BrowserRun', label: 'Browser Run', to: '/browser-run', requires: 'browser' },
-      {
-        key: 'Containers',
-        label: 'Containers',
-        to: '/containers',
-        requires: ['containers', 'standaloneContainers'],
-      },
     ],
   },
   {
@@ -65,6 +60,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 /** Side navigation pinned to the bottom. */
 export const NAV_FOOTER: readonly NavItem[] = [
   { key: 'Notifications', label: 'Notifications', to: '/notifications' },
+  { key: 'Alerts', label: 'Alerts', to: '/alerts' },
   { key: 'Settings', label: 'Settings', to: '/settings' },
 ]
 

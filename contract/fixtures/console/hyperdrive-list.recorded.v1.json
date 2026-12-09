@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "operation": "GET /api/v1/cells/ce2e-1eeffe/hyperdrive?teamId=...",
+  "operation": "GET /api/v1/cells/ce2e-4e90b8/hyperdrive?teamId=...",
   "source": "real Plane through real Console authenticated proxy",
-  "recordedAt": "2026-12-06T19:01:49.246Z",
+  "recordedAt": "2026-12-08T05:42:51.319Z",
   "redaction": "test fixture identifiers are synthetic e2e values; secrets are absent by contract",
   "response": {
     "status": 200,
@@ -10,13 +10,13 @@
       "data": {
         "hyperdrives": [
           {
-            "hyperdrive_id": "7ae05304f34bcf4cec08ce6e09",
-            "team_id": "ce2e-team-1eeffe",
-            "cluster_id": "ce2e-1eeffe",
+            "hyperdrive_id": "d44a1aa244a91a1b454dc48e18",
+            "team_id": "ce2e-team-4e90b8",
+            "cluster_id": "ce2e-4e90b8",
             "name": "e2e-hd",
             "origin": "postgres://host/db",
             "caching": true,
-            "created_at": "2026-12-06T19:01:49.241Z",
+            "created_at": "2026-12-08T05:42:50.704Z",
             "credentialConfigured": false
           }
         ]

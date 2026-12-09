@@ -1,13 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
+import { generateKeyPairSync, sign } from 'node:crypto'
 import { createServer as createNetServer } from 'node:net'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { JobStore } from '../lib/jobs.mjs'
 import { RELEASE_EVIDENCE_GATE } from '../lib/registry.mjs'
+import { advisoryFeedSigningBytes } from 'openflare-advisory-feed'
 
 const serverPath = fileURLToPath(new URL('../server.mjs', import.meta.url))
 const TOKEN = 'test-token-with-at-least-32-characters'
@@ -26,7 +28,7 @@ async function freePort() {
 /** Boot the real updater HTTP server as a child process against a temporary
  *  state directory. The update execution path is never reached in these
  *  tests (there is no real deployment), so no docker socket is needed. */
-async function startServer(t, { stateDir, envFile, repoDir } = {}) {
+async function startServer(t, { stateDir, envFile, repoDir, extraEnv = {} } = {}) {
   const state = stateDir ?? (await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-')))
   const ownedRepo = repoDir ? null : await mkdtemp(join(tmpdir(), 'openflare-updater-server-repo-'))
   const repo = repoDir ?? ownedRepo
@@ -37,8 +39,11 @@ async function startServer(t, { stateDir, envFile, repoDir } = {}) {
       UPDATER_PORT: String(port),
       OPENFLARE_UPDATER_TOKEN: TOKEN,
       OPENFLARE_STATE_DIR: state,
+      OPENFLARE_ADVISORY_FEED_ENABLED: '0',
+      ...extraEnv,
       ...(envFile ? { OPENFLARE_ENV_FILE: envFile } : {}),
       OPENFLARE_REPO_DIR: repo,
+      ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -99,6 +104,119 @@ async function seedInterruptedJob(stateDir, targetVersion = 'v9.9.9') {
   await store.save(job)
   return job
 }
+
+/** A real git checkout with the two release tags rollback admission compares.
+ *  `schemaChanged` models a release whose plane schema moved. */
+async function makeReleaseRepo(
+  repoDir,
+  { previous = 'v1.0.0', target = 'v1.1.0', schemaChanged = false } = {}
+) {
+  const git = (...args) => execFileSync('git', ['-C', repoDir, ...args], { stdio: 'pipe' })
+  await mkdir(join(repoDir, 'apps', 'plane', 'src'), { recursive: true })
+  git('init', '-q')
+  git('config', 'user.email', 'rollback-test@example.invalid')
+  git('config', 'user.name', 'Rollback Test')
+  const compose = (tag) =>
+    `services:\n  plane:\n    image: example/openflare-plane:\${OPENFLARE_IMAGE_TAG:-${tag}}\n`
+  await writeFile(join(repoDir, 'docker-compose.all-in-one.yml'), compose(previous))
+  await writeFile(
+    join(repoDir, 'apps', 'plane', 'src', 'schema.sql'),
+    'create table if not exists a();\n'
+  )
+  git('add', '-A')
+  git('commit', '-qm', 'previous release')
+  git('tag', previous)
+  await writeFile(join(repoDir, 'docker-compose.all-in-one.yml'), compose(target))
+  await writeFile(
+    join(repoDir, 'apps', 'plane', 'src', 'schema.sql'),
+    schemaChanged
+      ? 'create table if not exists a();\ncreate table if not exists b();\n'
+      : 'create table if not exists a();\n'
+  )
+  git('add', '-A')
+  git('commit', '-qm', 'target release')
+  git('tag', target)
+}
+
+async function seedSucceededUpdateJob(
+  stateDir,
+  { targetVersion = 'v1.1.0', previousVersion = 'v1.0.0' } = {}
+) {
+  const store = new JobStore(stateDir)
+  await store.init()
+  const job = await store.create(targetVersion)
+  job.status = 'SUCCEEDED'
+  job.step = 'done'
+  job.finishedAt = new Date().toISOString()
+  job.result = {
+    previousVersion,
+    backupFile: join(stateDir, 'backups', `${job.id}-postgres.sql`),
+    backupEncrypted: false,
+    updatedServices: ['plane'],
+  }
+  job.imageDigests = {
+    previous: {
+      version: previousVersion,
+      entries: [
+        {
+          image: `example/openflare-plane:${previousVersion}`,
+          repositoryDigest: `example/openflare-plane@sha256:${'a'.repeat(64)}`,
+          repositoryDigests: [`example/openflare-plane@sha256:${'a'.repeat(64)}`],
+          digest: `sha256:${'a'.repeat(64)}`,
+        },
+      ],
+      file: join(stateDir, 'image-digests', `${job.id}-previous-image-digests.txt`),
+    },
+  }
+  await store.save(job)
+  return job
+}
+
+async function rollbackDeployment(t, { state, schemaChanged = false, seedJob = true } = {}) {
+  const stateDir = state ?? (await mkdtemp(join(tmpdir(), 'openflare-updater-rollback-state-')))
+  const repoDir = join(stateDir, 'repo')
+  await makeReleaseRepo(repoDir, { schemaChanged })
+  const envFile = join(stateDir, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.1.0\n', { mode: 0o600 })
+  let job = null
+  if (seedJob) job = await seedSucceededUpdateJob(stateDir)
+  const { base } = await startServer(t, { stateDir, envFile, repoDir })
+  return { base, stateDir, repoDir, envFile, job }
+}
+
+test('a timed-out GHCR release query releases the update start mutex', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
+  const envFile = join(state, '.env')
+  await writeFile(envFile, 'OPENFLARE_IMAGE_TAG=v1.0.0\n', { mode: 0o600 })
+  const repoDir = join(state, 'repo')
+  await mkdir(repoDir, { recursive: true })
+  await writeFile(
+    join(repoDir, 'docker-compose.all-in-one.yml'),
+    'image: x:${OPENFLARE_IMAGE_TAG:-v1.0.0}\n'
+  )
+  const hangingGhcr = fileURLToPath(new URL('./fixtures/hang-ghcr-fetch.mjs', import.meta.url))
+  const { base } = await startServer(t, {
+    stateDir: state,
+    envFile,
+    repoDir,
+    extraEnv: { NODE_OPTIONS: `--import ${pathToFileURL(hangingGhcr).href}` },
+  })
+
+  const update = await api(base, 'POST', '/v1/update', {
+    body: { targetVersion: 'v1.1.0', confirmTarget: 'v1.1.0' },
+  })
+  assert.equal(update.status, 502)
+  assert.equal(update.body.error.code, 'REGISTRY_TIMEOUT')
+
+  // If the mutex survived the failed registry query, this unrelated mutating
+  // endpoint would fail with JOB_ALREADY_RUNNING. Its success proves the
+  // finally path ran even though the GHCR request never answered.
+  const mutation = await api(base, 'POST', '/v1/update-channel', {
+    body: { channel: 'rc', confirmChannel: 'rc' },
+  })
+  assert.equal(mutation.status, 200)
+  assert.equal(mutation.body.data.updateChannel.channel, 'rc')
+})
 
 test('an unresolved interrupted newest job blocks POST /v1/update with 409', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
@@ -299,6 +417,53 @@ test('status is null for self-refresh when no job ever recorded it', async (t) =
   assert.equal(status.body.data.updaterSelfRefresh, null)
 })
 
+test('status surfaces signed advisories with the release that fixes them', async (t) => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+  const publicDer = publicKey.export({ format: 'der', type: 'spki' }).toString('base64')
+  const keyId = 'status-test-key'
+  const now = Date.now()
+  const payload = {
+    schemaVersion: 1,
+    revision: 4,
+    issuedAt: new Date(now - 60_000).toISOString(),
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+    advisories: [
+      {
+        id: 'OF-2026-0042',
+        title: 'Upgrade required',
+        summary: 'A remote issue affects this release.',
+        severity: 'critical',
+        announce: 'none',
+        affects: '*',
+        fixedIn: 'v0.11.2',
+      },
+    ],
+  }
+  const unsigned = { schemaVersion: 1, algorithm: 'ed25519', keyId, payload }
+  const envelope = {
+    ...unsigned,
+    signature: sign(null, advisoryFeedSigningBytes(unsigned), privateKey).toString('base64url'),
+  }
+  const stateDir = await mkdtemp(join(tmpdir(), 'openflare-updater-advisory-state-'))
+  await writeFile(
+    join(stateDir, 'advisory-feed.json'),
+    JSON.stringify({ revision: 4, envelope, fetchedAt: new Date(now).toISOString() }),
+    { mode: 0o600 }
+  )
+  const { base } = await startServer(t, {
+    stateDir,
+    extraEnv: {
+      OPENFLARE_ADVISORY_FEED_ENABLED: '1',
+      OPENFLARE_ADVISORY_FEED_URL: 'https://advisories.invalid/feed.json',
+      OPENFLARE_ADVISORY_PUBLIC_KEYS: JSON.stringify({ [keyId]: publicDer }),
+    },
+  })
+  const status = await api(base, 'GET', '/v1/status', {})
+  assert.equal(status.body.data.advisoryFeed.status, 'ok')
+  assert.equal(status.body.data.advisories[0].id, 'OF-2026-0042')
+  assert.equal(status.body.data.advisories[0].fixedIn, 'v0.11.2')
+})
+
 test('update channel defaults to stable and switches through a confirmed durable env write', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'openflare-updater-server-state-'))
   const envFile = join(state, '.env')
@@ -456,4 +621,77 @@ test('status ignores a legacy mutable-tag-only cached check', async (t) => {
   assert.equal(status.body.data.updateAvailable, false)
   assert.equal(status.body.data.releaseNotes, null)
   assert.equal(status.body.data.incompleteVersion, null)
+})
+
+test('operator rollback is admitted only for the recorded previous release', async (t) => {
+  const { base, job } = await rollbackDeployment(t)
+
+  const admitted = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(admitted.status, 202)
+  assert.equal(admitted.body.data.job.kind, 'rollback')
+  assert.equal(admitted.body.data.job.targetVersion, 'v1.0.0')
+  assert.equal(admitted.body.data.job.fromVersion, 'v1.1.0')
+  assert.equal(admitted.body.data.job.sourceUpdateJobId, job.id)
+  assert.equal(admitted.body.data.job.status, 'QUEUED')
+  assert.ok(job, 'a source update job was seeded')
+})
+
+test('operator rollback refuses an arbitrary downgrade and a wrong confirmation', async (t) => {
+  const { base } = await rollbackDeployment(t)
+
+  const arbitrary = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v0.9.0', confirmTarget: 'v0.9.0' },
+  })
+  assert.equal(arbitrary.status, 409)
+  assert.equal(arbitrary.body.error.code, 'ROLLBACK_TARGET_INVALID')
+  assert.match(arbitrary.body.error.message, /only admitted rollback target is v1\.0\.0/)
+
+  const wrongConfirm = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v0.9.0' },
+  })
+  assert.equal(wrongConfirm.status, 400)
+  assert.equal(wrongConfirm.body.error.code, 'CONFIRMATION_REQUIRED')
+})
+
+test('operator rollback is unavailable without a succeeded update job', async (t) => {
+  const { base } = await rollbackDeployment(t, { seedJob: false })
+
+  const res = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'ROLLBACK_UNAVAILABLE')
+})
+
+test('operator rollback is refused while another job is active', async (t) => {
+  const { base, stateDir } = await rollbackDeployment(t)
+  const store = new JobStore(stateDir)
+  const active = await store.create('v1.2.0')
+  active.kind = 'scale-zero'
+  await store.transition(active, 'RUNNING', 'restart')
+
+  const res = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'JOB_ALREADY_RUNNING')
+  assert.ok(res.body.error.message.includes(active.id))
+})
+
+test('operator rollback is refused when the plane schema moved after the previous release', async (t) => {
+  const { base, job } = await rollbackDeployment(t, { schemaChanged: true })
+
+  const res = await api(base, 'POST', '/v1/rollback', {
+    body: { targetVersion: 'v1.0.0', confirmTarget: 'v1.0.0' },
+  })
+  assert.equal(res.status, 409)
+  assert.equal(res.body.error.code, 'ROLLBACK_REQUIRES_BACKUP')
+  assert.match(res.body.error.message, /database migrations/)
+  assert.match(res.body.error.message, /never restored automatically/)
+  assert.ok(
+    res.body.error.message.includes(job.result.backupFile),
+    'the refusal points at the source update job backup'
+  )
 })

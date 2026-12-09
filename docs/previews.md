@@ -88,11 +88,14 @@ Terminal (kept for history, listed with `state=all`): `CLOSED`, `EXPIRED`,
 
 ## Commit status
 
-The git runner reports `pending`, `success` and `failure` under the
-`openflare/preview` context (production builds keep `openflare/git-deploy`).
-On success the status links to the preview URL. Status reporting is best
-effort: when the runner has no credential or the provider call fails, the
-build continues and the failure is only logged.
+Preview statuses use the `openflare/preview` context (production builds keep
+`openflare/git-deploy`) and travel through the plane's durable commit-status
+outbox. Every deployment state and the blocking preview states
+`AWAITING_APPROVAL`, `QUOTA_BLOCKED` and `BLOCKED` produce a row; a trusted
+runner claims and delivers it with the forge credentials it holds. Failed
+deliveries retry with exponential backoff, and the latest delivery state is
+shown with the deployment events. On success the status links to the preview
+URL.
 
 ## Configuration
 

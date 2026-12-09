@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { failurePayloadForError, RunnerError } from '../lib/errors.mjs'
-import { Redactor } from '../lib/redaction.mjs'
+import { failurePayloadForError, RunnerError, Redactor } from 'openflare-runner-core'
 import { testInstallationToken, testToken } from './helpers.mjs'
 
 test('redacts registered secrets, GitHub tokens, JWTs, credential URLs, and bearer headers', () => {
@@ -39,6 +38,20 @@ test('failure payloads are concise and never contain registered secrets', () => 
   assert.equal(JSON.stringify(failure.metadata).includes(testInstallationToken), false)
   assert.equal(failure.errorMessage.includes('\n'), false)
   assert.equal(failure.step, 'build')
+})
+
+test('remove drops job secrets but never the static ones', () => {
+  const staticSecret = 'static-runner-token-0123456789'
+  const jobSecret = 'job-installation-token-0123456789'
+  const redactor = new Redactor([staticSecret])
+  redactor.add(jobSecret)
+  assert.equal(redactor.redact(jobSecret).includes(jobSecret), false)
+  redactor.remove(jobSecret)
+  assert.equal(redactor.redact(jobSecret).includes(jobSecret), true)
+  assert.equal(redactor.secrets.has(jobSecret), false)
+  redactor.remove(staticSecret)
+  assert.equal(redactor.redact(staticSecret).includes(staticSecret), false)
+  assert.equal(redactor.secrets.has(staticSecret), true)
 })
 
 test('registered multiline secrets are redacted in JSON-escaped form', () => {

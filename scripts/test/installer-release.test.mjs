@@ -26,13 +26,16 @@ import {
   sha256Hex,
   formatSha256Asset,
   parseSha256Asset,
+  verifyAssetSha256Pair,
   verifyInstallerAssetPair,
   verifyReleaseInstallerAssets,
   parseGitHubRemote,
   releaseAssetUrl,
   InstallerReleaseError,
+  FINALE_LINE,
+  OFCTL_FINALE_LINE,
 } from '../release/lib/installer-release.mjs'
-import { packageInstaller } from '../release/package-installer.mjs'
+import { packageInstaller, readInstallerSources } from '../release/package-installer.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const installerRoot = join(root, 'scripts')
@@ -55,6 +58,8 @@ function readRealInstaller() {
 function copyRealInstallerTree() {
   const dir = mkdtempSync(join(tmpdir(), 'openflare-installer-fixture-'))
   cpSync(join(installerRoot, 'install.sh'), join(dir, 'install.sh'))
+  cpSync(join(installerRoot, 'ofctl'), join(dir, 'ofctl'))
+  cpSync(join(installerRoot, 'install-bootstrap.sh'), join(dir, 'install-bootstrap.sh'))
   cpSync(join(installerRoot, 'install'), join(dir, 'install'), { recursive: true })
   return dir
 }
@@ -62,6 +67,20 @@ function copyRealInstallerTree() {
 function makeBundle(tag = FIXTURE_TAG) {
   const { entrypointSource, moduleSources } = readRealInstaller()
   return buildInstallerBundle({ entrypointSource, moduleSources, tag })
+}
+
+function makeOfctlBundle(tag = FIXTURE_TAG) {
+  const { entrypointSource, moduleSources } = readInstallerSources({
+    installerRoot,
+    entrypoint: 'ofctl',
+    finale: OFCTL_FINALE_LINE,
+  })
+  return buildInstallerBundle({
+    entrypointSource,
+    moduleSources,
+    tag,
+    finale: OFCTL_FINALE_LINE,
+  })
 }
 
 // ---------------------------------------------------------------- bundle
@@ -87,7 +106,7 @@ test('modules are embedded in the entrypoint sourcing order, verbatim', () => {
   }
   assert.deepEqual(
     moduleNames,
-    'core args validation preflight network cloudflare release sigstore config renderer compose doctor flow'.split(
+    'core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli'.split(
       ' '
     ),
     'the entrypoint module order changed — confirm the bundle still assembles correctly'
@@ -108,8 +127,17 @@ test('the bundle carries no loader machinery or external-file references', () =>
   assert.ok(bundle.endsWith('installer_main "$@"\n'), 'finale lost')
 })
 
-test('bash -n accepts the bundle', { skip: !hasBash && 'bash unavailable' }, () => {
-  const result = spawnSync('bash', ['-n'], { input: makeBundle(), encoding: 'utf8' })
+test('the ofctl bundle is self-contained with the ofctl finale', () => {
+  const bundle = makeOfctlBundle()
+  assert.equal(extractEmbeddedReleaseTag(bundle), FIXTURE_TAG)
+  validateBundleStatics(bundle, FIXTURE_TAG, { finale: OFCTL_FINALE_LINE })
+  assert.ok(bundle.endsWith(`${OFCTL_FINALE_LINE}\n`))
+  assert.ok(!bundle.endsWith(`${FINALE_LINE}\n`))
+  assert.ok(!bundle.includes('INSTALLER_LIB_DIR'))
+})
+
+test('bash -n accepts the ofctl bundle', { skip: !hasBash && 'bash unavailable' }, () => {
+  const result = spawnSync('bash', ['-n'], { input: makeOfctlBundle(), encoding: 'utf8' })
   assert.equal(result.status, 0, result.stderr)
 })
 
@@ -189,6 +217,21 @@ test('packageInstaller writes both assets with a sha256sum-compatible checksum f
   assert.equal(result.sha256, sha256Hex(asset))
   // executable by the owner: the asset is meant to be run, not sourced
   assert.ok(statSync(result.assetPath).mode & 0o100, 'install.sh is not executable')
+
+  const ofctl = readFileSync(result.ofctlAssetPath, 'utf8')
+  const ofctlSha = readFileSync(result.ofctlSha256AssetPath, 'utf8')
+  assert.match(ofctlSha, /^[0-9a-f]{64} {2}ofctl\n$/)
+  assert.equal(parseSha256Asset(ofctlSha).hash, sha256Hex(ofctl))
+  assert.equal(result.ofctlSha256, sha256Hex(ofctl))
+  assert.ok(statSync(result.ofctlAssetPath).mode & 0o100, 'ofctl is not executable')
+  assert.ok(ofctl.endsWith(`${OFCTL_FINALE_LINE}\n`))
+
+  const bootstrap = readFileSync(result.bootstrapAssetPath, 'utf8')
+  const bootstrapSha = readFileSync(result.bootstrapSha256AssetPath, 'utf8')
+  assert.match(bootstrapSha, /^[0-9a-f]{64} {2}install\n$/)
+  assert.equal(parseSha256Asset(bootstrapSha).hash, sha256Hex(bootstrap))
+  assert.equal(result.bootstrapSha256, sha256Hex(bootstrap))
+  assert.ok(statSync(result.bootstrapAssetPath).mode & 0o100, 'bootstrap is not executable')
 })
 
 test('packaging is deterministic across runs', () => {
@@ -290,6 +333,11 @@ test(
     const repo = mkdtempSync(join(tmpdir(), 'openflare-gitref-fixture-'))
     mkdirSync(join(repo, 'scripts'), { recursive: true })
     cpSync(join(installerRoot, 'install.sh'), join(repo, 'scripts', 'install.sh'))
+    cpSync(join(installerRoot, 'ofctl'), join(repo, 'scripts', 'ofctl'))
+    cpSync(
+      join(installerRoot, 'install-bootstrap.sh'),
+      join(repo, 'scripts', 'install-bootstrap.sh')
+    )
     cpSync(join(installerRoot, 'install'), join(repo, 'scripts', 'install'), { recursive: true })
     const git = (args) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
     git(['init', '-q'])
@@ -377,11 +425,19 @@ function fixtureFetch(assets) {
 
 const remoteArgs = () => {
   const { bundle, sha256 } = packageInstaller({ tag: FIXTURE_TAG })
+  const ofctl = 'fixture-ofctl-binary\n'
+  const install = 'fixture-install-bootstrap\n'
   return {
     bundle,
+    ofctl,
+    install,
     assets: {
       'install.sh': bundle,
       'install.sh.sha256': formatSha256Asset(sha256),
+      ofctl,
+      'ofctl.sha256': formatSha256Asset(sha256Hex(ofctl), 'ofctl'),
+      install,
+      'install.sha256': formatSha256Asset(sha256Hex(install), 'install'),
       'install.sh.sigstore.json':
         '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{},"dsseEnvelope":{}}',
       'image-digests.txt.sigstore.json':
@@ -424,9 +480,16 @@ test('verifyReleaseInstallerAssets passes a complete fixture release', async () 
   assert.equal(report.digestCount, 12)
 })
 
-test('verifyReleaseInstallerAssets fails when install.sh or its sha256 is missing', async () => {
+test('verifyReleaseInstallerAssets fails when any installer asset pair is missing', async () => {
   const { bundle, assets } = remoteArgs()
-  for (const drop of ['install.sh', 'install.sh.sha256']) {
+  for (const drop of [
+    'install.sh',
+    'install.sh.sha256',
+    'ofctl',
+    'ofctl.sha256',
+    'install',
+    'install.sha256',
+  ]) {
     const incomplete = { ...assets }
     delete incomplete[drop]
     const report = await verifyReleaseInstallerAssets({
@@ -442,6 +505,66 @@ test('verifyReleaseInstallerAssets fails when install.sh or its sha256 is missin
       `missing ${drop} was not reported: ${report.errors.join('; ')}`
     )
   }
+})
+
+test('verifyReleaseInstallerAssets verifies the ofctl and install checksum pairs', async () => {
+  const { assets } = remoteArgs()
+
+  const tamperedOfctl = { ...assets, ofctl: `${assets.ofctl}tampered` }
+  const tampered = await verifyReleaseInstallerAssets({
+    owner: 'fixture',
+    repo: 'fixture',
+    tag: FIXTURE_TAG,
+    fetchImpl: fixtureFetch(tamperedOfctl),
+    expectedBundle: assets['install.sh'],
+  })
+  assert.equal(tampered.ok, false)
+  assert.ok(
+    tampered.errors.some((e) => e.includes('published ofctl does not match its published sha256')),
+    tampered.errors.join('; ')
+  )
+
+  const renamedChecksum = {
+    ...assets,
+    'install.sha256': formatSha256Asset(sha256Hex(assets.install), 'other-installer'),
+  }
+  const renamed = await verifyReleaseInstallerAssets({
+    owner: 'fixture',
+    repo: 'fixture',
+    tag: FIXTURE_TAG,
+    fetchImpl: fixtureFetch(renamedChecksum),
+    expectedBundle: assets['install.sh'],
+  })
+  assert.equal(renamed.ok, false)
+  assert.ok(
+    renamed.errors.some((e) => e.includes('install.sha256 references other-installer')),
+    renamed.errors.join('; ')
+  )
+})
+
+test('verifyAssetSha256Pair anchors the checksum to the exact filename', () => {
+  const content = 'fixture asset\n'
+  const good = verifyAssetSha256Pair({
+    asset: content,
+    sha256Asset: formatSha256Asset(sha256Hex(content), 'ofctl'),
+    filename: 'ofctl',
+  })
+  assert.equal(good.ok, true, good.errors.join('; '))
+
+  const renamed = verifyAssetSha256Pair({
+    asset: content,
+    sha256Asset: formatSha256Asset(sha256Hex(content), 'malicious'),
+    filename: 'ofctl',
+  })
+  assert.equal(renamed.ok, false)
+  assert.ok(renamed.errors.some((e) => e.includes('references malicious')))
+
+  const malformed = verifyAssetSha256Pair({
+    asset: content,
+    sha256Asset: 'not-a-checksum\n',
+    filename: 'ofctl',
+  })
+  assert.equal(malformed.ok, false)
 })
 
 test('verifyReleaseInstallerAssets fails on byte divergence and missing digests', async () => {
@@ -494,8 +617,12 @@ test('the packaging CLI emits both assets and machine-readable output', () => {
   })
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /INSTALLER_SHA256=[0-9a-f]{64}/)
+  assert.match(result.stdout, /OFCTL_SHA256=[0-9a-f]{64}/)
+  assert.match(result.stdout, /BOOTSTRAP_SHA256=[0-9a-f]{64}/)
   const shaAsset = readFileSync(join(out, 'install.sh.sha256'), 'utf8')
   assert.match(shaAsset, /^[0-9a-f]{64} {2}install\.sh\n$/)
+  assert.ok(statSync(join(out, 'ofctl')).mode & 0o100)
+  assert.ok(statSync(join(out, 'install')).mode & 0o100)
 })
 
 test('the packaging CLI refuses a non-stable tag with a nonzero exit', () => {
@@ -540,7 +667,14 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(runSteps, /scripts\/release\/package-installer\.mjs/, 'packaging step missing')
   assert.match(runSteps, /--git-ref/, 'the bundle must build from the tagged git blobs')
   assert.match(runSteps, /gh release upload/, 'asset upload missing')
-  for (const asset of ['install.sh', 'install.sh.sha256', 'image-digests.txt']) {
+  for (const asset of [
+    'install.sh',
+    'install.sh.sha256',
+    'ofctl',
+    'ofctl.sha256',
+    'install',
+    'image-digests.txt',
+  ]) {
     assert.ok(runSteps.includes(asset), `${asset} is not part of the upload`)
   }
 
@@ -562,8 +696,8 @@ test('release-images.yml publishes the installer asset contract after the images
   )
   assert.match(
     rcPublish.run,
-    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json --clobber/,
-    'rc digest evidence must upload both the record and its sigstore bundle'
+    /gh release upload "\$TAG" image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json --clobber/,
+    'rc digest evidence must upload the record, its sigstore bundle and the upgrade fixture'
   )
   assert.doesNotMatch(
     rcPublish.run,
@@ -572,7 +706,7 @@ test('release-images.yml publishes the installer asset contract after the images
   )
   assert.match(
     stablePublish.run,
-    /install\.sh\.sha256 install\.sh\.sigstore\.json image-digests\.txt/,
+    /install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt/,
     'stable installer assets must include the sigstore bundles'
   )
   const gate = assets.steps.find(
@@ -602,13 +736,13 @@ test('release-images.yml publishes the installer asset contract after the images
   assert.match(assetSteps, /install\.sh\.sigstore\.json/, 'installer bundle asset missing')
   assert.match(
     stablePublish.run,
-    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json --clobber/,
+    /gh release upload "\$TAG" install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json --clobber/,
     'stable upload must include both sigstore bundles alongside their evidence assets'
   )
   assert.match(rcPublish.run, /image-digests\.txt\.sigstore\.json/)
   assert.match(
     assetSteps,
-    /required='image-digests\.txt image-digests\.txt\.sigstore\.json'/,
+    /required='install\.sh install\.sh\.sha256 install\.sh\.sigstore\.json ofctl ofctl\.sha256 ofctl\.sigstore\.json install install\.sha256 install\.sigstore\.json image-digests\.txt image-digests\.txt\.sigstore\.json upgrade-fixture\.json upgrade-fixture\.json\.sigstore\.json'/,
     'post-upload asset assertion must require the sigstore bundle'
   )
 

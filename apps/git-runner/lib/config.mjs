@@ -1,7 +1,7 @@
 import { hostname, tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { envSecret } from './secrets.mjs'
-import { hasControlCharacters } from './text.mjs'
+import { hasControlCharacters } from 'openflare-runner-core'
 
 /** Unprivileged identity for untrusted builds (the builder image's `node` user). */
 export const DEFAULT_BUILD_USER = '1000:1000'

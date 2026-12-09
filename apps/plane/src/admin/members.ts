@@ -4,6 +4,8 @@ import { OfControlError } from 'openflare-control'
 import { z } from 'zod'
 import { type AdminDeps, parse, readJson, rows, sha256, teamId } from './context.js'
 import { auditHint } from '../audit.js'
+import { legacyBasicPermitted, revokePrincipalSessions } from './authSessions.js'
+import { MEMBER_CREDENTIAL_REQUIRES_SESSION, memberCredentialUsable } from '../mfa/store.js'
 
 interface Member {
   login: string
@@ -47,10 +49,84 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   )
   if (!account || (basic && credentials.login !== account.login))
     throw new OfControlError(401, 'Invalid management token')
-  const member: Member = { login: String(account.login), credentialHash }
+  // A member who holds a second factor cannot use the ambient Basic
+  // credential: a browser prompt cannot carry the factor.
+  if (
+    basic &&
+    !(await legacyBasicPermitted(deps, { kind: 'member', login: String(account.login) }))
+  )
+    throw new OfControlError(
+      401,
+      'Basic credentials are disabled for this login; sign in through the console',
+      'OF_BASIC_AUTH_DISABLED'
+    )
+  // Likewise the Bearer form: once the member holds a second factor, the
+  // credential only signs in to the console (which then asks for the factor).
+  if (!basic && !(await memberCredentialUsable(deps.pool, String(account.login)))) {
+    c.set('auditActor', { kind: 'member', id: String(account.login) })
+    auditHint(c, {
+      action: 'auth.member_credential.refused',
+      resourceKind: 'auth',
+      resourceId: String(account.login),
+      details: { reason: 'second_factor_enrolled' },
+      budgeted: true,
+    })
+    throw new OfControlError(
+      403,
+      MEMBER_CREDENTIAL_REQUIRES_SESSION.message,
+      MEMBER_CREDENTIAL_REQUIRES_SESSION.code
+    )
+  }
+  await authorizeMemberRoute(c, deps, { login: String(account.login), credentialHash })
+}
+
+/** The `/api/v1/auth/` routes a member may call (all scoped to the caller). */
+const MEMBER_AUTH_ROUTES: ReadonlyArray<readonly [method: string, path: RegExp]> = [
+  ['GET', /^\/api\/v1\/auth\/session$/],
+  ['GET', /^\/api\/v1\/auth\/sessions$/],
+  ['DELETE', /^\/api\/v1\/auth\/sessions\/[^/]+$/],
+  ['POST', /^\/api\/v1\/auth\/sessions\/revoke-others$/],
+  ['POST', /^\/api\/v1\/auth\/sign-out$/],
+  ['GET', /^\/api\/v1\/auth\/member-api-keys$/],
+  ['POST', /^\/api\/v1\/auth\/member-api-keys$/],
+  ['DELETE', /^\/api\/v1\/auth\/member-api-keys\/[0-9a-f]{16}$/],
+  ['POST', /^\/api\/v1\/auth\/verify$/],
+  ['POST', /^\/api\/v1\/auth\/verify\/options$/],
+  ['GET', /^\/api\/v1\/auth\/mfa$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/totp$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/totp\/confirm$/],
+  ['DELETE', /^\/api\/v1\/auth\/mfa\/totp$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/recovery-codes$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/passkeys\/options$/],
+  ['POST', /^\/api\/v1\/auth\/mfa\/passkeys$/],
+  ['PATCH', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
+  ['DELETE', /^\/api\/v1\/auth\/mfa\/passkeys\/[0-9a-f]{16}$/],
+]
+
+export function memberAuthRoute(method: string, pathname: string): boolean {
+  return MEMBER_AUTH_ROUTES.some(([m, path]) => m === method && path.test(pathname))
+}
+
+/**
+ * Route rules for an authenticated member principal, shared by the `ofm_`
+ * credential paths above and by member console sessions. Sets `member` on
+ * the context and returns when the route is within the member's grants;
+ * throws 403 otherwise. `credentialHash` is the member's CURRENT credential
+ * hash (deploy handlers re-check it inside their transaction).
+ */
+export async function authorizeMemberRoute(
+  c: Context,
+  deps: AdminDeps,
+  identity: { login: string; credentialHash: string }
+): Promise<void> {
+  const member: Member = { login: identity.login, credentialHash: identity.credentialHash }
   c.set('member', member)
   const url = new URL(c.req.url)
   const read = c.req.method === 'GET'
+  // The member's own console sessions; the handlers scope to the caller.
+  // An explicit list: a new `/api/v1/auth/` route stays admin-only until it
+  // is added here on purpose.
+  if (memberAuthRoute(c.req.method, url.pathname)) return
   if (
     read &&
     ['/api/v1/identity', '/api/v1/identity/workers', '/api/v1/openapi.json'].includes(url.pathname)
@@ -70,6 +146,11 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   }
   // Alert list: the route filters to the member's own teams.
   if (read && url.pathname === '/api/v1/metrics/alerts') return
+  // User-defined alert rules: the routes authorize with full context — the
+  // target team is in the body on create and in the row on mutation, so a
+  // path-level check here could not see it. Members may attempt, the route
+  // decides (viewer reads own teams, deployer writes own teams).
+  if (/^\/api\/v1\/metrics\/alert-rules(?:\/[^/]+)?$/.test(url.pathname)) return
   // Team-scoped project surface: any grant reads, deployers write.
   const projectPath = url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/projects(?:\/[^]*)?$/)
   if (projectPath) {
@@ -79,6 +160,14 @@ export async function authorizeMember(c: Context, deps: AdminDeps, header: strin
   }
   // Event catalog is static and secret-free.
   if (read && url.pathname === '/api/v1/notifications/event-types') return
+  // Release advisories are platform-wide and carry no tenant data. Every
+  // authenticated member may read them and record their own acknowledgement.
+  if (
+    /^\/api\/v1\/system\/advisories(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}\/dismiss)?$/.test(
+      url.pathname
+    )
+  )
+    return
   // Team notification channels: any grant reads (masked URLs only), deployers
   // write. Global channels (/api/v1/notifications/channels) stay master/key only.
   const notificationPath = url.pathname.match(
@@ -187,6 +276,25 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
         },
       })
     }
+    const memberKey = c.get('memberApiKey')
+    if (memberKey) {
+      return c.json({
+        data: {
+          login: `member-key:${memberKey.login}`,
+          authType: 'member-key',
+          key: {
+            id: memberKey.id,
+            label: memberKey.label,
+            prefix: memberKey.prefix,
+            scopes: memberKey.scopes,
+            teams: memberKey.teams,
+            createdAt: memberKey.createdAt,
+            expiresAt: memberKey.expiresAt,
+            lastUsedAt: memberKey.lastUsedAt,
+          },
+        },
+      })
+    }
     const member = c.get('member')
     if (member) return c.json({ data: { login: member.login, authType: 'member' } })
     return c.json({ data: { login: 'admin', authType: 'master' } })
@@ -203,6 +311,16 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       'select team_id as "teamId",role from plane_team_members where login=$1 order by team_id',
       [c.get('member')?.login ?? null]
     )
+    const memberKey = c.get('memberApiKey')
+    if (memberKey?.teams) {
+      const included = new Set(memberKey.teams)
+      return c.json({
+        data: {
+          workers: workers.filter((worker) => included.has(String(worker.teamId))),
+          teams: teams.filter((team) => included.has(String(team.teamId))),
+        },
+      })
+    }
     return c.json({ data: { workers, teams } })
   })
   app.get(base, async (c) => {
@@ -245,6 +363,9 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       [c.req.param('login'), sha256(credential)]
     )
     if (!account) throw new OfControlError(404, 'Active member not found')
+    // A rotated credential ends every console session it opened.
+    const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
+    if (revoked) auditHint(c, { details: { sessionsRevoked: revoked } })
     return c.json({ data: { login: account.login, credential } })
   })
   app.delete(base + '/:login', async (c) => {
@@ -254,7 +375,21 @@ export function registerMembers(app: Hono, deps: AdminDeps) {
       [c.req.param('login')]
     )
     if (!account) throw new OfControlError(404, 'Member not found')
-    return c.json({ data: { login: account.login } })
+    const { rowCount: memberApiKeysRevoked } = await deps.pool.query(
+      'update plane_member_api_keys set revoked_at=now() where login=$1 and revoked_at is null',
+      [account.login]
+    )
+    const revoked = await revokePrincipalSessions(deps, 'member', String(account.login))
+    if (revoked || memberApiKeysRevoked)
+      auditHint(c, {
+        details: {
+          ...(revoked ? { sessionsRevoked: revoked } : {}),
+          ...(memberApiKeysRevoked ? { memberApiKeysRevoked } : {}),
+        },
+      })
+    return c.json({
+      data: { login: account.login, memberApiKeysRevoked: memberApiKeysRevoked ?? 0 },
+    })
   })
   app.put(grantPath, async (c) => {
     const body = parse(z.object({ role: roleSchema }).strict(), await readJson(c))

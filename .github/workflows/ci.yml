@@ -23,6 +23,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
+      - run: pnpm check:catch-audit
       - run: pnpm check:version
       - run: pnpm run typecheck
       # docs/openapi.json must match the registered /api/v1 routes (typecheck
@@ -59,6 +60,9 @@ jobs:
           OPENFLARE_RUNTIME_DIR: openflare
       # Installer/compose/updater config inventory cross-consumer validation.
       - run: pnpm check:config-inventory
+      # Container templates are data files; fail when the schema or generated
+      # TypeScript/JSON artifacts drift from templates/*/template.yaml.
+      - run: pnpm check:templates
       # Management API compatibility against the PR base's committed spec.
       # Intentional breaks are shipped with the `api-breaking` label.
       - name: OpenAPI breaking-change check
@@ -68,10 +72,14 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin "refs/heads/${BASE_REF}"
           node scripts/openapi-diff.mjs --base-ref FETCH_HEAD
+      - run: pnpm --filter openflare-advisory-feed test
+      - run: pnpm --filter openflare-runner-core test
       - run: pnpm --filter openflare-updater test
       - run: pnpm --filter openflare-git-runner test
       - run: pnpm --filter openflare-cell-router test
       - run: pnpm --filter openflare-backup-runner test
+      - run: pnpm --filter openflare-app-build test
+      - run: pnpm --filter openflare-build-cache test
       # Installer logic is predominantly Bash; its mocked Cloudflare/Docker
       # harness must run explicitly because node --test does not discover it.
       - run: bash scripts/install/test/run-tests.sh
@@ -80,7 +88,7 @@ jobs:
       - run: pnpm test:scripts
       - run: pnpm run check:package
       - run: pnpm run check:sanitized
-      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c docker compose config -q
+      - run: PLANE_ADMIN_TOKEN=y PLANE_SIGNING_SECRET=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz PLANE_SECRETS_KEY=k CONSOLE_AUTH_PASSWORD=c POSTGRES_PASSWORD=p docker compose config -q
 
   control:
     needs: quality
@@ -143,7 +151,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
       - name: Unit + Postgres conformance coverage (includes contract-matrix HTTP cases)
         env:
@@ -189,7 +197,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The console e2e boots the real plane in-process, and plane imports
       # the control package — it must be built for the console lane to run it.
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       # the browser e2e serves the built SPA — it must exist before tests run
       - run: pnpm --filter openflare-console build
       - run: pnpm --filter openflare-console exec playwright install --with-deps chromium
@@ -217,6 +225,7 @@ jobs:
       PLANE_SIGNING_SECRET: docker-e2e-signing-secret-0123456789
       PLANE_SECRETS_KEY: docker-e2e-secrets-key-0123456789
       CONSOLE_AUTH_PASSWORD: docker-e2e-console-password
+      POSTGRES_PASSWORD: docker-e2e-postgres-password
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -295,7 +304,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -356,7 +365,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Write the database_url secret file
@@ -398,13 +407,16 @@ jobs:
       OPENFLARE_DIR: ${{ github.workspace }}/openflare
       OPENFLARE_CONFIG_ROOT: ${{ github.workspace }}/aio-ctr-config
       OF_CELL_ID: aio-ctr-e2e
-      # Same order the installer/updater use: base, containers overlay, then
-      # the source-build override (it only adds build sections).
-      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
+      # Same order the installer/updater use: base, containers and standalone
+      # overlays, then the source-build override (it only adds build sections).
+      COMPOSE_FILE: docker-compose.all-in-one.yml:docker-compose.all-in-one.containers.yml:docker-compose.all-in-one.standalone-containers.yml:docker-compose.all-in-one.dev.yml:.github/docker-compose.build-cache.yml
       ACTIONS_CACHE_SERVICE_V2: 'true'
       COMPOSE_PROFILES: containers
       OPENFLARE_ENABLE_CONTAINERS: '1'
+      OPENFLARE_ENABLE_STANDALONE_CONTAINERS: '1'
       OF_CONTAINER_RUNTIME: runsc
+      OF_STANDALONE_RUNTIME: runsc
+      OPENFLARE_CONTAINER_AGENT_IMAGE: openflare-container-agent:local
       OF_CONTAINER_INTERCEPTOR_IMAGE: cloudflare/proxy-everything@sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608
       # gVisor release channel; integrity is checked against its .sha512.
       GVISOR_RELEASE: latest
@@ -421,7 +433,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Install gVisor (runsc) and register it with dockerd
         run: |
           set -euo pipefail
@@ -513,7 +525,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Export the Pebble API trust root
@@ -608,7 +620,7 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter openflare-control build
+      - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
         run: node scripts/of-fetch-workerd.mjs --arch linux-x64 | tee /dev/stderr | grep '^WORKERD_SHA256=' >> "$GITHUB_ENV"
       - name: Write the required compose state

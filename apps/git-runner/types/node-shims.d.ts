@@ -1,6 +1,6 @@
 /**
- * Minimal Node type surface used by this dependency-free JavaScript app. The
- * runner intentionally has no runtime or test dependency tree; these local
+ * Minimal Node type surface used by this JavaScript app. The runner
+ * intentionally has no external runtime or test dependency tree; these local
  * declarations exist only so `tsc --checkJs` remains a meaningful static gate.
  */
 
@@ -111,6 +111,50 @@ declare module 'node:crypto' {
     }
   ): { publicKey: string; privateKey: string }
   export function randomBytes(size: number): Buffer
+}
+
+declare module 'node:dns/promises' {
+  export function lookup(
+    hostname: string,
+    options: { all: true; verbatim?: boolean }
+  ): Promise<{ address: string; family: number }[]>
+}
+
+declare module 'node:net' {
+  export function isIP(input: string): 0 | 4 | 6
+}
+
+declare module 'node:https' {
+  export interface HttpsRequest {
+    on(event: 'error', listener: (error: Error) => void): void
+    end(data?: string): void
+    destroy(error?: Error): void
+  }
+  export interface HttpsResponse {
+    statusCode?: number
+    resume(): void
+    on(event: 'end', listener: () => void): void
+    on(event: 'error', listener: (error: Error) => void): void
+    on(event: 'close', listener: () => void): void
+  }
+  export function request(
+    url: URL,
+    options: {
+      method?: string
+      agent?: false
+      lookup?: (
+        hostname: string,
+        options: { all?: boolean },
+        callback: (
+          error: Error | null,
+          address: string | { address: string; family: number }[],
+          family?: number
+        ) => void
+      ) => void
+      headers?: Record<string, string>
+    },
+    callback?: (response: HttpsResponse) => void
+  ): HttpsRequest
 }
 
 declare module 'node:util' {

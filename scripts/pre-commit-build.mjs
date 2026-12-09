@@ -16,7 +16,14 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 /** Workspace package directories that own source checked by a build or typecheck. */
-export const PACKAGE_DIRS = ['packages/control', 'apps/plane', 'apps/console', 'apps/git-runner']
+export const PACKAGE_DIRS = [
+  'packages/control',
+  'packages/app-build',
+  'packages/runner-core',
+  'apps/plane',
+  'apps/console',
+  'apps/git-runner',
+]
 
 /** Package directories touched by the given repo-relative paths. */
 export function touchedPackages(paths, dirs = PACKAGE_DIRS) {

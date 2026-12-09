@@ -1,10 +1,28 @@
 import { z } from 'zod'
 import { createApiKeyInput, patchApiKeyInput } from '../admin/apiKeys.js'
+import { createMemberApiKeyInput, memberApiKeyPolicyInput } from '../admin/memberApiKeys.js'
 import { auditEventsQuery, reportAuditEventInput } from '../admin/audit.js'
+import { signInInput } from '../admin/authSessions.js'
+import {
+  passkeyRegisterInput,
+  passkeyRegistrationOptionsInput,
+  passkeyRenameInput,
+  secondFactorInput,
+  totpConfirmInput,
+  totpEnrollInput,
+  verifyInput,
+  verifyOptionsInput,
+} from '../admin/mfa.js'
+import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
+import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
+import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
+import { composeDeployInput, composeImportInput } from '../admin/standaloneContainers.js'
+import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
 import {
@@ -12,6 +30,8 @@ import {
   previewListQuery,
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
+import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
+import { gitDetectionPreviewResponse } from '../appBuildSchemas.js'
 import {
   createNotificationChannelInput,
   patchNotificationChannelInput,
@@ -42,10 +62,12 @@ import {
   backupSettingsInput,
   volumeBackupPolicyDeleteInput,
   volumeBackupPolicyInput,
+  volumeBackupProtectionInput,
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
+import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
 
 /**
  * Typed request/response contracts for the stable management surface.
@@ -73,6 +95,7 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
 named('ContainerPatch', patchContainerInput)
+named('ContainerExecInput', containerExecInput)
 
 /** ISO-8601 timestamp; `null` where the column is unset. */
 const timestamp = z.string().nullable()
@@ -90,6 +113,195 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const MemberApiKey = named(
+  'MemberApiKey',
+  z.looseObject({
+    id: z.string(),
+    login: z.string(),
+    label: z.string(),
+    prefix: z.string(),
+    scopes: z.array(z.string()),
+    teams: z.array(z.string()).nullable(),
+    createdAt: timestamp,
+    expiresAt: timestamp,
+    revokedAt: timestamp,
+    lastUsedAt: timestamp,
+  }),
+  'Member API key metadata. Only the display prefix is stored and returned; the token hash and plaintext never are.'
+)
+
+export const MemberApiKeyPolicy = named(
+  'MemberApiKeyPolicy',
+  z.looseObject({
+    enabled: z.boolean(),
+    maxExpiryDays: z.number().int(),
+    maxKeysPerMember: z.number().int(),
+    updatedAt: timestamp,
+    updatedBy: z.string().nullable(),
+  }),
+  'Operator policy governing member API keys.'
+)
+
+export const ListedCertificate = named(
+  'ListedCertificate',
+  z.looseObject({
+    fingerprint: z.string(),
+    resolver: z.string(),
+    hostnames: z.array(z.string()),
+    matchedHostnames: z.array(z.string()),
+    notBefore: z.string(),
+    notAfter: z.string(),
+    source: z.string(),
+    importedAt: z.string(),
+    updatedAt: z.string(),
+    renewalDue: z.boolean(),
+  }),
+  'Metadata for an imported certificate. Key bytes are never returned.'
+)
+
+export const AcmeImportReport = named(
+  'AcmeImportReport',
+  z.looseObject({
+    dryRun: z.boolean(),
+    renewalTakeoverDays: z.number().int(),
+    configuredHostnames: z.array(z.string()),
+    imported: z.array(
+      z.looseObject({
+        fingerprint: z.string(),
+        resolver: z.string(),
+        hostnames: z.array(z.string()),
+        matchedHostnames: z.array(z.string()),
+        notBefore: z.string(),
+        notAfter: z.string(),
+        renewalDue: z.boolean(),
+      })
+    ),
+    skipped: z.array(
+      z.looseObject({
+        code: z.string(),
+        message: z.string(),
+        resolver: z.string().nullable(),
+        declaredHostnames: z.array(z.string()),
+      })
+    ),
+    invalid: z.array(
+      z.looseObject({
+        code: z.string(),
+        message: z.string(),
+        resolver: z.string().nullable(),
+        declaredHostnames: z.array(z.string()),
+      })
+    ),
+  }),
+  'Result of an acme.json import; `imported` lists what was stored, or what a dry run would store.'
+)
+
+export const ConsoleSession = named(
+  'ConsoleSession',
+  z.looseObject({
+    id: z.string(),
+    current: z.boolean(),
+    aal: z.number().int(),
+    createdAt: timestamp,
+    lastSeenAt: timestamp,
+    expiresAt: timestamp,
+    idleExpiresAt: timestamp,
+    ip: z.string().nullable(),
+    userAgent: z.string().nullable(),
+  }),
+  'Console sign-in session metadata. The session token is never returned after sign-in.'
+)
+
+const SessionPrincipal = z.looseObject({
+  kind: z.enum(['admin', 'member']),
+  login: z.string(),
+})
+
+const SecondFactorMethods = z
+  .array(z.enum(['passkey', 'totp', 'recovery']))
+  .describe(
+    'Second-factor methods the principal can use, in the order the console offers them ' +
+      '(passkey first). Empty when no factor is enrolled.'
+  )
+
+export const Passkey = named(
+  'Passkey',
+  z.looseObject({
+    id: z.string(),
+    nickname: z.string().describe('Required; identifies the operator in the audit trail.'),
+    createdAt: timestamp,
+    lastUsedAt: timestamp.nullable(),
+    transports: z.array(z.string()),
+    backupEligible: z.boolean(),
+    backedUp: z.boolean(),
+  }),
+  'A registered passkey. Key material and the credential id are never returned.'
+)
+
+const FactorRemoved = z.looseObject({
+  removed: z.literal(true),
+  lastFactor: z.boolean().describe('True when no second factor is left.'),
+  recoveryCodesDeleted: z.number().int(),
+  sessionsRevoked: z.number().int(),
+})
+
+const stepUpMode = z.enum(STEP_UP_MODES)
+
+export const StepUpAction = named(
+  'StepUpAction',
+  z.looseObject({
+    id: z.string(),
+    label: z.string(),
+    risk: z.enum(STEP_UP_RISKS),
+    recommended: stepUpMode,
+    alwaysProtected: z.boolean(),
+    mutation: z.boolean(),
+    reserved: z.boolean(),
+  }),
+  'A cataloged step-up action. `reserved` actions have no route yet; `alwaysProtected` ' +
+    'actions cannot be set to `off`.'
+)
+
+export const StepUpPolicy = named(
+  'StepUpPolicy',
+  z.looseObject({
+    preset: z.enum([...STEP_UP_PRESETS, 'custom']),
+    requireEnrollment: z.enum(REQUIRE_ENROLLMENT),
+    signInRequired: z.boolean(),
+    graceMinutes: z.number().int(),
+    memberBearerAllowed: z.boolean(),
+    actions: z.record(z.string(), stepUpMode),
+    updatedAt: timestamp,
+    updatedBy: z.string().nullable(),
+  }),
+  'Effective step-up policy: every cataloged action with its mode. `preset` names the preset ' +
+    'whose modes match exactly, otherwise `custom`.'
+)
+
+export const AlertRule = named(
+  'AlertRule',
+  z.looseObject({
+    ruleId: z.string(),
+    teamId: z.string().nullable(),
+    name: z.string(),
+    bucket: z.enum(['host', 'cell', 'container', 'worker', 'tenant', 'resource']),
+    metric: z.string(),
+    denominatorMetric: z.string().nullable(),
+    match: z.record(z.string(), z.string()),
+    groupBy: z.array(z.string()),
+    comparison: z.enum(['gt', 'lt']),
+    threshold: z.number(),
+    forMs: z.number().int(),
+    rate: z.boolean(),
+    enabled: z.boolean(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  }),
+  'User-defined metric alert rule. `teamId: null` marks a platform-global rule ' +
+    '(admin token only); team rules are constrained to the container/tenant buckets ' +
+    'with the team label forced into `match`.'
 )
 
 export const BackupSettings = named(
@@ -115,7 +327,7 @@ export const VolumeBackup = named(
     volumeName: z.string(),
     containerName: z.string(),
     opId: z.string().nullable(),
-    kind: z.enum(['manual', 'scheduled']),
+    kind: z.enum(['manual', 'scheduled', 'pre-deploy', 'host-change']),
     status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
     destinationId: z.string().nullable(),
     objectKey: z.string().nullable(),
@@ -131,6 +343,11 @@ export const VolumeBackup = named(
     startedAt: timestamp,
     finishedAt: timestamp,
     deletedAt: timestamp,
+    protected: z.boolean(),
+    protectedAt: timestamp,
+    protectedBy: z.string().nullable(),
+    payloadKind: z.string(),
+    payloadFacts: z.looseObject({}),
   }),
   'One container volume backup attempt. The archive is tar + zstd, age-encrypted.'
 )
@@ -142,6 +359,8 @@ export const VolumeBackupPolicy = named(
     intervalHours: z.number().int().nullable(),
     dailyAtUtc: z.number().int().nullable(),
     stopContainer: z.boolean(),
+    beforeDeploy: z.boolean(),
+    beforeDeployMode: z.enum(['always', 'image-major']),
     retentionCount: z.number().int(),
     retentionDays: z.number().int(),
     destinationId: z.string().nullable(),
@@ -180,7 +399,7 @@ export const Identity = named(
   'Identity',
   z.looseObject({
     login: z.string(),
-    authType: z.enum(['master', 'member', 'api-key']),
+    authType: z.enum(['master', 'member', 'api-key', 'member-key']),
     key: z
       .looseObject({
         id: z.string(),
@@ -210,6 +429,13 @@ export const Team = named(
         cpuMsMonth: z.number().nullable(),
         workersMax: z.number().nullable(),
         previewsMax: z.number().nullable().optional(),
+        uploadStorageBytes: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Compressed build-context bytes retained across uploads; null uses the platform default, zero disables uploads.'
+          ),
       })
       .optional(),
   })
@@ -373,6 +599,39 @@ export const Hyperdrive = named(
   'Hyperdrive configuration. The origin is masked and credentials are never returned.'
 )
 
+/** TLS verdict fields as embedded on hostname rows. Never-probed rows omit
+ * the whole field set rather than claiming a state. */
+const tlsHostnameFields = {
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable().optional(),
+  tlsError: z.string().nullable().optional(),
+  tlsErrorKind: z.string().nullable().optional(),
+  tlsCheckedAt: timestamp.optional(),
+  certExpiresAt: timestamp.optional(),
+  tlsActionRequired: z.boolean().optional(),
+  tlsNextRetryAt: timestamp.optional(),
+  tlsStale: z
+    .boolean()
+    .optional()
+    .describe(
+      'Only present when the sweep is enabled; true means the verdict is over three sweep intervals old.'
+    ),
+}
+
+const TlsCheckResult = z.looseObject({
+  hostname: z.string(),
+  cached: z
+    .boolean()
+    .describe('True when the stored verdict was fresh enough that no new handshake ran.'),
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable(),
+  tlsError: z.string().nullable(),
+  tlsErrorKind: z.string().nullable(),
+  tlsCheckedAt: timestamp,
+  certExpiresAt: timestamp,
+  tlsActionRequired: z.boolean(),
+  tlsNextRetryAt: timestamp,
+  tlsStale: z.boolean().optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -381,6 +640,7 @@ const ContainerHostname = z.looseObject({
   verification: z
     .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
     .optional(),
+  ...tlsHostnameFields,
 })
 
 export const TrafficAnalyticsSettings = named(
@@ -509,6 +769,7 @@ export const Container = named(
     environmentId: z.string(),
     status: z.string(),
     activeDeploymentId: z.string().nullable(),
+    rollbackRetention: z.number().int(),
     spec: z.looseObject({}).nullable(),
     hostnames: z.array(ContainerHostname),
     publicPorts: z.array(ContainerPublicPort),
@@ -530,6 +791,17 @@ export const Container = named(
   })
 )
 
+export const ContainerUpload = named(
+  'ContainerUpload',
+  z.looseObject({
+    uploadId: z.string().regex(/^upl_[0-9a-f]{24}$/),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    bytes: z.number().int().nonnegative(),
+    expiresAt: z.string(),
+  }),
+  'A short-lived compressed build-context upload. Context bytes are never returned.'
+)
+
 export const ContainerDeployment = named(
   'ContainerDeployment',
   z.looseObject({
@@ -538,8 +810,109 @@ export const ContainerDeployment = named(
     createdBy: z.string().nullable(),
     createdAt: timestamp,
     active: z.boolean(),
+    freezeState: z.enum(['legacy', 'frozen']),
+    imageDigest: z.string().nullable(),
+    envKeys: z.array(z.string()),
+    sourceCommit: z.string().nullable(),
     spec: z.looseObject({}),
+    tlsAudit: z
+      .looseObject({
+        version: z.number().int(),
+        status: z.enum(['ok', 'failed', 'unknown']),
+        error: z.string().nullable(),
+        checkedAt: z.string(),
+        hostnames: z.array(
+          z.looseObject({
+            hostname: z.string(),
+            status: z.string(),
+            error: z.string().nullable(),
+            errorKind: z.string().nullable(),
+            certExpiresAt: timestamp,
+            actionRequired: z.boolean(),
+          })
+        ),
+      })
+      .nullable()
+      .describe(
+        'Post-deploy TLS probe evidence; null when the container had no verified custom hostname or the audit has not completed yet.'
+      ),
+    preDeployBackups: z.array(
+      z.looseObject({
+        backupId: z.string(),
+        volumeId: z.string(),
+        status: z.string(),
+        bytes: z.number().int().nullable(),
+        sha256: z.string().nullable(),
+      })
+    ),
   })
+)
+
+export const ContainerRollbackEnvDiff = named(
+  'ContainerRollbackEnvDiff',
+  z.looseObject({
+    frozenWins: z.array(z.string()),
+    removedSince: z.array(z.string()),
+    addedSince: z.array(z.string()),
+  }),
+  'Environment keys affected by rollback. Values are never exposed.'
+)
+
+export const ContainerRollbackPlan = named(
+  'ContainerRollbackPlan',
+  z.looseObject({
+    activeDeploymentId: z.string().nullable(),
+    targetDeploymentId: z.string(),
+    rollbackable: z.boolean(),
+    mode: z
+      .enum(['in-place', 'redeploy-pinned', 're-pull-digest', 'rebuild-from-commit'])
+      .nullable(),
+    reason: z.string().nullable(),
+    explanation: z.string(),
+  })
+)
+
+const containerExecFields = {
+  execId: z.string(),
+  opId: z.string(),
+  containerId: z.string(),
+  containerName: z.string(),
+  command: z.looseObject({}),
+  replica: z.number().int().nullable(),
+  timeoutMs: z.number().int(),
+  status: z.enum(['PENDING', 'RUNNING', 'DONE', 'FAILED', 'EXPIRED']),
+  error: z.string().nullable(),
+  createdBy: z.string().nullable(),
+  createdAt: timestamp,
+  startedAt: timestamp,
+  finishedAt: timestamp,
+}
+
+export const ContainerExecSummary = named(
+  'ContainerExecSummary',
+  z.looseObject(containerExecFields),
+  'A mediated read-only fixed-template container exec operation without its output. Read one operation to get the output.'
+)
+
+export const ContainerExec = named(
+  'ContainerExec',
+  z.looseObject({
+    ...containerExecFields,
+    result: z
+      .looseObject({
+        instance: z.string(),
+        exitCode: z.number().int(),
+        stdoutBase64: z.string(),
+        stderrBase64: z.string(),
+        stdoutBytes: z.number().int(),
+        stderrBytes: z.number().int(),
+        stdoutTruncated: z.boolean(),
+        stderrTruncated: z.boolean(),
+        durationMs: z.number().int(),
+      })
+      .nullable(),
+  }),
+  'A mediated read-only fixed-template container exec operation. Output is base64-encoded and bounded (512 KiB stdout, 64 KiB stderr); it may be sensitive application data.'
 )
 
 export const Op = named(
@@ -587,6 +960,12 @@ export const GitConnection = named(
     bindings: z.number().int().optional(),
   }),
   'A self-hosted forge connection (GitLab, Gitea). The access token is write-only.'
+)
+
+export const GitDetectionPreview = named(
+  'GitDetectionPreview',
+  gitDetectionPreviewResponse,
+  'Clone-free build detection for one GitHub branch and root directory. The plan is advisory; build-time detection is authoritative.'
 )
 
 export const NotificationChannel = named(
@@ -694,6 +1073,8 @@ export interface OperationContract {
   query?: z.ZodObject
   /** JSON request body, validated by the handler with exactly this schema. */
   body?: z.ZodType
+  /** Non-JSON streaming request body. */
+  rawBody?: { contentType: string; description?: string }
   /** The handler accepts an empty body (`readJsonOrEmpty`). */
   bodyOptional?: boolean
   /** The `data` member of the success envelope. */
@@ -702,6 +1083,8 @@ export interface OperationContract {
   status?: number
   /** Further success statuses that return the same envelope. */
   alsoStatus?: number[]
+  /** Unauthenticated: the request body itself is the credential. */
+  public?: boolean
 }
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
@@ -762,10 +1145,48 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes/:volumeId/history': {
     summary: 'List the backups of a container volume',
     description:
-      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read).',
+      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read). Each backup includes its payload facts and protection state.',
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
     }),
+  },
+  'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': {
+    summary: 'Protect or unprotect one container volume backup',
+    description:
+      'A protected backup survives retention pruning. Only a successful, unpruned backup can be protected. Both changes are audited.',
+    body: volumeBackupProtectionInput,
+    response: z.looseObject({ backup: VolumeBackup }),
+  },
+  // ------------------------------------------------------------- metrics
+  'GET /api/v1/metrics/alert-rules': {
+    summary: 'List user-defined metric alert rules',
+    description:
+      'The admin token sees every rule; a member session sees the rules of its own teams. API keys are refused.',
+    response: z.looseObject({ rules: z.array(AlertRule) }),
+  },
+  'POST /api/v1/metrics/alert-rules': {
+    summary: 'Create a user-defined metric alert rule',
+    description:
+      'Platform-global rules (`teamId: null`) require the admin token. Team rules need the deployer role ' +
+      'and are limited to the container/tenant buckets; the team label is forced into `match` server-side. ' +
+      'With `rate: true` the test is the per-second difference of a counter. Firing rules notify through ' +
+      'the `alert.firing` notification event.',
+    body: alertRuleInput,
+    status: 201,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'PATCH /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Update a user-defined metric alert rule',
+    description:
+      'Tunable fields only: identity (bucket/metric/denominatorMetric) is immutable — delete and recreate ' +
+      'the rule to change what it measures. Invisible rules answer 404.',
+    body: alertRulePatch,
+    response: z.looseObject({ rule: AlertRule }),
+  },
+  'DELETE /api/v1/metrics/alert-rules/:ruleId': {
+    summary: 'Delete a user-defined metric alert rule',
+    description: 'Open alerts of the rule resolve on the next evaluation round.',
+    response: z.looseObject({ deleted: z.literal(true) }),
   },
   // ------------------------------------------------------------- identity
   'GET /api/v1/identity': {
@@ -793,6 +1214,26 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Revoke an API key',
     response: z.looseObject({ revoked: z.literal(true) }),
   },
+  // ------------------------------------------------------ member API keys
+  'GET /api/v1/member-api-keys': {
+    summary: 'List member API keys',
+    description: 'Master-token administration view; `login` may filter to one member.',
+    query: z.object({ login: z.string().optional() }),
+    response: z.looseObject({ keys: z.array(MemberApiKey) }),
+  },
+  'DELETE /api/v1/member-api-keys/:id': {
+    summary: "Revoke a member's API key",
+    response: z.looseObject({ revoked: z.literal(true) }),
+  },
+  'GET /api/v1/member-api-keys/policy': {
+    summary: 'Read the member API key policy',
+    response: z.looseObject({ policy: MemberApiKeyPolicy }),
+  },
+  'PUT /api/v1/member-api-keys/policy': {
+    summary: 'Update the member API key policy',
+    body: memberApiKeyPolicyInput,
+    response: z.looseObject({ policy: MemberApiKeyPolicy }),
+  },
   // ---------------------------------------------------------------- teams
   'GET /api/v1/teams': {
     summary: 'List teams',
@@ -810,6 +1251,11 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/teams/:teamId': {
     summary: 'Update a team',
+    description:
+      '`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. ' +
+      '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
+      '`previewsMax` is a hard limit on concurrent live previews. ' +
+      '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -900,7 +1346,8 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/workers': {
     summary: 'Create a worker',
     description:
-      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201.',
+      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.',
     body: createWorkerInput,
     status: 201,
     alsoStatus: [200],
@@ -920,7 +1367,12 @@ export const contracts: Record<string, OperationContract> = {
       defaultHostname: z.string().nullable(),
       bindings: z.array(z.looseObject({})),
       hostnames: z.array(
-        z.looseObject({ hostname: z.string(), status: z.string(), kind: z.string() })
+        z.looseObject({
+          hostname: z.string(),
+          status: z.string(),
+          kind: z.string(),
+          ...tlsHostnameFields,
+        })
       ),
     }),
   },
@@ -1013,6 +1465,12 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/hostnames/:hostname/verify`]: {
     summary: 'Verify a pending hostname',
     response: z.looseObject({ hostname: z.string(), status: z.string() }),
+  },
+  [`POST ${W}/hostnames/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom worker hostname TLS state now',
+    description:
+      'Runs the same locked probe+persist pipeline as the sweep. A fresh non-actionable verdict is returned cached; an actionable verdict is retried so retry-now performs a new handshake, at most once per 30-second per-host minimum interval (inside it the stored verdict is returned with `cached: true`). 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running; its verdict is persisted shortly. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
+    response: TlsCheckResult,
   },
   [`DELETE ${W}/hostnames/:hostname`]: {
     summary: 'Detach a hostname',
@@ -1167,6 +1625,318 @@ export const contracts: Record<string, OperationContract> = {
     }),
     response: Op,
   },
+  // ------------------------------------------------------- console sessions
+  'POST /api/v1/auth/sign-in': {
+    summary: 'Sign in to the console',
+    description:
+      'Unauthenticated. The admin signs in as `admin` with the console password (CONSOLE_AUTH_PASSWORD); a member signs in with their login and `ofm_` credential. Returns an opaque `ofs_` session token once; send it as `Authorization: Session <token>`. Any Authorization header other than the master bearer is refused (403 OF_SIGN_IN_AUTHORIZATION_REFUSED). Failures are limited per login at one client address, per client address (IPv6 per /64) and per login across all addresses (429 with Retry-After). The session ends when the credential that opened it changes.',
+    body: signInInput,
+    status: 201,
+    public: true,
+    response: z.looseObject({
+      token: z.string(),
+      principal: SessionPrincipal,
+      session: ConsoleSession,
+      secondFactorRequired: z
+        .boolean()
+        .describe(
+          'True when the principal holds a second factor: the session is restricted to ' +
+            '`GET /api/v1/auth/session`, `POST /api/v1/auth/verify/options`, ' +
+            '`POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out` until verified.'
+        ),
+      secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe(
+          'True when the step-up policy (`require_enrollment`) requires this principal to enroll ' +
+            'a second factor first: until it does, the session only reaches the session, ' +
+            'second-factor enrollment and sign-out routes (403 OF_ENROLLMENT_REQUIRED otherwise).'
+        ),
+    }),
+  },
+  'POST /api/v1/auth/sign-out': {
+    summary: 'Sign out of the current console session',
+    description: 'Session credential only; the session stops working on the next request.',
+    response: z.looseObject({ signedOut: z.literal(true) }),
+  },
+  'GET /api/v1/auth/session': {
+    summary: 'Describe the current principal and session',
+    description:
+      'Also answers for the master token and member credentials (`session` is then null). API keys and worker tokens are refused.',
+    response: z.looseObject({
+      principal: SessionPrincipal,
+      aal: z.number().int(),
+      session: ConsoleSession.nullable(),
+      secondFactorRequired: z
+        .boolean()
+        .describe('True while this session still needs `POST /api/v1/auth/verify`.'),
+      secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe('True while the policy confines this session to second-factor enrollment.'),
+    }),
+  },
+  'GET /api/v1/auth/sessions': {
+    summary: "List the caller's active console sessions",
+    response: z.array(ConsoleSession),
+  },
+  'DELETE /api/v1/auth/sessions/:id': {
+    summary: "Revoke one of the caller's console sessions",
+    response: z.looseObject({ id: z.string(), revoked: z.literal(true) }),
+  },
+  'POST /api/v1/auth/sessions/revoke-others': {
+    summary: 'Revoke every other console session of the caller',
+    response: z.looseObject({ revoked: z.number().int() }),
+  },
+  // ------------------------------------------------------- second factor
+  'POST /api/v1/auth/verify/options': {
+    summary: 'Get a passkey challenge',
+    description:
+      'Console session only. `purpose: "sign_in"` is for a pending session (409 ' +
+      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session: ' +
+      'with `action` and `resource` (both from an OF_STEP_UP_REQUIRED answer) to confirm that ' +
+      'protected action, without them to prove a passkey inline for removing a factor or ' +
+      'regenerating recovery codes. `action` and `resource` apply to `step_up` only, come ' +
+      'together and must name a cataloged action and a path one of its routes serves (400 ' +
+      'OF_STEP_UP_ACTION_INVALID). Returns WebAuthn ' +
+      "request options (user verification required) for the caller's passkeys and stores the " +
+      'challenge server-side, bound to this session, purpose, action and resource, for 5 ' +
+      'minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
+      '404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.',
+    body: verifyOptionsInput,
+    response: z.looseObject({
+      options: z.looseObject({}).describe('PublicKeyCredentialRequestOptionsJSON'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/verify': {
+    summary: 'Verify a second factor (sign-in or step-up)',
+    description:
+      'Session credential only. Without `purpose` (or `purpose: "sign_in"`), for a session whose ' +
+      'sign-in returned `secondFactorRequired: true`. ' +
+      'Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), ' +
+      'an unused recovery code, or a passkey assertion (`{method: "passkey", response}`) answering ' +
+      'the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed ' +
+      'whatever the outcome, user verification is required, the origin and RP ID must match ' +
+      'CONSOLE_PUBLIC_ORIGIN, and a signature counter that does not rise (unless it stays zero) ' +
+      'is refused. On success the pending session is revoked and a new aal 2 ' +
+      'session with the same absolute expiry is returned with a new token, once. Every attempt is ' +
+      'counted before it is checked, per principal and client address (five in five minutes) and ' +
+      'per principal across all addresses (fifty an hour, then a lock of 15 minutes doubling to a ' +
+      'day, audited as `auth.second_factor.locked` and notified); past either, 429 ' +
+      'OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as ' +
+      '`auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key ' +
+      'material); codes are never recorded. ' +
+      'With `purpose: "step_up"`, `action` and `resource` (from an OF_STEP_UP_REQUIRED answer), ' +
+      'a verified session confirms one protected action: a passkey must answer the challenge ' +
+      'issued for that same action and resource. The session keeps its token; its step-up time ' +
+      'is renewed in place (opening the policy grace window), and for an action in `always` ' +
+      'mode a single-use `stepUpToken` is returned, valid for two minutes for this session, ' +
+      'action and resource only, to send as `x-openflare-step-up` when retrying the request. ' +
+      '409 OF_SECOND_FACTOR_NOT_ENROLLED for a principal without a factor. Audited as ' +
+      '`auth.step_up.succeeded` / `.failed`; repeated failures are rate limited as above and ' +
+      'notified (`auth.second_factor.repeated_failures`).',
+    body: verifyInput,
+    response: z.union([
+      z.looseObject({
+        token: z.string(),
+        principal: SessionPrincipal,
+        aal: z.literal(2),
+        session: ConsoleSession,
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+      z.looseObject({
+        purpose: z.literal('step_up'),
+        aal: z.number().int(),
+        action: z.string().nullable(),
+        resource: z.string().nullable(),
+        stepUpAt: timestamp,
+        stepUpToken: z
+          .string()
+          .regex(/^ofsu_[0-9a-f]{64}$/)
+          .optional()
+          .describe('Present for an action in `always` mode; shown once.'),
+        stepUpTokenExpiresAt: timestamp.optional(),
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+    ]),
+  },
+  'GET /api/v1/auth/member-api-keys': {
+    summary: 'List the calling member’s API keys',
+    response: z.looseObject({
+      keys: z.array(MemberApiKey),
+      policy: MemberApiKeyPolicy,
+      requiresPassword: z.boolean(),
+    }),
+  },
+  'POST /api/v1/auth/member-api-keys': {
+    summary: 'Create a member API key',
+    description:
+      'The plaintext `ofp_` token is returned once, by this call only. Members with a second factor need an aal-2 session (and step-up when policy requires it); members without a factor must re-enter their password.',
+    body: createMemberApiKeyInput,
+    status: 201,
+    response: z.looseObject({ key: MemberApiKey.extend({ token: z.string() }) }),
+  },
+  'DELETE /api/v1/auth/member-api-keys/:id': {
+    summary: 'Revoke one of the calling member’s API keys',
+    response: z.looseObject({ revoked: z.literal(true) }),
+  },
+  'GET /api/v1/auth/mfa': {
+    summary: "Describe the caller's second factors",
+    description:
+      'Console sessions, member credentials and the master token (which describes the admin).',
+    response: z.looseObject({
+      totp: z.looseObject({
+        enrolled: z.boolean(),
+        confirmedAt: timestamp,
+        pendingExpiresAt: timestamp.describe('Set while an unconfirmed enrollment is still valid.'),
+      }),
+      passkeys: z.looseObject({
+        available: z
+          .boolean()
+          .describe('False when CONSOLE_PUBLIC_ORIGIN is unset or unusable; see the message.'),
+        rpId: z.string().optional(),
+        origin: z.string().optional(),
+        unavailableReason: z.enum(['not_configured', 'invalid_origin']).optional(),
+        unavailableMessage: z.string().optional(),
+        max: z.number().int(),
+        items: z.array(Passkey),
+      }),
+      recoveryCodes: z.looseObject({ remaining: z.number().int() }),
+    }),
+  },
+  'POST /api/v1/auth/mfa/totp': {
+    summary: 'Start enrolling an authenticator app',
+    description:
+      'Console session only. Needs the current sign-in password (the console password for the ' +
+      'admin, the member credential for a member): 401 OF_REAUTH_FAILED otherwise, counted like a ' +
+      'second-factor attempt and audited as `auth.reauth.failed`. Issues a new secret, valid for ' +
+      '10 minutes until confirmed; calling again replaces a pending secret. One factor per ' +
+      'principal: 409 OF_MFA_ALREADY_ENROLLED once one is confirmed. The secret is returned here ' +
+      'only and stored sealed.',
+    body: totpEnrollInput,
+    status: 201,
+    response: z.looseObject({
+      secret: z.string().describe('Base32 secret, for manual entry.'),
+      otpauthUri: z.string().describe('`otpauth://totp/...` URI, for a QR code.'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/mfa/totp/confirm': {
+    summary: 'Confirm an authenticator app enrollment',
+    description:
+      'Console session only. Checks a code against the pending secret, then enables the factor, ' +
+      'replaces the calling session with a new aal 2 session (new token, same absolute expiry; ' +
+      'the old token stops working) and returns ten recovery codes, once, unless unused codes ' +
+      'already exist (issued with a passkey): then `recoveryCodes` is empty. Audited as ' +
+      '`auth.mfa.enrolled` and notified.',
+    body: totpConfirmInput,
+    response: z.looseObject({
+      enrolled: z.literal(true),
+      aal: z.literal(2),
+      recoveryCodes: z.array(z.string()),
+      token: z.string().describe('The new session token. The console keeps it in its cookie.'),
+      session: ConsoleSession,
+    }),
+  },
+  'DELETE /api/v1/auth/mfa/totp': {
+    summary: 'Remove the authenticator app',
+    description:
+      'Console session only; needs a current second-factor proof in the body (TOTP code, ' +
+      'recovery code, or a passkey assertion for a `step_up` challenge). When it was the last ' +
+      'factor, also deletes every recovery code, ends every other console session of the caller ' +
+      "and revokes MCP grants made from a member's bare credential; with a passkey left, nothing " +
+      'else changes. Audited as `auth.mfa.removed` and notified.',
+    body: secondFactorInput,
+    response: FactorRemoved,
+  },
+  'POST /api/v1/auth/mfa/recovery-codes': {
+    summary: 'Regenerate recovery codes',
+    description:
+      'Console session only; needs a current second-factor proof in the body (as for removal). ' +
+      'Replaces every recovery code with ten new ones, returned once. 404 when no factor is ' +
+      'enrolled. Audited as `auth.recovery_codes.regenerated`.',
+    body: secondFactorInput,
+    response: z.looseObject({ recoveryCodes: z.array(z.string()) }),
+  },
+  'POST /api/v1/auth/mfa/passkeys/options': {
+    summary: 'Start registering a passkey',
+    description:
+      'Console session only. Needs the current sign-in password, as for an authenticator app ' +
+      '(401 OF_REAUTH_FAILED, counted and audited). Returns WebAuthn creation options (user ' +
+      'verification required, resident key preferred, attestation `none`, EdDSA/ES256/RS256) for ' +
+      'the RP ID derived from CONSOLE_PUBLIC_ORIGIN; the challenge is stored server-side, bound to ' +
+      'this session, for 5 minutes. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not ' +
+      'configured; 409 OF_PASSKEY_LIMIT at 20 passkeys.',
+    body: passkeyRegistrationOptionsInput,
+    status: 201,
+    response: z.looseObject({
+      options: z.looseObject({}).describe('PublicKeyCredentialCreationOptionsJSON'),
+      expiresAt: timestamp,
+    }),
+  },
+  'POST /api/v1/auth/mfa/passkeys': {
+    summary: 'Register a passkey',
+    description:
+      'Console session only. Verifies the authenticator response against the stored challenge ' +
+      '(consumed whatever the outcome; 409 OF_PASSKEY_CHALLENGE_INVALID when missing, expired or ' +
+      'used) and CONSOLE_PUBLIC_ORIGIN (400 OF_PASSKEY_REGISTRATION_FAILED). The name is ' +
+      'required and unique per principal, ignoring case (409 OF_PASSKEY_NICKNAME_TAKEN). On ' +
+      'success the calling session is replaced by a new aal 2 session (new token returned once), ' +
+      'ten recovery codes are issued when none are left unused (otherwise `recoveryCodes` is ' +
+      "empty), and MCP grants made from a member's bare credential are revoked. Audited as " +
+      '`auth.mfa.enrolled` (passkey id and name only) and notified.',
+    body: passkeyRegisterInput,
+    response: z.looseObject({
+      enrolled: z.literal(true),
+      passkey: Passkey,
+      aal: z.literal(2),
+      recoveryCodes: z.array(z.string()),
+      token: z.string().describe('The new session token. The console keeps it in its cookie.'),
+      session: ConsoleSession,
+    }),
+  },
+  'PATCH /api/v1/auth/mfa/passkeys/:id': {
+    summary: 'Rename a passkey',
+    description:
+      "Console session only; the caller's own passkeys. Audited as `auth.mfa.renamed` with the " +
+      'old and new names. 409 OF_PASSKEY_NICKNAME_TAKEN when another passkey has the name.',
+    body: passkeyRenameInput,
+    response: Passkey,
+  },
+  'DELETE /api/v1/auth/mfa/passkeys/:id': {
+    summary: 'Remove a passkey',
+    description:
+      'Console session only; needs a current second-factor proof in the body (any passkey of ' +
+      'the caller for a `step_up` challenge, a TOTP code or a recovery code). As for removing ' +
+      'the authenticator app, the last factor also takes the recovery codes, the other sessions ' +
+      "and a member's credential-derived MCP grants with it; removing one of several does not. " +
+      'Audited as `auth.mfa.removed` and notified.',
+    body: secondFactorInput,
+    response: FactorRemoved,
+  },
+  'DELETE /api/v1/members/:login/mfa': {
+    summary: "Reset a member's second factor",
+    description:
+      "Master token only. Deletes the member's authenticator app, passkeys and recovery codes, " +
+      'revokes MCP grants made from the bare credential and ends every console session of that ' +
+      'member. Audited as `auth.mfa.reset`.',
+    response: z.looseObject({
+      login: z.string(),
+      totpRemoved: z.boolean(),
+      passkeysRemoved: z.number().int(),
+      recoveryCodesDeleted: z.number().int(),
+      sessionsRevoked: z.number().int(),
+    }),
+  },
   // ------------------------------------------------------------ audit log
   'GET /api/v1/audit-events': {
     summary: 'List audit events',
@@ -1181,6 +1951,34 @@ export const contracts: Record<string, OperationContract> = {
     body: reportAuditEventInput,
     status: 201,
     response: z.looseObject({ recorded: z.literal(true) }),
+  },
+  // ------------------------------------------------------------- step-up
+  'GET /api/v1/auth/step-up/actions': {
+    summary: 'List step-up actions',
+    description: 'Master token only. The action catalog grouped by category.',
+    response: z.looseObject({
+      categories: z.array(
+        z.looseObject({
+          id: z.enum(Object.keys(STEP_UP_CATEGORIES) as [string, ...string[]]),
+          label: z.string(),
+          actions: z.array(StepUpAction),
+        })
+      ),
+    }),
+  },
+  'GET /api/v1/auth/step-up/policy': {
+    summary: 'Get the step-up policy',
+    description: 'Master token only. Without a stored policy the Recommended preset applies.',
+    response: StepUpPolicy,
+  },
+  'PUT /api/v1/auth/step-up/policy': {
+    summary: 'Update the step-up policy',
+    description:
+      'Master token only. Omitted fields keep their value; `preset` resets every action mode ' +
+      'before `actions` applies. Unknown action ids, and `off` for an always-protected action, ' +
+      'are rejected with 400. Audited as `auth.policy.updated` with a before/after diff.',
+    body: stepUpPolicyUpdateInput,
+    response: StepUpPolicy,
   },
   // ------------------------------------------------------ forge connections
   'GET /api/v1/git-deploy/connections': {
@@ -1204,6 +2002,16 @@ export const contracts: Record<string, OperationContract> = {
     description: 'With `rotateWebhookSecret: true` the new `webhookSecret` is returned once.',
     body: patchGitConnectionInput,
     response: z.looseObject({ connection: GitConnection, webhookSecret: z.string().optional() }),
+  },
+  'GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview': {
+    summary: 'Preview app build detection for a GitHub repository',
+    description:
+      'Reads the selected branch tree and the detector allowlist through the GitHub App installation. ' +
+      'No clone, checkout or build job runs; a repository with a Dockerfile also returns its ' +
+      'final-stage `EXPOSE` port as `portHint`. The team must already use the installation through ' +
+      'a repository binding.',
+    query: gitDetectionPreviewQuery,
+    response: GitDetectionPreview,
   },
   // -------------------------------------------------------- notifications
   'GET /api/v1/notifications/event-types': {
@@ -1345,6 +2153,17 @@ export const contracts: Record<string, OperationContract> = {
       preview: Preview.nullable(),
     }),
   },
+  'POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads': {
+    summary: 'Upload a compressed container build context',
+    description:
+      'Accepts a gzip-compressed tar stream. The plane stores it in the short-lived build-context object store under a server-minted key; this slice does not yet enqueue builds.',
+    rawBody: {
+      contentType: 'application/gzip',
+      description: 'gzip-compressed tar build context, capped by the plane upload limit',
+    },
+    status: 201,
+    response: ContainerUpload,
+  },
   // ----------------------------------------------------------- containers
   [`GET ${C}`]: {
     summary: 'List standalone containers',
@@ -1365,6 +2184,68 @@ export const contracts: Record<string, OperationContract> = {
         })
       ),
       publicTcp: z.boolean(),
+    }),
+  },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/import`]: {
+    summary: 'Fold a compose file and preview per-service changes',
+    description:
+      'Parses and normalizes compose into standalone container services. Blocking issues are returned instead of dropping unsupported keys. The response includes an HMAC revision of the exact compose text; deploying requires that revision.',
+    body: composeImportInput,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          action: z.enum(['create', 'conflict']),
+          changes: z.array(
+            z.looseObject({ field: z.string(), from: z.unknown(), to: z.unknown() })
+          ),
+          service: z.looseObject({}),
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(
+        z.looseObject({
+          severity: z.enum(['error', 'warning']),
+          code: z.string(),
+          service: z.string().optional(),
+          path: z.string(),
+          message: z.string(),
+        })
+      ),
+      canDeploy: z.boolean(),
+    }),
+  },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
+    summary: 'Deploy a reviewed compose file',
+    description:
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create.',
+    body: composeDeployInput,
+    status: 201,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          container: Container,
+          deployment: ContainerDeployment,
+          revision,
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(z.looseObject({ severity: z.enum(['error', 'warning']), code: z.string() })),
     }),
   },
   [`POST ${C}`]: {
@@ -1429,6 +2310,12 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Stop exposing a public TCP port (host port enters a 24h cooldown)',
     response: deletedWithRevision,
   },
+  [`POST ${C}/:name/domains/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom container domain TLS state now',
+    description:
+      'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
+    response: TlsCheckResult,
+  },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
     response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
@@ -1443,5 +2330,69 @@ export const contracts: Record<string, OperationContract> = {
       deployment: ContainerDeployment,
       revision,
     }),
+  },
+  [`GET ${C}/:name/rollback/:deploymentId/plan`]: {
+    summary: 'Plan a container rollback and show the key-only environment diff',
+    response: z.looseObject({
+      plan: ContainerRollbackPlan,
+      envDiff: ContainerRollbackEnvDiff,
+    }),
+  },
+  [`POST ${C}/:name/rollback`]: {
+    summary: 'Roll back a container after confirming the exact plan and key-only diff',
+    body: rollbackContainerInput,
+    response: z.looseObject({
+      container: Container,
+      deployment: ContainerDeployment,
+      revision,
+    }),
+  },
+  [`PUT ${C}/:name/rollback-settings`]: {
+    summary: 'Set bounded rollback deployment retention',
+    body: rollbackRetentionInput,
+    response: z.looseObject({
+      rollbackRetention: z.number().int(),
+      prunedDeployments: z.number().int(),
+    }),
+  },
+  [`POST ${C}/:name/exec`]: {
+    summary: 'Run a mediated read-only fixed-template command in a container',
+    description:
+      'No shell and no arbitrary argv: `readFile`, `listDirectory`, or `postgresDump`. ' +
+      'Requires the cell `containerExec` capability. 409 `OF_CONTAINER_EXEC_UNSUPPORTED` / `_BUSY`. ' +
+      'Output is returned through the plane only, base64-encoded and truncation-aware.',
+    body: containerExecInput,
+    status: 202,
+    response: z.looseObject({ exec: ContainerExec }),
+  },
+  [`GET ${C}/:name/exec`]: {
+    summary: 'List recent mediated exec operations of a container',
+    description:
+      'Returns the 50 most recent operations without their output; read one operation to get its bounded output.',
+    response: z.looseObject({ execs: z.array(ContainerExecSummary) }),
+  },
+  [`GET ${C}/:name/exec/:execId`]: {
+    summary: 'Get a mediated exec operation and bounded output',
+    response: z.looseObject({ exec: ContainerExec }),
+  },
+  // ------------------------------------------------------- certificates
+  'GET /api/v1/certificates': {
+    summary: 'List certificates imported from a Traefik acme.json store',
+    description:
+      'Metadata only: certificate and private-key bytes are never returned by this operation.',
+    response: z.looseObject({
+      certificates: z.array(ListedCertificate),
+      renewalTakeoverDays: z.number().int(),
+    }),
+  },
+  'POST /api/v1/certificates/import': {
+    summary: 'Import certificates from a Traefik acme.json document',
+    description:
+      'The request body is the acme.json document itself, not a JSON wrapper. Add ' +
+      '`?dryRun=1` to validate and list what would be imported without writing. ' +
+      '`hostname` may be repeated (or `hostnames` supplied as a comma-separated list) ' +
+      'to declare hostnames that are being configured but have no stored row yet.',
+    query: importAcmeJsonQuery,
+    response: AcmeImportReport,
   },
 }

@@ -25,6 +25,23 @@ describe('useAction', () => {
     })
   })
 
+  it('displays the plane error id without losing the typed details', async () => {
+    const action = useAction()
+    await action.run(
+      async () => {
+        throw new ConsoleApiError(500, 'internal error', 'INTERNAL_ERROR', 'err_123')
+      },
+      { silent: true }
+    )
+    expect(action.error.value).toBe('internal error (errorId: err_123)')
+    expect(action.errorDetail.value).toEqual({
+      message: 'internal error',
+      code: 'INTERNAL_ERROR',
+      status: 500,
+      errorId: 'err_123',
+    })
+  })
+
   it('keeps untyped failures compatible without inventing a code or status', async () => {
     const action = useAction()
     await action.run(

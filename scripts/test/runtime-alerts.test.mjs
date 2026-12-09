@@ -19,7 +19,7 @@ test('VMRule carries the runtime alert groups', () => {
     'openflare-scale-to-zero',
   ])
   const rules = doc.spec.groups.flatMap((g) => g.rules ?? [])
-  assert.equal(rules.length, 8)
+  assert.equal(rules.length, 7)
   assert.ok(rules.every((r) => r.alert && r.expr))
   assert.ok(rules.some((r) => r.alert === 'OpenflareAlarmWakeSlow'))
 })

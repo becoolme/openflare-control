@@ -3,10 +3,21 @@
 How the in-panel upgrade system works, what it guarantees, what it honestly
 does not, and how to recover when something goes wrong.
 
+## Security advisories
+
+Release notes describe what changed; signed release advisories describe whether
+the version you run is affected by a known issue. The console shows banner/modal
+advisories and Settings lists them beside the upgrade action, including the
+release that fixes them. A missing, stale or invalid signed feed is reported as
+"advisory feed unavailable" and never blocks an upgrade.
+
+Publishing, schema and key rotation are documented in
+[`docs/security/release-advisories.md`](security/release-advisories.md).
+
 ## Architecture
 
 ```
-browser ──HTTPS + Basic auth──▶ console ──internal network + token──▶ updater ──▶ docker.sock
+browser ──HTTPS + session──▶ console ──internal network + token──▶ updater ──▶ docker.sock
                                     (no docker socket)               (never published)
 ```
 
@@ -17,7 +28,8 @@ The design deliberately does **not** follow the common pattern of mounting
   proxies a fixed small API (`status` / `check` / `start` / job polling /
   operator mode or channel switches) to the updater, injecting a server-side token the browser never sees.
   Mutations additionally require a custom header, so a cross-site form cannot
-  fire them with ambient Basic-auth credentials;
+  fire them with the ambient session cookie (which is also `SameSite=Strict`).
+  Only an administrator session may use them;
 - the **updater** is the only container with the Docker socket. It is never
   published on a host port, sits on a dedicated network no tenant container
   joins, and exposes only a fixed API — there is no endpoint that accepts a
@@ -64,6 +76,43 @@ closed instead of letting the updater guess which one Compose would use.
 The env file must be exposed through a **directory** bind mount. Bind-mounting
 the file itself is incorrect: atomic rename creates a new inode and a file
 bind mount would continue to show the old inode.
+
+## Terminal upgrades with ofctl
+
+`ofctl upgrade` is the terminal path to the same updater job the console uses.
+It does not implement a second upgrade: it starts a job through the updater's
+narrow API inside the updater container and streams the job log.
+
+```sh
+sudo ofctl upgrade                      # newest eligible release
+sudo ofctl upgrade --to vX.Y.Z          # explicit target
+sudo ofctl upgrade --channel rc         # switch channel, then upgrade
+sudo ofctl upgrade --enable-updater     # enable the update profile first
+```
+
+The updater's own admission, backup, required-config reconcile, digest
+verification and rollback semantics apply unchanged. If a console-triggered
+job is already active, the terminal request is refused with a clear message;
+if both start at once, the updater's start mutex leaves exactly one running.
+The command exits non-zero when the job ends `FAILED` or `INTERRUPTED`.
+
+The updater remains opt-in behind the `update` profile. Without it, `ofctl
+upgrade` explains how to enable it rather than inventing a direct-compose
+upgrade. After a successful upgrade, the installation is pinned to the target
+tag and the updater replaces the installed CLI with that tag's `ofctl` asset:
+it verifies the published sha256 and the signed sigstore bundle with the
+pinned cosign verifier, then atomically renames the verified bytes over the
+host file through a dedicated mount. Releases that publish no CLI asset (rc
+releases do not) are skipped.
+
+If replacement fails, the platform upgrade still succeeds and the reason is
+written to the job log. `ofctl --version` then reports the old embedded tag,
+and `ofctl upgrade` keeps its existing mismatch notice as the fallback until
+an operator installs the matching CLI. The path is recorded as
+`OPENFLARE_OFCTL_PATH` in the deployment env (default
+`/usr/local/bin/ofctl`). The unsigned-release escape hatch never applies to
+this replacement: the CLI runs as root on the host, so it is only replaced
+with a verified signature.
 
 ## Required-config manifest and reconcile gate
 
@@ -494,6 +543,66 @@ and log state explicitly whether the rollback completed:
   upgrade and rollback of adjacent releases. A release that cannot satisfy
   this must document a manual migration gate.
 
+## Operator-triggered rollback
+
+The automatic rollback above runs only inside a failed upgrade job. An
+operator can also roll back an already-completed upgrade through the same
+updater job machinery. The endpoint requires the same bearer token as every
+other updater endpoint and is never published on a host port:
+
+```text
+POST /v1/rollback
+{
+  "targetVersion": "vX.Y.Z",
+  "confirmTarget": "vX.Y.Z"
+}
+```
+
+This is deliberately not a general downgrade channel. Admission is:
+
+- the target must be the release recorded by the **latest succeeded update
+  job** as its previous version — the updater never accepts an arbitrary older
+  tag, and the version must be one the update job itself upgraded from;
+- the deployment must still be pinned to that update job's target version.
+  After an operator rollback, or after a manual move to another release, the
+  recorded rollback point no longer describes the deployment and the request
+  is refused;
+- `confirmTarget` must exactly match `targetVersion`;
+- another update, rollback or configuration job must not be active, and an
+  unacknowledged interrupted newest job blocks the request exactly as it
+  blocks an upgrade;
+- the plane schema must not have moved. The plane applies
+  `apps/plane/src/schema.sql` idempotently at boot, so the updater compares
+  that file between the two release tags. If it changed, the newer plane
+  applied database migrations after the previous release ran and the older
+  binary may not be schema-compatible: the request fails with
+  `ROLLBACK_REQUIRES_BACKUP` and points at the update job's pre-upgrade
+  Postgres dump (`<job-id>-postgres.sql.age`, or the plaintext
+  `<job-id>-postgres.sql` when age recipients are not configured). If the
+  tags cannot be compared, the request fails closed with
+  `ROLLBACK_SCHEMA_UNVERIFIED`.
+
+The request returns `202` with a `rollback` job. The job re-validates the same
+recorded evidence, re-pins `OPENFLARE_IMAGE_TAG` to the previous release,
+checks out that release tag, runs its reconcile hook, and recreates the
+control/runtime/console stages through the same stage helper and convergence
+gates as an upgrade. The previous release's job-scoped image digest evidence
+is restored to the canonical config-root record only after all services
+converge.
+
+Data is **never** restored automatically by this endpoint. The pre-upgrade
+backup exists for manual recovery: restore it only into a database of the
+matching version, as described in the runbook below. A failed rollback ends
+`FAILED` with `rollback.verified=false`, a step of `rollback`, and the backup
+location in its error; the job record remains authoritative about the
+incomplete convergence.
+
+The updater sidecar itself is not recreated by a rollback, matching automatic
+rollback's behavior. It keeps running the newer updater image while the rest
+of the deployment returns to the previous release; the image pin and the
+running sidecar therefore disagree until the updater is recreated manually or
+on a later release. `ofctl rollback` and a console action are later slices.
+
 ## Interrupted jobs and the acknowledgment gate
 
 If the updater process dies while a job is active — host reboot, daemon
@@ -841,6 +950,54 @@ host is never touched. Run it after changing anything in
 docker build -f apps/updater/Dockerfile -t openflare-updater:test .
 bash scripts/updater-drill.sh
 ```
+
+## Previous-release upgrade e2e
+
+The drill above proves the updater mechanics against synthetic releases. The
+previous-release suite proves the stack an operator actually runs survives a
+real release-to-release upgrade:
+
+```sh
+node scripts/e2e-upgrade.mjs --baseline <previous-tag> --candidate <candidate-tag>
+```
+
+It installs the baseline release from its published images, seeds data only
+through the public management API, then starts the upgrade through the real
+updater HTTP API and waits for the job to finish:
+
+- team, team member credential and a scoped API key;
+- a Worker with a variable, a worker secret, and KV, D1 and R2 bindings;
+- a custom hostname row;
+- D1 and object-store probe rows written through the cell.
+
+Before and after the upgrade it captures the same stable snapshot and fails
+with an explicit diff when anything did not survive: API resources, the member
+and API-key credentials, secret ciphertext, KV/D1/R2 values, the Worker ingress
+response, row counts/checksums of the seeded tables, and audit-log continuity.
+It also asserts that every release-train container converged to the candidate
+image digest and that the updater left a Postgres backup/rollback point under
+its `/state/backups` volume.
+
+Every release publishes `upgrade-fixture.json` next to `image-digests.txt`, so
+a replay uses the exact compose model, configuration manifest, env template and
+digest evidence from that tag. Older tags without the asset are resolved from
+the tagged checkout plus `image-digests.txt`; see
+[`tests/upgrade/README.md`](../tests/upgrade/README.md).
+
+`.github/workflows/upgrade-e2e.yml` runs on successful release publication and
+nightly on `main`, upgrading the two previous stable releases to the newest
+stable release. Releases are read from the GitHub releases API: only published,
+non-draft, non-prerelease releases that carry `image-digests.txt` are candidates
+or baselines, so an unpublished tag never becomes a test leg. Release-image runs
+for rc tags or branch builds are skipped. It never publishes. The survival comparator has a known-bad
+self-check in `scripts/test/upgrade-survival.test.mjs`: a dropped row, changed
+secret, missing object or reset audit log must fail the suite.
+
+Still outside this first slice: container workloads with volumes, public TCP
+ports, Traefik routers and issued certificates for custom domains, scheduled
+backups and notification channels. Those resource families need their own
+public-API seed and survival assertions before they can be added to the same
+snapshot.
 
 ## Current integration boundary
 

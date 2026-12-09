@@ -1,9 +1,7 @@
-import { createHash } from 'node:crypto'
-import type { Context, Hono } from 'hono'
+import type { Hono } from 'hono'
 import { z } from 'zod'
-import { OfControlError } from 'openflare-control'
 import { AUDIT_ACTOR_KINDS, AUDIT_OUTCOMES, recordAudit } from '../audit.js'
-import { type AdminDeps, parse, readJson } from './context.js'
+import { type AdminDeps, parse, readJson, requireMasterToken } from './context.js'
 
 /**
  * Audit log read API (docs/security/audit-log.md). Master token only — like
@@ -236,29 +234,19 @@ function exportStream(deps: AdminDeps, q: ListQuery, format: 'csv' | 'json'): Re
   })
 }
 
-function requireMaster(c: Context, deps: AdminDeps): void {
-  const header = c.req.header('authorization') ?? ''
-  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
-  const a = createHash('sha256').update(token).digest()
-  const b = createHash('sha256')
-    .update(deps.adminToken ?? '')
-    .digest()
-  // An MCP session delegating the master credential still reads only through
-  // its own identity check above; the token comparison is the gate.
-  if (!deps.adminToken || !a.equals(b)) {
-    throw new OfControlError(
-      403,
-      'The audit log requires the master admin token',
-      'OF_AUDIT_MASTER_ONLY'
-    )
-  }
-}
-
 export function registerAudit(app: Hono, deps: AdminDeps): void {
   // Hard master-token gate, independent of the scope matrix (where
   // `audit-events` is also a master-only segment).
   app.use('/api/v1/audit-events', async (c, next) => {
-    requireMaster(c, deps)
+    // An MCP session delegating the master credential still reads only
+    // through its own identity check above; the master-principal flag is the
+    // gate.
+    requireMasterToken(
+      c,
+      deps,
+      'OF_AUDIT_MASTER_ONLY',
+      'The audit log requires the master admin token'
+    )
     await next()
   })
 

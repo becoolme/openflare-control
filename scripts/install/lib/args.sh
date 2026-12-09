@@ -46,16 +46,32 @@ Common options:
   --enable-standalone-containers | --disable-standalone-containers
                                 opt-in long-running Standalone containers
                                 (own domains); requires --enable-containers
+  --trust-mode MODE             single-owner (default) or shared; shared keeps
+                                Standalone containers fail-closed on gVisor and
+                                enforced disk quotas
   --standalone-runtime RUNTIME  runsc (default) or runc; runc has no sandbox
                                 and is for single-owner hosts only
   --standalone-public-tcp-address ADDR
-                                opt-in public TCP for Standalone containers
-                                (e.g. databases): the IP or host name tenants
-                                dial; off while unset; pass '' to turn it off
+                                public TCP for Standalone containers (e.g.
+                                databases): the IP or host name tenants dial.
+                                A fresh Standalone install defaults it to the
+                                detected public IPv4; pass `off` to keep it
+                                disabled. --reconfigure keeps the stored value
+                                (empty means off), so pass this flag to enable
+                                it later
   --standalone-public-tcp-ports MIN-MAX
                                 host port pool (default 20000-20999, >= 1024)
   --reconfigure                 update non-secret configuration only; the
                                 requested release must equal the stored release
+                                (a runner-flag change first backs up every live
+                                standalone volume)
+  --host-change-backup MODE     stop (default) or live: back up standalone
+                                volumes with the app stopped at rest, or live
+  --skip-host-change-backup     skip that backup; requires confirmation and is
+                                called out in the final summary
+  --config FILE                 replay non-secret answers from FILE (dotenv
+                                syntax); secrets are refused and must come from
+                                the environment or an interactive prompt
   --repair-updater              repair only the updater container using this
                                 installer's embedded release tag, then exit
   --doctor | doctor             read-only post-install health report (DNS,
@@ -82,6 +98,11 @@ Advanced options:
   --acme-ca-certificates LIST   comma-separated host PEM paths copied into the
                                 installation for a private/test CA
   --acme-ca-server-name HOST    TLS server name override for a private/test CA
+  --import-acme-json PATH       import certificates from an existing Traefik
+                                acme.json after a successful install; the file
+                                is read-only input and is never modified
+  --import-acme-json-dry-run    report what --import-acme-json would import
+                                without storing certificates
   --traefik-log-level LEVEL     DEBUG, INFO, WARN, or ERROR (default WARN)
   --reserved-worker-labels LIST
   --backup-age-recipients LIST  comma-separated age public keys (age1... or
@@ -105,6 +126,9 @@ Advanced options:
 Environment-only advanced knobs:
   OF_PORT                      of-host loopback port (default 8080)
   WORKERS_DNS_PORT              worker-dns loopback port (default 15353)
+  OF_TLS_BIND                   Traefik 80/443 bind address. With Standalone
+                                containers this must be a specific local IPv4;
+                                unset auto-detects the primary egress address.
   OPENFLARE_SCALE_TO_ZERO       1 (default) or 0: hibernate idle tenants
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS
                                 idle milliseconds before hibernation (default 600000)
@@ -118,6 +142,9 @@ A different release is an upgrade/downgrade and is refused: use the updater so
 backup, staged rollout, digest recording, and rollback semantics apply. There
 is no force-reinstall flag; disaster recovery means backing up first and then
 deliberately moving/removing the existing env file before a fresh install.
+
+Operator subcommands are forwarded to ofctl: status, start, stop, restart,
+logs, upgrade, uninstall, doctor and repair-updater.
 USAGE
 }
 
@@ -133,12 +160,13 @@ installer_mark_environment_inputs() {
     OPENFLARE_ENABLE_CONTAINERS OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE
     OPENFLARE_CONTAINER_RUNTIME OPENFLARE_CONTAINER_ALLOW_RUNC_DEV
     OPENFLARE_ENABLE_STANDALONE_CONTAINERS OPENFLARE_STANDALONE_RUNTIME
+    OPENFLARE_TRUST_MODE
     OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS
     PLANE_RESERVED_WORKER_LABELS OPENFLARE_BACKUP_AGE_RECIPIENTS OPENFLARE_GITHUB_WEBHOOK_HOST OPENFLARE_GITHUB_APP_ID
     OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE OPENFLARE_GIT_RUNNER_ID OPENFLARE_GIT_RUNNER_COMMIT_STATUS
     OPENFLARE_GIT_BUILDER_EGRESS OPENFLARE_GIT_BUILDER_CPUS OPENFLARE_GIT_BUILDER_MEMORY
     OPENFLARE_GIT_BUILDER_PIDS_LIMIT OPENFLARE_GIT_BUILDER_TIMEOUT_MS OPENFLARE_GIT_VERIFY_PROBE
-    OF_PORT WORKERS_DNS_PORT OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
+    OF_PORT WORKERS_DNS_PORT OF_TLS_BIND OPENFLARE_SCALE_TO_ZERO OPENFLARE_SCALE_TO_ZERO_IDLE_MS
   )
 
   for var in "${tracked[@]}"; do
@@ -157,6 +185,8 @@ installer_init_defaults() {
   INSTALLER_VERBOSE=${OPENFLARE_INSTALLER_VERBOSE:-0}
   INSTALLER_NON_INTERACTIVE=${OPENFLARE_INSTALLER_NON_INTERACTIVE:-0}
   INSTALLER_RECONFIGURE=${OPENFLARE_RECONFIGURE:-0}
+  INSTALLER_HOST_CHANGE_BACKUP_MODE=${OPENFLARE_HOST_CHANGE_BACKUP_MODE:-stop}
+  INSTALLER_SKIP_HOST_CHANGE_BACKUP=${OPENFLARE_SKIP_HOST_CHANGE_BACKUP:-0}
   INSTALLER_REPAIR_UPDATER=${OPENFLARE_REPAIR_UPDATER:-0}
   INSTALLER_DOCTOR=${OPENFLARE_DOCTOR:-0}
   INSTALLER_STAGE=${OPENFLARE_INSTALLER_STAGE:-install}
@@ -169,6 +199,7 @@ installer_init_defaults() {
   INSTALLER_TRAEFIK_TRUSTED_IPS=()
 
   OPENFLARE_INSTALL_DIR=${OPENFLARE_INSTALL_DIR:-/opt/openflare}
+  OPENFLARE_OFCTL_PATH=${OPENFLARE_OFCTL_PATH:-/usr/local/bin/ofctl}
   OPENFLARE_REPO_URL=${OPENFLARE_REPO_URL:-https://github.com/becoolme/openflare-control.git}
   OPENFLARE_CONFIG_ROOT=${OPENFLARE_CONFIG_ROOT:-/var/lib/openflare}
   OPENFLARE_INSTALL_DOCKER=${OPENFLARE_INSTALL_DOCKER:-0}
@@ -183,7 +214,16 @@ installer_init_defaults() {
   OPENFLARE_CONTAINER_RUNTIME=${OPENFLARE_CONTAINER_RUNTIME:-runsc}
   OPENFLARE_CONTAINER_ALLOW_RUNC_DEV=${OPENFLARE_CONTAINER_ALLOW_RUNC_DEV:-0}
   OPENFLARE_ENABLE_STANDALONE_CONTAINERS=${OPENFLARE_ENABLE_STANDALONE_CONTAINERS:-0}
+  OPENFLARE_TRUST_MODE=${OPENFLARE_TRUST_MODE:-single-owner}
   OPENFLARE_STANDALONE_RUNTIME=${OPENFLARE_STANDALONE_RUNTIME:-runsc}
+  INSTALLER_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_STANDALONE_ENFORCE_DISK_QUOTA=0
+  INSTALLER_STORED_TRUST_MODE=''
+  INSTALLER_STORED_STANDALONE_RUNTIME=''
+  INSTALLER_STORED_STANDALONE_ENFORCE_DISK_QUOTA=''
+  INSTALLER_STORED_STANDALONE_RUNTIME_FALLBACK=0
+  INSTALLER_TRUST_SWITCH=none
+  INSTALLER_TRUST_RUNNER_FLAGS_UNCHANGED=0
   OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=${OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS:-}
   OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS=${OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS:-20000-20999}
   OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE=${OPENFLARE_GIT_RUNNER_WORKSPACE_SOURCE:-/var/lib/openflare-gitrunner/workspace}
@@ -197,11 +237,14 @@ installer_init_defaults() {
   OPENFLARE_GIT_VERIFY_PROBE=${OPENFLARE_GIT_VERIFY_PROBE:-public}
   OF_PORT=${OF_PORT:-8080}
   WORKERS_DNS_PORT=${WORKERS_DNS_PORT:-15353}
+  OF_TLS_BIND=${OF_TLS_BIND:-}
   OPENFLARE_SCALE_TO_ZERO=${OPENFLARE_SCALE_TO_ZERO:-1}
   OPENFLARE_SCALE_TO_ZERO_IDLE_MS=${OPENFLARE_SCALE_TO_ZERO_IDLE_MS:-600000}
   OPENFLARE_ACME_CA_SERVER=${OPENFLARE_ACME_CA_SERVER:-https://acme-v02.api.letsencrypt.org/directory}
   OPENFLARE_ACME_CA_CERTIFICATES=${OPENFLARE_ACME_CA_CERTIFICATES:-}
   OPENFLARE_ACME_CA_SERVER_NAME=${OPENFLARE_ACME_CA_SERVER_NAME:-}
+  OPENFLARE_IMPORT_ACME_JSON=${OPENFLARE_IMPORT_ACME_JSON:-}
+  OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=${OPENFLARE_IMPORT_ACME_JSON_DRY_RUN:-0}
   TRAEFIK_LOG_LEVEL=${TRAEFIK_LOG_LEVEL:-WARN}
   OPENFLARE_BACKUP_AGE_RECIPIENTS=${OPENFLARE_BACKUP_AGE_RECIPIENTS:-}
   PLANE_RESERVED_WORKER_LABELS=${PLANE_RESERVED_WORKER_LABELS:-console,api,www,mail,smtp,imap,pop,auth,admin,status,traefik,dashboard,hooks}
@@ -281,6 +324,8 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_ENABLE_STANDALONE_CONTAINERS=1 ;;
       --standalone-runtime|--standalone-runtime=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_RUNTIME=1 ;;
+      --trust-mode|--trust-mode=*)
+        INPUT_EXPLICIT_OPENFLARE_TRUST_MODE=1 ;;
       --standalone-public-tcp-address|--standalone-public-tcp-address=*)
         INPUT_EXPLICIT_OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS=1 ;;
       --standalone-public-tcp-ports|--standalone-public-tcp-ports=*)
@@ -307,6 +352,227 @@ installer_mark_cli_inputs() {
         INPUT_EXPLICIT_OPENFLARE_GIT_VERIFY_PROBE=1 ;;
     esac
   done
+}
+
+installer_set_config_input() {
+  local var_name=$1
+  local value=$2
+  printf -v "$var_name" '%s' "$value"
+  printf -v "INPUT_EXPLICIT_$var_name" '%s' 1
+}
+
+installer_config_bool_or_die() {
+  local key=$1
+  local value=$2
+  case $value in
+    0|1) ;;
+    *)
+      die_input 'E_CONFIG_FILE' \
+        "$key must be 0 or 1 in the answer file (got: $value)"
+      ;;
+  esac
+}
+
+# Apply one non-secret answer. Secrets are deliberately refused: an answer
+# file is easy to copy around, and tokens/passwords belong in the environment
+# or an interactive hidden prompt.
+installer_apply_config_key_or_die() {
+  local key=$1
+  local value=$2
+  case $key in
+    *TOKEN*|*PASSWORD*|*SECRET*|*PRIVATE*|*CREDENTIAL*|*_KEY|*_KEY_*)
+      die_input 'E_CONFIG_FILE' \
+        "answer file must not contain secret key $key; supply it through the environment or an interactive prompt"
+      ;;
+    OPENFLARE_VERSION|OPENFLARE_IMAGE_TAG)
+      installer_set_config_input OPENFLARE_VERSION "$value"
+      ;;
+    OPENFLARE_BASE_DOMAIN)
+      installer_set_config_input OPENFLARE_BASE_DOMAIN "$value"
+      ;;
+    OPENFLARE_WORKER_BASE_DOMAIN|WORKERS_DOMAIN)
+      installer_set_config_input OPENFLARE_WORKER_BASE_DOMAIN "$value"
+      ;;
+    OPENFLARE_CONSOLE_HOST|CONSOLE_HOST)
+      installer_set_config_input OPENFLARE_CONSOLE_HOST "$value"
+      ;;
+    OPENFLARE_API_HOST|PLANE_API_HOST)
+      installer_set_config_input OPENFLARE_API_HOST "$value"
+      ;;
+    OPENFLARE_ACME_EMAIL|OF_TLS_EMAIL)
+      installer_set_config_input OPENFLARE_ACME_EMAIL "$value"
+      ;;
+    OPENFLARE_ACME_CA_SERVER)
+      installer_set_config_input OPENFLARE_ACME_CA_SERVER "$value"
+      ;;
+    OPENFLARE_ACME_CA_CERTIFICATES)
+      installer_set_config_input OPENFLARE_ACME_CA_CERTIFICATES "$value"
+      ;;
+    OPENFLARE_ACME_CA_SERVER_NAME)
+      installer_set_config_input OPENFLARE_ACME_CA_SERVER_NAME "$value"
+      ;;
+    TRAEFIK_LOG_LEVEL)
+      installer_set_config_input TRAEFIK_LOG_LEVEL "$value"
+      ;;
+    OPENFLARE_PUBLIC_IPV4)
+      installer_set_config_input OPENFLARE_PUBLIC_IPV4 "$value"
+      INSTALLER_PUBLIC_IPV4_EXPLICIT=1
+      ;;
+    OPENFLARE_CREATE_DNS_RECORDS)
+      installer_config_bool_or_die "$key" "$value"
+      installer_set_config_input OPENFLARE_CREATE_DNS_RECORDS "$value"
+      ;;
+    OPENFLARE_ENABLE_UPDATER)
+      installer_config_bool_or_die "$key" "$value"
+      installer_set_config_input OPENFLARE_ENABLE_UPDATER "$value"
+      ;;
+    OPENFLARE_ENABLE_GIT_DEPLOY)
+      installer_config_bool_or_die "$key" "$value"
+      installer_set_config_input OPENFLARE_ENABLE_GIT_DEPLOY "$value"
+      ;;
+    OPENFLARE_ENABLE_CONTAINERS)
+      installer_config_bool_or_die "$key" "$value"
+      installer_set_config_input OPENFLARE_ENABLE_CONTAINERS "$value"
+      ;;
+    OPENFLARE_ENABLE_STANDALONE_CONTAINERS)
+      installer_config_bool_or_die "$key" "$value"
+      installer_set_config_input OPENFLARE_ENABLE_STANDALONE_CONTAINERS "$value"
+      ;;
+    OPENFLARE_CONTAINER_ALLOW_RUNC_DEV)
+      installer_config_bool_or_die "$key" "$value"
+      installer_set_config_input OPENFLARE_CONTAINER_ALLOW_RUNC_DEV "$value"
+      ;;
+    OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE)
+      installer_set_config_input OPENFLARE_CONTAINER_INTERCEPTOR_IMAGE "$value"
+      ;;
+    OPENFLARE_CONTAINER_RUNTIME)
+      installer_set_config_input OPENFLARE_CONTAINER_RUNTIME "$value"
+      ;;
+    OPENFLARE_STANDALONE_RUNTIME)
+      installer_set_config_input OPENFLARE_STANDALONE_RUNTIME "$value"
+      ;;
+    OPENFLARE_TRUST_MODE)
+      installer_set_config_input OPENFLARE_TRUST_MODE "$value"
+      ;;
+    OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS)
+      installer_set_config_input OPENFLARE_STANDALONE_PUBLIC_TCP_ADDRESS "$value"
+      ;;
+    OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS)
+      installer_set_config_input OPENFLARE_STANDALONE_PUBLIC_TCP_PORTS "$value"
+      ;;
+    OPENFLARE_CLOUDFLARE_EDGE_MODE)
+      OPENFLARE_EDGE_MODE_CHOICE=$value
+      ;;
+    OPENFLARE_REGISTRY)
+      installer_set_config_input OPENFLARE_REGISTRY "$value"
+      ;;
+    OPENFLARE_UPDATE_CHANNEL)
+      installer_set_config_input OPENFLARE_UPDATE_CHANNEL "$value"
+      ;;
+    OPENFLARE_UPDATER_URL)
+      installer_set_config_input OPENFLARE_UPDATER_URL "$value"
+      ;;
+    OPENFLARE_INSTALL_DIR)
+      installer_set_config_input OPENFLARE_INSTALL_DIR "$value"
+      ;;
+    OPENFLARE_CONFIG_ROOT)
+      installer_set_config_input OPENFLARE_CONFIG_ROOT "$value"
+      ;;
+    OPENFLARE_ENV_FILE)
+      installer_set_config_input OPENFLARE_ENV_FILE "$value"
+      INSTALLER_ENV_FILE_EXPLICIT=1
+      ;;
+    OPENFLARE_TRAEFIK_STATIC_CONFIG)
+      installer_set_config_input OPENFLARE_TRAEFIK_STATIC_CONFIG "$value"
+      INSTALLER_TRAEFIK_STATIC_EXPLICIT=1
+      ;;
+    OPENFLARE_TRAEFIK_DYNAMIC_DIR)
+      installer_set_config_input OPENFLARE_TRAEFIK_DYNAMIC_DIR "$value"
+      INSTALLER_TRAEFIK_DYNAMIC_EXPLICIT=1
+      ;;
+    OPENFLARE_BACKUP_AGE_RECIPIENTS)
+      installer_set_config_input OPENFLARE_BACKUP_AGE_RECIPIENTS "$value"
+      ;;
+    OPENFLARE_GITHUB_WEBHOOK_HOST)
+      installer_set_config_input OPENFLARE_GITHUB_WEBHOOK_HOST "$value"
+      ;;
+    OPENFLARE_GITHUB_APP_ID)
+      installer_set_config_input OPENFLARE_GITHUB_APP_ID "$value"
+      ;;
+    OPENFLARE_GIT_BUILDER_EGRESS)
+      installer_set_config_input OPENFLARE_GIT_BUILDER_EGRESS "$value"
+      ;;
+    OPENFLARE_GIT_BUILDER_CPUS)
+      installer_set_config_input OPENFLARE_GIT_BUILDER_CPUS "$value"
+      ;;
+    OPENFLARE_GIT_BUILDER_MEMORY)
+      installer_set_config_input OPENFLARE_GIT_BUILDER_MEMORY "$value"
+      ;;
+    OPENFLARE_GIT_BUILDER_PIDS_LIMIT)
+      installer_set_config_input OPENFLARE_GIT_BUILDER_PIDS_LIMIT "$value"
+      ;;
+    OPENFLARE_GIT_BUILDER_TIMEOUT_MS)
+      installer_set_config_input OPENFLARE_GIT_BUILDER_TIMEOUT_MS "$value"
+      ;;
+    OPENFLARE_GIT_VERIFY_PROBE)
+      installer_set_config_input OPENFLARE_GIT_VERIFY_PROBE "$value"
+      ;;
+    PLANE_RESERVED_WORKER_LABELS)
+      installer_set_config_input PLANE_RESERVED_WORKER_LABELS "$value"
+      ;;
+    OF_PORT)
+      installer_set_config_input OF_PORT "$value"
+      ;;
+    WORKERS_DNS_PORT)
+      installer_set_config_input WORKERS_DNS_PORT "$value"
+      ;;
+    OF_TLS_BIND)
+      installer_set_config_input OF_TLS_BIND "$value"
+      ;;
+    OPENFLARE_SCALE_TO_ZERO)
+      installer_set_config_input OPENFLARE_SCALE_TO_ZERO "$value"
+      ;;
+    OPENFLARE_SCALE_TO_ZERO_IDLE_MS)
+      installer_set_config_input OPENFLARE_SCALE_TO_ZERO_IDLE_MS "$value"
+      ;;
+    *)
+      die_input 'E_CONFIG_FILE' "unknown answer-file key: $key"
+      ;;
+  esac
+}
+
+installer_apply_config_file_or_die() {
+  local file=$1
+  local line key value
+  [[ -f $file && -r $file ]] || \
+    die_input 'E_CONFIG_FILE' "answer file is not readable: $file"
+  [[ ! -L $file ]] || \
+    die_input 'E_CONFIG_FILE' "refusing symlink answer file: $file"
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line%$'\r'}
+    [[ $line =~ ^[[:space:]]*$ ]] && continue
+    [[ $line =~ ^[[:space:]]*# ]] && continue
+    if [[ $line =~ ^[[:space:]]*export[[:space:]]+ ]]; then
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+      line=${line#export}
+      line=$(printf '%s' "$line" | trim_dotenv_whitespace)
+    fi
+    [[ $line == *=* ]] || \
+      die_input 'E_CONFIG_FILE' "answer file line is not KEY=VALUE: $line"
+    key=${line%%=*}
+    value=${line#*=}
+    key=$(printf '%s' "$key" | tr -d '[:space:]')
+    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    value=$(strip_dotenv_inline_comment "$value")
+    value=$(printf '%s' "$value" | trim_dotenv_whitespace)
+    if [[ ${#value} -ge 2 && ${value:0:1} == '"' && ${value: -1} == '"' ]]; then
+      value=${value:1:${#value}-2}
+    elif [[ ${#value} -ge 2 && ${value:0:1} == "'" && ${value: -1} == "'" ]]; then
+      value=${value:1:${#value}-2}
+    fi
+    [[ -n $key ]] || die_input 'E_CONFIG_FILE' 'answer file has an empty key'
+    installer_apply_config_key_or_die "$key" "$value"
+  done <"$file"
 }
 
 installer_parse_args() {
@@ -443,6 +709,20 @@ installer_parse_args() {
       --acme-ca-server-name=*)
         OPENFLARE_ACME_CA_SERVER_NAME=${arg#*=}
         ;;
+      --import-acme-json)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_IMPORT_ACME_JSON=$1
+        ;;
+      --import-acme-json=*)
+        OPENFLARE_IMPORT_ACME_JSON=${arg#*=}
+        ;;
+      --import-acme-json-dry-run)
+        OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=1
+        ;;
+      --no-import-acme-json-dry-run)
+        OPENFLARE_IMPORT_ACME_JSON_DRY_RUN=0
+        ;;
       --traefik-log-level)
         shift
         (($#)) || die_usage 'E_CLI' "$arg requires a value"
@@ -530,6 +810,14 @@ installer_parse_args() {
         ;;
       --disable-standalone-containers)
         OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0
+        ;;
+      --trust-mode)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        OPENFLARE_TRUST_MODE=$1
+        ;;
+      --trust-mode=*)
+        OPENFLARE_TRUST_MODE=${arg#*=}
         ;;
       --standalone-runtime)
         shift
@@ -675,6 +963,25 @@ installer_parse_args() {
         ;;
       --reconfigure)
         INSTALLER_RECONFIGURE=1
+        ;;
+      --host-change-backup)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        INSTALLER_HOST_CHANGE_BACKUP_MODE=$1
+        ;;
+      --host-change-backup=*)
+        INSTALLER_HOST_CHANGE_BACKUP_MODE=${arg#*=}
+        ;;
+      --skip-host-change-backup)
+        INSTALLER_SKIP_HOST_CHANGE_BACKUP=1
+        ;;
+      --config)
+        shift
+        (($#)) || die_usage 'E_CLI' "$arg requires a value"
+        installer_apply_config_file_or_die "$1"
+        ;;
+      --config=*)
+        installer_apply_config_file_or_die "${arg#*=}"
         ;;
       --repair-updater)
         INSTALLER_REPAIR_UPDATER=1
