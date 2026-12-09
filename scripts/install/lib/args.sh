@@ -144,7 +144,7 @@ is no force-reinstall flag; disaster recovery means backing up first and then
 deliberately moving/removing the existing env file before a fresh install.
 
 Operator subcommands are forwarded to ofctl: status, start, stop, restart,
-logs, upgrade, uninstall, doctor and repair-updater.
+logs, upgrade, rollback, uninstall, doctor and repair-updater.
 USAGE
 }
 

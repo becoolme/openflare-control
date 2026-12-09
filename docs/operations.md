@@ -121,6 +121,7 @@ sudo ofctl install --non-interactive --config answers.env
 | `ofctl start / stop / restart [s]`                 | Compose with the installation's own config root, env file, profiles and overlay order, the same resolution the updater uses.                                                                                                                                           |
 | `ofctl logs [s] [-f] [--since T]`                  | The same resolution, read-only.                                                                                                                                                                                                                                        |
 | `ofctl upgrade`                                    | Delegates to the updater's own job and lock: no second upgrade implementation. Streams progress and exits non-zero on failure. Supports `--to TAG`, `--channel stable`, `--channel rc` and `--enable-updater`.                                                         |
+| `ofctl rollback [--to TAG]`                        | Delegates to the updater's operator-triggered rollback job. Reads its read-only admission preview, starts and streams the job, and exits non-zero on refusal or failure. `--to` must equal the recorded previous release; `--dry-run` runs the same preview.           |
 | `ofctl repair-updater`                             | The installer's `--repair-updater` path.                                                                                                                                                                                                                               |
 | `ofctl config get KEY`                             | Prints one non-secret configuration value from the authoritative env file. Secret keys are refused. `--json` prints `{"key":…,"value":…}`.                                                                                                                             |
 | `ofctl config set KEY VALUE`                       | Changes one non-secret value through the installer's `--reconfigure` path, then reconciles the stack. Secrets, the release pin and installation layout keys are refused.                                                                                               |
@@ -148,8 +149,8 @@ invocations without changing the host. Non-TTY input or `--json` never implies
 
 A release-packaged `ofctl` carries exactly one release tag. It refuses to
 drive an installation pinned to a different release, except for `upgrade`,
-`doctor` and `status`. To manage a differently pinned installation, run the
-`ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
+`rollback`, `doctor` and `status`. To manage a differently pinned installation,
+run the `ofctl` of that release, or run `ofctl upgrade --to <your-tag>`.
 
 A successful upgrade also replaces the installed CLI with the target release's
 `ofctl` asset after verifying its published sha256 and sigstore signature with

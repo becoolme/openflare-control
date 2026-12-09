@@ -238,7 +238,7 @@ installation_require_alignment_or_die() {
   [[ -n ${INSTALLATION_STORED_VERSION:-} ]] || return 0
   if [[ $INSTALLATION_STORED_VERSION != "$embedded" ]]; then
     die_input 'E_RELEASE_MISMATCH' \
-      "this ofctl is $embedded but the installation is pinned to $INSTALLATION_STORED_VERSION; only 'ofctl upgrade', 'ofctl doctor' and 'ofctl status' may run across releases. Run the ofctl that matches $INSTALLATION_STORED_VERSION, or upgrade the installation to $embedded"
+      "this ofctl is $embedded but the installation is pinned to $INSTALLATION_STORED_VERSION; only 'ofctl upgrade', 'ofctl rollback', 'ofctl doctor' and 'ofctl status' may run across releases. Run the ofctl that matches $INSTALLATION_STORED_VERSION, or upgrade the installation to $embedded"
   fi
 }
 
