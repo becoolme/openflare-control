@@ -956,6 +956,7 @@
       "container-upload-intake": ["containers", "teams"],
       "container-upload-detection-preview": ["containers"],
       "container-upload-build-enqueue": ["containers", "teams"],
+      "container-build-quotas": ["containers", "teams"],
       "container-rollback": ["containers"],
       "container-secret-reveal": ["containers"],
       "app-preview-settings": ["containers", "teams"],

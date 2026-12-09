@@ -27032,7 +27032,7 @@
       "patch": {
         "operationId": "patch_teams_by_teamId",
         "summary": "Update a team",
-        "description": "`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. `workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). `previewsMax` is a hard limit on concurrent live previews (Worker and app). `appPreviewsMax` is the lower app-only cap (zero disables app previews). `uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).",
+        "description": "`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. `workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). `previewsMax` is a hard limit on concurrent live previews (Worker and app). `appPreviewsMax` is the lower app-only cap (zero disables app previews). `uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads). `buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension.",
         "tags": [
           "teams"
         ],
@@ -27102,6 +27102,42 @@
                         "maximum": 10000
                       },
                       "uploadStorageBytes": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "buildConcurrency": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 2147483647
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "buildsMonth": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "buildMinutesMonth": {
                         "anyOf": [
                           {
                             "type": "integer",
@@ -34551,6 +34587,24 @@
                 "type": "number"
               },
               "uploadStorageBytes": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "buildConcurrency": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "buildsMonth": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "buildMinutesMonth": {
                 "type": [
                   "number",
                   "null"

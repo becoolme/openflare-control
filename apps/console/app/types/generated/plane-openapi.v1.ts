@@ -927,6 +927,9 @@ export type Team = {
     previewsMax?: number | null
     appPreviewsMax?: number
     uploadStorageBytes?: number | null
+    buildConcurrency?: number | null
+    buildsMonth?: number | null
+    buildMinutesMonth?: number | null
   }
 }
 

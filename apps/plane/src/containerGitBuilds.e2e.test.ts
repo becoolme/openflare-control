@@ -424,6 +424,51 @@ maybe('container git build contexts e2e', () => {
     expect(builds.rows[0].n).toBe(0)
   })
 
+  it('applies team build quotas to github handoffs but still replays an admitted build', async () => {
+    const name = 'git-quota'
+    await createContainer(name)
+    const stored = await putContext(name, tarGz({ Dockerfile: 'FROM scratch\n' }))
+    const base = {
+      teamId: team,
+      cellId: cell,
+      name,
+      uploadId: stored.body.data.uploadId,
+      commitSha: COMMIT,
+      runnerId: RUNNER_ID,
+    }
+    const setConcurrency = async (value: number | null) => {
+      const res = await call(app, 'PATCH', `/api/v1/teams/${team}`, {
+        quotas: { buildConcurrency: value },
+      })
+      expect(res.status).toBe(200)
+    }
+    // Earlier cases leave queued builds on this team; admit the first one
+    // explicitly, then close the team to new work.
+    await setConcurrency(100)
+    const first = await handoff(name, base)
+    expect(first.status).toBe(202)
+
+    await setConcurrency(0)
+    try {
+      // The same context and commit is the already-admitted build: replay it.
+      const replay = await handoff(name, base)
+      expect(replay.status).toBe(200)
+      expect(replay.body.data.buildId).toBe(first.body.data.buildId)
+
+      // A newer commit is new work and goes through quota admission, so the
+      // queued build is not superseded when the team is over quota.
+      const refused = await handoff(name, { ...base, commitSha: COMMIT_2 })
+      expect(refused.status).toBe(429)
+      expect(refused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+      const queued = await pool.query('select status from plane_image_builds where build_id=$1', [
+        first.body.data.buildId,
+      ])
+      expect(queued.rows[0].status).toBe('QUEUED')
+    } finally {
+      await setConcurrency(null)
+    }
+  })
+
   it('enforces the github source shape in the builds table', async () => {
     const name = 'git-shape'
     const created = await createContainer(name)

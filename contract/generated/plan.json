@@ -672,6 +672,93 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-build-quotas",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}",
+          "io": "body",
+          "fields": [
+            "quotas.buildConcurrency",
+            "quotas.buildsMonth",
+            "quotas.buildMinutesMonth"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production patchTeamInput zod schema in apps/plane/src/admin/teams.ts validates non-negative nullable limits and stores them on plane_team_quotas. apps/plane/src/containerUploads.e2e.test.ts patches explicit numbers, null platform defaults and zero-disabled values through the real HTTP route."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/teams",
+          "method": "GET",
+          "path": "/api/v1/teams",
+          "fields": [
+            "teams[].quotas.buildConcurrency",
+            "teams[].quotas.buildsMonth",
+            "teams[].quotas.buildMinutesMonth"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+        },
+        {
+          "operation": "GET /api/v1/teams/{teamId}",
+          "method": "GET",
+          "path": "/api/v1/teams/{teamId}",
+          "fields": [
+            "team.quotas.buildConcurrency",
+            "team.quotas.buildsMonth",
+            "team.quotas.buildMinutesMonth"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "mapTeam in apps/plane/src/admin/context.ts maps the nullable columns; apps/plane/src/containerUploads.e2e.test.ts reads the patched values through the team routes."
+        },
+        {
+          "operation": "PATCH /api/v1/teams/{teamId}",
+          "method": "PATCH",
+          "path": "/api/v1/teams/{teamId}",
+          "fields": [
+            "team.quotas.buildConcurrency",
+            "team.quotas.buildsMonth",
+            "team.quotas.buildMinutesMonth"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts patches every build quota field and verifies the returned quota mapping."
+        },
+        {
+          "operation": "POST /api/v1/teams",
+          "method": "POST",
+          "path": "/api/v1/teams",
+          "fields": [
+            "team.quotas.buildConcurrency",
+            "team.quotas.buildsMonth",
+            "team.quotas.buildMinutesMonth"
+          ],
+          "owner": "teams",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerUploads.e2e.test.ts creates the quota teams through the real route; a new quota row keeps all three columns null so the platform defaults apply."
+        }
+      ],
+      "file": "container-build-quotas.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-exec",
       "version": 1,
       "owner": "containers",
@@ -7805,7 +7892,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 3078,
+    "generatedCases": 3099,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -64048,6 +64135,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64092,6 +64182,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64136,6 +64229,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64187,6 +64283,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64238,6 +64337,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64289,6 +64391,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64339,6 +64444,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64389,6 +64497,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64437,6 +64548,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64485,6 +64599,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64536,6 +64653,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64587,6 +64707,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64638,6 +64761,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64688,6 +64814,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64738,6 +64867,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64786,6 +64918,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64834,6 +64969,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64889,6 +65027,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64944,6 +65085,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -64999,6 +65143,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65053,6 +65200,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65107,6 +65257,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65159,6 +65312,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65211,6 +65367,1203 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildConcurrency",
+      "derivedField": {
+        "path": "quotas.buildConcurrency",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 2147483647,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 2147483648,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildConcurrency",
+      "derivedField": {
+        "path": "quotas.buildConcurrency",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 2147483647,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildConcurrency",
+      "derivedField": {
+        "path": "quotas.buildConcurrency",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 2147483647,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 2147483647
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 2147483647
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildConcurrency",
+      "derivedField": {
+        "path": "quotas.buildConcurrency",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 2147483647,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildConcurrency",
+      "derivedField": {
+        "path": "quotas.buildConcurrency",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 2147483647,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildConcurrency",
+      "derivedField": {
+        "path": "quotas.buildConcurrency",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 2147483647,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildConcurrency.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildConcurrency",
+      "derivedField": {
+        "path": "quotas.buildConcurrency",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 2147483647,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildMinutesMonth",
+      "derivedField": {
+        "path": "quotas.buildMinutesMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 9007199254740992,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildMinutesMonth",
+      "derivedField": {
+        "path": "quotas.buildMinutesMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildMinutesMonth",
+      "derivedField": {
+        "path": "quotas.buildMinutesMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 9007199254740991
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 9007199254740991
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildMinutesMonth",
+      "derivedField": {
+        "path": "quotas.buildMinutesMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildMinutesMonth",
+      "derivedField": {
+        "path": "quotas.buildMinutesMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildMinutesMonth",
+      "derivedField": {
+        "path": "quotas.buildMinutesMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildMinutesMonth.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildMinutesMonth",
+      "derivedField": {
+        "path": "quotas.buildMinutesMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.above-max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildsMonth",
+      "derivedField": {
+        "path": "quotas.buildsMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max",
+        "value": 9007199254740992,
+        "expectReject": true,
+        "reason": "above-max"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "above-max"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.below-min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildsMonth",
+      "derivedField": {
+        "path": "quotas.buildsMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min",
+        "value": -1,
+        "expectReject": true,
+        "reason": "below-min"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "below-min"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.max",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildsMonth",
+      "derivedField": {
+        "path": "quotas.buildsMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max",
+        "value": 9007199254740991
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 9007199254740991
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.min",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildsMonth",
+      "derivedField": {
+        "path": "quotas.buildsMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min",
+        "value": 0
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": 0
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildsMonth",
+      "derivedField": {
+        "path": "quotas.buildsMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildsMonth",
+      "derivedField": {
+        "path": "quotas.buildsMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
+          "cpuMsMonth": 0,
+          "previewsMax": 0,
+          "requestsMonth": 0,
+          "uploadStorageBytes": 0,
+          "workersMax": 0
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PATCH_api_v1_teams_teamId.body.quotas.buildsMonth.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PATCH /api/v1/teams/{teamId}",
+      "operationPart": "body",
+      "path": "quotas.buildsMonth",
+      "derivedField": {
+        "path": "quotas.buildsMonth",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false,
+        "constraints": {
+          "numberFormat": "safeint",
+          "integer": true,
+          "minimum": 0,
+          "minimumInclusive": true,
+          "maximum": 9007199254740991,
+          "maximumInclusive": true
+        }
+      },
+      "base": {
+        "allowMemberContainerDeploy": true,
+        "name": "valid",
+        "plan": "valid",
+        "quotas": {
+          "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65266,6 +66619,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65321,6 +66677,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65376,6 +66735,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65430,6 +66792,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65484,6 +66849,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65536,6 +66904,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65588,6 +66959,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65643,6 +67017,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65698,6 +67075,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65753,6 +67133,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65807,6 +67190,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65861,6 +67247,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65913,6 +67302,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -65965,6 +67357,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66020,6 +67415,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66075,6 +67473,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66130,6 +67531,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66184,6 +67588,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66238,6 +67645,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66290,6 +67700,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66342,6 +67755,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66397,6 +67813,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66452,6 +67871,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66507,6 +67929,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66561,6 +67986,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66615,6 +68043,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66667,6 +68098,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66719,6 +68153,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66774,6 +68211,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66829,6 +68269,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66884,6 +68327,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66938,6 +68384,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -66992,6 +68441,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -67044,6 +68496,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -67096,6 +68551,9 @@
         "plan": "valid",
         "quotas": {
           "appPreviewsMax": 0,
+          "buildConcurrency": 0,
+          "buildMinutesMonth": 0,
+          "buildsMonth": 0,
           "cpuMsMonth": 0,
           "previewsMax": 0,
           "requestsMonth": 0,
@@ -245461,6 +246919,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "8aeeaba0baec2dfa1d076a893ea88c05b59d28b053b7faab088d3957e4bf5f16",
-  "planDigest": "555efc854b754e0df0f9f99cb314a2a43c4e6320dc25f1f778daee7fd0abf101"
+  "definitionsDigest": "94682e73a09e0c3bd990f7c9c7515ffc5681eb2631468771868426d6a7be00c3",
+  "planDigest": "d1269ab01be9eae7edbe786fd9b588167dd6c7ee2e209121d41547bfa8bb91e3"
 }

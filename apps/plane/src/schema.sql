@@ -2644,6 +2644,16 @@ alter table plane_team_quotas
 alter table plane_team_quotas
   add column if not exists upload_storage_bytes bigint check (upload_storage_bytes >= 0);
 
+-- Image-build execution quotas (§13.1). NULL means the platform default; zero
+-- disables builds for the team. Monthly counters are derived from terminal
+-- `plane_image_builds` rows rather than stored here.
+alter table plane_team_quotas
+  add column if not exists build_concurrency integer check (build_concurrency >= 0);
+alter table plane_team_quotas
+  add column if not exists builds_month integer check (builds_month >= 0);
+alter table plane_team_quotas
+  add column if not exists build_minutes_month integer check (build_minutes_month >= 0);
+
 -- One row per pull request preview lifetime. Terminal rows (CLOSED, EXPIRED,
 -- DELETED, ORPHANED) are kept for history; at most one live row exists per
 -- (binding, pull request). The preview Worker/container and its hostname are

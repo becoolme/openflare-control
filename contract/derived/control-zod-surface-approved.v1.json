@@ -10888,6 +10888,27 @@
           "defaulted": false
         },
         {
+          "path": "teams[].quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "teams[].quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "teams[].quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "teams[].quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
@@ -10981,6 +11002,27 @@
           "type": "number",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -14568,6 +14610,51 @@
           }
         },
         {
+          "path": "quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 2147483647,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "quotas.cpuMsMonth",
           "type": "number",
           "optional": true,
@@ -14678,6 +14765,27 @@
           "type": "number",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -26823,6 +26931,27 @@
           "type": "number",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {

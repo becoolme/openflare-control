@@ -97,6 +97,7 @@ export interface AppDeps {
     uploadMaxBytes?: number
     uploadTtlMs?: number
     uploadStorageBytes?: number
+    limits?: import('./buildLimits.js').BuildLimits
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
