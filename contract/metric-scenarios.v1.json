@@ -1890,7 +1890,7 @@
           "endpoint": "hostMetrics",
           "path": "series[].metric",
           "op": "match",
-          "value": "^(cpu_usage_ratio|mem_used_ratio|disk_used_ratio|load1)$",
+          "value": "^(cpu_usage_ratio|mem_used_ratio|disk_used_ratio|load1|plane_error_export_overflow_total)$",
           "proof": "event"
         },
         {
@@ -1968,7 +1968,7 @@
             {
               "path": "series[].metric",
               "op": "match",
-              "value": "^(cpu_usage_ratio|mem_used_ratio|disk_used_ratio|load1)$",
+              "value": "^(cpu_usage_ratio|mem_used_ratio|disk_used_ratio|load1|plane_error_export_overflow_total)$",
               "proof": "event"
             },
             {

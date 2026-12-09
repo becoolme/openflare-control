@@ -251,6 +251,23 @@ installer_acquire_install_lock() {
   # not after the installer has already dropped a lock into it.
   ensure_exclusive_dir "$OPENFLARE_CONFIG_ROOT" 0700 'config root'
 
+  # A command sequence that delegates back into the installer flow (ofctl
+  # upgrade --enable-updater runs a reconfigure and then keeps mutating) must
+  # hold one lock throughout. Re-entering the acquisition while this process
+  # already owns the lock is a no-op, not contention with itself.
+  if [[ -n ${INSTALLER_LOCK_DIR:-} ]]; then
+    local held=''
+    if [[ -d $INSTALLER_LOCK_DIR ]]; then
+      held=$(cat "$INSTALLER_LOCK_DIR/pid" 2>/dev/null || printf '')
+    elif [[ -f $INSTALLER_LOCK_DIR ]]; then
+      held=$(cat "$INSTALLER_LOCK_DIR" 2>/dev/null || printf '')
+    fi
+    if [[ $held == "$$" ]]; then
+      log_verbose "install lock already held by this process: $INSTALLER_LOCK_DIR"
+      return 0
+    fi
+  fi
+
   for attempt in 1 2; do
     # Atomic publish: the hard link creation is the single operation that both
     # claims the lock and publishes the holder pid. A peer either observes the
@@ -456,29 +473,21 @@ repair_profile_present() {
 repair_compose_command() {
   local target=$1
   shift
-  local compose_file="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.yml"
-  local -a cmd=(compose --project-directory "$OPENFLARE_INSTALL_DIR" --env-file "$OPENFLARE_ENV_FILE" -f "$compose_file")
 
-  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
-    local overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.containers.yml"
-    [[ -f $overlay ]] || \
-      die_input 'E_REPAIR_UPDATER_COMPOSE' "Containers is enabled but the checkout has no containers overlay: $overlay"
-    cmd+=(-f "$overlay")
-    if [[ $REPAIR_STANDALONE_CONTAINERS_ENABLED == 1 ]]; then
-      local standalone_overlay="$OPENFLARE_INSTALL_DIR/docker-compose.all-in-one.standalone-containers.yml"
-      [[ -f $standalone_overlay ]] || \
-        die_input 'E_REPAIR_UPDATER_COMPOSE' "Standalone containers is enabled but the checkout has no standalone overlay: $standalone_overlay"
-      cmd+=(-f "$standalone_overlay")
-    fi
-  fi
-  cmd+=(--profile update)
-  if [[ $REPAIR_CONTAINERS_ENABLED == 1 ]]; then
-    cmd+=(--profile containers)
-  fi
+  # Reuse the exact installation resolver the operator CLI and the updater
+  # use: base compose file, Containers/Standalone overlays in that order, and
+  # the update profile plus the Containers profile when the overlay is on.
+  INSTALLATION_INSTALL_DIR=$OPENFLARE_INSTALL_DIR
+  INSTALLATION_ENV_FILE=$OPENFLARE_ENV_FILE
+  INSTALLATION_ENABLE_CONTAINERS=$REPAIR_CONTAINERS_ENABLED
+  INSTALLATION_ENABLE_STANDALONE_CONTAINERS=$REPAIR_STANDALONE_CONTAINERS_ENABLED
+  INSTALLATION_PROFILES=update
+  installation_resolve_overlays_or_die
+  installation_compose_argv
 
   (
     export OPENFLARE_IMAGE_TAG=$target
-    installer_controlled_environment_exec 'OPENFLARE_IMAGE_TAG' docker "${cmd[@]}" "$@"
+    installation_compose_exec 'OPENFLARE_IMAGE_TAG' "$@"
   )
 }
 
@@ -604,15 +613,55 @@ installer_repair_updater_or_die() {
   log_info "updater repaired as $image in container $container; use the normal updater release train for the rest of the upgrade"
 }
 
-installer_main() {
+# Import certificates from the operator's existing Traefik acme.json after the
+# plane is healthy. The file is streamed on stdin: it never enters the release
+# checkout, the image, or host argv. The CLI uses the plane's own database and
+# at-rest key, so the result is identical to the management API.
+installer_import_acme_json_or_die() {
+  local path=${OPENFLARE_IMPORT_ACME_JSON:-}
+  [[ -n $path ]] || return 0
+  local -a args=(exec -T plane node /app/dist/importAcmeJson.js -)
+  if [[ -n ${OPENFLARE_CONSOLE_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_CONSOLE_HOST"); fi
+  if [[ -n ${OPENFLARE_API_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_API_HOST"); fi
+  if [[ -n ${OPENFLARE_GITHUB_WEBHOOK_HOST:-} ]]; then args+=(--hostname "$OPENFLARE_GITHUB_WEBHOOK_HOST"); fi
+  if [[ -n ${OPENFLARE_BASE_DOMAIN:-} ]]; then args+=(--hostname "$OPENFLARE_BASE_DOMAIN"); fi
+  if [[ -n ${OPENFLARE_WORKER_BASE_DOMAIN:-} ]]; then args+=(--hostname "$OPENFLARE_WORKER_BASE_DOMAIN"); fi
+  if [[ ${OPENFLARE_IMPORT_ACME_JSON_DRY_RUN:-0} == 1 ]]; then
+    args+=(--dry-run)
+  fi
+  if [[ ${INSTALLER_DRY_RUN:-0} == 1 ]]; then
+    log_info "dry-run: would stream $path into the plane and import matching certificates"
+    return 0
+  fi
+  local out="$INSTALLER_TMPDIR/acme-import.out"
+  local err="$INSTALLER_TMPDIR/acme-import.err"
+  if ! compose_command "${args[@]}" <"$path" >"$out" 2>"$err"; then
+    print_file_tail_sanitized "$err" 60 >&2 || true
+    die_unavailable 'E_ACME_IMPORT' \
+      'acme.json certificate import failed; the installation is otherwise complete — inspect the plane log and rerun with --import-acme-json'
+  fi
+  print_file_tail_sanitized "$out" 120 || true
+  log_info 'acme.json certificate import complete'
+}
+
+installer_run_install() {
   installer_init_core
   installer_init_defaults
   installer_parse_args "$@"
+  # A release-packaged build knows the exact release it belongs to. Use it
+  # when the operator did not pin one, so `ofctl install` from the one-line
+  # bootstrap needs no duplicated tag.
+  if [[ -z ${OPENFLARE_VERSION:-} && ${OPENFLARE_INSTALLER_RELEASE_TAG:-dev} != dev ]]; then
+    OPENFLARE_VERSION=$OPENFLARE_INSTALLER_RELEASE_TAG
+  fi
   installer_resolve_derived_paths
   # Doctor is read-only, so it runs before (and without) the install lock.
   if [[ ${INSTALLER_DOCTOR:-0} == 1 ]]; then
     installer_doctor_or_exit
   fi
+  # A Compose project with this fixed name but no installation env file is
+  # not ours. Refuse before taking the lock or touching the host.
+  installation_foreign_stack_guard_or_die
   installer_acquire_install_lock
   if [[ ${INSTALLER_REPAIR_UPDATER:-0} == 1 ]]; then
     installer_repair_updater_or_die
@@ -682,5 +731,17 @@ installer_main() {
   cloudflare_apply_wildcard_plan_or_die
   dns_validation_hook
   compose_start_install_or_die
+  installer_import_acme_json_or_die
   print_install_summary
+}
+
+# Compatibility entrypoint for install.sh: a recognised operator subcommand
+# forwards to ofctl; the historical flag-only invocation stays the install
+# flow, so existing docs and automation keep working unchanged.
+installer_main() {
+  if installer_ofctl_subcommand "${1:-}"; then
+    ofctl_main "$@"
+    return
+  fi
+  installer_run_install "$@"
 }

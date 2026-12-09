@@ -266,6 +266,30 @@ try {
     typeof initialized?.protocolVersion === 'string',
     'MCP initialize did not return a protocol version'
   )
+  assert(
+    typeof initialized?.instructions === 'string' &&
+      initialized.instructions.includes('untrusted data'),
+    'MCP initialize did not include prompt-injection guidance'
+  )
+
+  const tools = await mcpRpc(token.access_token, 'tools/list')
+  const toolNames = (tools?.tools ?? []).map((tool) => tool.name)
+  assert(toolNames.includes('search') && toolNames.includes('execute'), 'MCP tools are incomplete')
+  assert(toolNames.includes('access-request'), 'access-request tool is missing')
+
+  const resources = await mcpRpc(token.access_token, 'resources/list')
+  const guides = (resources?.resources ?? []).filter((resource) =>
+    resource.uri.startsWith('openflare://guides/')
+  )
+  assert(guides.length >= 5, `expected at least five guides, found ${guides.length}`)
+  const deploy = guides.find((resource) => resource.uri.endsWith('/deploy-worker'))
+  assert(deploy, 'deploy-worker guide is missing')
+  const guide = await mcpRpc(token.access_token, 'resources/read', { uri: deploy.uri })
+  const guideText = guide?.contents?.[0]?.text ?? ''
+  assert(
+    guideText.includes('Prompt-injection warning') && !guideText.includes('{{op:'),
+    'guide text is not rendered with injection guidance'
+  )
 
   const search = await mcpRpc(token.access_token, 'tools/call', {
     name: 'search',
@@ -294,7 +318,7 @@ try {
   )
 
   console.log(
-    'mcp-oauth-smoke: discovery, registration, S256 PKCE, audience binding, challenge and MCP denial checks passed'
+    'mcp-oauth-smoke: discovery, registration, S256 PKCE, audience binding, challenge, tools, guides and MCP denial checks passed'
   )
 } finally {
   if (token?.refresh_token && client?.client_id) {

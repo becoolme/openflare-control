@@ -520,6 +520,11 @@
           "key": "PUT /api/v1/backups/volumes/policies",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
+        },
+        {
+          "key": "PUT /api/v1/backups/volumes/{volumeId}/backups/{backupId}/protection",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         }
       ],
       "bindings": [],
@@ -565,6 +570,13 @@
         "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.null",
         "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.omit",
         "derived.operation.PUT_api_v1_backups_settings.body.scheduleHours.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeploy.wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.invalid-choice",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.null",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.beforeDeployMode.wrong-type",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.above-max",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.below-min",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.dailyAtUtc.max",
@@ -609,7 +621,10 @@
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].null",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].omit",
         "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].pattern-negative",
-        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type"
+        "derived.operation.PUT_api_v1_backups_volumes_policies.body.volumeIds[].wrong-type",
+        "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.null",
+        "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.omit",
+        "derived.operation.PUT_api_v1_backups_volumes_volumeId_backups_backupId_protection.body.protected.wrong-type"
       ]
     },
     {
@@ -995,6 +1010,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback/{deploymentId}/plan",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets",
           "schema": null,
           "typed": false
@@ -1020,6 +1040,16 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/deploy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/compose/import",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1033,6 +1063,11 @@
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
           "schema": null,
           "typed": false
+        },
+        {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/tls-check",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/verify",
@@ -1056,8 +1091,13 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/rollback-settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/secrets/{key}",
@@ -1142,13 +1182,33 @@
       "testDefinitions": [
         {
           "repo": "control",
+          "id": "compose-import-typed",
+          "source": "contract/definitions/compose-import-typed.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "container-exec",
           "source": "contract/definitions/container-exec.v1.json"
         },
         {
           "repo": "control",
+          "id": "container-pre-deploy-backups",
+          "source": "contract/definitions/container-pre-deploy-backups.v1.json"
+        },
+        {
+          "repo": "control",
           "id": "container-public-tcp-typed",
           "source": "contract/definitions/container-public-tcp-typed.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-rollback",
+          "source": "contract/definitions/container-rollback.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "tls-verification",
+          "source": "contract/definitions/tls-verification.v1.json"
         }
       ],
       "bindingScenarios": [],
@@ -1265,6 +1325,44 @@
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.null",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.omit",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name_public_ports_portName.body.confirmOpenToInternet.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.compose.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.confirm.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.environment.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.project.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_deploy.body.revision.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.compose.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.environment.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_compose_import.body.project.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.missing-image",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.missing-template",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers.body.root-union.mixed-branches",
@@ -1586,7 +1684,44 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.min-length",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.omit",
-        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.wrong-type"
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_public_ports.body.portName.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.activeDeploymentId.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.addedSince[].wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.frozenWins[].wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].pattern-negative",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.envDiff.removedSince[].wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.confirmation.mode.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.above-max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.below-min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.max-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.min-length",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.above-max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.below-min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.max",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.min",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_rollback_settings.body.retention.wrong-type"
       ]
     },
     {
@@ -1981,6 +2116,52 @@
         "derived.operation.PUT_api_v1_cells_cellId_d1_databases_databaseId_insights_settings.body.enabled.null",
         "derived.operation.PUT_api_v1_cells_cellId_d1_databases_databaseId_insights_settings.body.enabled.omit",
         "derived.operation.PUT_api_v1_cells_cellId_d1_databases_databaseId_insights_settings.body.enabled.wrong-type"
+      ]
+    },
+    {
+      "id": "domains-tls",
+      "owner": "domains-tls",
+      "api": [
+        {
+          "key": "GET /api/v1/cells/{cellId}/certificates",
+          "schema": null,
+          "typed": false
+        },
+        {
+          "key": "GET /api/v1/certificates",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "POST /api/v1/certificates/import",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        }
+      ],
+      "bindings": [],
+      "runtime": [],
+      "runtimeSchemas": [],
+      "inventory": [],
+      "conformance": [],
+      "metrics": [],
+      "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "domains-tls-typed",
+          "source": "contract/definitions/domains-tls-typed.v1.json"
+        }
+      ],
+      "bindingScenarios": [],
+      "parserCases": [
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.invalid-choice",
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.null",
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.omit",
+        "derived.operation.POST_api_v1_certificates_import.query.dryRun.wrong-type",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.above-max-length",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.max-length",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.null",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.omit",
+        "derived.operation.POST_api_v1_certificates_import.query.hostnames.wrong-type"
       ]
     },
     {
@@ -3879,8 +4060,21 @@
         "derived.operation.POST_api_v1_auth_verify.body.root-union.passkey-unknown-credential-type",
         "derived.operation.POST_api_v1_auth_verify.body.root-union.passkey-with-code",
         "derived.operation.POST_api_v1_auth_verify.body.root-union.recovery-code",
+        "derived.operation.POST_api_v1_auth_verify.body.root-union.step-up-malformed-action",
+        "derived.operation.POST_api_v1_auth_verify.body.root-union.step-up-passkey",
+        "derived.operation.POST_api_v1_auth_verify.body.root-union.step-up-relative-resource",
+        "derived.operation.POST_api_v1_auth_verify.body.root-union.step-up-resource-with-query",
+        "derived.operation.POST_api_v1_auth_verify.body.root-union.step-up-totp",
+        "derived.operation.POST_api_v1_auth_verify.body.root-union.step-up-unknown-purpose",
         "derived.operation.POST_api_v1_auth_verify.body.root-union.totp-code",
         "derived.operation.POST_api_v1_auth_verify.body.root-union.unknown-method",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.action.above-max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.action.below-min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.action.max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.action.null",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.action.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.action.pattern-negative",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.action.wrong-type",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.code.above-max-length",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.code.below-min-length",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.code.max-length",
@@ -3892,10 +4086,41 @@
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.method.null",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.method.omit",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.method.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.purpose.invalid-choice",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.purpose.null",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.purpose.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.purpose.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.above-max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.below-min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.null",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.pattern-negative",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-0.resource.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.action.above-max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.action.below-min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.action.max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.action.null",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.action.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.action.pattern-negative",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.action.wrong-type",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.method.invalid-choice",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.method.null",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.method.omit",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.method.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.purpose.invalid-choice",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.purpose.null",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.purpose.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.purpose.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.above-max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.below-min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.max-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.min-length",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.null",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.omit",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.pattern-negative",
+        "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.resource.wrong-type",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.response.authenticatorAttachment.invalid-choice",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.response.authenticatorAttachment.null",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.response.authenticatorAttachment.omit",
@@ -3952,10 +4177,25 @@
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.response.type.null",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.response.type.omit",
         "derived.operation.POST_api_v1_auth_verify.body.union-branch-1.response.type.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify_options.body.action.above-max-length",
+        "derived.operation.POST_api_v1_auth_verify_options.body.action.below-min-length",
+        "derived.operation.POST_api_v1_auth_verify_options.body.action.max-length",
+        "derived.operation.POST_api_v1_auth_verify_options.body.action.null",
+        "derived.operation.POST_api_v1_auth_verify_options.body.action.omit",
+        "derived.operation.POST_api_v1_auth_verify_options.body.action.pattern-negative",
+        "derived.operation.POST_api_v1_auth_verify_options.body.action.wrong-type",
         "derived.operation.POST_api_v1_auth_verify_options.body.purpose.invalid-choice",
         "derived.operation.POST_api_v1_auth_verify_options.body.purpose.null",
         "derived.operation.POST_api_v1_auth_verify_options.body.purpose.omit",
-        "derived.operation.POST_api_v1_auth_verify_options.body.purpose.wrong-type"
+        "derived.operation.POST_api_v1_auth_verify_options.body.purpose.wrong-type",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.above-max-length",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.below-min-length",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.max-length",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.min-length",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.null",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.omit",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.pattern-negative",
+        "derived.operation.POST_api_v1_auth_verify_options.body.resource.wrong-type"
       ]
     },
     {
@@ -6271,8 +6511,8 @@
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/tls-check",
-          "schema": null,
-          "typed": false
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
         },
         {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/verify",
@@ -6498,6 +6738,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "tls-verification",
+          "source": "contract/definitions/tls-verification.v1.json"
+        },
         {
           "repo": "runtime",
           "id": "runtime.ack.tailConsumers",

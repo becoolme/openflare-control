@@ -27,6 +27,7 @@ describe('errorResponse', () => {
         code: 'OF_RESOURCE_REFERENCED',
         message: 'Resource is still referenced; delete dependent resources first or retry',
       },
+      errorId: expect.stringMatching(/^err_/),
     })
   })
 
@@ -43,6 +44,7 @@ describe('errorResponse', () => {
     await expect(res.json()).resolves.toEqual({
       data: null,
       error: { code: 'INTERNAL_ERROR', message: 'internal error' },
+      errorId: expect.stringMatching(/^err_/),
     })
   })
 })

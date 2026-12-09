@@ -2,7 +2,7 @@ import type { Context, Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import type { Series, SeriesPoint } from '../metrics/types.js'
-import { type AdminDeps, isMaster, parse, readJson } from './context.js'
+import { type AdminDeps, isMaster, parse, readJson, requireMasterToken } from './context.js'
 import { teamRole } from './members.js'
 import { pgAlertStateStore } from '../metrics/alerts.js'
 import { recordAudit } from '../audit.js'
@@ -52,13 +52,12 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
   // Platform-admin surface: a scoped key or member session is authenticated by
   // the /api/v1/* middleware and then refused here.
   app.use('/api/v1/metrics/host', async (c, next) => {
-    if (!isMaster(c)) {
-      throw new OfControlError(
-        403,
-        'Host metrics require the master admin token',
-        'OF_METRICS_HOST_ADMIN_ONLY'
-      )
-    }
+    requireMasterToken(
+      c,
+      deps,
+      'OF_METRICS_HOST_ADMIN_ONLY',
+      'Host metrics require the master admin token'
+    )
     await next()
   })
 
@@ -78,6 +77,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
         'mem_available_bytes',
         'disk_total_bytes',
         'disk_free_bytes',
+        'plane_error_export_overflow_total',
       ],
       ...(q.node ? { match: { node: q.node } } : {}),
       from,
@@ -97,6 +97,7 @@ export function registerMetricsRoutes(app: Hono, deps: AdminDeps): void {
         ratioSeries('mem_used_ratio', s, find(memAvailable, s), (t, a) => 1 - a / t)
       ),
       ...pick('load1'),
+      ...pick('plane_error_export_overflow_total'),
       ...pick('disk_total_bytes').map((s) =>
         ratioSeries('disk_used_ratio', s, find(diskFree, s), (t, f) => 1 - f / t)
       ),

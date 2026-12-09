@@ -110,6 +110,13 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   // surface, so the virtual document used by MCP must deny it explicitly.
   'GET /api/v1/cells/:cellId/render-inputs': secretUnavailable,
 
+  // Imported certificate material: the cell endpoint returns private keys to
+  // the trusted materializer, and the import route accepts key material in the
+  // request but never returns it. The metadata listing is ordinary management.
+  'GET /api/v1/cells/:cellId/certificates': secretUnavailable,
+  'POST /api/v1/certificates/import': writeOnlySecretAllowed,
+  'GET /api/v1/certificates': reviewedAllowed,
+
   // Operations whose successful response can contain a persistent generated or
   // previously sealed integration/application secret. They remain available
   // through the management API, but not through an agent-facing tool bridge.
@@ -156,6 +163,7 @@ export const MCP_OPERATION_DECISIONS: Readonly<Record<string, McpOperationDecisi
   'GET /api/v1/backups/settings': reviewedAllowed,
   'PUT /api/v1/backups/settings': reviewedAllowed,
   'GET /api/v1/backups/volumes': reviewedAllowed,
+  'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': reviewedAllowed,
   'DELETE /api/v1/backups/volumes/policies': reviewedAllowed,
   'GET /api/v1/backups/volumes/:volumeId/history': reviewedAllowed,
   'GET /api/v1/backup-destinations': reviewedAllowed,
@@ -318,6 +326,7 @@ function decodedSegments(path: string): string[] | null {
     try {
       decoded.push(decodeURIComponent(segment))
     } catch {
+      // ignore: a malformed percent-encoding makes the path unmatched
       return null
     }
   }

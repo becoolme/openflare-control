@@ -16,7 +16,7 @@ import {
   testToken,
 } from './helpers.mjs'
 
-/** @param {{ claim?: unknown, failThrows?: boolean }} [options] */
+/** @param {{ claim?: unknown, failThrows?: boolean, commitStatus?: unknown }} [options] */
 function planeMock(options = {}) {
   /** @type {Record<string, unknown>[]} */
   const calls = []
@@ -62,6 +62,23 @@ function planeMock(options = {}) {
     async failJob(jobId, runnerId, failure) {
       calls.push({ type: 'fail', jobId, runnerId, failure })
       if (options.failThrows) throw new Error('plane unavailable')
+      return {}
+    },
+    /**
+     * @param {string} runnerId
+     * @param {readonly string[]} providers
+     */
+    async claimCommitStatus(runnerId, providers) {
+      calls.push({ type: 'claimCommitStatus', runnerId, providers })
+      return options.commitStatus ?? null
+    },
+    /**
+     * @param {string} statusId
+     * @param {string} runnerId
+     * @param {Record<string, unknown>} result
+     */
+    async finishCommitStatus(statusId, runnerId, result) {
+      calls.push({ type: 'finishCommitStatus', statusId, runnerId, result })
       return {}
     },
   }
@@ -217,17 +234,12 @@ test('successful execution claims once, transitions in order, completes with dep
   assert.equal(JSON.stringify(fixture.buildCalls[0]).includes(testInstallationToken), false)
   assert.equal(JSON.stringify(fixture.buildCalls[0]).includes(testToken), false)
   assert.equal(fixture.workspace.state.cleaned, 1)
-
-  const states = fixture.github.calls
-    .filter((call) => call.type === 'status')
-    .map((call) => {
-      const input = /** @type {Record<string, unknown>} */ (call.input)
-      return input.state
-    })
-  assert.deepEqual(states, ['pending', 'success'])
-  const pending = fixture.github.calls.find((call) => call.type === 'status')
-  const pendingInput = /** @type {Record<string, unknown>} */ (pending?.input)
-  assert.equal(pendingInput.targetUrl, 'https://console.example.test/workers/demo-worker')
+  // Commit statuses are owned by the plane outbox; job execution no longer
+  // writes to the forge inline.
+  assert.equal(
+    fixture.github.calls.some((call) => call.type === 'status'),
+    false
+  )
 })
 
 test('artifact validation receives the build environment so its failure text can mask build secrets', async () => {
@@ -434,22 +446,141 @@ test('continuous poll loop logs claim failures and backs off instead of tight-lo
   )
 })
 
-test('GitHub commit status errors are advisory and never replace the job failure boundary', async () => {
+test('commit status delivery claims one outbox row and writes the exact payload', async () => {
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'github',
+    installationId: '123456',
+    repoOwner: 'octo-org',
+    repoName: 'worker-repo',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'success',
+    description: 'deployment succeeded',
+    targetUrl: 'https://console.example.test/workers/demo-worker',
+  }
+  const github = githubMock()
+  const plane = planeMock({ commitStatus: delivery })
+  const fixture = serviceFixture({ plane, github })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: true, statusId: delivery.statusId })
+  assert.deepEqual(
+    fixture.github.calls.map((call) => call.type),
+    ['token', 'status']
+  )
+  const status = /** @type {Record<string, unknown>} */ (fixture.github.calls[1]?.input)
+  assert.equal(status.state, 'success')
+  assert.equal(status.context, 'openflare/git-deploy')
+  assert.equal(status.description, 'deployment succeeded')
+  assert.equal(status.targetUrl, 'https://console.example.test/workers/demo-worker')
+  const finish = /** @type {Record<string, any>} */ (
+    fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
+  )
+  assert.equal(finish?.result?.delivered, true)
+})
+
+test('commit status delivery failures are reported for retry, redacted, and never throw', async () => {
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'github',
+    installationId: '123456',
+    repoOwner: 'octo-org',
+    repoName: 'worker-repo',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'pending',
+    description: 'deployment queued',
+    targetUrl: null,
+  }
   const github = githubMock({ statusThrows: true })
-  const plane = planeMock({ claim: testJob() })
-  const fixture = serviceFixture({
-    plane,
-    github,
-    artifactPipeline: new UnimplementedArtifactPipeline(),
-  })
-  const result = await fixture.service.runOnce()
-  assert.equal(result.errorCode, 'ARTIFACT_DEPLOY_UNIMPLEMENTED')
+  const plane = planeMock({ commitStatus: delivery })
+  const fixture = serviceFixture({ plane, github })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: false, statusId: delivery.statusId })
+  const finish = /** @type {Record<string, any>} */ (
+    fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
+  )
+  assert.equal(finish?.result?.delivered, false)
+  assert.equal(JSON.stringify(finish?.result).includes(testInstallationToken), false)
   assert.equal(
     fixture.logger.entries.some(
-      (entry) =>
-        entry.level === 'warn' && entry.message.includes('GitHub commit status update failed')
+      (entry) => entry.level === 'warn' && entry.message.includes('commit status delivery failed')
     ),
     true
+  )
+})
+
+test('commit status delivery with an invalid repository shape fails permanently before minting a token', async () => {
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'github',
+    installationId: null,
+    repoOwner: 'octo-org',
+    repoName: '../../orgs/x',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'success',
+    description: 'deployment succeeded',
+    targetUrl: null,
+  }
+  const github = githubMock()
+  const plane = planeMock({ commitStatus: delivery })
+  const fixture = serviceFixture({ plane, github })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: false, statusId: delivery.statusId })
+  assert.deepEqual(fixture.github.calls, [])
+  const finish = /** @type {Record<string, any>} */ (
+    fixture.plane.calls.find((call) => call.type === 'finishCommitStatus')
+  )
+  assert.equal(finish?.result?.permanent, true)
+})
+
+test('commit status delivery uses the connection token handed out for a forge', async () => {
+  const forge = fakeForgeProvider()
+  const delivery = {
+    statusId: 'cs0123456789abcdef01234567',
+    provider: 'fakeforge',
+    repoOwner: 'group/sub',
+    repoName: 'app',
+    commitSha: testCommitSha,
+    context: 'openflare/git-deploy',
+    state: 'failure',
+    description: 'deployment failed: BUILD_FAILED',
+    targetUrl: null,
+    connection: {
+      connectionId: 'gc0123456789abcdef01234567',
+      baseUrl: 'https://git.example.test',
+      token: forge.token,
+      tokenUsername: null,
+    },
+  }
+  const fixture = serviceFixture({
+    plane: planeMock({ commitStatus: delivery }),
+    providers: new GitProviderRegistry([forge]),
+  })
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: true, delivered: true, statusId: delivery.statusId })
+  assert.deepEqual(
+    forge.calls.map((call) => call.type + (call.state ? `:${call.state}` : '')),
+    ['credential', 'status:failure']
+  )
+  assert.equal(
+    fixture.redactor.redact(`token ${forge.token}`).includes(forge.token),
+    false,
+    'the forge token is registered with the redactor'
+  )
+})
+
+test('commit status polling is skipped when commit status delivery is disabled', async () => {
+  const fixture = serviceFixture({
+    plane: planeMock({ commitStatus: { statusId: 'cs0123456789abcdef01234567' } }),
+  })
+  fixture.service.config.commitStatusEnabled = false
+  const result = await fixture.service.runCommitStatusOnce()
+  assert.deepEqual(result, { claimed: false })
+  assert.equal(
+    fixture.plane.calls.some((call) => call.type === 'claimCommitStatus'),
+    false
   )
 })
 
@@ -526,7 +657,7 @@ const fakeForgeJob = () =>
     repository: 'group/sub/app',
   })
 
-test('runner dispatches credentials, clone source and commit status through the job provider', async () => {
+test('runner dispatches credentials and clone source through the job provider', async () => {
   const forge = fakeForgeProvider()
   const plane = planeMock({ claim: fakeForgeJob() })
   /** @type {string | null} */
@@ -543,8 +674,8 @@ test('runner dispatches credentials, clone source and commit status through the 
   // GitHub is never consulted for a non-GitHub job.
   assert.deepEqual(fixture.github.calls, [])
   assert.deepEqual(
-    forge.calls.map((call) => call.type + (call.state ? `:${call.state}` : '')),
-    ['credential', 'status:pending', 'source', 'status:success']
+    forge.calls.map((call) => call.type),
+    ['credential', 'source']
   )
   assert.equal(fixture.cloneCalls[0]?.installationToken, forge.token)
   const source = /** @type {Record<string, unknown>} */ (fixture.cloneCalls[0]?.source)
@@ -571,7 +702,7 @@ test('the default registry routes legacy jobs without a provider field to GitHub
   assert.equal(result.outcome, 'succeeded')
   assert.deepEqual(
     fixture.github.calls.map((call) => call.type),
-    ['token', 'status', 'status']
+    ['token']
   )
   const source = /** @type {Record<string, unknown>} */ (fixture.cloneCalls[0]?.source)
   assert.equal(source.remote, 'https://github.com/octo-org/worker-repo.git')
@@ -593,36 +724,19 @@ const previewJob = (overrides = {}) =>
     ...overrides,
   })
 
-test('preview jobs fetch the pull request head ref and report under the preview context', async () => {
+test('preview jobs fetch the pull request head ref', async () => {
   const plane = planeMock({ claim: previewJob() })
   const fixture = serviceFixture({ plane })
   const result = await fixture.service.runOnce()
   assert.equal(result.outcome, 'succeeded')
   assert.equal(fixture.cloneCalls[0]?.fetchRef, 'refs/pull/7/head')
   assert.equal(fixture.cloneCalls[0]?.commitSha, testCommitSha)
-  const statuses = fixture.github.calls
-    .filter((call) => call.type === 'status')
-    .map((call) => /** @type {Record<string, unknown>} */ (call.input))
-  assert.deepEqual(
-    statuses.map((input) => [input.state, input.context]),
-    [
-      ['pending', 'openflare/preview'],
-      ['success', 'openflare/preview'],
-    ]
-  )
-  // The pending status links to the console; success links to the preview.
-  assert.equal(statuses[0]?.targetUrl, 'https://console.example.test/workers/demo-worker')
-  assert.equal(statuses[1]?.targetUrl, 'https://pr-7--demo-worker.preview.example.test/')
 })
 
-test('branch jobs keep the exact-sha fetch and the git-deploy status context', async () => {
+test('branch jobs keep the exact-sha fetch', async () => {
   const fixture = serviceFixture({ plane: planeMock({ claim: testJob() }) })
   await fixture.service.runOnce()
   assert.equal(fixture.cloneCalls[0]?.fetchRef, undefined)
-  const contexts = fixture.github.calls
-    .filter((call) => call.type === 'status')
-    .map((call) => /** @type {Record<string, unknown>} */ (call.input).context)
-  assert.deepEqual(contexts, ['openflare/git-deploy', 'openflare/git-deploy'])
 })
 
 test('previewOfJob only trusts a PR head ref and an https preview URL', () => {

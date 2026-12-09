@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   cidrError,
+  composeDiffValue,
+  composeImportApiPath,
   deploymentImage,
   normalizeStandaloneContainer,
   normalizeStandaloneRow,
@@ -23,6 +25,26 @@ import {
   type StandaloneContainer,
 } from '~/utils/standaloneContainers'
 import { readSecretList } from '~/composables/useStandaloneContainer'
+
+describe('compose import helpers', () => {
+  it('builds import and deploy paths under the team', () => {
+    expect(composeImportApiPath('cell 1', 'team/1', 'import')).toBe(
+      '/api/v1/cells/cell%201/teams/team%2F1/compose/import'
+    )
+    expect(composeImportApiPath('cell-1', 'team-1', 'deploy')).toBe(
+      '/api/v1/cells/cell-1/teams/team-1/compose/deploy'
+    )
+  })
+
+  it('renders diff values without losing structure', () => {
+    expect(composeDiffValue(null)).toBe('—')
+    expect(composeDiffValue('nginx:1')).toBe('nginx:1')
+    expect(composeDiffValue(3)).toBe('3')
+    expect(composeDiffValue([{ name: 'APP_ENV', value: 'prod' }])).toBe(
+      '[{"name":"APP_ENV","value":"prod"}]'
+    )
+  })
+})
 
 describe('standalone container validation', () => {
   it('flags an empty draft', () => {

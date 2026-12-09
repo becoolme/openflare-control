@@ -210,6 +210,18 @@ describe('OpenAPI management spec', () => {
     expect(create.requestBody.required).toBe(true)
     expect(create.responses['201']).toBeDefined()
     expect(create.responses.default).toEqual({ $ref: '#/components/responses/Error' })
+    const components = doc.components as {
+      responses: { Error: { content: { 'application/json': { schema: { $ref: string } } } } }
+      schemas: Record<string, { required: string[]; properties: Record<string, unknown> }>
+    }
+    const errorRef = components.responses.Error.content['application/json'].schema.$ref
+    expect(errorRef).toBe('#/components/schemas/Error')
+    const errorBody = components.schemas['Error']!
+    expect(errorBody.required).toContain('errorId')
+    expect(errorBody.properties.errorId).toMatchObject({
+      type: 'string',
+      pattern: '^err_[0-9a-f]{24}$',
+    })
     const schemas = (doc.components as { schemas: Record<string, unknown> }).schemas
     expect(Object.keys(schemas)).toEqual(expect.arrayContaining(['Team', 'Worker', 'Op']))
     // Every $ref resolves within the document.

@@ -241,11 +241,16 @@ validate_hidden_runtime_knobs_or_die() {
   fi
 }
 
+release_tag_is_valid() {
+  local tag=$1
+  [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] && \
+    ((${#tag} <= 128))
+}
+
 validate_release_tag_or_die() {
   local tag=$1
-  [[ $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]] || \
+  release_tag_is_valid "$tag" || \
     die_input 'E_RELEASE_TAG' 'OPENFLARE_VERSION must be an exact Docker-compatible semver release tag such as v0.7.4'
-  ((${#tag} <= 128)) || die_input 'E_RELEASE_TAG' 'OPENFLARE_VERSION is longer than the Docker tag limit'
 }
 
 validate_cloudflare_token_or_die() {
@@ -812,6 +817,32 @@ validate_sigstore_inputs_or_die() {
   fi
 }
 
+# The acme.json import is read-only input, but it carries private keys. Refuse
+# symlinks, require an absolute readable regular file, and bound the size so a
+# stray large file cannot be streamed into the plane container.
+validate_acme_import_input_or_die() {
+  local path=${OPENFLARE_IMPORT_ACME_JSON:-}
+  if [[ -z $path ]]; then
+    [[ ${OPENFLARE_IMPORT_ACME_JSON_DRY_RUN:-0} == 0 ]] || \
+      die_input 'E_ACME_IMPORT' '--import-acme-json-dry-run requires --import-acme-json PATH'
+    return 0
+  fi
+  [[ ${INSTALLER_STAGE:-install} == install ]] || \
+    die_input 'E_ACME_IMPORT' '--import-acme-json is only supported by the install stage'
+  validate_absolute_env_path_or_die OPENFLARE_IMPORT_ACME_JSON "$path"
+  [[ ! -L $path ]] || die_input 'E_ACME_IMPORT' 'OPENFLARE_IMPORT_ACME_JSON must not be a symlink'
+  [[ -f $path && -r $path ]] || \
+    die_input 'E_ACME_IMPORT' "acme.json is not a readable regular file: $path"
+  local bytes
+  bytes=$(wc -c <"$path" 2>/dev/null | tr -d '[:space:]' || true)
+  [[ $bytes =~ ^[0-9]+$ ]] || die_input 'E_ACME_IMPORT' "unable to size acme.json: $path"
+  ((bytes > 0)) || die_input 'E_ACME_IMPORT' 'acme.json must not be empty'
+  ((bytes <= 33554432)) || \
+    die_input 'E_ACME_IMPORT' 'acme.json exceeds the 32 MiB installer limit'
+  [[ $OPENFLARE_IMPORT_ACME_JSON_DRY_RUN == 0 || $OPENFLARE_IMPORT_ACME_JSON_DRY_RUN == 1 ]] || \
+    die_input 'E_ACME_IMPORT' 'OPENFLARE_IMPORT_ACME_JSON_DRY_RUN must be 0 or 1'
+}
+
 validate_input_configuration() {
   validate_modes_or_die
   validate_containers_inputs_or_die
@@ -953,6 +984,7 @@ validate_input_configuration() {
   validate_email_or_die "$OPENFLARE_ACME_EMAIL"
   validate_https_url_or_die OPENFLARE_ACME_CA_SERVER "$OPENFLARE_ACME_CA_SERVER"
   validate_acme_test_ca_inputs_or_die
+  validate_acme_import_input_or_die
 
   validate_cloudflare_token_or_die OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN "${OPENFLARE_CLOUDFLARE_ZONE_API_TOKEN:-}"
   validate_cloudflare_token_or_die OPENFLARE_CLOUDFLARE_DNS_API_TOKEN "${OPENFLARE_CLOUDFLARE_DNS_API_TOKEN:-}"

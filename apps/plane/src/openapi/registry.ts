@@ -9,14 +9,18 @@ import {
   secondFactorInput,
   totpConfirmInput,
   totpEnrollInput,
+  verifyInput,
   verifyOptionsInput,
 } from '../admin/mfa.js'
 import { STEP_UP_CATEGORIES, STEP_UP_MODES, STEP_UP_RISKS } from '../stepUp/catalog.js'
 import { REQUIRE_ENROLLMENT, STEP_UP_PRESETS, stepUpPolicyUpdateInput } from '../stepUp/policy.js'
 import { bindingRecordSchema } from '../admin/bindingSchema.js'
 import { addHostnameInput, defaultHostnameInput, workerEnvValueInput } from '../admin/config.js'
+import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import { exposePublicPortInput, updatePublicPortInput } from '../admin/standaloneContainers.js'
+import { rollbackContainerInput, rollbackRetentionInput } from '../containerRollbackPlanner.js'
+import { composeDeployInput, composeImportInput } from '../admin/standaloneContainers.js'
 import { containerExecInput } from '../containerExec.js'
 import { createFromTemplateInput } from '../containerTemplates.js'
 import { createGitConnectionInput, patchGitConnectionInput } from '../admin/gitConnections.js'
@@ -55,6 +59,7 @@ import {
   backupSettingsInput,
   volumeBackupPolicyDeleteInput,
   volumeBackupPolicyInput,
+  volumeBackupProtectionInput,
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
 import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
@@ -104,6 +109,60 @@ export const ApiKey = named(
     lastUsedAt: timestamp,
   }),
   'Operator API key metadata. The token hash is never returned.'
+)
+
+export const ListedCertificate = named(
+  'ListedCertificate',
+  z.looseObject({
+    fingerprint: z.string(),
+    resolver: z.string(),
+    hostnames: z.array(z.string()),
+    matchedHostnames: z.array(z.string()),
+    notBefore: z.string(),
+    notAfter: z.string(),
+    source: z.string(),
+    importedAt: z.string(),
+    updatedAt: z.string(),
+    renewalDue: z.boolean(),
+  }),
+  'Metadata for an imported certificate. Key bytes are never returned.'
+)
+
+export const AcmeImportReport = named(
+  'AcmeImportReport',
+  z.looseObject({
+    dryRun: z.boolean(),
+    renewalTakeoverDays: z.number().int(),
+    configuredHostnames: z.array(z.string()),
+    imported: z.array(
+      z.looseObject({
+        fingerprint: z.string(),
+        resolver: z.string(),
+        hostnames: z.array(z.string()),
+        matchedHostnames: z.array(z.string()),
+        notBefore: z.string(),
+        notAfter: z.string(),
+        renewalDue: z.boolean(),
+      })
+    ),
+    skipped: z.array(
+      z.looseObject({
+        code: z.string(),
+        message: z.string(),
+        resolver: z.string().nullable(),
+        declaredHostnames: z.array(z.string()),
+      })
+    ),
+    invalid: z.array(
+      z.looseObject({
+        code: z.string(),
+        message: z.string(),
+        resolver: z.string().nullable(),
+        declaredHostnames: z.array(z.string()),
+      })
+    ),
+  }),
+  'Result of an acme.json import; `imported` lists what was stored, or what a dry run would store.'
 )
 
 export const ConsoleSession = named(
@@ -235,7 +294,7 @@ export const VolumeBackup = named(
     volumeName: z.string(),
     containerName: z.string(),
     opId: z.string().nullable(),
-    kind: z.enum(['manual', 'scheduled']),
+    kind: z.enum(['manual', 'scheduled', 'pre-deploy']),
     status: z.enum(['PENDING', 'RUNNING', 'UPLOADING', 'DONE', 'FAILED', 'EXPIRED']),
     destinationId: z.string().nullable(),
     objectKey: z.string().nullable(),
@@ -251,6 +310,11 @@ export const VolumeBackup = named(
     startedAt: timestamp,
     finishedAt: timestamp,
     deletedAt: timestamp,
+    protected: z.boolean(),
+    protectedAt: timestamp,
+    protectedBy: z.string().nullable(),
+    payloadKind: z.string(),
+    payloadFacts: z.looseObject({}),
   }),
   'One container volume backup attempt. The archive is tar + zstd, age-encrypted.'
 )
@@ -262,6 +326,8 @@ export const VolumeBackupPolicy = named(
     intervalHours: z.number().int().nullable(),
     dailyAtUtc: z.number().int().nullable(),
     stopContainer: z.boolean(),
+    beforeDeploy: z.boolean(),
+    beforeDeployMode: z.enum(['always', 'image-major']),
     retentionCount: z.number().int(),
     retentionDays: z.number().int(),
     destinationId: z.string().nullable(),
@@ -493,6 +559,39 @@ export const Hyperdrive = named(
   'Hyperdrive configuration. The origin is masked and credentials are never returned.'
 )
 
+/** TLS verdict fields as embedded on hostname rows. Never-probed rows omit
+ * the whole field set rather than claiming a state. */
+const tlsHostnameFields = {
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable().optional(),
+  tlsError: z.string().nullable().optional(),
+  tlsErrorKind: z.string().nullable().optional(),
+  tlsCheckedAt: timestamp.optional(),
+  certExpiresAt: timestamp.optional(),
+  tlsActionRequired: z.boolean().optional(),
+  tlsNextRetryAt: timestamp.optional(),
+  tlsStale: z
+    .boolean()
+    .optional()
+    .describe(
+      'Only present when the sweep is enabled; true means the verdict is over three sweep intervals old.'
+    ),
+}
+
+const TlsCheckResult = z.looseObject({
+  hostname: z.string(),
+  cached: z
+    .boolean()
+    .describe('True when the stored verdict was fresh enough that no new handshake ran.'),
+  tlsStatus: z.enum(['ACTIVE', 'PENDING', 'FAILED']).nullable(),
+  tlsError: z.string().nullable(),
+  tlsErrorKind: z.string().nullable(),
+  tlsCheckedAt: timestamp,
+  certExpiresAt: timestamp,
+  tlsActionRequired: z.boolean(),
+  tlsNextRetryAt: timestamp,
+  tlsStale: z.boolean().optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -501,6 +600,7 @@ const ContainerHostname = z.looseObject({
   verification: z
     .looseObject({ name: z.string(), value: z.string(), expiresAt: timestamp })
     .optional(),
+  ...tlsHostnameFields,
 })
 
 export const ContainerPublicPort = named(
@@ -535,6 +635,7 @@ export const Container = named(
     environmentId: z.string(),
     status: z.string(),
     activeDeploymentId: z.string().nullable(),
+    rollbackRetention: z.number().int(),
     spec: z.looseObject({}).nullable(),
     hostnames: z.array(ContainerHostname),
     publicPorts: z.array(ContainerPublicPort),
@@ -564,7 +665,65 @@ export const ContainerDeployment = named(
     createdBy: z.string().nullable(),
     createdAt: timestamp,
     active: z.boolean(),
+    freezeState: z.enum(['legacy', 'frozen']),
+    imageDigest: z.string().nullable(),
+    envKeys: z.array(z.string()),
+    sourceCommit: z.string().nullable(),
     spec: z.looseObject({}),
+    tlsAudit: z
+      .looseObject({
+        version: z.number().int(),
+        status: z.enum(['ok', 'failed', 'unknown']),
+        error: z.string().nullable(),
+        checkedAt: z.string(),
+        hostnames: z.array(
+          z.looseObject({
+            hostname: z.string(),
+            status: z.string(),
+            error: z.string().nullable(),
+            errorKind: z.string().nullable(),
+            certExpiresAt: timestamp,
+            actionRequired: z.boolean(),
+          })
+        ),
+      })
+      .nullable()
+      .describe(
+        'Post-deploy TLS probe evidence; null when the container had no verified custom hostname or the audit has not completed yet.'
+      ),
+    preDeployBackups: z.array(
+      z.looseObject({
+        backupId: z.string(),
+        volumeId: z.string(),
+        status: z.string(),
+        bytes: z.number().int().nullable(),
+        sha256: z.string().nullable(),
+      })
+    ),
+  })
+)
+
+export const ContainerRollbackEnvDiff = named(
+  'ContainerRollbackEnvDiff',
+  z.looseObject({
+    frozenWins: z.array(z.string()),
+    removedSince: z.array(z.string()),
+    addedSince: z.array(z.string()),
+  }),
+  'Environment keys affected by rollback. Values are never exposed.'
+)
+
+export const ContainerRollbackPlan = named(
+  'ContainerRollbackPlan',
+  z.looseObject({
+    activeDeploymentId: z.string().nullable(),
+    targetDeploymentId: z.string(),
+    rollbackable: z.boolean(),
+    mode: z
+      .enum(['in-place', 'redeploy-pinned', 're-pull-digest', 'rebuild-from-commit'])
+      .nullable(),
+    reason: z.string().nullable(),
+    explanation: z.string(),
   })
 )
 
@@ -833,10 +992,17 @@ export const contracts: Record<string, OperationContract> = {
   'GET /api/v1/backups/volumes/:volumeId/history': {
     summary: 'List the backups of a container volume',
     description:
-      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read).',
+      'Successful, unpruned backups carry a 1-hour presigned `downloadUrl` (audited read). Each backup includes its payload facts and protection state.',
     response: z.looseObject({
       backups: z.array(VolumeBackup.extend({ downloadUrl: z.string().nullable() })),
     }),
+  },
+  'PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection': {
+    summary: 'Protect or unprotect one container volume backup',
+    description:
+      'A protected backup survives retention pruning. Only a successful, unpruned backup can be protected. Both changes are audited.',
+    body: volumeBackupProtectionInput,
+    response: z.looseObject({ backup: VolumeBackup }),
   },
   // ------------------------------------------------------------- metrics
   'GET /api/v1/metrics/alert-rules': {
@@ -912,6 +1078,10 @@ export const contracts: Record<string, OperationContract> = {
   },
   'PATCH /api/v1/teams/:teamId': {
     summary: 'Update a team',
+    description:
+      '`requestsMonth` and `cpuMsMonth` are advisory reporting thresholds and never reject a request. ' +
+      '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
+      '`previewsMax` is a hard limit on concurrent live previews.',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },
@@ -975,7 +1145,8 @@ export const contracts: Record<string, OperationContract> = {
   'POST /api/v1/cells/:cellId/workers': {
     summary: 'Create a worker',
     description:
-      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201.',
+      'With a `creationKey`, a retried request returns 200 and `resumed: true` instead of 201. ' +
+      'The team `workersMax` quota is enforced; a create that would exceed it returns 409 `OF_TEAM_QUOTA_WORKERS`.',
     body: createWorkerInput,
     status: 201,
     alsoStatus: [200],
@@ -995,7 +1166,12 @@ export const contracts: Record<string, OperationContract> = {
       defaultHostname: z.string().nullable(),
       bindings: z.array(z.looseObject({})),
       hostnames: z.array(
-        z.looseObject({ hostname: z.string(), status: z.string(), kind: z.string() })
+        z.looseObject({
+          hostname: z.string(),
+          status: z.string(),
+          kind: z.string(),
+          ...tlsHostnameFields,
+        })
       ),
     }),
   },
@@ -1088,6 +1264,12 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/hostnames/:hostname/verify`]: {
     summary: 'Verify a pending hostname',
     response: z.looseObject({ hostname: z.string(), status: z.string() }),
+  },
+  [`POST ${W}/hostnames/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom worker hostname TLS state now',
+    description:
+      'Runs the same locked probe+persist pipeline as the sweep. A fresh non-actionable verdict is returned cached; an actionable verdict is retried so retry-now performs a new handshake, at most once per 30-second per-host minimum interval (inside it the stored verdict is returned with `cached: true`). 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running; its verdict is persisted shortly. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
+    response: TlsCheckResult,
   },
   [`DELETE ${W}/hostnames/:hostname`]: {
     summary: 'Detach a hostname',
@@ -1262,6 +1444,13 @@ export const contracts: Record<string, OperationContract> = {
             '`POST /api/v1/auth/verify` and `POST /api/v1/auth/sign-out` until verified.'
         ),
       secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe(
+          'True when the step-up policy (`require_enrollment`) requires this principal to enroll ' +
+            'a second factor first: until it does, the session only reaches the session, ' +
+            'second-factor enrollment and sign-out routes (403 OF_ENROLLMENT_REQUIRED otherwise).'
+        ),
     }),
   },
   'POST /api/v1/auth/sign-out': {
@@ -1281,6 +1470,9 @@ export const contracts: Record<string, OperationContract> = {
         .boolean()
         .describe('True while this session still needs `POST /api/v1/auth/verify`.'),
       secondFactorMethods: SecondFactorMethods,
+      enrollmentRequired: z
+        .boolean()
+        .describe('True while the policy confines this session to second-factor enrollment.'),
     }),
   },
   'GET /api/v1/auth/sessions': {
@@ -1300,11 +1492,15 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Get a passkey challenge',
     description:
       'Console session only. `purpose: "sign_in"` is for a pending session (409 ' +
-      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session, ' +
-      'to prove a passkey for removing a factor or regenerating recovery codes. Returns WebAuthn ' +
+      'OF_SECOND_FACTOR_NOT_PENDING otherwise); `purpose: "step_up"` is for a verified session: ' +
+      'with `action` and `resource` (both from an OF_STEP_UP_REQUIRED answer) to confirm that ' +
+      'protected action, without them to prove a passkey inline for removing a factor or ' +
+      'regenerating recovery codes. `action` and `resource` apply to `step_up` only, come ' +
+      'together and must name a cataloged action and a path one of its routes serves (400 ' +
+      'OF_STEP_UP_ACTION_INVALID). Returns WebAuthn ' +
       "request options (user verification required) for the caller's passkeys and stores the " +
-      'challenge server-side, bound to this session and purpose, for 5 minutes; asking again ' +
-      'replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
+      'challenge server-side, bound to this session, purpose, action and resource, for 5 ' +
+      'minutes; asking again replaces it. 409 OF_PASSKEYS_UNAVAILABLE when CONSOLE_PUBLIC_ORIGIN is not configured, ' +
       '404 OF_PASSKEY_NOT_REGISTERED when the caller has no passkey.',
     body: verifyOptionsInput,
     response: z.looseObject({
@@ -1313,9 +1509,10 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   'POST /api/v1/auth/verify': {
-    summary: 'Verify the second factor of a pending session',
+    summary: 'Verify a second factor (sign-in or step-up)',
     description:
-      'Session credential only, for a session whose sign-in returned `secondFactorRequired: true`. ' +
+      'Session credential only. Without `purpose` (or `purpose: "sign_in"`), for a session whose ' +
+      'sign-in returned `secondFactorRequired: true`. ' +
       'Accepts a TOTP code (RFC 6238, 6 digits, 30 s, one step of drift; a code is accepted once), ' +
       'an unused recovery code, or a passkey assertion (`{method: "passkey", response}`) answering ' +
       'the `sign_in` challenge from `POST /api/v1/auth/verify/options`; the challenge is consumed ' +
@@ -1328,19 +1525,48 @@ export const contracts: Record<string, OperationContract> = {
       'day, audited as `auth.second_factor.locked` and notified); past either, 429 ' +
       'OF_SECOND_FACTOR_RATE_LIMITED with Retry-After. Audited as ' +
       '`auth.second_factor.succeeded` / `.failed` (with the passkey id and name, never key ' +
-      'material); codes are never recorded.',
-    body: secondFactorInput,
-    response: z.looseObject({
-      token: z.string(),
-      principal: SessionPrincipal,
-      aal: z.literal(2),
-      session: ConsoleSession,
-      recoveryCodesRemaining: z
-        .number()
-        .int()
-        .optional()
-        .describe('Present when a recovery code was used.'),
-    }),
+      'material); codes are never recorded. ' +
+      'With `purpose: "step_up"`, `action` and `resource` (from an OF_STEP_UP_REQUIRED answer), ' +
+      'a verified session confirms one protected action: a passkey must answer the challenge ' +
+      'issued for that same action and resource. The session keeps its token; its step-up time ' +
+      'is renewed in place (opening the policy grace window), and for an action in `always` ' +
+      'mode a single-use `stepUpToken` is returned, valid for two minutes for this session, ' +
+      'action and resource only, to send as `x-openflare-step-up` when retrying the request. ' +
+      '409 OF_SECOND_FACTOR_NOT_ENROLLED for a principal without a factor. Audited as ' +
+      '`auth.step_up.succeeded` / `.failed`; repeated failures are rate limited as above and ' +
+      'notified (`auth.second_factor.repeated_failures`).',
+    body: verifyInput,
+    response: z.union([
+      z.looseObject({
+        token: z.string(),
+        principal: SessionPrincipal,
+        aal: z.literal(2),
+        session: ConsoleSession,
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+      z.looseObject({
+        purpose: z.literal('step_up'),
+        aal: z.number().int(),
+        action: z.string().nullable(),
+        resource: z.string().nullable(),
+        stepUpAt: timestamp,
+        stepUpToken: z
+          .string()
+          .regex(/^ofsu_[0-9a-f]{64}$/)
+          .optional()
+          .describe('Present for an action in `always` mode; shown once.'),
+        stepUpTokenExpiresAt: timestamp.optional(),
+        recoveryCodesRemaining: z
+          .number()
+          .int()
+          .optional()
+          .describe('Present when a recovery code was used.'),
+      }),
+    ]),
   },
   'GET /api/v1/auth/mfa': {
     summary: "Describe the caller's second factors",
@@ -1718,6 +1944,68 @@ export const contracts: Record<string, OperationContract> = {
       publicTcp: z.boolean(),
     }),
   },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/import`]: {
+    summary: 'Fold a compose file and preview per-service changes',
+    description:
+      'Parses and normalizes compose into standalone container services. Blocking issues are returned instead of dropping unsupported keys. The response includes an HMAC revision of the exact compose text; deploying requires that revision.',
+    body: composeImportInput,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          action: z.enum(['create', 'conflict']),
+          changes: z.array(
+            z.looseObject({ field: z.string(), from: z.unknown(), to: z.unknown() })
+          ),
+          service: z.looseObject({}),
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(
+        z.looseObject({
+          severity: z.enum(['error', 'warning']),
+          code: z.string(),
+          service: z.string().optional(),
+          path: z.string(),
+          message: z.string(),
+        })
+      ),
+      canDeploy: z.boolean(),
+    }),
+  },
+  [`POST /api/v1/cells/:cellId/teams/:teamId/compose/deploy`]: {
+    summary: 'Deploy a reviewed compose file',
+    description:
+      'Recomputes the revision from the exact compose text and refuses a mismatch, deleted services, or blocking issues. Every service is created with the same validation as a single container create.',
+    body: composeDeployInput,
+    status: 201,
+    response: z.looseObject({
+      revision: z.string(),
+      compose: z.looseObject({
+        name: z.string().nullable(),
+        project: z.string(),
+        environment: z.string(),
+      }),
+      services: z.array(
+        z.looseObject({
+          name: z.string(),
+          composeName: z.string(),
+          container: Container,
+          deployment: ContainerDeployment,
+          revision,
+        })
+      ),
+      skippedServices: z.array(z.string()),
+      issues: z.array(z.looseObject({ severity: z.enum(['error', 'warning']), code: z.string() })),
+    }),
+  },
   [`POST ${C}`]: {
     summary: 'Create a standalone container (from an image or a template)',
     body: z.union([createContainerInput, createFromTemplateInput]),
@@ -1780,6 +2068,12 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Stop exposing a public TCP port (host port enters a 24h cooldown)',
     response: deletedWithRevision,
   },
+  [`POST ${C}/:name/domains/:hostname/tls-check`]: {
+    summary: 'Probe a verified custom container domain TLS state now',
+    description:
+      'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
+    response: TlsCheckResult,
+  },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
     response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
@@ -1793,6 +2087,30 @@ export const contracts: Record<string, OperationContract> = {
       container: Container,
       deployment: ContainerDeployment,
       revision,
+    }),
+  },
+  [`GET ${C}/:name/rollback/:deploymentId/plan`]: {
+    summary: 'Plan a container rollback and show the key-only environment diff',
+    response: z.looseObject({
+      plan: ContainerRollbackPlan,
+      envDiff: ContainerRollbackEnvDiff,
+    }),
+  },
+  [`POST ${C}/:name/rollback`]: {
+    summary: 'Roll back a container after confirming the exact plan and key-only diff',
+    body: rollbackContainerInput,
+    response: z.looseObject({
+      container: Container,
+      deployment: ContainerDeployment,
+      revision,
+    }),
+  },
+  [`PUT ${C}/:name/rollback-settings`]: {
+    summary: 'Set bounded rollback deployment retention',
+    body: rollbackRetentionInput,
+    response: z.looseObject({
+      rollbackRetention: z.number().int(),
+      prunedDeployments: z.number().int(),
     }),
   },
   [`POST ${C}/:name/exec`]: {
@@ -1814,5 +2132,25 @@ export const contracts: Record<string, OperationContract> = {
   [`GET ${C}/:name/exec/:execId`]: {
     summary: 'Get a mediated exec operation and bounded output',
     response: z.looseObject({ exec: ContainerExec }),
+  },
+  // ------------------------------------------------------- certificates
+  'GET /api/v1/certificates': {
+    summary: 'List certificates imported from a Traefik acme.json store',
+    description:
+      'Metadata only: certificate and private-key bytes are never returned by this operation.',
+    response: z.looseObject({
+      certificates: z.array(ListedCertificate),
+      renewalTakeoverDays: z.number().int(),
+    }),
+  },
+  'POST /api/v1/certificates/import': {
+    summary: 'Import certificates from a Traefik acme.json document',
+    description:
+      'The request body is the acme.json document itself, not a JSON wrapper. Add ' +
+      '`?dryRun=1` to validate and list what would be imported without writing. ' +
+      '`hostname` may be repeated (or `hostnames` supplied as a comma-separated list) ' +
+      'to declare hostnames that are being configured but have no stored row yet.',
+    query: importAcmeJsonQuery,
+    response: AcmeImportReport,
   },
 }

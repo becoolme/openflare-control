@@ -185,6 +185,37 @@ describe('standalone container overview', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
+  it('stops polling after unmount while a refresh is still in flight', async () => {
+    current = planeContainer({
+      runtime: {
+        deploymentId: 'dep_1',
+        desiredReplicas: 1,
+        readyReplicas: 0,
+        error: null,
+        observedAt: null,
+        instances: [],
+      },
+    })
+    let finishRefresh!: () => void
+    refresh.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishRefresh = resolve
+        })
+    )
+    const w = mountPage(OverviewPage)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    // The page leaves before the cell answers the poll.
+    w.unmount()
+    finishRefresh()
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('does not poll once converged', async () => {
     mountPage(OverviewPage)
     await flushPromises()
@@ -201,30 +232,62 @@ describe('standalone container overview', () => {
 })
 
 describe('standalone container deployments', () => {
-  it('lists causes and digests and rolls back', async () => {
-    api.mockResolvedValue({
-      deployments: [
-        {
-          deploymentId: 'dep_1',
-          cause: 'CREATE',
-          createdBy: 'admin',
-          createdAt: '2026-12-06T00:00:00Z',
-          spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:aaaaaaaaaaaaaaaa' },
-        },
-        {
-          deploymentId: 'dep_2',
-          cause: 'CONFIG',
-          createdAt: '2026-12-07T00:00:00Z',
-          active: true,
-          spec: { image: 'postgres:18' },
-        },
-      ],
+  it('lists causes and digests, previews a key-only diff and confirms rollback', async () => {
+    const plan = {
+      activeDeploymentId: 'dep_2',
+      targetDeploymentId: 'dep_1',
+      rollbackable: true,
+      mode: 're-pull-digest',
+      reason: null,
+      explanation: 'The frozen image digest is available from the registry.',
+    }
+    const envDiff = { frozenWins: ['MODE'], removedSince: ['DB_PASSWORD'], addedSince: ['DEBUG'] }
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            {
+              deploymentId: 'dep_1',
+              cause: 'CREATE',
+              createdBy: 'admin',
+              createdAt: '2026-12-06T00:00:00Z',
+              spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:aaaaaaaaaaaaaaaa' },
+            },
+            {
+              deploymentId: 'dep_2',
+              cause: 'CONFIG',
+              createdAt: '2026-12-07T00:00:00Z',
+              active: true,
+              spec: { image: 'postgres:18' },
+              tlsAudit: {
+                version: 1,
+                status: 'failed',
+                error: 'no certificate issued',
+                checkedAt: '2026-12-07T00:01:00Z',
+                hostnames: [
+                  {
+                    hostname: 'api.example.com',
+                    status: 'FAILED',
+                    error: 'no certificate issued',
+                    errorKind: 'no-cert',
+                    certExpiresAt: null,
+                    actionRequired: true,
+                  },
+                ],
+              },
+            },
+          ],
+        }
+      if (path === `${PATH}/rollback/dep_1/plan`) return { plan, envDiff }
+      return {}
     })
     const w = mountPage(DeploymentsPage)
     await flushPromises()
     const rows = w.findAll('[data-deployment]')
     expect(rows.map((r) => r.attributes('data-deployment'))).toEqual(['dep_2', 'dep_1'])
     expect(rows[0]!.text()).toContain('config change')
+    expect(rows[0]!.text()).toContain('TLS action required')
+    expect(rows[0]!.text()).toContain('no certificate issued')
     expect(rows[1]!.text()).toContain('created')
     expect(rows[1]!.text()).toContain('aaaaaaaaaaaa')
     expect(rows[1]!.text()).toContain('admin')
@@ -233,7 +296,11 @@ describe('standalone container deployments', () => {
       .findAll('button')
       .find((b) => b.text() === 'Roll back')!
       .trigger('click')
-    api.mockResolvedValue({})
+    await flushPromises()
+    expect(w.text()).toContain('MODE')
+    expect(w.text()).toContain('DB_PASSWORD')
+    expect(w.text()).toContain('DEBUG')
+    expect(w.text()).not.toContain('secret-value')
     const confirm = w
       .findAll('button')
       .filter((b) => b.text() === 'Roll back')
@@ -242,7 +309,14 @@ describe('standalone container deployments', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`${PATH}/rollback`, {
       method: 'POST',
-      body: { deploymentId: 'dep_1' },
+      body: {
+        deploymentId: 'dep_1',
+        confirmation: {
+          activeDeploymentId: 'dep_2',
+          mode: 're-pull-digest',
+          envDiff,
+        },
+      },
     })
     expect(refresh).toHaveBeenCalled()
   })
@@ -255,6 +329,45 @@ describe('standalone container domains', () => {
     await flushPromises()
     expect(w.find('[data-no-http]').exists()).toBe(true)
     expect(w.find('input').exists()).toBe(false)
+  })
+
+  it('shows TLS action required with the next retry and retries now', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    api.mockResolvedValue({
+      domains: [
+        {
+          hostname: 'api.example.com',
+          portName: 'http',
+          status: 'VERIFIED',
+          tlsStatus: 'FAILED',
+          tlsErrorKind: 'dns',
+          tlsError: 'the hostname does not resolve',
+          tlsActionRequired: true,
+          tlsNextRetryAt: new Date(Date.now() + 8 * 60_000).toISOString(),
+        },
+      ],
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    const row = w.get('[data-domain="api.example.com"]')
+    expect(row.text()).toContain('TLS failed')
+    expect(row.text()).toContain('action required')
+    expect(row.text()).toContain('retry in 8m')
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Retry now')!
+      .trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/domains/api.example.com/tls-check`, {
+      method: 'POST',
+    })
+    expect(refresh).toHaveBeenCalled()
   })
 
   it('shows the TXT record for a pending domain and verifies it', async () => {

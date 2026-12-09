@@ -95,6 +95,8 @@ export interface GitBindingDraft {
   repository: string
   branch: string
   rootDirectory: string
+  /** Space- or comma-separated repository-relative globs; empty means none. */
+  watchPaths: string
   installCommand: string
   buildCommand: string
 }
@@ -197,6 +199,31 @@ export function isValidGitRootDirectory(value: string): boolean {
   return value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
 }
 
+/** Split the watch-path input on commas or whitespace and drop duplicates. */
+export function parseGitWatchPaths(value: string): string[] {
+  return [
+    ...new Set(
+      value
+        .split(/[\s,]+/)
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0)
+    ),
+  ]
+}
+
+/** Repository-relative glob accepted by the plane's changed-file router. */
+export function isValidGitWatchPath(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.length <= 256 &&
+    !value.startsWith('/') &&
+    !value.endsWith('/') &&
+    !value.includes('\\') &&
+    !hasControlCharacters(value) &&
+    value.split('/').every((part) => part.length > 0 && part !== '.' && part !== '..')
+  )
+}
+
 export function validateGitBindingDraft(draft: GitBindingDraft): string | null {
   const forge = draft.provider !== undefined && draft.provider !== 'github'
   if (forge ? !draft.connectionId : !draft.installationId) {
@@ -205,6 +232,9 @@ export function validateGitBindingDraft(draft: GitBindingDraft): string | null {
   if (!isValidProviderRepository(draft.provider, draft.repository)) return 'Invalid repository.'
   if (!isValidGitBranchName(draft.branch.trim())) return 'Invalid branch.'
   if (!isValidGitRootDirectory(draft.rootDirectory.trim() || '.')) return 'Invalid root directory.'
+  const watchPaths = parseGitWatchPaths(draft.watchPaths)
+  if (watchPaths.length > 20) return 'At most 20 watch paths.'
+  if (watchPaths.some((path) => !isValidGitWatchPath(path))) return 'Invalid watch path.'
   if (draft.installCommand.trim().length > 1024) return 'Install command too long.'
   if (draft.buildCommand.trim().length > 1024) return 'Build command too long.'
   return null
@@ -220,6 +250,7 @@ export function normalizeGitBindingDraft(draft: GitBindingDraft) {
     repository: draft.repository.trim(),
     branch: draft.branch.trim(),
     rootDirectory: draft.rootDirectory.trim() || '.',
+    watchPaths: parseGitWatchPaths(draft.watchPaths),
     installCommand: draft.installCommand.trim() || null,
     buildCommand: draft.buildCommand.trim() || null,
   }
@@ -234,7 +265,7 @@ export function gitDeploymentTone(
 ): 'ok' | 'warn' | 'err' | 'info' | 'neu' {
   if (status === 'SUCCEEDED') return 'ok'
   if (status === 'FAILED') return 'err'
-  if (status === 'CANCELED' || status === 'SUPERSEDED') return 'neu'
+  if (status === 'CANCELED' || status === 'SUPERSEDED' || status === 'SKIPPED') return 'neu'
   if (status === 'QUEUED') return 'warn'
   return 'info'
 }
@@ -281,13 +312,14 @@ export function gitDeploymentStatusTime(job: GitDeploymentJobInfo): string | nul
   return job.finishedAt ?? job.updatedAt ?? job.createdAt
 }
 
-/** Mirrors the plane's terminal set: SUCCEEDED/FAILED/SUPERSEDED/CANCELED. */
+/** Mirrors the plane's terminal set: SUCCEEDED/FAILED/SUPERSEDED/CANCELED/SKIPPED. */
 export function isTerminalGitDeploymentStatus(status: GitDeploymentStatus | string): boolean {
   return (
     status === 'SUCCEEDED' ||
     status === 'FAILED' ||
     status === 'SUPERSEDED' ||
-    status === 'CANCELED'
+    status === 'CANCELED' ||
+    status === 'SKIPPED'
   )
 }
 

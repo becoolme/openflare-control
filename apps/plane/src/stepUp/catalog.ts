@@ -625,6 +625,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
   ],
   containers: [
     ['containers.create', 'low', 'Create a container service', [`POST ${TEAM}/containers`]],
+    [
+      'containers.compose.import',
+      'low',
+      'Review a compose file import',
+      [`POST ${TEAM}/compose/import`],
+    ],
+    [
+      'containers.compose.deploy',
+      'medium',
+      'Deploy services from a reviewed compose file',
+      [`POST ${TEAM}/compose/deploy`],
+    ],
     ['containers.update', 'medium', 'Change a container service', [`PATCH ${CONTAINER}`]],
     [
       'containers.deploy',
@@ -638,6 +650,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Roll back a container service',
       [`POST ${CONTAINER}/rollback`],
+    ],
+    [
+      'containers.rollback_settings.set',
+      'medium',
+      'Change container rollback retention',
+      [`PUT ${CONTAINER}/rollback-settings`],
     ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [
@@ -795,10 +813,22 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`POST ${CONTAINER}/domains/:hostname/verify`],
     ],
     [
+      'containers.domain.tls_check',
+      'low',
+      'Check a container custom domain certificate',
+      [`POST ${CONTAINER}/domains/:hostname/tls-check`],
+    ],
+    [
       'r2.bucket.domain.add',
       'medium',
       'Add a custom domain to an R2 bucket',
       [`POST ${CELL}/r2/buckets/:bucketName/domains`],
+    ],
+    [
+      'certificates.import',
+      'high',
+      'Import certificates from an existing Traefik acme.json',
+      ['POST /api/v1/certificates/import'],
     ],
   ],
   teams: [
@@ -880,6 +910,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'low',
       'Back up a volume now',
       ['POST /api/v1/backups/volumes/:volumeId/run'],
+    ],
+    [
+      'backups.volume.protect',
+      'medium',
+      'Protect or unprotect a volume backup from retention',
+      ['PUT /api/v1/backups/volumes/:volumeId/backups/:backupId/protection'],
     ],
     [
       'backups.volume_policy.set',

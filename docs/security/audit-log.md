@@ -75,7 +75,14 @@ console (**Audit log** in the side navigation) or through
   `unknown_challenge`, `unknown_credential`, `user_handle_mismatch`,
   `verification_failed` or `sign_count_regression`), `auth.second_factor.locked` (the
   account-wide attempt ceiling locked every address: `details.purpose`,
-  `lockedForSeconds`, `strikes`). `auth.mfa.reset` records a member reset by
+  `lockedForSeconds`, `strikes`). Step-up: `auth.step_up.succeeded`
+  (`details.method`, `stepUpAction`, `resource` and `mode`; `always` means a
+  single-use token was issued), `auth.step_up.failed` (as `auth.second_factor.failed`, with
+  `details.purpose` `step_up` and `stepUpAction`) and `auth.step_up.denied`
+  (a protected action refused with `OF_STEP_UP_REQUIRED`:
+  `details.stepUpAction`, `mode` and `reason`, one of `never_verified`,
+  `grace_expired`, `token_missing`, `token_invalid` or `member_credential`;
+  capped per minute like `auth.failed`). `auth.mfa.reset` records a member reset by
   the admin (with the sessions revoked and `mcpGrantsRevoked`) and the break-glass reset of the
   admin (`actor_kind=system`, `actor_id=break-glass`,
   `details.severity=high`). Every passkey event carries `details.method`
@@ -109,6 +116,14 @@ pre-dispatch refusals (`operation_not_available_via_mcp`, `route_not_found`)
 share a process-wide budget of 300 per minute, like credential failures, and a
 suppressed count is logged when the budget is exceeded; dispatched requests
 are always recorded.
+
+The MCP `access-request` tool writes one `mcp.access_request` row attributed to
+the MCP client, with `resource_kind=mcp_access_request` and a generated request
+id as `resource_id`. Its details carry the delegated principal, the optional
+operation id, scope, team, resource and the agent-supplied reason, all through
+the normal redaction and size bounds. The tool never changes permissions and
+returns only the request id and a review link to the audit log. Credential-shaped
+request text is refused before the audit row is written.
 
 The console reports events that never reach the plane through
 `POST /api/v1/audit-events`, restricted to `console.*` and `update.*`

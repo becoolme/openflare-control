@@ -177,7 +177,9 @@ describe('auditMiddleware', () => {
       headers: { ...master, 'x-request-id': 'req-123' },
     })
     expect(res.status).toBe(201)
-    expect(res.headers.get('x-request-id')).toBe('req-123')
+    const requestId = res.headers.get('x-request-id')
+    expect(requestId).toMatch(/^[0-9a-f]{24}$/)
+    expect(requestId).not.toBe('req-123')
     expect(events()).toEqual([
       expect.objectContaining({
         actorKind: 'admin',
@@ -186,8 +188,13 @@ describe('auditMiddleware', () => {
         action: 'thing.create',
         resourceId: 'thing-1',
         outcome: 'success',
-        requestId: 'req-123',
-        details: expect.objectContaining({ label: 'x', password: REDACTED, status: 201 }),
+        requestId,
+        details: expect.objectContaining({
+          label: 'x',
+          password: REDACTED,
+          status: 201,
+          parentRequestId: 'req-123',
+        }),
       }),
     ])
   })

@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import type { SecretsCipher } from '../secretsCipher.js'
 import { redactJson } from '../redaction.js'
+import { logPlaneEvent, runWithJobContext } from '../observability.js'
 import {
   NOTIFICATION_EVENTS,
   type NotificationEventInput,
@@ -126,10 +127,9 @@ export async function enqueueNotification(
     const result = await db.query(sql, params)
     return result.rowCount ?? 0
   } catch (error) {
-    console.error(
-      `[openflare-plane] notification enqueue failed for ${event.type}:`,
-      error instanceof Error ? error.message : error
-    )
+    logPlaneEvent('error', `notification enqueue failed for ${event.type}`, {
+      details: { error: error instanceof Error ? error.message : String(error) },
+    })
     return 0
   }
 }
@@ -425,27 +425,33 @@ export interface NotificationLoopHandle {
 export function startNotificationLoop(
   deps: NotificationDeps,
   intervalMs: number,
-  log: (message: string) => void = (m) => console.log(`[openflare-plane] ${m}`)
+  log: (message: string) => void = (m) => logPlaneEvent('info', m),
+  reportError?: (error: unknown) => void
 ): NotificationLoopHandle {
   let running: Promise<void> | null = null
   let stopped = false
   const tick = () => {
     if (running || stopped) return
-    running = runNotificationRound(deps)
-      .then((report) => {
+    running = runWithJobContext('notification-outbox', async () => {
+      try {
+        const report = await runNotificationRound(deps)
         if (report.claimed > 0) {
           log(
             `notifications: claimed=${report.claimed} delivered=${report.delivered} ` +
               `retrying=${report.retrying} failed=${report.failed}`
           )
         }
-      })
-      .catch((error) => {
-        console.error('[openflare-plane] notification round failed:', error)
-      })
-      .finally(() => {
-        running = null
-      })
+      } catch (error) {
+        if (reportError) reportError(error)
+        else {
+          logPlaneEvent('error', 'notification round failed', {
+            details: { error: error instanceof Error ? error.message : String(error) },
+          })
+        }
+      }
+    }).finally(() => {
+      running = null
+    })
   }
   const timer = setInterval(tick, intervalMs)
   timer.unref()

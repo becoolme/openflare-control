@@ -838,6 +838,9 @@ The cluster-level fit for closing the gaps is therefore:
 
 ### 4.1 Image build pipeline
 
+Design: [image-build-pipeline.md](image-build-pipeline.md). Cache design:
+[build-cache.md](build-cache.md).
+
 Required for application sources, compose `build:` and meaningful templates.
 
 - Executor surface: a pull-model build runner using the lease/claim/reporting

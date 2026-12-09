@@ -57,6 +57,8 @@ export function assertStableReleaseTag(tag) {
 const DEV_MARKER_LINE = "OPENFLARE_INSTALLER_RELEASE_TAG='dev'"
 const MACHINERY_START_LINE = 'installer_script_dir() {'
 const FINALE_LINE = 'installer_main "$@"'
+const OFCTL_FINALE_LINE = 'ofctl_main "$@"'
+export { FINALE_LINE, OFCTL_FINALE_LINE }
 const MODULE_LOOP_RE = /^for installer_module in ([a-z0-9_ ]+); do$/
 
 // The loader machinery between the prelude and the finale is stripped from
@@ -110,7 +112,7 @@ function isMachineryLine(line) {
 //                 for-loop so packaging follows the entrypoint rather than
 //                 duplicating the order;
 //   finale      — the trailing `installer_main "$@"` invocation.
-export function parseEntrypoint(source) {
+export function parseEntrypoint(source, { finale = FINALE_LINE } = {}) {
   if (typeof source !== 'string' || source.length === 0) {
     fail('E_ENTRYPOINT', 'install.sh entrypoint is empty')
   }
@@ -135,17 +137,14 @@ export function parseEntrypoint(source) {
       break
     }
   }
-  if (finaleIndex === -1 || lines[finaleIndex] !== FINALE_LINE) {
+  if (finaleIndex === -1 || lines[finaleIndex] !== finale) {
     fail(
       'E_ENTRYPOINT_SHAPE',
-      `install.sh must end with exactly ${JSON.stringify(FINALE_LINE)} as its last non-empty line`
+      `install.sh must end with exactly ${JSON.stringify(finale)} as its last non-empty line`
     )
   }
-  if (lines.indexOf(FINALE_LINE) !== finaleIndex) {
-    fail(
-      'E_ENTRYPOINT_SHAPE',
-      `${JSON.stringify(FINALE_LINE)} appears more than once in install.sh`
-    )
+  if (lines.indexOf(finale) !== finaleIndex) {
+    fail('E_ENTRYPOINT_SHAPE', `${JSON.stringify(finale)} appears more than once in install.sh`)
   }
 
   const machineryLines = lines.slice(machineryStart, finaleIndex)
@@ -180,7 +179,7 @@ export function parseEntrypoint(source) {
     )
   }
 
-  return { prelude, moduleNames, finale: FINALE_LINE }
+  return { prelude, moduleNames, finale }
 }
 
 // --------------------------------------------------------------------------
@@ -190,9 +189,14 @@ export function parseEntrypoint(source) {
 // Build the self-contained installer bundle. Pure text assembly — nothing
 // here executes installer code. `moduleSources` maps module name → content
 // for every name in the entrypoint's own sourcing order.
-export function buildInstallerBundle({ entrypointSource, moduleSources, tag }) {
+export function buildInstallerBundle({
+  entrypointSource,
+  moduleSources,
+  tag,
+  finale = FINALE_LINE,
+}) {
   assertStableReleaseTag(tag)
-  const { prelude, moduleNames, finale } = parseEntrypoint(entrypointSource)
+  const { prelude, moduleNames } = parseEntrypoint(entrypointSource, { finale })
 
   for (const name of moduleNames) {
     const content = moduleSources?.[name]
@@ -237,7 +241,7 @@ export function buildInstallerBundle({ entrypointSource, moduleSources, tag }) {
 
 // Static invariants the bundle must satisfy. These complement (never
 // replace) `bash -n` and behavioral smoke tests.
-export function validateBundleStatics(bundle, tag) {
+export function validateBundleStatics(bundle, tag, { finale = FINALE_LINE } = {}) {
   const problems = []
   const tagLine = `OPENFLARE_INSTALLER_RELEASE_TAG='${tag}'`
   const tagCount = bundle.split(tagLine).length - 1
@@ -249,8 +253,7 @@ export function validateBundleStatics(bundle, tag) {
     }
   }
   if (!bundle.startsWith('#!/usr/bin/env bash\n')) problems.push('bundle lost the bash shebang')
-  if (!bundle.endsWith('installer_main "$@"\n'))
-    problems.push('bundle lost the installer_main finale')
+  if (!bundle.endsWith(`${finale}\n`)) problems.push(`bundle lost the ${finale} finale`)
   if (problems.length > 0) {
     fail(
       'E_BUNDLE',
@@ -314,15 +317,12 @@ export function parseSha256Asset(text) {
   return { hash: match[1], filename: match[2] }
 }
 
-// Verify a downloaded asset pair against the release contract. Pure — the
-// caller supplies the bytes. Returns a report; throws InstallerReleaseError
-// on hard misalignment. `expectedBundle` is the locally repackaged bundle
-// when available: the build is deterministic, so any byte difference means
-// the published asset is not what this tag produces.
-export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expectedBundle = null }) {
-  assertStableReleaseTag(tag)
+// Verify a downloaded asset against its published sha256 asset. Pure — the
+// caller supplies the bytes. `filename` is the exact asset name the checksum
+// must list; a checksum that names another file is rejected rather than being
+// used to verify whatever it points at.
+export function verifyAssetSha256Pair({ asset, sha256Asset, filename }) {
   const errors = []
-  const warnings = []
 
   let parsed = null
   try {
@@ -330,16 +330,34 @@ export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expected
   } catch (error) {
     errors.push(error.message)
   }
-  if (parsed && parsed.filename !== 'install.sh') {
-    errors.push(`install.sh.sha256 references ${parsed.filename}, not install.sh`)
+  if (parsed && parsed.filename !== filename) {
+    errors.push(`${filename}.sha256 references ${parsed.filename}, not ${filename}`)
   }
 
-  const actualHash = sha256Hex(installSh)
+  const actualHash = sha256Hex(asset)
   if (parsed && parsed.hash !== actualHash) {
     errors.push(
-      `published install.sh does not match its published sha256 (asset ${parsed.hash}, actual ${actualHash})`
+      `published ${filename} does not match its published sha256 (asset ${parsed.hash}, actual ${actualHash})`
     )
   }
+
+  return { ok: errors.length === 0, errors, sha256: actualHash }
+}
+
+// Verify a downloaded asset pair against the release contract. Pure — the
+// caller supplies the bytes. Returns a report; throws InstallerReleaseError
+// on hard misalignment. `expectedBundle` is the locally repackaged bundle
+// when available: the build is deterministic, so any byte difference means
+// the published asset is not what this tag produces.
+export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expectedBundle = null }) {
+  assertStableReleaseTag(tag)
+  const warnings = []
+  const pair = verifyAssetSha256Pair({
+    asset: installSh,
+    sha256Asset,
+    filename: 'install.sh',
+  })
+  const errors = [...pair.errors]
 
   let embedded = null
   try {
@@ -370,7 +388,7 @@ export function verifyInstallerAssetPair({ installSh, sha256Asset, tag, expected
     ok: errors.length === 0,
     errors,
     warnings,
-    sha256: actualHash,
+    sha256: pair.sha256,
     embeddedTag: embedded,
   }
 }
@@ -481,6 +499,36 @@ export async function verifyReleaseInstallerAssets({
     })
     errors.push(...pairReport.errors)
     warnings.push(...pairReport.warnings)
+  }
+
+  // The bootstrap and the operator CLI are first-class release assets too:
+  // `install` downloads and runs `ofctl`, and both must match their published
+  // checksums before users rely on them. Verify each extra pair with the same
+  // filename-anchored rule as install.sh.
+  for (const assetName of ['ofctl', 'install']) {
+    const asset = await downloadAsset({ owner, repo, tag, asset: assetName, fetchImpl })
+    const checksum = await downloadAsset({
+      owner,
+      repo,
+      tag,
+      asset: `${assetName}.sha256`,
+      fetchImpl,
+    })
+    for (const result of [asset, checksum]) {
+      if (result.missing) {
+        errors.push(
+          `release ${tag} is missing ${result.url.split('/').pop()} — the installer asset contract is not published`
+        )
+      }
+    }
+    if (!asset.missing && !checksum.missing) {
+      const extraReport = verifyAssetSha256Pair({
+        asset: asset.text,
+        sha256Asset: checksum.text,
+        filename: assetName,
+      })
+      errors.push(...extraReport.errors)
+    }
   }
 
   const digests = await downloadAsset({ owner, repo, tag, asset: 'image-digests.txt', fetchImpl })
