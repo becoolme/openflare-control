@@ -75,7 +75,8 @@ import {
   volumeBackupProtectionInput,
   volumeBackupRunInput,
 } from '../admin/volumeBackups.js'
-import { createWorkerInput, deployBody, patchWorkerInput, versionBody } from '../admin/workers.js'
+import { deployBody, versionBody } from '../admin/workers.js'
+import { createWorkerInput, patchWorkerInput } from '../admin/workerLifecycleRoutes.js'
 import { analyticsQuery, analyticsSettingsInput } from '../traffic/schema.js'
 import { alertRuleInput, alertRulePatch } from '../metrics/userRules.js'
 
