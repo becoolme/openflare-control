@@ -589,6 +589,50 @@ name only; the value never appears in audit details, logs, notifications or
 error messages. Pinned by `standaloneContainers.e2e.test.ts` and
 `stepUp.unit.test.ts`.
 
+## Container cross-cell migrations
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/migrations` (plan a
+migration),
+`GET .../containers/:name/migrations/:migrationId` (state and step
+evidence), `POST .../migrations/:migrationId/rollback` (request pre-cutover
+rollback) and `POST .../migrations/:migrationId/confirm-cutover` (confirm
+cutover) sit under the `containers` API-key resource like every other
+container route: mutations need `containers:write`; the read needs
+`containers:read` or `containers:write`. Members use the same container
+allow-list as deployments: any grant of the URL team reads, only a
+`deployer` with `allow_member_container_deploy` enabled writes, and a
+member of another team reaches nothing. Worker tokens are not on the
+allow-list. A migration id is always resolved within the container named in
+the URL, so another container's migration answers
+`404 OF_CONTAINER_MIGRATION_NOT_FOUND`.
+
+Plan creation freezes the active deployment only: legacy (unfrozen) or
+incompletely frozen deployments are refused with
+`409 OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN`, and the target cell is
+preflighted (exists, `ACTIVE`, `standaloneContainers`, `containerTcpPorts`
+when the frozen spec has tcp ports, a public TCP pool when the container
+exposes ports, a registered edge endpoint when verified hostnames exist, a
+free team/cell/name allocation, and no source-cell service-binding
+consumers). The caller key is the idempotency key: replaying it against the
+same target resumes the existing plan (`200` with `resumed: true`); reusing
+it for a different target is `409 OF_CONTAINER_MIGRATION_CALLER_KEY_CONFLICT`,
+and a second active migration is `409 OF_CONTAINER_MIGRATION_ACTIVE_EXISTS`.
+
+Confirming cutover is bound to the planned endpoint diff: the caller sends
+the `endpointDiffDigest` returned by the read, and when the public TCP
+address changes must also send `acknowledgeEndpointChange: true`. Rollback
+is reachable only before `cutover`; both transitions that violate the state
+machine answer `409 OF_CONTAINER_MIGRATION_INVALID_TRANSITION`. The step-up
+actions are `containers.migration_create` and
+`containers.migration_rollback` (operations category containers, Recommended
+`off`) and `containers.migration_cutover_confirm` (destructive, Recommended
+`grace`). Every transition also writes the append-only migration event and a
+platform audit event (`container.migration.state`) carrying the actor, team,
+container and cell ids and, for cutover, the confirmation digest — never
+secret material. Pinned by `containerMigrations.e2e.test.ts`,
+`containerMigrationDriver.test.ts`, `containerMigrationStore.test.ts` and
+the migration block in `authz.e2e.test.ts`.
+
 ## Adding a route
 
 - Put the resource name as a literal segment in the template, e.g.
