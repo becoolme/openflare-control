@@ -77,7 +77,7 @@ services:
 
   of-host-b:
     <<: *of-cell-b
-    image: ${OF_MULTINODE_HOST_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.12.1}}
+    image: ${OF_MULTINODE_HOST_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-host:${OPENFLARE_IMAGE_TAG:-v0.13.0}}
     entrypoint:
       - /bin/sh
       - -ec
@@ -137,7 +137,7 @@ services:
 
   cell-controller-b:
     <<: *of-cell-b
-    image: ${OF_MULTINODE_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.12.1}}
+    image: ${OF_MULTINODE_CONTROLLER_IMAGE:-${OPENFLARE_REGISTRY:-ghcr.io/becoolme}/openflare-cell-controller:${OPENFLARE_IMAGE_TAG:-v0.13.0}}
     network_mode: 'service:of-host-b'
     # No OF_KVROCKS_URL / OF_R2_* / OF_CACHE_PURGE_TOKEN, deliberately:
     # the minimal cell wires no storage/purge executors and the
