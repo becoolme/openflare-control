@@ -5,6 +5,7 @@ import DeploymentsPage from '~/pages/workers/[name]/deployments.vue'
 import WorkerVersionDiff from '~/components/WorkerVersionDiff.vue'
 import Badge from '~/components/ui/Badge.vue'
 import Button from '~/components/ui/Button.vue'
+import Dialog from '~/components/ui/Dialog.vue'
 import type { WorkerDetail } from '~/composables/useConsoleApi'
 
 enableAutoUnmount(afterEach)
@@ -79,7 +80,10 @@ function mountPage() {
         WorkerVersionDiff,
         UiBadge: Badge,
         UiButton: Button,
+        UiDialog: Dialog,
+        UiSelect: { props: ['modelValue'], template: '<select><slot /></select>' },
       },
+      stubs: { teleport: true },
     },
   })
 }
@@ -158,6 +162,39 @@ describe('worker deployments publications', () => {
     )
     expect(refreshDetail).toHaveBeenCalled()
     expect(publicationCalls()).toBe(4)
+  })
+
+  it('compares a row against the active version in a dialog, not a detached panel', async () => {
+    detail.value = {
+      ...workerDetail,
+      worker: { ...workerDetail.worker, activeVersionId: 'version-2' },
+      versions: [
+        {
+          versionId: 'version-2',
+          status: 'ACTIVE',
+          createdAt: '2026-01-02T00:00:00.000Z',
+          bundleSha256: 'bbb',
+        },
+        {
+          versionId: 'version-1',
+          status: 'INACTIVE',
+          createdAt: '2026-01-01T00:00:00.000Z',
+          bundleSha256: 'aaa',
+        },
+      ],
+    } as WorkerDetail
+    const wrapper = mountPage()
+    await flush()
+    expect(wrapper.text()).not.toContain('Publication history')
+    expect(wrapper.find('details').exists()).toBe(false)
+    const compare = wrapper.findAll('button').filter((b) => b.text() === 'Compare')
+    expect(compare).toHaveLength(1) // only the inactive row
+    await compare[0]!.trigger('click')
+    await flush()
+    const dialog = wrapper.get('[role="dialog"]')
+    expect(dialog.attributes('aria-label')).toBe('Compare versions')
+    expect(dialog.text()).toContain('bundleSha256')
+    expect(dialog.text()).toContain('Activate this version')
   })
 })
 
