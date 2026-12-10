@@ -147,6 +147,8 @@ export function startJobSweeper(opts: {
           r.git.canceledDeploymentIds.length +
           r.imageBuilds.requeuedBuildIds.length +
           r.imageBuilds.failedBuildIds.length +
+          r.imageBuilds.canceledBuildIds.length +
+          r.imageBuilds.supersededBuildIds.length +
           r.backups.failedJobIds.length +
           r.publications.expired +
           r.publications.superseded +
