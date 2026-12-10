@@ -92,8 +92,10 @@ console (**Audit log** in the side navigation) or through
   `otpauth://` URIs, WebAuthn challenges, credential IDs and public keys are
   never recorded.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
-  `git_runner`, and terminal image-build failure as `container.build.fail` with
-  the internal system actor `image-build-runner`.
+  `git_runner`. Image-build completion is `container.build.complete` and
+  terminal runner-reported failure is `container.build.fail`, both with the
+  internal system actor `image-build-runner`; the completion row commits atomically
+  with the digest activation and carries no credential material.
 - **Audit exports** as `audit.export`, with the filters used.
 
 Handlers that already run in a transaction call `recordAudit(c, event, client)`
