@@ -98,7 +98,7 @@ cloudflare_api_request() {
 json_flatten_file() {
   local input=$1
   local output=$2
-  local err="$INSTALLER_TMPDIR/json-flatten.err"
+  local err="${INSTALLER_TMPDIR:-${TMPDIR:-/tmp}}/json-flatten.err"
 
   awk '
 function json_error(message) {
@@ -295,7 +295,7 @@ json_flatten_file_or_die() {
   local input=$1
   local output=$2
   local context=$3
-  local err="$INSTALLER_TMPDIR/json-flatten.err"
+  local err="${INSTALLER_TMPDIR:-${TMPDIR:-/tmp}}/json-flatten.err"
 
   if ! json_flatten_file "$input" "$output"; then
     print_file_tail_sanitized "$err" 10 >&2
@@ -314,6 +314,12 @@ json_path_value() {
   local flat=$1
   local path=$2
   awk -F '\t' -v path="$path" '$1 == path {print $3; found=1; exit} END {exit(found ? 0 : 1)}' "$flat"
+}
+
+json_path_type() {
+  local flat=$1
+  local path=$2
+  awk -F '\t' -v path="$path" '$1 == path {print $2; found=1; exit} END {exit(found ? 0 : 1)}' "$flat"
 }
 
 json_array_count() {
