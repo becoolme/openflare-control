@@ -7101,6 +7101,11 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits",
           "schema": null,
           "typed": false
@@ -7399,6 +7404,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "domain-connect",
+          "source": "contract/definitions/domain-connect.v1.json"
+        },
         {
           "repo": "control",
           "id": "tls-verification",
