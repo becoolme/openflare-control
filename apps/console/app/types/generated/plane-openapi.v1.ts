@@ -262,6 +262,24 @@ export type ContainerBuild = {
   expiresAt: string
 }
 
+export type ContainerBuildStageLog = {
+  attempt: number
+  stage: 'prepare' | 'build' | 'push'
+  truncated: boolean
+  bytes: number
+  createdAt: string | null
+  stdout: string
+  stderr: string
+}
+
+export type ContainerBuildStageLogSummary = {
+  attempt: number
+  stage: 'prepare' | 'build' | 'push'
+  truncated: boolean
+  bytes: number
+  createdAt: string | null
+}
+
 export type ContainerBuildSummary = {
   buildId: string
   status:

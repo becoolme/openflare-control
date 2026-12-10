@@ -628,6 +628,27 @@ reported an effective Dockerfile yet is
 `404 OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND`. Pinned by
 `imageBuilds.e2e.test.ts` and `authz.e2e.test.ts`.
 
+## Container build logs
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs`
+and the detail route
+`.../deployments/:deploymentId/logs/:attempt/:stage` sit under the `containers`
+API-key resource: both need `containers:read` or `containers:write`. Members
+reach them through the same container allow-list as the deployment list: any
+grant reads, and a member of another team, a worker token and a non-container
+key are refused. The deployment id is resolved only inside the container named
+in the URL, so another team's, cell's or container's deployment answers
+`404 OF_DEPLOYMENT_NOT_FOUND` without confirming that it exists. A deployment
+without a linked image build answers `404 OF_BUILD_NOT_FOUND`.
+
+The detail route returns only the stored capture, which the trusted runner
+write path already redacted, plus its `truncated` flag; the build context,
+secret values and push credentials are never included. Build logs can contain
+tenant code output, so the routes are never public and keep the plane's
+`Cache-Control: no-store`. Stage rows are deleted with their build row, so log
+retention follows the build-retention policy. Pinned by
+`containerBuildLogs.e2e.test.ts` and `authz.e2e.test.ts`.
+
 ## Container upload detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/uploads/:uploadId/detection-preview`

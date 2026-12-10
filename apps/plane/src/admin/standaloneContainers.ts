@@ -656,7 +656,8 @@ function mapContainerExec(r: Row) {
 async function loadContainerExec(db: Db, containerId: string, execId: string): Promise<Row> {
   const [row] = await rows(
     db,
-    'select * from plane_container_execs where container_id=$1 and id=$2',
+    `select * from plane_container_execs
+      where container_id=$1 and id=$2 and created_by is distinct from 'system:container-migration-driver'`,
     [containerId, execId]
   )
   if (!row) throw new OfControlError(404, 'Exec operation not found', 'OF_CONTAINER_EXEC_NOT_FOUND')
@@ -718,8 +719,8 @@ async function pruneDeploymentHistory(client: PoolClient, containerId: string): 
     : DEFAULT_ROLLBACK_RETENTION
   const active = container?.active_deployment_id == null ? null : s(container.active_deployment_id)
   const deleted = await client.query(
-    `delete from plane_container_deployments
-      where container_id=$1 and deployment_id in (
+    `delete from plane_container_deployments dep
+      where dep.container_id=$1 and dep.deployment_id in (
         select deployment_id from (
           select deployment_id,
                  row_number() over (order by created_at desc, deployment_id desc) as rn
@@ -727,6 +728,15 @@ async function pruneDeploymentHistory(client: PoolClient, containerId: string): 
            where container_id=$1 and deployment_id is distinct from $3
         ) ranked
         where rn > $2
+      )
+      -- A non-terminal migration must always be able to deploy/verify the
+      -- exact frozen deployment it copied at plan time, even when newer
+      -- deployments would otherwise push it beyond the rollback window.
+      and not exists (
+        select 1 from plane_container_migrations mig
+         where mig.container_id=dep.container_id
+           and mig.deployment_id=dep.deployment_id
+           and mig.state not in ('done','rolled-back')
       )`,
     [containerId, keep, active]
   )
@@ -845,12 +855,12 @@ async function rollbackPreviewOf(
   const present = await rows(
     db,
     `select 1 from plane_container_runtime
-      where container_id=$1 and deployment_id=$2
+      where container_id=$1 and deployment_id=$2 and cluster_id=$3
      union
      select 1 from plane_container_instances
-      where container_id=$1 and deployment_id=$2
+      where container_id=$1 and deployment_id=$2 and cluster_id=$3
      limit 1`,
-    [container.container_id, deploymentId]
+    [container.container_id, deploymentId, container.cluster_id]
   )
   const imageDigest = target.image_digest == null ? null : s(target.image_digest)
   const plan = planContainerRollback(
@@ -2336,7 +2346,8 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       deps,
       `select id, op_id, container_id, container_name, command, replica, timeout_ms, status,
               error, created_by, created_at, started_at, finished_at
-         from plane_container_execs where container_id=$1
+         from plane_container_execs
+        where container_id=$1 and created_by is distinct from 'system:container-migration-driver'
         order by created_at desc, id desc limit 50`,
       [s(container.container_id)]
     )

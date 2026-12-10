@@ -1,4 +1,7 @@
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
+import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
+import { reconcileContainerMigrationTargetStepsOnce } from './containerMigrationReconciler.js'
 import { parseAgeRecipients } from './volumeBackups.js'
 import { serve } from '@hono/node-server'
 import { Pool } from 'pg'
@@ -703,6 +706,53 @@ if (heartbeatMs > 0) {
     void runPlaneJob('publication-renewal', republish)
   }, heartbeatMs)
   beat.unref()
+}
+
+// Container migration target deployment/verification. Only states with real
+// executors in this slice are scanned; earlier states must be composed by
+// their own implementation slices rather than advanced by a no-op. The
+// per-migration advisory and row locks make overlapping plane replicas safe.
+const containerMigrationReconcileMs = intEnv(
+  'PLANE_CONTAINER_MIGRATION_RECONCILE_MS',
+  5_000,
+  0,
+  60_000
+)
+if (containerMigrationReconcileMs > 0) {
+  const migrationStore = createPostgresContainerMigrationStore(pool)
+  const migrationExecutors = createContainerMigrationTargetExecutors({
+    pool,
+    store,
+    secrets,
+    signing,
+  })
+  let migrationScanRunning = false
+  const scan = (): Promise<void> =>
+    runPlaneJob('container-migration-reconcile', async () => {
+      if (migrationScanRunning) return
+      migrationScanRunning = true
+      try {
+        const report = await reconcileContainerMigrationTargetStepsOnce({
+          pool,
+          migrationStore,
+          executors: migrationExecutors,
+        })
+        if (report.scanned > 0 || report.errors.length > 0) {
+          logPlaneEvent(report.errors.length ? 'warn' : 'info', 'container migration reconcile', {
+            details: {
+              scanned: report.scanned,
+              outcomes: report.outcomes.map((outcome) => outcome.kind),
+              errors: report.errors,
+            },
+          })
+        }
+      } finally {
+        migrationScanRunning = false
+      }
+    }).then(() => undefined)
+  void scan()
+  const timer = setInterval(() => void scan(), containerMigrationReconcileMs)
+  timer.unref()
 }
 
 // B5 job sweeper: resolve jobs whose owner disappeared — expired git runner

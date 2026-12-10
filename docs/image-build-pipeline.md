@@ -676,6 +676,9 @@ deploy share one code path.
   summaries for the build linked to that deployment.
 - `GET .../containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}`
   returns the redacted stdout/stderr for one stage.
+- A deployment without a linked build answers `404 OF_BUILD_NOT_FOUND`. The
+  deployment id is resolved inside the container named in the URL, so another
+  container, team or cell answers `404 OF_DEPLOYMENT_NOT_FOUND`.
 - The console reuses the existing worker git-deploy log component. It shows the
   source (`upload`), the context SHA-256, the build state and the failure code.
 - Log access follows the same container read authorization as the deployment

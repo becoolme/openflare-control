@@ -935,6 +935,32 @@ export const ContainerBuild = named(
   'A queued or running image build. The response shape is currently returned when the build is enqueued.'
 )
 
+export const ContainerBuildStageLogSummary = named(
+  'ContainerBuildStageLogSummary',
+  z.looseObject({
+    attempt: z.number().int().positive(),
+    stage: z.enum(['prepare', 'build', 'push']),
+    truncated: z.boolean(),
+    bytes: z.number().int().nonnegative(),
+    createdAt: timestamp,
+  }),
+  'Summary of one retained, already-redacted image-build stage capture.'
+)
+
+export const ContainerBuildStageLog = named(
+  'ContainerBuildStageLog',
+  z.looseObject({
+    attempt: z.number().int().positive(),
+    stage: z.enum(['prepare', 'build', 'push']),
+    truncated: z.boolean(),
+    bytes: z.number().int().nonnegative(),
+    createdAt: timestamp,
+    stdout: z.string(),
+    stderr: z.string(),
+  }),
+  'One retained, already-redacted image-build stage capture.'
+)
+
 export const ContainerDeployment = named(
   'ContainerDeployment',
   z.looseObject({
@@ -2605,6 +2631,22 @@ export const contracts: Record<string, OperationContract> = {
       'Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.',
     response: z.looseObject({ deployments: z.array(ContainerDeploymentWithBuild) }),
   },
+  [`GET ${C}/:name/deployments/:deploymentId/logs`]: {
+    summary: 'List retained build-stage logs for a container deployment',
+    description:
+      'Returns stage summaries for the image build linked to the deployment. ' +
+      'A deployment without a build answers `404 OF_BUILD_NOT_FOUND`. Log access ' +
+      'uses the container read boundary and is never public.',
+    response: z.looseObject({ logs: z.array(ContainerBuildStageLogSummary) }),
+  },
+  [`GET ${C}/:name/deployments/:deploymentId/logs/:attempt/:stage`]: {
+    summary: 'Read one retained redacted build-stage capture',
+    description:
+      'Returns the stored stdout/stderr for one `(attempt, stage)` pair of the image ' +
+      'build linked to the deployment, plus the `truncated` capture flag. The text is ' +
+      'the already-redacted capture; the build context and secret values are never returned.',
+    response: z.looseObject({ log: ContainerBuildStageLog }),
+  },
   [`POST ${C}/:name/deployments`]: {
     summary: 'Deploy a container from an image or enqueue an upload-backed build',
     description:
@@ -2674,7 +2716,8 @@ export const contracts: Record<string, OperationContract> = {
       'Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or ' +
       'incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the ' +
       '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
-      'when the container exposes ports), hold a registered edge endpoint when verified hostnames exist, ' +
+      'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
+      'registered edge endpoint when verified hostnames exist, ' +
       'and have no same-name container or source service-binding consumer. The same `callerKey` with the ' +
       'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
       'workload; step executors drive the persisted state machine separately.',
