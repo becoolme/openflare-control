@@ -898,6 +898,32 @@ export const ContainerBuild = named(
   'A queued or running image build. The response shape is currently returned when the build is enqueued.'
 )
 
+export const ContainerBuildStageLogSummary = named(
+  'ContainerBuildStageLogSummary',
+  z.looseObject({
+    attempt: z.number().int().positive(),
+    stage: z.enum(['prepare', 'build', 'push']),
+    truncated: z.boolean(),
+    bytes: z.number().int().nonnegative(),
+    createdAt: timestamp,
+  }),
+  'Summary of one retained, already-redacted image-build stage capture.'
+)
+
+export const ContainerBuildStageLog = named(
+  'ContainerBuildStageLog',
+  z.looseObject({
+    attempt: z.number().int().positive(),
+    stage: z.enum(['prepare', 'build', 'push']),
+    truncated: z.boolean(),
+    bytes: z.number().int().nonnegative(),
+    createdAt: timestamp,
+    stdout: z.string(),
+    stderr: z.string(),
+  }),
+  'One retained, already-redacted image-build stage capture.'
+)
+
 export const ContainerDeployment = named(
   'ContainerDeployment',
   z.looseObject({
@@ -2552,6 +2578,22 @@ export const contracts: Record<string, OperationContract> = {
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
     response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
+  },
+  [`GET ${C}/:name/deployments/:deploymentId/logs`]: {
+    summary: 'List retained build-stage logs for a container deployment',
+    description:
+      'Returns stage summaries for the image build linked to the deployment. ' +
+      'A deployment without a build answers `404 OF_BUILD_NOT_FOUND`. Log access ' +
+      'uses the container read boundary and is never public.',
+    response: z.looseObject({ logs: z.array(ContainerBuildStageLogSummary) }),
+  },
+  [`GET ${C}/:name/deployments/:deploymentId/logs/:attempt/:stage`]: {
+    summary: 'Read one retained redacted build-stage capture',
+    description:
+      'Returns the stored stdout/stderr for one `(attempt, stage)` pair of the image ' +
+      'build linked to the deployment, plus the `truncated` capture flag. The text is ' +
+      'the already-redacted capture; the build context and secret values are never returned.',
+    response: z.looseObject({ log: ContainerBuildStageLog }),
   },
   [`POST ${C}/:name/deployments`]: {
     summary: 'Deploy a container from an image or enqueue an upload-backed build',

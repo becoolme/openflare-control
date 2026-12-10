@@ -478,6 +478,104 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('container build logs: containers read boundary', () => {
+    const fixtureId = `authzlog${Date.now().toString(36)}`
+    const containerName = `logapp-${fixtureId}`
+    const containerId = `ctr_${fixtureId}`
+    const deploymentId = `dep_${fixtureId}`
+
+    beforeAll(async () => {
+      const projectId = `prj_${fixtureId}`
+      const environmentId = `env_${fixtureId}`
+      const buildId = `bld_${createHash('sha256').update(fixtureId).digest('hex').slice(0, 24)}`
+      await pool.query('insert into plane_projects (project_id, team_id, name) values ($1,$2,$1)', [
+        projectId,
+        'authz-a',
+      ])
+      await pool.query(
+        'insert into plane_project_environments (environment_id, project_id, name) values ($1,$2,$1)',
+        [environmentId, projectId]
+      )
+      await pool.query(
+        `insert into plane_containers
+           (container_id, team_id, cluster_id, environment_id, name, status)
+         values ($1,'authz-a',$2,$3,$4,'ACTIVE')`,
+        [containerId, CELL, environmentId, containerName]
+      )
+      await pool.query(
+        `insert into plane_container_deployments
+           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
+         values ($1,$2,null,'DEPLOY','test','BUILDING','upload',$3)`,
+        [deploymentId, containerId, 'a'.repeat(64)]
+      )
+      await pool.query(
+        `insert into plane_image_builds
+           (build_id, team_id, cell_id, container_id, deployment_id, strategy,
+            strategy_version, dockerfile_path, source_kind, source_ref, source_bytes)
+         values ($1,'authz-a',$2,$3,$4,'dockerfile','dockerfile-v1','Dockerfile',
+                 'upload',$5,16)`,
+        [buildId, CELL, containerId, deploymentId, 'a'.repeat(64)]
+      )
+      await pool.query(
+        'update plane_container_deployments set build_id=$2 where deployment_id=$1',
+        [deploymentId, buildId]
+      )
+      await pool.query(
+        `insert into plane_build_stage_logs (build_id, attempt, stage, stdout, stderr, truncated)
+         values ($1,1,'build','compiled','',true)`,
+        [buildId]
+      )
+    })
+
+    const logsPath = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${containerName}/deployments/${deploymentId}/logs`
+
+    it('rejects other-team members, worker tokens and non-container keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-build-logs',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('GET', logsPath('authz-a'), auth)
+        expect(res.status, who).toBe(403)
+      }
+      // A team B credential reaches team B's path but cannot resolve the
+      // team A deployment inside the team B container boundary.
+      const crossTeam = await call('GET', logsPath('authz-b'), deployerB)
+      expect(crossTeam.status).toBe(404)
+      expect(crossTeam.body.error.code).toBe('OF_DEPLOYMENT_NOT_FOUND')
+    })
+
+    it('admits a same-team viewer and container-scoped keys', async () => {
+      const viewer = await call('GET', logsPath('authz-a'), viewerA)
+      expect(viewer.status).toBe(200)
+      expect(viewer.body.data.logs).toHaveLength(1)
+      expect(viewer.body.data.logs[0]).toMatchObject({
+        attempt: 1,
+        stage: 'build',
+        truncated: true,
+        bytes: Buffer.byteLength('compiled'),
+      })
+      for (const scopes of [['containers:read'], ['containers:write']]) {
+        const res = await call('GET', logsPath('authz-a'), await key(scopes))
+        expect(res.status, scopes.join(',')).toBe(200)
+      }
+      const detail = await call('GET', logsPath('authz-a') + '/1/build', viewerA)
+      expect(detail.status).toBe(200)
+      expect(detail.body.data.log).toMatchObject({
+        stage: 'build',
+        truncated: true,
+        stdout: 'compiled',
+      })
+    })
+  })
+
   describe('container migrations: containers authorization boundary', () => {
     const base = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/containers/migapp/migrations`
