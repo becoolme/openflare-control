@@ -13,6 +13,7 @@
 import { z } from 'zod'
 import type { PoolClient } from 'pg'
 import { type AdminDeps, type Row, rows } from './admin/context.js'
+import { CONTAINER_MIGRATION_TARGET_SHADOW_STATES } from './containerMigrationShadow.js'
 
 type Db = AdminDeps | PoolClient
 
@@ -100,13 +101,26 @@ export async function storeContainerStatus(
       [cellId, push.revision, push.assignmentError ?? null, observedAt]
     )
     // Only containers this cell owns, under the tenant the runner names. A
+    // migration target shadow is owned by the target for status evidence even
+    // though the canonical placement row still names the source cell. A
     // soft-deleted container still counts until its runner stops reporting it.
     const ids = [...new Set(push.containers.map((c) => c.containerId))]
     const owned = ids.length
       ? await rows(
           client,
-          'select container_id, team_id from plane_containers where cluster_id=$1 and container_id = any($2::text[])',
-          [cellId, ids]
+          `select c.container_id, c.team_id
+             from plane_containers c
+            where c.container_id = any($2::text[])
+              and (
+                c.cluster_id=$1
+                or exists (
+                  select 1 from plane_container_migrations mig
+                   where mig.container_id=c.container_id
+                     and mig.target_cell_id=$1
+                     and mig.state = any($3::text[])
+                )
+              )`,
+          [cellId, ids, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
         )
       : []
     const team = new Map(owned.map((r) => [String(r.container_id), String(r.team_id)]))
@@ -127,7 +141,7 @@ export async function storeContainerStatus(
         `insert into plane_container_runtime
            (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, error, public_tcp, observed_at)
          values ($1,$2,$3,$4,$5,$6,$7,$8)
-         on conflict (container_id) do update set cluster_id=excluded.cluster_id,
+         on conflict (container_id, cluster_id) do update set
            deployment_id=excluded.deployment_id, desired_replicas=excluded.desired_replicas,
            ready_replicas=excluded.ready_replicas, error=excluded.error,
            public_tcp=excluded.public_tcp, observed_at=excluded.observed_at`,
@@ -206,13 +220,17 @@ export async function containerRuntimeOf(
   // Sequential: `db` may be a single PoolClient.
   const runtime = await rows(
     db,
-    'select * from plane_container_runtime where container_id = any($1::text[])',
+    `select r.* from plane_container_runtime r
+       join plane_containers c on c.container_id=r.container_id and c.cluster_id=r.cluster_id
+      where r.container_id = any($1::text[])`,
     [containerIds]
   )
   const instances = await rows(
     db,
-    `select * from plane_container_instances where container_id = any($1::text[])
-      order by container_id, instance_id`,
+    `select i.* from plane_container_instances i
+       join plane_containers c on c.container_id=i.container_id and c.cluster_id=i.cluster_id
+      where i.container_id = any($1::text[])
+      order by i.container_id, i.instance_id`,
     [containerIds]
   )
   for (const r of runtime) {

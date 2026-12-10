@@ -93,6 +93,7 @@ maybe('container migration management API e2e', () => {
       frozen?: boolean
       tcp?: boolean
       publicPort?: boolean
+      volume?: boolean
       verifiedHostname?: boolean
       corruptSnapshot?: boolean
     } = {}
@@ -113,7 +114,9 @@ maybe('container migration management API e2e', () => {
       ],
       instance: { vcpuMicros: 250_000, memoryMib: 1024, diskMb: 4000 },
       replicas: 1,
-      volumes: [],
+      volumes: opts.volume
+        ? [{ name: 'data', mountPath: '/data', readOnly: false, sizeGb: 1 }]
+        : [],
       restartPolicy: 'always',
     }
     const frozen = opts.frozen !== false
@@ -394,6 +397,11 @@ maybe('container migration management API e2e', () => {
     const pubRes = await createMigration(pubFixture, noPublic, 't-nopub')
     expect(pubRes.status).toBe(409)
     expect(pubRes.body.error.code).toBe('public_tcp_unsupported')
+
+    const volumeFixture = await makeContainer({ volume: true })
+    const volumeRes = await createMigration(volumeFixture, noPublic, 't-noexec')
+    expect(volumeRes.status).toBe(409)
+    expect(volumeRes.body.error.code).toBe('OF_CONTAINER_EXEC_UNSUPPORTED')
   })
 
   it('requires an edge endpoint when verified hostnames exist, and a free target name', async () => {

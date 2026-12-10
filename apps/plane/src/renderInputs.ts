@@ -5,6 +5,11 @@ import type { Pool } from 'pg'
 import { hyperdriveCredentialRef } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
 import { parseTcpOrigin, type HyperdriveTcpOrigin } from './hyperdriveOrigin.js'
+import {
+  CONTAINER_MIGRATION_TARGET_REGISTRY_STATES,
+  CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+} from './containerMigrationShadow.js'
+import { decryptEnvSnapshot } from './containerRollbackState.js'
 
 /** One entry of the cell-global `containerRegistry` map, keyed by the
  * team credential's `credentialRef`. */
@@ -153,6 +158,36 @@ export async function collectRenderInputs(
       secrets: Object.create(null),
     })
     tenant.secrets[`ctrsec:${row.container_id}:${row.key}`] = secrets.decrypt(row.value)
+  }
+  // Migration target shadows never read mutable secret rows. Once the shadow
+  // first deploys, values come only from the migration's sealed frozen env
+  // snapshot; rolling back or finishing the migration removes this future
+  // distribution scope. Key references deliberately remain the stable
+  // `ctrsec:<container>:<KEY>` form signed into the shadow's desired state.
+  const migrationSecrets = await pool.query(
+    `select mig.team_id, mig.container_id, snap.ciphertext
+       from plane_container_migrations mig
+       join plane_containers c on c.container_id=mig.container_id
+       left join plane_container_env_snapshots snap on snap.snapshot_id=mig.env_snapshot_id
+      where mig.target_cell_id=$1 and mig.state = any($2::text[])
+        and c.cluster_id <> $1
+      order by mig.team_id, mig.container_id`,
+    [cellId, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
+  )
+  for (const row of migrationSecrets.rows as {
+    team_id: string
+    container_id: string
+    ciphertext: string | null
+  }[]) {
+    if (typeof row.ciphertext !== 'string' || row.ciphertext.length === 0)
+      throw new Error('migration target shadow is missing its sealed environment snapshot')
+    const snapshot = decryptEnvSnapshot(secrets, row.ciphertext)
+    const tenant = (tenants[row.team_id] ??= {
+      vars: Object.create(null),
+      secrets: Object.create(null),
+    })
+    for (const secret of snapshot.secrets)
+      tenant.secrets[`ctrsec:${row.container_id}:${secret.name}`] = secret.value
   }
   // Bridge generations signed by older planes. A bare key is safe only if
   // every retained serving generation that uses it names the same Worker.
@@ -331,13 +366,21 @@ export async function collectRenderInputs(
          cross join lateral jsonb_array_elements(case when jsonb_typeof(ctr->'namedImages')='array'
            then ctr->'namedImages' else '[]'::jsonb end) ni
         where w.cluster_id=$1 and w.runtime='OF'
+       union
+       select mig.team_id, d.spec->>'imageCredentialRef'
+         from plane_container_migrations mig
+         join plane_containers c on c.container_id=mig.container_id
+         join plane_container_deployments d
+           on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
+        where mig.target_cell_id=$1 and mig.state = any($2::text[])
+          and c.cluster_id <> $1
      )
      select distinct r.credential_ref, r.registry, r.username, r.password,
             r.repository_prefix, r.revision
        from refs join plane_registry_credentials r
          on r.credential_ref=refs.ref and r.team_id=refs.team_id
       order by r.credential_ref`,
-    [cellId]
+    [cellId, [...CONTAINER_MIGRATION_TARGET_REGISTRY_STATES]]
   )
   const containerRegistry: Record<string, ContainerRegistryInput> = Object.create(null)
   for (const row of registryRows.rows)
