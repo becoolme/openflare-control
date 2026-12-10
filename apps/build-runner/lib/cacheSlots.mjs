@@ -11,6 +11,11 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
+import {
+  accountBuildCacheSize,
+  validateBuildCacheMetadata,
+  validateCacheDeletionTarget,
+} from 'openflare-build-cache'
 import { hasControlCharacters, RunnerError, systemClock } from 'openflare-runner-core'
 
 /**
@@ -34,11 +39,11 @@ import { hasControlCharacters, RunnerError, systemClock } from 'openflare-runner
  * without deleting its state, so the next build for the same identity
  * restarts it against the same directory.
  *
- * Scope validation on attach (foreign or corrupt metadata quarantine) is
- * deliberately not part of this module: that is the following build-cache
- * step (§15 step 4). This module owns writing and leasing metadata for the
- * identity its caller derived, and preserving whatever fields a previous
- * holder recorded for the same storage id.
+ * Attach validation (§4.3, §5.4) happens before a worker is reused or a
+ * lease is written. Foreign, corrupt or impossible metadata is quarantined by
+ * removing exactly that one storage id through the scoped deletion path; the
+ * build then starts with a fresh empty state. Well-formed input mismatches
+ * are cold caches and are never attached as reusable state.
  */
 
 /**
@@ -81,11 +86,13 @@ import { hasControlCharacters, RunnerError, systemClock } from 'openflare-runner
  * @property {BuildCacheOwner} owner
  * @property {string} storageId
  * @property {string} buildId
+ * @property {string | null} deploymentId
  * @property {string} cacheRoot
  * @property {string} stateDir
  * @property {string} metadataPath
  * @property {string} workDir
  * @property {unknown} worker opaque value returned by the worker factory
+ * @property {BuildCacheAttachmentInfo} cacheValidation attach decision made before the lease write
  * @property {() => Promise<boolean>} renewLease extend the protection lease
  * @property {() => Promise<void>} release release the slot; idempotent
  */
@@ -94,6 +101,17 @@ export const BUILD_CACHE_METADATA_VERSION = 1
 /** Default protection-lease lifetime when the runner does not configure one. */
 export const DEFAULT_BUILD_CACHE_LEASE_MS = 120_000
 export const BUILD_CACHE_RUNNER_KEY_BYTES = 32
+
+/**
+ * Attach decision exposed to the executor for redacted build-log reporting.
+ * It deliberately contains no storage id or secret generation.
+ *
+ * @typedef {object} BuildCacheAttachmentInfo
+ * @property {boolean} attached whether pre-existing matching metadata was attached
+ * @property {string | null} coldReason cold-cache reason when not attached
+ * @property {string | null} quarantinedReason quarantine reason when metadata was removed
+ * @property {boolean} secretGenerationChanged compared with the newest readable metadata for this owner scope
+ */
 
 const STORAGE_ID = /^[0-9a-f]{64}$/
 const BUILD_ID = /^bld_[0-9a-f]{24}$/
@@ -338,9 +356,27 @@ function isRecord(value) {
 }
 
 /**
+ * Read metadata while distinguishing a missing file from an unreadable one.
+ * Both unreadable bytes and invalid JSON are quarantine cases; a genuinely
+ * absent file is the only cold-missing case.
+ *
+ * @param {string} path
+ * @returns {Promise<{ kind: 'missing' } | { kind: 'present', text: string } | { kind: 'unreadable' }>}
+ */
+async function readBuildCacheMetadataText(path) {
+  try {
+    return { kind: 'present', text: await readFile(path, 'utf8') }
+  } catch (error) {
+    const code = isRecord(error) ? /** @type {{ code?: unknown }} */ (error).code : undefined
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'missing' }
+    return { kind: 'unreadable' }
+  }
+}
+
+/**
  * Read one metadata document without judging it. `null` means the file is
  * missing, unreadable or not a JSON object; callers that must distinguish
- * those cases (the sweep) read the file themselves.
+ * those cases use `readBuildCacheMetadataText` or read the file themselves.
  *
  * @param {string} path
  * @returns {Promise<Record<string, unknown> | null>}
@@ -369,6 +405,76 @@ function metadataString(metadata, field) {
   if (!metadata) return null
   const value = metadata[field]
   return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/**
+ * Measure one cache state directory without following symlinks. Allocated
+ * blocks (`stat.blocks * 512`) are preferred over logical sizes because the
+ * cache cap is a disk policy. Traversal is bounded; a truncated or failed
+ * traversal remains measurable=false rather than looking deceptively small.
+ *
+ * @param {string} stateDir
+ * @param {{ maxEntries?: number }} [options]
+ * @returns {Promise<ReturnType<typeof accountBuildCacheSize>>}
+ */
+export async function measureBuildCacheStateSize(stateDir, options = {}) {
+  const maxEntries = options.maxEntries ?? 200_000
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) {
+    throw cacheError('BUILD_CACHE_CONFIG_INVALID', 'cache size traversal limit is invalid')
+  }
+  /** @type {import('openflare-build-cache').BuildCacheStatEntry[]} */
+  const entries = []
+  /** @type {string | null} */
+  let traversalError = null
+  let truncated = false
+
+  /** @param {string} directory */
+  const visit = async (directory) => {
+    if (truncated || traversalError !== null) return
+    /** @type {import('node:fs/promises').Dirent[]} */
+    let children
+    try {
+      children = await readdir(directory, { withFileTypes: true })
+    } catch (error) {
+      traversalError = error instanceof Error ? error.message : 'readdir failed'
+      return
+    }
+    for (const child of children) {
+      if (entries.length >= maxEntries) {
+        truncated = true
+        return
+      }
+      const path = join(directory, child.name)
+      let stat
+      try {
+        stat = await lstat(path)
+      } catch (error) {
+        traversalError = error instanceof Error ? error.message : 'lstat failed'
+        return
+      }
+      const kind = stat.isDirectory()
+        ? 'directory'
+        : stat.isFile()
+          ? 'file'
+          : stat.isSymbolicLink()
+            ? 'symlink'
+            : 'other'
+      entries.push({
+        device: stat.dev,
+        inode: stat.ino,
+        allocatedBytes:
+          typeof stat.blocks === 'number' && Number.isSafeInteger(stat.blocks)
+            ? stat.blocks * 512
+            : stat.size,
+        kind,
+      })
+      if (stat.isDirectory()) await visit(path)
+      if (truncated || traversalError !== null) return
+    }
+  }
+
+  await visit(stateDir)
+  return accountBuildCacheSize({ entries, error: traversalError, truncated })
 }
 
 /**
@@ -729,6 +835,170 @@ export class BuildCacheSlotManager {
   }
 
   /**
+   * Validate the metadata beside the target state before attaching it. The
+   * pure policy module owns every field comparison; this method only handles
+   * filesystem reads. An unreadable file is represented as invalid JSON so it
+   * takes the same quarantine path as corrupt bytes.
+   *
+   * @param {BuildCacheSlotContext} context
+   * @param {BuildCacheSlotMetadataInput} metadata
+   * @param {string} buildId
+   * @returns {Promise<import('openflare-build-cache').BuildCacheMetadataValidation>}
+   */
+  async validateAttachment(context, metadata, buildId) {
+    const read = await readBuildCacheMetadataText(context.metadataPath)
+    const raw =
+      read.kind === 'missing'
+        ? null
+        : read.kind === 'unreadable' || read.text.length === 0
+          ? '{'
+          : read.text
+    return validateBuildCacheMetadata(raw, {
+      storageId: context.storageId,
+      cacheScope: metadata.cacheScope,
+      owner: context.owner,
+      dockerfilePath: metadata.dockerfilePath,
+      target: metadata.target,
+      platform: metadata.platform,
+      buildArgsHash: metadata.buildArgsHash,
+      strategy: metadata.strategy,
+      builder: metadata.builder,
+      secretGeneration: metadata.secretGeneration,
+      buildId,
+    })
+  }
+
+  /**
+   * Delete exactly one invalid cache state through the scoped deletion
+   * entry point. The id has already been validated as hex; the policy module
+   * proves again that both paths are directly under the cache root. There is
+   * no path-, owner- or glob-based deletion anywhere in the runner.
+   *
+   * @param {string} storageId
+   * @returns {Promise<void>}
+   */
+  async removeStorageState(storageId) {
+    const target = validateCacheDeletionTarget({ cacheRoot: this.cacheRoot, storageId })
+    if (!target.ok) {
+      throw cacheError(
+        'BUILD_CACHE_INTERNAL',
+        'validated cache storage id was rejected for deletion'
+      )
+    }
+    await rm(target.target.stateDirectory, { recursive: true, force: true })
+    await rm(target.target.metadataPath, { force: true })
+  }
+
+  /**
+   * Stop a running worker before its state is reset. Unlike the best-effort
+   * idle stop this is fail-closed: deleting a state directory while its
+   * BuildKit process still has it mounted would not be a cold cache, it
+   * would be undefined behaviour.
+   *
+   * @param {BuildCacheSlotInternal} slot
+   * @param {BuildCacheSlotContext} context
+   * @returns {Promise<void>}
+   */
+  async stopWorkerForReset(slot, context) {
+    if (slot.worker === null || slot.storageId !== context.storageId) return
+    const stopping = slot.stopWorker
+    if (stopping === null) {
+      throw cacheError(
+        'BUILD_CACHE_WORKER_UNAVAILABLE',
+        'cache state cannot be reset while its worker has no stop callback'
+      )
+    }
+    await stopping(context)
+    slot.worker = null
+    slot.workerKey = null
+    slot.stopWorker = null
+  }
+
+  /**
+   * Compare the new secret generation with the newest readable metadata for
+   * the same owner and public cache scope. Generations never leave this
+   * method; callers receive only the boolean required by the redacted build
+   * summary. Corrupt, foreign-owner or quarantined documents cannot vote.
+   *
+   * @param {BuildCacheOwner} owner
+   * @param {BuildCacheSlotMetadataInput} metadata
+   * @param {string} currentStorageId
+   * @returns {Promise<boolean>}
+   */
+  async secretGenerationChanged(owner, metadata, currentStorageId) {
+    const layout = await this.layout()
+    /** @type {import('node:fs/promises').Dirent[]} */
+    let entries
+    try {
+      entries = await readdir(layout.metaDir, { withFileTypes: true })
+    } catch {
+      return false
+    }
+    const ownerKey = buildCacheOwnerKey(owner)
+    let latestTime = -1
+    let latestIsCurrent = false
+    /** @type {string | null} */
+    let latestGeneration = null
+    for (const entry of entries) {
+      if (!META_FILE.test(entry.name) || !entry.isFile()) continue
+      const stored = await readBuildCacheMetadataFile(join(layout.metaDir, entry.name))
+      if (stored === null || stored.cacheScope !== metadata.cacheScope) continue
+      if (stored.state === 'quarantined') continue
+      /** @type {BuildCacheOwner | null} */
+      let storedOwner = null
+      try {
+        storedOwner = validateBuildCacheOwner(stored.owner)
+      } catch {
+        continue
+      }
+      if (buildCacheOwnerKey(storedOwner) !== ownerKey) continue
+      if (typeof stored.secretGeneration !== 'string' || typeof stored.lastUsedAt !== 'string') {
+        continue
+      }
+      const usedAt = Date.parse(stored.lastUsedAt)
+      if (!Number.isFinite(usedAt) || usedAt < latestTime) continue
+      const isCurrent = entry.name === `${currentStorageId}.json`
+      if (usedAt === latestTime && latestIsCurrent && !isCurrent) continue
+      latestTime = usedAt
+      latestIsCurrent = isCurrent
+      latestGeneration = stored.secretGeneration
+    }
+    return latestGeneration !== null && latestGeneration !== metadata.secretGeneration
+  }
+
+  /**
+   * Record post-build provenance and measured state size while the build
+   * lease is still held. Returns false instead of rewriting a file that no
+   * longer belongs to this build or cannot be trusted.
+   *
+   * @param {BuildCacheSlotHandle} handle
+   * @param {{ sizeBytes?: number }} input
+   * @returns {Promise<boolean>}
+   */
+  async recordBuildCompletion(handle, input = {}) {
+    if (
+      input.sizeBytes !== undefined &&
+      (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes < 0)
+    ) {
+      throw cacheError('BUILD_CACHE_METADATA_INVALID', 'cache completion size is invalid')
+    }
+    const existing = await readBuildCacheMetadataFile(handle.metadataPath)
+    if (existing === null || existing.storageId !== handle.storageId) return false
+    const lease = existing.lease
+    if (!isRecord(lease) || lease.buildId !== handle.buildId) return false
+    const document = {
+      ...existing,
+      ...(input.sizeBytes === undefined ? {} : { sizeBytes: input.sizeBytes }),
+      lastUsedAt: new Date(this.clock.now()).toISOString(),
+      lastBuildId: handle.buildId,
+      lastDeploymentId: handle.deploymentId ?? existing.lastDeploymentId ?? null,
+      state: 'idle',
+    }
+    await writeBuildCacheMetadataFile(handle.metadataPath, document)
+    return true
+  }
+
+  /**
    * Arm the idle timer for a slot whose build has finished. Firing stops
    * the worker only; the state directory and metadata stay for reuse.
    *
@@ -884,9 +1154,6 @@ export class BuildCacheSlotManager {
         'cache work directory needs a valid build id'
       )
     }
-    await rm(workDir, { recursive: true, force: true })
-    await mkdir(workDir, { recursive: true, mode: 0o700 })
-    await chmod(workDir, 0o700)
     const metadataPath = join(layout.metaDir, `${input.storageId}.json`)
     /** @type {BuildCacheSlotContext} */
     const context = {
@@ -898,6 +1165,47 @@ export class BuildCacheSlotManager {
       metadataPath,
       workDir,
     }
+
+    // Validate before reusing a worker or writing this build's lease. A
+    // foreign/corrupt document is quarantined through the one-id deletion
+    // path. Missing metadata cannot prove provenance for existing state, so
+    // it is reset too; a first build has nothing to lose. Well-formed input
+    // mismatches are impossible for a correctly derived storage id, but if
+    // one is ever present resetting that exact id is the only way the build
+    // can be cold rather than accidentally warm.
+    const validation = await this.validateAttachment(context, input.metadata, input.buildId)
+    const resetsState =
+      validation.status === 'quarantine' ||
+      (validation.status === 'cold' && validation.reason !== 'leased')
+    if (resetsState) {
+      await this.stopWorkerForReset(slot, context)
+      await this.removeStorageState(input.storageId)
+      if (validation.status === 'quarantine') {
+        this.logger.warn(
+          `cache metadata for owner ${input.ownerKey} was quarantined (${validation.reason}); the build starts cold`
+        )
+      }
+    }
+    // This comparison must happen before the lease write updates lastUsedAt:
+    // afterwards the newly written current document would always be newest.
+    const generationChanged = await this.secretGenerationChanged(
+      input.owner,
+      input.metadata,
+      input.storageId
+    )
+    /** @type {BuildCacheAttachmentInfo} */
+    const cacheValidation = {
+      attached: validation.status === 'attach',
+      coldReason: validation.status === 'cold' ? validation.reason : null,
+      quarantinedReason: validation.status === 'quarantine' ? validation.reason : null,
+      secretGenerationChanged: generationChanged,
+    }
+
+    await mkdir(stateDir, { recursive: true, mode: 0o700 })
+    await chmod(stateDir, 0o700)
+    await rm(workDir, { recursive: true, force: true })
+    await mkdir(workDir, { recursive: true, mode: 0o700 })
+    await chmod(workDir, 0o700)
 
     let leased = false
     try {
@@ -968,11 +1276,13 @@ export class BuildCacheSlotManager {
         owner: input.owner,
         storageId: input.storageId,
         buildId: input.buildId,
+        deploymentId: input.deploymentId,
         cacheRoot: this.cacheRoot,
         stateDir,
         metadataPath,
         workDir,
         worker: slot.worker,
+        cacheValidation,
         renewLease: async () => {
           if (released) return false
           return this.renewLease(slot, {

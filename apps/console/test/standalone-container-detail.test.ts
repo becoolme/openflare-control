@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OverviewPage from '~/pages/apps/[name]/index.vue'
 import DeploymentsPage from '~/pages/apps/[name]/deployments.vue'
 import DomainsPage from '~/pages/apps/[name]/domains.vue'
+import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
@@ -213,6 +214,17 @@ beforeEach(() => {
       teamId: ref('team-1'),
       refresh,
     }),
+    useCellSelection: () => ({ activeCell: ref('cell-1') }),
+    useLazyAsyncData: (key: () => string) => ({
+      data: ref(
+        key().startsWith('image-build-settings')
+          ? { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+          : null
+      ),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
+    }),
     consoleApi: api,
   }))
     vi.stubGlobal(name, value)
@@ -229,6 +241,7 @@ function mountPage(page: Component) {
       global: {
         components: {
           NuxtLink,
+          AppUploadPanel,
           UiBadge,
           UiBanner,
           UiButton,
@@ -477,6 +490,27 @@ describe('standalone container deployments', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`${PATH}/deployments/dep_build/logs/1/build`)
     expect(w.text()).toContain('image build complete')
+  })
+
+  it('offers upload deployments to a writer and hides them from a viewer', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [] }
+      if (path === '/api/v1/identity/workers')
+        return { teams: [{ teamId: 'team-1', role: 'viewer' }] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const writer = mountPage(DeploymentsPage)
+    await flushPromises()
+    const card = writer.get('[data-upload-deploy]')
+    expect(card.text()).toContain('Deploy from an upload')
+    expect(card.find('[data-upload-drop]').exists()).toBe(true)
+    writer.unmount()
+
+    principal.value = { kind: 'member', login: 'viewer1' }
+    const viewer = mountPage(DeploymentsPage)
+    await flushPromises()
+    expect(viewer.find('[data-upload-deploy]').exists()).toBe(false)
+    viewer.unmount()
   })
 
   it('shows generated-build strategy, template and evidence and downloads the Dockerfile', async () => {

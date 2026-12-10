@@ -1139,8 +1139,9 @@ platform in a working state.
    extraction, network policy, secrets, stage logs, runner tests.
 5. **Registry and GC.** Registry service, ACL, TLS, system pull credentials,
    digest verification, image GC, registry quota.
-6. **Console and CLI.** Upload card with the CLI command, deployment source and
-   build logs; `of apps deploy` is tracked in the CLI repository.
+6. **Console and CLI.** Upload card with browser drag-and-drop, an upload
+   deployment panel on an app's Deployments tab, deployment source and build
+   logs; `of apps deploy` is tracked in the CLI repository.
 
 Steps 2 and 3 can land before the runner exists only if the feature flag stays
 off and the endpoints fail closed. Step 4 is the first point where an upload can
@@ -1160,7 +1161,6 @@ actually deploy.
 - Build cache: #360.
 - Generated Dockerfiles: #393.
 - GitHub-sourced apps: #385.
-- Console drag-and-drop: #386.
 - Compose `build:`: #361.
 - App previews: #387, designed in
   [previews.md](previews.md#container-app-previews-design).

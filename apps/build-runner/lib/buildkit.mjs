@@ -1,9 +1,10 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { BuildKitRawJsonProgressParser, formatBuildCacheSummaryLine } from 'openflare-build-cache'
 import { conciseText, RunnerError, SpawnProcessRunner } from 'openflare-runner-core'
 import { claimCacheEnabled, deriveCacheIdentityForClaim } from './cacheIdentity.mjs'
-import { buildCacheSlotContainerName } from './cacheSlots.mjs'
+import { buildCacheSlotContainerName, measureBuildCacheStateSize } from './cacheSlots.mjs'
 import {
   buildEgressRuleset,
   buildNetworkCreateArguments,
@@ -57,6 +58,13 @@ const CACHE_STORAGE_ID = /^[0-9a-f]{64}$/
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 const NUMERIC_USER = /^([1-9][0-9]*):([1-9][0-9]*)$/
 const SAFE_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}$/
+/**
+ * rawjson wraps every status tick and every log chunk (base64) in a JSON
+ * envelope, so the raw capture is several times larger than the plain log
+ * it reconstructs. The claim's output limit is enforced on the reconstructed
+ * log; the raw capture only gets this bounded multiple of it.
+ */
+const RAWJSON_CAPTURE_FACTOR = 8
 const LIMIT_OUTPUT =
   /no space left on device|disk quota exceeded|out of memory|oom[- ]killed|cannot allocate memory|resource temporarily unavailable|too many processes/i
 
@@ -526,6 +534,7 @@ export async function readEffectiveDockerfile(repoDir, dockerfile) {
  *   secretFiles: { id: string, path: string }[],
  *   metadataFile: string | null,
  *   output: 'cacheonly' | 'image',
+ *   progress?: 'plain' | 'rawjson',
  * }} input
  * @returns {string[]}
  */
@@ -549,7 +558,7 @@ export function buildctlBuildArguments(input) {
     '--wait',
     'build',
     '--progress',
-    'plain',
+    input.progress ?? 'plain',
     '--frontend',
     'dockerfile.v0',
     '--local',
@@ -1245,6 +1254,36 @@ export class BuildKitExecutor {
   }
 
   /**
+   * Parse one rawjson build capture and turn it back into human-readable
+   * stage output. buildctl writes progress to stderr, not stdout; process
+   * diagnostics that are not JSON events are preserved by the parser while
+   * the raw event envelopes are removed.
+   *
+   * The reconstructed log is held to `outputLimitBytes`, the same budget a
+   * plain capture gets: over it, the log is cut to the limit and marked
+   * truncated so the build fails with BUILD_LIMIT_EXCEEDED as before.
+   *
+   * @param {ProcessResult} result
+   * @param {number} outputLimitBytes
+   * @returns {{ stats: import('openflare-build-cache').BuildKitCacheProgressResult, logOutput: ProcessResult }}
+   */
+  rawJsonBuildLog(result, outputLimitBytes) {
+    const parser = new BuildKitRawJsonProgressParser()
+    parser.write(result.stderr)
+    const stats = parser.finish()
+    let stdout = `${result.stdout}${result.stdout.length === 0 || result.stdout.endsWith('\n') ? '' : '\n'}${stats.stdout}`
+    let stderr = stats.stderr
+    let outputTruncated = result.outputTruncated
+    const stdoutBytes = Buffer.byteLength(stdout)
+    if (stdoutBytes + Buffer.byteLength(stderr) > outputLimitBytes) {
+      outputTruncated = true
+      stdout = truncateUtf8(stdout, outputLimitBytes)
+      stderr = truncateUtf8(stderr, Math.max(0, outputLimitBytes - Buffer.byteLength(stdout)))
+    }
+    return { stats, logOutput: { ...result, stdout, stderr, outputTruncated } }
+  }
+
+  /**
    * Execute one claim in a rootless BuildKit daemon. Cache-off claims get a
    * fresh per-build daemon with tmpfs state, removed unconditionally after
    * the build. Cache-enabled claims instead acquire the owner's worker
@@ -1504,6 +1543,7 @@ export class BuildKitExecutor {
         ...shared,
         metadataFile: null,
         output: 'cacheonly',
+        progress: 'rawjson',
       })
       this.assertNoRegisteredSecretInProcessInterface(buildArgs, clientEnv)
       input.assertActive('build')
@@ -1513,7 +1553,7 @@ export class BuildKitExecutor {
           buildArgs,
           this.remainingMs(deadline),
           authDir,
-          claim.limits.outputLimitBytes,
+          claim.limits.outputLimitBytes * RAWJSON_CAPTURE_FACTOR,
           signal
         )
       } catch (cause) {
@@ -1522,8 +1562,31 @@ export class BuildKitExecutor {
           step: 'build',
         })
       }
-      await input.recordOutput('build', buildResult)
-      this.assertBuildctlOutcome(buildResult, 'build', 'buildctl build')
+      const { stats: cacheStats, logOutput: buildLogOutput } = this.rawJsonBuildLog(
+        buildResult,
+        claim.limits.outputLimitBytes
+      )
+      /** @type {number | null} */
+      let cacheSizeBytes = null
+      if (slotHandle !== null) {
+        try {
+          const measurement = await measureBuildCacheStateSize(slotHandle.stateDir)
+          cacheSizeBytes = measurement.measurable ? measurement.sizeBytes : null
+        } catch {
+          cacheSizeBytes = null
+        }
+      }
+      const cacheSummary = formatBuildCacheSummaryLine({
+        skipped: cacheIdentity === null,
+        cacheScope: cacheIdentity?.metadata.cacheScope ?? null,
+        stats: cacheStats,
+        sizeBytes: cacheSizeBytes,
+        secretGenerationChanged: slotHandle?.cacheValidation.secretGenerationChanged === true,
+        evictions: 0,
+      })
+      buildLogOutput.stdout = `${buildLogOutput.stdout}${buildLogOutput.stdout.length === 0 || buildLogOutput.stdout.endsWith('\n') ? '' : '\n'}${cacheSummary}\n`
+      await input.recordOutput('build', buildLogOutput)
+      this.assertBuildctlOutcome(buildLogOutput, 'build', 'buildctl build')
 
       input.assertActive('push')
       await input.enterPhase('PUSHING', { step: 'push', message: 'image push started' })
@@ -1555,6 +1618,17 @@ export class BuildKitExecutor {
 
       const metadataText = await readFile(metadataFile, 'utf8')
       const digest = parseBuildMetadataDigest(metadataText, imageName)
+      if (slotHandle !== null && this.cacheSlots !== null) {
+        // Cache bookkeeping is deliberately best-effort: the image digest is
+        // already proven, while a local accounting write must not turn a
+        // successful build into a failure. The next attach still validates
+        // every identity field before reusing the state.
+        await this.cacheSlots
+          .recordBuildCompletion(slotHandle, {
+            ...(cacheSizeBytes === null ? {} : { sizeBytes: cacheSizeBytes }),
+          })
+          .catch(() => false)
+      }
       input.assertActive('complete')
       success = {
         outcome: 'succeeded',
@@ -1639,4 +1713,19 @@ export class BuildKitExecutor {
     }
     return success
   }
+}
+
+/**
+ * Cut `text` to at most `maxBytes` UTF-8 bytes without splitting a code point.
+ *
+ * @param {string} text
+ * @param {number} maxBytes
+ * @returns {string}
+ */
+function truncateUtf8(text, maxBytes) {
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= maxBytes) return text
+  let end = maxBytes
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1
+  return bytes.subarray(0, end).toString('utf8')
 }
