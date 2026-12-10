@@ -141,6 +141,8 @@ describe('image build runner configuration', () => {
       { port: 1.5 },
       { outputMode: 'dev-server' },
       { manifestFiles: 'package.json' },
+      { templateId: 'bad id' },
+      { templateId: '-next' },
     ]
     for (const value of invalid) {
       expect(() => normalizeImageBuildDetection(value)).toThrowError(

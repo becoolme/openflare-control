@@ -94,6 +94,19 @@ function detectionInvalid(message: string): OfControlError {
   return new OfControlError(400, message, 'OF_BUILD_DETECTION_INVALID')
 }
 
+// Validated here rather than left to the column check, so a malformed runner
+// report is a 400 OF_BUILD_DETECTION_INVALID instead of a constraint 500.
+function nullableDetectionTemplateId(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'string' || !TEMPLATE_ID.test(value)) {
+    throw detectionInvalid('detection.templateId is invalid')
+  }
+  return value
+}
+
+/** Mirrors the `plane_image_builds_template_id_check` column constraint. */
+const TEMPLATE_ID = /^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$/
+
 const nullableDetectionString = (
   value: unknown,
   field: string,
@@ -215,7 +228,7 @@ export function normalizeImageBuildDetection(value: unknown): AppBuildDetection 
     start: nullableDetectionString(raw.start, 'start', 512),
     outputDir: nullableDetectionString(raw.outputDir, 'outputDir', 256),
     port,
-    templateId: nullableDetectionString(raw.templateId, 'templateId', 128),
+    templateId: nullableDetectionTemplateId(raw.templateId),
     outputMode,
     lockfile: nullableDetectionString(raw.lockfile, 'lockfile', 256),
     manifestFiles,
@@ -861,7 +874,7 @@ export async function transitionImageBuildState(
     }
     let templateId: string | null = null
     if (input.templateId != null) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$/.test(input.templateId)) {
+      if (!TEMPLATE_ID.test(input.templateId)) {
         throw detectionInvalid('templateId is invalid')
       }
       templateId = input.templateId
