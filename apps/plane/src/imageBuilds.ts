@@ -589,6 +589,7 @@ export async function loadImageBuildRedactionValues(
         if (entry.secret) values.push(entry.value)
       }
     } catch {
+      // ignore: an unreadable sealed environment cannot be re-derived for redaction.
       // A sealed environment that is no longer readable (key rotation, corrupt
       // row) cannot be re-derived; keep whatever else is known and let the
       // claim path fail the build with its typed error.
@@ -609,6 +610,7 @@ export async function loadImageBuildRedactionValues(
     )
     if (credentials) values.push(credentials.username, credentials.password)
   } catch {
+    // ignore: a credential provider outage only narrows best-effort plane-side redaction.
     // Redaction is best effort for later reports: a provider outage must not
     // reject a runner's log or turn its failure report into a 500.
   }
