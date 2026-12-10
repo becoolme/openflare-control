@@ -1292,20 +1292,24 @@ maybe('internal image-build runner queue e2e', () => {
       for (const res of claims) expect(res.status).toBe(200)
       const won = claims.map((res) => res.body.data.job).filter(Boolean)
       expect(won).toHaveLength(1)
-      expect(won[0].buildId).toBe(first.build.buildId)
+      // Concurrent scans skip a row another runner is reading, so either build
+      // can take the single slot; the cap, not the order, is what holds here.
+      const ids = [first.build.buildId, second.build.buildId]
+      expect(ids).toContain(won[0].buildId)
+      const queuedId = ids.find((id) => id !== won[0].buildId)
 
-      // The second build stays queued until the running one finishes or the
+      // The other build stays queued until the running one finishes or the
       // team gets another slot; it is not failed or leased.
       const waiting = await pool.query(
         'select status, runner_id, attempt_count from plane_image_builds where build_id=$1',
-        [second.build.buildId]
+        [queuedId]
       )
       expect(waiting.rows[0]).toMatchObject({ status: 'QUEUED', runner_id: null, attempt_count: 0 })
 
       await setConcurrency(2)
       const next = await claim(app, 'runner-d')
       expect(next.status).toBe(200)
-      expect(next.body.data.job?.buildId).toBe(second.build.buildId)
+      expect(next.body.data.job?.buildId).toBe(queuedId)
     } finally {
       await setConcurrency(null)
     }
