@@ -548,6 +548,7 @@ ofctl_cmd_logs() {
 
 ofctl_config_key_is_secret() {
   local key=$1 secret
+  installer_ensure_generated_secret_declarations_loaded
   case $key in
     *TOKEN*|*PASSWORD*|*SECRET*|*PRIVATE*|*CREDENTIAL*|*_KEY|*_KEY_*) return 0 ;;
   esac
