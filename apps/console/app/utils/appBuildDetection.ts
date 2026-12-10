@@ -2,23 +2,37 @@
  * Shared view types for the app-build detection preview.
  *
  * Both preview endpoints (upload build context and GitHub repository) return
- * the same `planAppBuild` result, so the console component that renders it
- * takes one of those responses instead of a hand-written duplicate.
+ * the same `planAppBuild` result the console runs on a locally packed context,
+ * so the console component that renders it takes the common envelope instead
+ * of a hand-written duplicate.
  */
+import {
+  isAppBuildReadableFile,
+  planAppBuild,
+  type AppBuildPlanResult,
+  type AppBuildSettings,
+} from 'openflare-app-build'
 import type {
   ContainerBuildSummary,
   ContainerUploadDetectionPreview,
   GitDetectionPreview,
 } from '~/types/generated/plane-openapi.v1'
+import type { PackedBuildContext } from './buildContext'
 
-/** Result of an upload or GitHub app-build detection preview. */
-export type AppBuildDetectionPreview = ContainerUploadDetectionPreview | GitDetectionPreview
+/** The `planAppBuild` envelope for a context the console already packed. */
+export interface LocalAppBuildPlanPreview {
+  readonly plan: AppBuildPlanResult
+}
+
+/** Result of an upload, GitHub or locally packed app-build detection run. */
+export type AppBuildDetectionPreview =
+  ContainerUploadDetectionPreview | GitDetectionPreview | LocalAppBuildPlanPreview
 
 /** The `{ ok, plan?, error? }` envelope of the pure planner. */
-export type AppBuildPlanOutcome = AppBuildDetectionPreview['plan']
+export type AppBuildPlanOutcome = AppBuildPlanResult
 
 /** A successful plan: strategy, generated Dockerfile and evidence. */
-export type AppBuildPlanSummary = NonNullable<AppBuildPlanOutcome['plan']>
+export type AppBuildPlanSummary = Extract<AppBuildPlanResult, { ok: true }>['plan']
 
 /** Detection metadata reported for a generated strategy. */
 export type AppBuildDetectionSummary = NonNullable<AppBuildPlanSummary['detection']>
@@ -27,6 +41,30 @@ export type AppBuildDetectionSummary = NonNullable<AppBuildPlanSummary['detectio
 export type AppBuildOverrides = ContainerBuildSummary['overrides']
 
 export type AppFramework = NonNullable<AppBuildDetectionSummary['framework']>
+
+/**
+ * Run the shared app-build detector on the packed file list, before anything
+ * is uploaded. Only allowlisted detector inputs are decoded; every other path
+ * returns `null` to the reader.
+ */
+export async function planPackedBuildContext(
+  packed: Pick<PackedBuildContext, 'files'>,
+  settings: AppBuildSettings = {}
+): Promise<AppBuildPlanResult> {
+  const decoder = new TextDecoder('utf-8')
+  const byPath = new Map(packed.files.map((file) => [file.path, file.data] as const))
+  return planAppBuild(
+    {
+      files: packed.files.map((file) => file.path),
+      read: async (path) => {
+        if (!isAppBuildReadableFile(path)) return null
+        const data = byPath.get(path)
+        return data ? decoder.decode(data) : null
+      },
+    },
+    settings
+  )
+}
 
 const FRAMEWORK_LABELS: Record<AppFramework, string> = {
   nuxt: 'Nuxt',
