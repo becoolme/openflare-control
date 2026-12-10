@@ -179,7 +179,10 @@ The claim response contains only what the runner needs for one attempt:
   "buildId": "bld_...",
   "deploymentId": "dep_...",
   "teamId": "team-...",
+  "projectId": "prj_...",
+  "environmentId": "env_...",
   "cellId": "cell-...",
+  "containerId": "ctr_...",
   "containerName": "api",
   "strategy": "dockerfile",
   "strategyVersion": "dockerfile-v1",
@@ -207,7 +210,16 @@ The claim response contains only what the runner needs for one attempt:
     "timeoutMs": 1200000,
     "outputLimitBytes": 2097152,
     "maxImageBytes": 5368709120
-  }
+  },
+  "cachePolicy": { "mode": "off" },
+  "protectedOwners": [
+    {
+      "teamId": "team-...",
+      "projectId": "prj_...",
+      "environmentId": "env_...",
+      "containerId": "ctr_..."
+    }
+  ]
 }
 ```
 
@@ -223,6 +235,21 @@ Rules:
 - The push repository must equal `<teamId>/<containerName>` and the tag must
   equal `build-<buildId>`. The plane rejects a completion that names another
   repository, even if the registry accepted the push.
+- `projectId`, `environmentId` and `containerId` are the build-cache owner
+  fields (build-cache design §4.1): identifiers only, never display names or
+  secrets. `projectId` and `environmentId` are `null` for a legacy container
+  without an environment; a claim with any null owner id is a cache-off build
+  and the runner must never invent an owner (§12).
+- `cachePolicy` is the policy recorded on the job row at enqueue. It is `off`
+  until the per-owner worker exists (§15 step 2); a missing or malformed
+  recorded policy also reads as `off` at claim time.
+- `protectedOwners` is the bounded queued-owner snapshot (§8.4): the distinct
+  cache owners with a `QUEUED`, `PREPARING`, `BUILDING` or `PUSHING` build on
+  the claimed build's cell, including the claimed owner, sorted by owner
+  tuple and capped at 256 entries. Entries carry identifier fields only —
+  never build arguments, build-environment values, push credentials or any
+  secret-derived value. The snapshot rides on a successful claim; when no job
+  is claimed there is no snapshot and eviction falls back to active leases.
 
 ### 4.3 Runner endpoints
 
