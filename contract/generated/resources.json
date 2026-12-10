@@ -980,6 +980,16 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1015,11 +1025,6 @@
           "typed": false
         },
         {
-          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
-          "schema": "apps/plane/src/openapi/registry.ts",
-          "typed": true
-        },
-        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1036,11 +1041,6 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
-          "schema": "apps/plane/src/openapi/registry.ts",
-          "typed": true
-        },
-        {
-          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1367,8 +1367,8 @@
         },
         {
           "repo": "control",
-          "id": "domain-connect",
-          "source": "contract/definitions/domain-connect.v1.json"
+          "id": "git-source-discovery",
+          "source": "contract/definitions/git-source-discovery.v1.json"
         },
         {
           "repo": "control",
@@ -1382,6 +1382,21 @@
         "derived.operation.DELETE_api_v1_cells_cellId_teams_teamId_containers_name.query.purgeVolumes.null",
         "derived.operation.DELETE_api_v1_cells_cellId_teams_teamId_containers_name.query.purgeVolumes.omit",
         "derived.operation.DELETE_api_v1_cells_cellId_teams_teamId_containers_name.query.purgeVolumes.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations.query.page.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations.query.page.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations.query.page.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations.query.page.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations.query.page.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.page.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.page.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.page.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.page.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.page.wrong-type",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.below-min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.min",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.null",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.omit",
+        "derived.operation.GET_api_v1_cells_cellId_teams_teamId_containers_git_deploy_installations_installationId_catalog.query.repositoryId.wrong-type",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].above-max-length",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].max-length",
         "derived.operation.PATCH_api_v1_cells_cellId_teams_teamId_containers_name.body.args[].null",

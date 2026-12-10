@@ -45,6 +45,7 @@ import {
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
+import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../admin/gitCatalog.js'
 import { appGitBindingInput } from '../admin/appGitSources.js'
 import {
   appBuildDetectionSchema,
@@ -1441,6 +1442,28 @@ export interface OperationContract {
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
 const C = '/api/v1/cells/:cellId/teams/:teamId/containers'
+const GitSourceInstallation = named(
+  'GitSourceInstallation',
+  z.looseObject({
+    installationId: z.string(),
+    appId: z.string(),
+    accountLogin: z.string(),
+    accountType: z.string(),
+    status: z.string(),
+  })
+)
+const GitSourceRepository = named(
+  'GitSourceRepository',
+  z.looseObject({
+    id: z.number().int().positive(),
+    name: z.string(),
+    defaultBranch: z.string(),
+  })
+)
+const GitSourceBranch = named(
+  'GitSourceBranch',
+  z.looseObject({ name: z.string(), sha: z.string() })
+)
 const P = '/api/v1/teams/:teamId/projects'
 const GN = '/api/v1/notifications/channels'
 const TN = '/api/v1/teams/:teamId/notifications/channels'
@@ -2540,6 +2563,33 @@ export const contracts: Record<string, OperationContract> = {
       'Disabling previews tears down every live preview of the app. Secret preview variables are write-only and never returned.',
     body: appPreviewSettingsInput,
     response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
+  },
+  [`GET ${C}/git-deploy/installations`]: {
+    summary: 'List GitHub App installations usable by the team for an app source',
+    description:
+      'Returns ACTIVE installations the team may bind under the first-team claim rule: ' +
+      'an installation no other team binds, or one this team already binds. ' +
+      'The response carries only the public installation account fields, never secret references or secret values. ' +
+      'Paged by `page` (100 per page); `nextPage` is the following page or null.',
+    query: gitSourceInstallationsQuery,
+    response: z.looseObject({
+      installations: z.array(GitSourceInstallation),
+      nextPage: z.number().int().positive().nullable(),
+    }),
+  },
+  [`GET ${C}/git-deploy/installations/:installationId/catalog`]: {
+    summary: 'List repositories or branches of a team-usable GitHub App installation',
+    description:
+      'Without `repositoryId`, returns the repositories the installation can reach; with it, that ' +
+      "repository's branches. Both lists are read through the installation token by the trusted runner " +
+      'catalog and paged by `page` (100 per page). An installation another team has claimed is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+    query: gitSourceCatalogQuery,
+    response: z.looseObject({
+      repositories: z.array(GitSourceRepository).optional(),
+      branches: z.array(GitSourceBranch).optional(),
+      nextPage: z.number().int().positive().nullable(),
+    }),
   },
   [`GET ${C}/:name/git-deploy/binding`]: {
     summary: 'Get the GitHub source settings of a standalone app',

@@ -449,6 +449,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps",
       "scopes": [
         "cellId",
