@@ -17,6 +17,7 @@ import {
   transitionImageBuildState,
   type ImageBuildClaim,
 } from '../imageBuilds.js'
+import { completeImageBuild } from '../imageBuildCompletion.js'
 import { Redactor, sanitizeJson } from '../redaction.js'
 import { type AdminDeps, parse, readJson } from './context.js'
 
@@ -39,6 +40,12 @@ const logBody = attemptBody
     stdout: z.string(),
     stderr: z.string(),
     truncated: z.boolean(),
+  })
+  .strict()
+const completeBody = attemptBody
+  .extend({
+    digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    imageRef: z.string().min(1).max(512),
   })
   .strict()
 const failBody = attemptBody
@@ -262,6 +269,41 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
       stderr,
     })
     return c.json({ data: written })
+  })
+
+  app.post('/api/internal/image-builds/jobs/:buildId/complete', async (c) => {
+    const id = parse(buildId, c.req.param('buildId'))
+    const body = parse(completeBody, await readJson(c, 64 * 1024))
+    try {
+      const result = await completeImageBuild(deps, c, {
+        buildId: id,
+        runnerId: body.runnerId,
+        attempt: body.attempt,
+        digest: body.digest,
+        imageRef: body.imageRef,
+      })
+      attemptSecrets.delete(`${id}:${body.attempt}`)
+      if (result.replayed) c.set('auditHandled', true)
+      return c.json({
+        data: {
+          job: result.job,
+          deploymentId: result.deploymentId,
+          digest: result.digest,
+          imageRef: result.imageRef,
+          revision: result.revision,
+          replayed: result.replayed,
+        },
+      })
+    } catch (error) {
+      if (
+        error instanceof OfControlError &&
+        (error.errorCode === 'OF_BUILD_MANIFEST_UNRESOLVED' ||
+          error.errorCode === 'OF_BUILD_DIGEST_MISMATCH')
+      ) {
+        attemptSecrets.delete(`${id}:${body.attempt}`)
+      }
+      throw error
+    }
   })
 
   app.post('/api/internal/image-builds/jobs/:buildId/fail', async (c) => {

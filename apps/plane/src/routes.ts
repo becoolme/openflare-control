@@ -106,6 +106,11 @@ export interface AppDeps {
     limits?: import('./buildLimits.js').BuildLimits
     /** Registry push credential issuer. Absent: claims fail closed with no job. */
     pushCredentialProvider?: import('./imageBuilds.js').ImageBuildPushCredentialProvider
+    /** Team-scoped registry read credential issuer used by completion verification. */
+    readCredentialProvider?: import('./imageBuilds.js').ImageBuildReadCredentialProvider
+    /** Completion manifest verifier. Tests and embedders can replace the default
+        imageResolver+read-credential implementation. */
+    manifestVerifier?: import('./imageBuildCompletion.js').ImageBuildManifestVerifier
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number

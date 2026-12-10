@@ -23,6 +23,8 @@ const GIT_RUNNER_TOKEN = 'image-build-git-token-0123456789abcdef0'
 const BUILD_RUNNER_TOKEN = 'image-build-runner-token-0123456789abcdef'
 const PUSH_USER = 'build-push-user'
 const PUSH_PASSWORD = 'build-push-password-6f3d9c25-secret'
+const READ_USER = 'build-read-user'
+const READ_PASSWORD = 'build-read-password-812f4a1e-secret'
 const REGISTRY = 'registry.example.test'
 const IMAGE_DIGEST = 'sha256:' + 'd'.repeat(64)
 
@@ -44,6 +46,7 @@ maybe('internal image-build runner queue e2e', () => {
   let noProviderApp: ReturnType<typeof createApp>
   let disabledApp: ReturnType<typeof createApp>
   const objectStore = new MemoryContainerUploadStore()
+  const movedManifestNames = new Set<string>()
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `bld-${suffix}`
   const team = `bld-a-${suffix}`
@@ -52,7 +55,11 @@ maybe('internal image-build runner queue e2e', () => {
 
   function makeApp(
     enabled: boolean,
-    options: { pushProvider?: boolean; buildRunnerToken?: string } = {}
+    options: {
+      pushProvider?: boolean
+      buildRunnerToken?: string
+      manifestVerifier?: import('./imageBuildCompletion.js').ImageBuildManifestVerifier
+    } = {}
   ) {
     return createApp({
       metrics: testMetricsStore(),
@@ -71,6 +78,7 @@ maybe('internal image-build runner queue e2e', () => {
         uploadTtlMs: 10 * 60_000,
         uploadStorageBytes: 100 * 1024 * 1024,
         leaseMs: 30_000,
+        ...(options.manifestVerifier ? { manifestVerifier: options.manifestVerifier } : {}),
         ...(options.pushProvider === false
           ? {}
           : {
@@ -79,10 +87,22 @@ maybe('internal image-build runner queue e2e', () => {
                 username: PUSH_USER,
                 password: PUSH_PASSWORD,
               }),
+              readCredentialProvider: () => ({
+                registry: REGISTRY,
+                username: READ_USER,
+                password: READ_PASSWORD,
+              }),
             }),
       },
-      resolveImageDigest: async (image: string) =>
-        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${IMAGE_DIGEST}`,
+      resolveImageDigest: async (image: string) => {
+        if (
+          image.includes('/missing-manifest') ||
+          [...movedManifestNames].some((name) => image.includes(`/${name}:`))
+        ) {
+          throw new Error('not found')
+        }
+        return image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${IMAGE_DIGEST}`
+      },
     })
   }
 
@@ -172,6 +192,57 @@ maybe('internal image-build runner queue e2e', () => {
     }
   }
 
+  function completionBody(
+    job: { buildId: string; attempt: number },
+    containerName: string,
+    overrides: Record<string, unknown> = {}
+  ) {
+    return {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      digest: IMAGE_DIGEST,
+      imageRef: `${REGISTRY}/${team}/${containerName}:build-${job.buildId}`,
+      ...overrides,
+    }
+  }
+
+  async function complete(
+    job: { buildId: string; attempt: number },
+    containerName: string,
+    overrides: Record<string, unknown> = {},
+    target: ReturnType<typeof createApp> = app
+  ) {
+    return runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/complete`,
+      completionBody(job, containerName, overrides),
+      target
+    )
+  }
+
+  async function publicationStats() {
+    const result = await pool.query(
+      'select count(*)::int as count, coalesce(max(revision),0)::int as max_revision from plane_publications where cell_id=$1',
+      [cell]
+    )
+    return result.rows[0] as { count: number; max_revision: number }
+  }
+
+  async function latestStandaloneContainer(name: string) {
+    const result = await pool.query(
+      'select revision, envelope from plane_publications where cell_id=$1 order by revision desc limit 1',
+      [cell]
+    )
+    const envelope = result.rows[0]?.envelope as
+      { payload?: { tenants?: Record<string, unknown>[] } } | undefined
+    const tenant = envelope?.payload?.tenants?.find((entry) => entry.tenantId === team) as
+      { standaloneContainers?: Record<string, unknown>[] } | undefined
+    return {
+      revision: Number(result.rows[0]?.revision ?? 0),
+      container: tenant?.standaloneContainers?.find((entry) => entry.name === name),
+    }
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -193,6 +264,7 @@ maybe('internal image-build runner queue e2e', () => {
   })
 
   afterEach(async () => {
+    movedManifestNames.clear()
     for (const containerId of createdContainers.splice(0)) {
       await pool.query('delete from plane_containers where container_id=$1', [containerId])
     }
@@ -235,6 +307,19 @@ maybe('internal image-build runner queue e2e', () => {
     const disabled = await claim(disabledApp)
     expect(disabled.status).toBe(409)
     expect(disabled.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
+    const disabledComplete = await runnerCall(
+      'POST',
+      '/api/internal/image-builds/jobs/bld_000000000000000000000000/complete',
+      {
+        runnerId: 'runner-one',
+        attempt: 1,
+        digest: IMAGE_DIGEST,
+        imageRef: `${REGISTRY}/${team}/disabled:build-bld_000000000000000000000000`,
+      },
+      disabledApp
+    )
+    expect(disabledComplete.status).toBe(409)
+    expect(disabledComplete.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
 
     // Existing digest image deployments do not depend on the build flag.
     const imageOnly = await createContainer(`image-only-${suffix}`.slice(0, 63), disabledApp)
@@ -428,6 +513,354 @@ maybe('internal image-build runner queue e2e', () => {
     expect(stale.body.error.code).toBe('OF_BUILD_ATTEMPT_FENCED')
   })
 
+  it('completes into a frozen active digest deployment, publishes it, audits atomically and replays without republishing', async () => {
+    const name = 'complete-flow'
+    const fixture = await uploadAndEnqueue(name)
+    const before = await publicationStats()
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    for (const state of ['BUILDING', 'PUSHING']) {
+      const transition = await runnerCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${job.buildId}/state`,
+        { runnerId: 'runner-one', attempt: job.attempt, state }
+      )
+      expect(transition.status).toBe(200)
+    }
+
+    const completed = await complete(job, name)
+    expect(completed.status).toBe(200)
+    const tagRef = `${REGISTRY}/${team}/${name}:build-${job.buildId}`
+    const digestRef = `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`
+    expect(completed.body.data).toMatchObject({
+      deploymentId: fixture.deployment.deploymentId,
+      digest: IMAGE_DIGEST,
+      imageRef: tagRef,
+      replayed: false,
+    })
+    expect(completed.body.data.job.status).toBe('SUCCEEDED')
+    const revision = completed.body.data.revision
+    expect(typeof revision).toBe('number')
+    expect(revision).toBeGreaterThan(before.max_revision)
+
+    const stored = await pool.query(
+      `select b.status as build_status, b.digest, b.image_ref, b.lease_expires_at,
+              d.status as deployment_status, d.image_digest, d.freeze_state,
+              d.env_snapshot_id, d.env_keys, d.spec, d.activated_at,
+              c.active_deployment_id, c.status as container_status
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [job.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      build_status: 'SUCCEEDED',
+      digest: IMAGE_DIGEST,
+      image_ref: tagRef,
+      lease_expires_at: null,
+      deployment_status: 'ACTIVE',
+      image_digest: IMAGE_DIGEST,
+      freeze_state: 'frozen',
+      active_deployment_id: fixture.deployment.deploymentId,
+      container_status: 'ACTIVE',
+    })
+    expect(stored.rows[0].env_snapshot_id).toMatch(/^env_/)
+    expect(stored.rows[0].activated_at).not.toBeNull()
+    expect(stored.rows[0].spec).toMatchObject({
+      image: digestRef,
+      imageRef: tagRef,
+      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+    })
+
+    const audit = await pool.query(
+      `select actor_kind, actor_id, action, resource_kind, resource_id, outcome, details
+         from plane_audit_events
+        where action='container.build.complete' and resource_id=$1 and outcome='success'`,
+      [job.buildId]
+    )
+    expect(audit.rowCount).toBe(1)
+    expect(audit.rows[0]).toMatchObject({
+      actor_kind: 'system',
+      actor_id: 'image-build-runner',
+      resource_kind: 'container.build',
+      outcome: 'success',
+    })
+    expect(audit.rows[0].details).toMatchObject({
+      deploymentId: fixture.deployment.deploymentId,
+      buildId: job.buildId,
+      digest: IMAGE_DIGEST,
+      imageRef: tagRef,
+      publicationRevision: revision,
+    })
+    expect(JSON.stringify(audit.rows[0].details)).not.toContain(PUSH_PASSWORD)
+    expect(JSON.stringify(audit.rows[0].details)).not.toContain(READ_PASSWORD)
+
+    const published = await latestStandaloneContainer(name)
+    expect(published.revision).toBe(revision)
+    expect(published.container).toMatchObject({
+      name,
+      deploymentId: fixture.deployment.deploymentId,
+      image: digestRef,
+    })
+
+    // Even when the mutable tag disappears after activation, an exact retry
+    // is served from the immutable success row and does not verify or publish again.
+    movedManifestNames.add(name)
+    const retry = await complete(job, name)
+    expect(retry.status).toBe(200)
+    expect(retry.body.data).toMatchObject({
+      deploymentId: fixture.deployment.deploymentId,
+      digest: IMAGE_DIGEST,
+      imageRef: tagRef,
+      revision,
+      replayed: true,
+    })
+    expect(retry.body.data.job.status).toBe('SUCCEEDED')
+    const afterRetry = await publicationStats()
+    expect(afterRetry).toEqual({ count: before.count + 1, max_revision: revision })
+    const auditAfterRetry = await pool.query(
+      `select count(*)::int as count
+         from plane_audit_events
+        where action='container.build.complete' and resource_id=$1 and outcome='success'`,
+      [job.buildId]
+    )
+    expect(auditAfterRetry.rows[0].count).toBe(1)
+
+    const conflicting = await complete(job, name, { digest: 'sha256:' + 'e'.repeat(64) })
+    expect(conflicting.status).toBe(409)
+    expect(conflicting.body.error.code).toBe('OF_BUILD_COMPLETION_CONFLICT')
+    expect(await publicationStats()).toEqual({ count: before.count + 1, max_revision: revision })
+  })
+
+  it('uses the injected manifest verifier and does not call it for an exact successful retry', async () => {
+    const name = 'complete-verifier-injection'
+    let calls = 0
+    const verifierApp = makeApp(true, {
+      manifestVerifier: async (input) => {
+        calls += 1
+        expect(input).toMatchObject({
+          teamId: team,
+          containerName: name,
+          registry: REGISTRY,
+          repository: `${team}/${name}`,
+          tag: `build-${input.buildId}`,
+          digest: IMAGE_DIGEST,
+        })
+      },
+    })
+    const fixture = await uploadAndEnqueue(name)
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+
+    const completed = await complete(job, name, {}, verifierApp)
+    expect(completed.status).toBe(200)
+    expect(calls).toBe(1)
+    const retried = await complete(job, name, {}, verifierApp)
+    expect(retried.status).toBe(200)
+    expect(retried.body.data.replayed).toBe(true)
+    expect(calls).toBe(1)
+  })
+
+  it('serializes concurrent duplicate completion so exactly one activation publishes', async () => {
+    const name = 'complete-concurrent'
+    const fixture = await uploadAndEnqueue(name)
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    const before = await publicationStats()
+
+    const [left, right] = await Promise.all([complete(job, name), complete(job, name)])
+    expect(left.status).toBe(200)
+    expect(right.status).toBe(200)
+    expect(left.body.data.revision).toBe(right.body.data.revision)
+    expect([left.body.data.replayed, right.body.data.replayed].sort()).toEqual([false, true])
+    expect(left.body.data.job.status).toBe('SUCCEEDED')
+    expect(right.body.data.job.status).toBe('SUCCEEDED')
+    const after = await publicationStats()
+    expect(after).toEqual({ count: before.count + 1, max_revision: left.body.data.revision })
+  })
+
+  it('rejects a wrong repository, wrong tag and digest-shaped reference without mutating or publishing', async () => {
+    const name = 'complete-invalid'
+    const fixture = await uploadAndEnqueue(name)
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    const before = await publicationStats()
+
+    const wrongRepository = await complete(job, name, {
+      imageRef: `${REGISTRY}/${team}/other-app:build-${job.buildId}`,
+    })
+    expect(wrongRepository.status).toBe(422)
+    expect(wrongRepository.body.error.code).toBe('OF_BUILD_IMAGE_REPOSITORY_INVALID')
+
+    const wrongTag = await complete(job, name, {
+      imageRef: `${REGISTRY}/${team}/${name}:latest`,
+    })
+    expect(wrongTag.status).toBe(422)
+    expect(wrongTag.body.error.code).toBe('OF_BUILD_IMAGE_TAG_INVALID')
+
+    const digestReference = await complete(job, name, {
+      imageRef: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+    })
+    expect(digestReference.status).toBe(422)
+    expect(digestReference.body.error.code).toBe('OF_BUILD_IMAGE_TAG_INVALID')
+
+    const tagAsDigest = await complete(job, name, { digest: `build-${job.buildId}` })
+    expect(tagAsDigest.status).toBe(400)
+
+    const stored = await pool.query(
+      `select b.status as build_status, b.digest, b.image_ref,
+              d.status as deployment_status, c.active_deployment_id
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [job.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      build_status: 'PREPARING',
+      digest: null,
+      image_ref: null,
+      deployment_status: 'BUILDING',
+      active_deployment_id: fixture.created.container.activeDeploymentId,
+    })
+    expect(await publicationStats()).toEqual(before)
+  })
+
+  it('fails missing manifests and moved-tag digest mismatches without replacing the active deployment or publishing', async () => {
+    for (const scenario of [
+      {
+        name: 'missing-manifest',
+        digest: IMAGE_DIGEST,
+        httpCode: 'OF_BUILD_MANIFEST_UNRESOLVED',
+        buildCode: 'BUILD_MANIFEST_UNRESOLVED',
+      },
+      {
+        name: 'digest-mismatch',
+        digest: 'sha256:' + 'e'.repeat(64),
+        httpCode: 'OF_BUILD_DIGEST_MISMATCH',
+        buildCode: 'BUILD_DIGEST_MISMATCH',
+      },
+    ]) {
+      const fixture = await uploadAndEnqueue(scenario.name)
+      const claimed = await claim()
+      const job = claimed.body.data.job
+      expect(job.buildId).toBe(fixture.build.buildId)
+      const before = await publicationStats()
+      const completed = await complete(job, scenario.name, { digest: scenario.digest })
+      expect(completed.status).toBe(422)
+      expect(completed.body.error.code).toBe(scenario.httpCode)
+
+      const stored = await pool.query(
+        `select b.status as build_status, b.error_code,
+                d.status as deployment_status, d.error_code as deployment_error,
+                c.active_deployment_id, c.status as container_status
+           from plane_image_builds b
+           join plane_container_deployments d on d.build_id=b.build_id
+           join plane_containers c on c.container_id=b.container_id
+          where b.build_id=$1`,
+        [job.buildId]
+      )
+      expect(stored.rows[0]).toMatchObject({
+        build_status: 'FAILED',
+        error_code: scenario.buildCode,
+        deployment_status: 'FAILED',
+        deployment_error: scenario.buildCode,
+        active_deployment_id: fixture.created.container.activeDeploymentId,
+        container_status: 'ACTIVE',
+      })
+      expect(await publicationStats()).toEqual(before)
+    }
+  })
+
+  it('keeps a pending build deployment outside rollback pruning until completion', async () => {
+    const name = 'complete-retained-pending'
+    const fixture = await uploadAndEnqueue(name)
+    await pool.query('update plane_containers set rollback_retention=1 where container_id=$1', [
+      fixture.created.container.containerId,
+    ])
+    for (const tag of ['2.0.0', '3.0.0']) {
+      const replacement = await call(app, 'PATCH', `${base}/${name}`, {
+        image: `ghcr.io/acme/api:${tag}`,
+      })
+      expect(replacement.status).toBe(200)
+    }
+
+    const pending = await pool.query(
+      'select status from plane_container_deployments where deployment_id=$1',
+      [fixture.deployment.deploymentId]
+    )
+    expect(pending.rows[0]).toEqual({ status: 'BUILDING' })
+
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    const completed = await complete(job, name)
+    expect(completed.status).toBe(200)
+    const activated = await pool.query(
+      'select status, image_digest from plane_container_deployments where deployment_id=$1',
+      [fixture.deployment.deploymentId]
+    )
+    expect(activated.rows[0]).toEqual({ status: 'ACTIVE', image_digest: IMAGE_DIGEST })
+  })
+
+  it('rolls back to an upload-built frozen digest deployment without enqueueing another build', async () => {
+    const name = 'complete-rollback'
+    const fixture = await uploadAndEnqueue(name)
+    const containerId = fixture.created.container.containerId
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    const completed = await complete(job, name)
+    expect(completed.status).toBe(200)
+    const uploadDeploymentId = fixture.deployment.deploymentId
+    const digestRef = `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`
+
+    const replacement = await call(app, 'PATCH', `${base}/${name}`, {
+      image: 'ghcr.io/acme/api:2.0.0',
+    })
+    expect(replacement.status).toBe(200)
+    expect(replacement.body.data.container.activeDeploymentId).not.toBe(uploadDeploymentId)
+
+    const planned = await call(app, 'GET', `${base}/${name}/rollback/${uploadDeploymentId}/plan`)
+    expect(planned.status).toBe(200)
+    expect(planned.body.data.plan).toMatchObject({
+      rollbackable: true,
+      mode: 're-pull-digest',
+      targetDeploymentId: uploadDeploymentId,
+    })
+    const buildRowsBefore = await pool.query(
+      'select count(*)::int as count from plane_image_builds where container_id=$1',
+      [containerId]
+    )
+    const rolled = await call(app, 'POST', `${base}/${name}/rollback`, {
+      deploymentId: uploadDeploymentId,
+      confirmation: {
+        activeDeploymentId: planned.body.data.plan.activeDeploymentId,
+        mode: planned.body.data.plan.mode,
+        envDiff: planned.body.data.envDiff,
+      },
+    })
+    expect(rolled.status).toBe(200)
+    expect(rolled.body.data.deployment).toMatchObject({
+      cause: 'ROLLBACK',
+      status: 'ACTIVE',
+      active: true,
+    })
+    expect(rolled.body.data.deployment.deploymentId).not.toBe(uploadDeploymentId)
+    expect(rolled.body.data.deployment.spec.imageDigest).toBe(digestRef)
+    const buildRowsAfter = await pool.query(
+      'select count(*)::int as count from plane_image_builds where container_id=$1',
+      [containerId]
+    )
+    expect(buildRowsAfter.rows[0]).toEqual(buildRowsBefore.rows[0])
+    expect(buildRowsAfter.rows[0].count).toBe(1)
+  })
+
   it('uses SKIP LOCKED so concurrent runners cannot claim the same attempt', async () => {
     const first = await uploadAndEnqueue('concurrent-claim-a')
     const second = await uploadAndEnqueue('concurrent-claim-b')
@@ -539,6 +972,11 @@ maybe('internal image-build runner queue e2e', () => {
     )
     expect(context.status).toBe(409)
     expect((await context.json()).error.code).toBe('OF_BUILD_ATTEMPT_FENCED')
+    const beforeStaleComplete = await publicationStats()
+    const staleComplete = await complete(firstJob, 'fencing')
+    expect(staleComplete.status).toBe(409)
+    expect(staleComplete.body.error.code).toBe('OF_BUILD_ATTEMPT_FENCED')
+    expect(await publicationStats()).toEqual(beforeStaleComplete)
 
     const current = await pool.query(
       'select status, runner_id, attempt_count from plane_image_builds where build_id=$1',

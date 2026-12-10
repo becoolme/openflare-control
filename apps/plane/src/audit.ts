@@ -321,6 +321,7 @@ const ACTION_OVERRIDES: Record<string, string> = {
   'POST /api/internal/git-deploy/jobs/:jobId/deploy': 'git_deploy.deploy',
   'POST /api/internal/git-deploy/jobs/:jobId/complete': 'git_deploy.complete',
   'POST /api/internal/git-deploy/jobs/:jobId/fail': 'git_deploy.fail',
+  'POST /api/internal/image-builds/jobs/:buildId/complete': 'container.build.complete',
   'POST /api/internal/image-builds/jobs/:buildId/fail': 'container.build.fail',
 }
 
@@ -357,6 +358,7 @@ const AUDITED_RUNNER_ROUTES = new Set([
   'POST /api/internal/git-deploy/jobs/:jobId/deploy',
   'POST /api/internal/git-deploy/jobs/:jobId/complete',
   'POST /api/internal/git-deploy/jobs/:jobId/fail',
+  'POST /api/internal/image-builds/jobs/:buildId/complete',
   'POST /api/internal/image-builds/jobs/:buildId/fail',
 ])
 

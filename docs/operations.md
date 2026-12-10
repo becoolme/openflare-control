@@ -438,6 +438,19 @@ never leased a build it cannot push, and push credentials are not read from the
 admin token, host Docker configuration or the job row. Stage log captures are
 bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 
+`POST /api/internal/image-builds/jobs/:buildId/complete` reports the pushed tag
+reference and its `sha256:<64 hex>` digest. The plane accepts only the
+`<teamId>/<containerName>` repository and the exact `build-<buildId>` tag, then
+resolves that tag with a team-scoped registry read credential through the
+injected manifest verifier; until that issuer is wired the default read
+credential provider also fails closed. A missing manifest, an authentication
+failure or a digest mismatch terminally fails the build without changing the
+active deployment or publishing a revision. Successful completion writes the
+digest-pinned spec, frozen environment metadata, deployment/container
+activation, audit event and one cell publication in a single transaction. A
+repeat of the same successful completion returns the recorded result without
+publishing again.
+
 Team build quotas live on `plane_team_quotas`. A `null` value uses the platform
 default and `0` disables builds for that team:
 
