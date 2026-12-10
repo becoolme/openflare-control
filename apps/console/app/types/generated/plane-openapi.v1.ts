@@ -216,6 +216,24 @@ export type ContainerBuildEnvironment = {
   }>
 }
 
+export type ContainerBuildStageLog = {
+  attempt: number
+  stage: 'prepare' | 'build' | 'push'
+  truncated: boolean
+  bytes: number
+  createdAt: string | null
+  stdout: string
+  stderr: string
+}
+
+export type ContainerBuildStageLogSummary = {
+  attempt: number
+  stage: 'prepare' | 'build' | 'push'
+  truncated: boolean
+  bytes: number
+  createdAt: string | null
+}
+
 export type ContainerDeployment = {
   deploymentId: string
   cause: string

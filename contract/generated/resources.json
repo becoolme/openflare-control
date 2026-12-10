@@ -990,6 +990,16 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
           "schema": null,
           "typed": false
@@ -1259,6 +1269,11 @@
           "repo": "control",
           "id": "container-build-environment",
           "source": "contract/definitions/container-build-environment.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-build-logs",
+          "source": "contract/definitions/container-build-logs.v1.json"
         },
         {
           "repo": "control",

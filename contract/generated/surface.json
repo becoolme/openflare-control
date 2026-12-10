@@ -492,6 +492,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains"
     },
     {
@@ -7846,6 +7854,154 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "logs[].attempt",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
+        },
+        {
+          "path": "logs[].bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "logs[].createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "logs[].stage",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "prepare",
+              "build",
+              "push"
+            ]
+          },
+          "values": [
+            "prepare",
+            "build",
+            "push"
+          ]
+        },
+        {
+          "path": "logs[].truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "log.attempt",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": false
+          }
+        },
+        {
+          "path": "log.bytes",
+          "type": "number",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true
+          }
+        },
+        {
+          "path": "log.createdAt",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "log.stage",
+          "type": "enum",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "prepare",
+              "build",
+              "push"
+            ]
+          },
+          "values": [
+            "prepare",
+            "build",
+            "push"
+          ]
+        },
+        {
+          "path": "log.stderr",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "log.stdout",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "log.truncated",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { sanitizeDetails, type AuditActorKind, type AuditOutcome } from './audit.js'
 import {
   assertContainerMigrationTransition,
+  canTransitionContainerMigration,
   isTerminalContainerMigrationState,
   nextContainerMigrationState,
   type ContainerMigrationState,
@@ -113,12 +114,22 @@ export interface ContainerMigrationStore {
   ): Promise<T>
 }
 
+export interface ContainerMigrationStepResumption {
+  status: ContainerMigrationStepStatus
+  output: ContainerMigrationJsonObject | null
+  cellOpId: string | null
+  publicationCellId: string | null
+  publicationRevision: number | null
+}
+
 export interface ContainerMigrationStepContext {
   migration: ContainerMigrationRecord
   stepKey: string
   attempt: number
   idempotencyKey: string
   input: ContainerMigrationJsonObject
+  /** Persisted progress of this same attempt after a plane crash/restart. */
+  resumption: ContainerMigrationStepResumption | null
 }
 
 export type ContainerMigrationStepResult =
@@ -129,7 +140,13 @@ export type ContainerMigrationStepResult =
       publicationCellId?: string
       publicationRevision?: number
     }
-  | { status: 'PENDING'; output?: ContainerMigrationJsonObject }
+  | {
+      status: 'PENDING'
+      output?: ContainerMigrationJsonObject
+      cellOpId?: string
+      publicationCellId?: string
+      publicationRevision?: number
+    }
   | {
       status: 'FAILED'
       error: {
@@ -138,6 +155,12 @@ export type ContainerMigrationStepResult =
         retryable?: boolean
         details?: ContainerMigrationJsonObject
       }
+      /** Move pre-cutover verification failures into rollback in the same
+       * transaction that records the failed step evidence. */
+      rollbackOnFailure?: boolean
+      cellOpId?: string
+      publicationCellId?: string
+      publicationRevision?: number
     }
   | {
       status: 'CONFLICT'
@@ -146,6 +169,9 @@ export type ContainerMigrationStepResult =
         message?: string
         details?: ContainerMigrationJsonObject
       }
+      cellOpId?: string
+      publicationCellId?: string
+      publicationRevision?: number
     }
 
 export type ContainerMigrationStepExecutor = (
@@ -179,6 +205,7 @@ export type ContainerMigrationDriveOutcome =
       stepKey: string
       attempt: number
       retryable: boolean
+      rollback?: boolean
     }
   | {
       kind: 'conflict'
@@ -198,6 +225,20 @@ interface PreparedExecution {
   attempt: number
   idempotencyKey: string
   input: ContainerMigrationJsonObject
+  resumption: ContainerMigrationStepResumption | null
+}
+
+function resumptionOf(
+  step: ContainerMigrationStepRecord | null
+): ContainerMigrationStepResumption | null {
+  if (!step) return null
+  return {
+    status: step.status,
+    output: step.output,
+    cellOpId: step.cellOpId,
+    publicationCellId: step.publicationCellId,
+    publicationRevision: step.publicationRevision,
+  }
 }
 
 interface PrepareOptions {
@@ -380,6 +421,7 @@ async function prepareStep(
       attempt: reusable.attempt,
       idempotencyKey: reusable.idempotencyKey,
       input: reusable.input,
+      resumption: resumptionOf(reusable),
     }
   }
 
@@ -391,6 +433,7 @@ async function prepareStep(
       attempt: latest.attempt,
       idempotencyKey: latest.idempotencyKey,
       input: latest.input,
+      resumption: resumptionOf(latest),
     }
   }
 
@@ -422,7 +465,7 @@ async function prepareStep(
     status: 'RUNNING',
     details: { inputHash },
   })
-  return { kind: 'execute', migration, stepKey, attempt, idempotencyKey, input }
+  return { kind: 'execute', migration, stepKey, attempt, idempotencyKey, input, resumption: null }
 }
 
 function cleanResult(result: ContainerMigrationStepResult): ContainerMigrationStepResult {
@@ -433,7 +476,17 @@ function cleanResult(result: ContainerMigrationStepResult): ContainerMigrationSt
     }
   }
   if (result.status === 'PENDING') {
-    return { status: 'PENDING', output: cleanObject(result.output) }
+    return {
+      status: 'PENDING',
+      ...(result.output === undefined ? {} : { output: cleanObject(result.output) }),
+      ...(result.cellOpId === undefined ? {} : { cellOpId: result.cellOpId }),
+      ...(result.publicationCellId === undefined
+        ? {}
+        : { publicationCellId: result.publicationCellId }),
+      ...(result.publicationRevision === undefined
+        ? {}
+        : { publicationRevision: result.publicationRevision }),
+    }
   }
   if (result.status === 'FAILED') {
     return {
@@ -444,6 +497,14 @@ function cleanResult(result: ContainerMigrationStepResult): ContainerMigrationSt
         retryable: result.error.retryable,
         details: cleanObject(result.error.details),
       },
+      ...(result.rollbackOnFailure === true ? { rollbackOnFailure: true } : {}),
+      ...(result.cellOpId === undefined ? {} : { cellOpId: result.cellOpId }),
+      ...(result.publicationCellId === undefined
+        ? {}
+        : { publicationCellId: result.publicationCellId }),
+      ...(result.publicationRevision === undefined
+        ? {}
+        : { publicationRevision: result.publicationRevision }),
     }
   }
   return {
@@ -453,6 +514,13 @@ function cleanResult(result: ContainerMigrationStepResult): ContainerMigrationSt
       message: result.error.message,
       details: cleanObject(result.error.details),
     },
+    ...(result.cellOpId === undefined ? {} : { cellOpId: result.cellOpId }),
+    ...(result.publicationCellId === undefined
+      ? {}
+      : { publicationCellId: result.publicationCellId }),
+    ...(result.publicationRevision === undefined
+      ? {}
+      : { publicationRevision: result.publicationRevision }),
   }
 }
 
@@ -473,19 +541,44 @@ async function settleExecution(
   }
 
   if (result.status === 'PENDING') {
-    await tx.updateStepAttempt(prepared.stepKey, prepared.attempt, {
-      status: 'PENDING',
-      output: cleanObject(result.output),
-      error: null,
-      finished: false,
-    })
-    await tx.appendMigrationEvent(migration, {
-      kind: 'step',
-      stepKey: prepared.stepKey,
-      attempt: prepared.attempt,
-      status: 'PENDING',
-      details: { output: cleanObject(result.output) },
-    })
+    const output =
+      result.output === undefined
+        ? (prepared.resumption?.output ?? null)
+        : cleanObject(result.output)
+    const cellOpId = result.cellOpId ?? prepared.resumption?.cellOpId ?? null
+    const publicationCellId =
+      result.publicationCellId ?? prepared.resumption?.publicationCellId ?? null
+    const publicationRevision =
+      result.publicationRevision ?? prepared.resumption?.publicationRevision ?? null
+    // A periodic reconciler may observe the same unfinished external evidence
+    // many times. Only the transition into PENDING or changed progress is an
+    // event; otherwise polling would append an unbounded event stream even
+    // though neither the step nor the migration changed.
+    const unchanged =
+      prepared.resumption?.status === 'PENDING' &&
+      canonicalContainerMigrationJson(prepared.resumption.output) ===
+        canonicalContainerMigrationJson(output) &&
+      prepared.resumption.cellOpId === cellOpId &&
+      prepared.resumption.publicationCellId === publicationCellId &&
+      prepared.resumption.publicationRevision === publicationRevision
+    if (!unchanged) {
+      await tx.updateStepAttempt(prepared.stepKey, prepared.attempt, {
+        status: 'PENDING',
+        output,
+        error: null,
+        cellOpId,
+        publicationCellId,
+        publicationRevision,
+        finished: false,
+      })
+      await tx.appendMigrationEvent(migration, {
+        kind: 'step',
+        stepKey: prepared.stepKey,
+        attempt: prepared.attempt,
+        status: 'PENDING',
+        details: { output },
+      })
+    }
     return { kind: 'pending', ...base }
   }
 
@@ -495,15 +588,29 @@ async function settleExecution(
       status: 'FAILED',
       output: null,
       error,
+      cellOpId: result.cellOpId ?? prepared.resumption?.cellOpId ?? null,
+      publicationCellId: result.publicationCellId ?? prepared.resumption?.publicationCellId ?? null,
+      publicationRevision:
+        result.publicationRevision ?? prepared.resumption?.publicationRevision ?? null,
       finished: true,
     })
-    await tx.updateMigration({
+    const rollback =
+      result.rollbackOnFailure === true &&
+      canTransitionContainerMigration(migration.state, 'rolling-back')
+    const updated = {
       ...migration,
+      ...(rollback
+        ? {
+            state: 'rolling-back' as const,
+            rollbackOriginState: migration.state,
+          }
+        : {}),
       errorCode: error.code,
       errorMessage: error.message,
       retryCount: migration.retryCount + 1,
       updatedAt: now,
-    })
+    }
+    await tx.updateMigration(updated)
     await tx.appendMigrationEvent(migration, {
       kind: 'step',
       stepKey: prepared.stepKey,
@@ -511,7 +618,30 @@ async function settleExecution(
       status: 'FAILED',
       details: { error },
     })
-    return { kind: 'failed', ...base, retryable: error.retryable }
+    if (rollback) {
+      await tx.appendMigrationEvent(updated, {
+        kind: 'state',
+        state: 'rolling-back',
+        details: {
+          from: migration.state,
+          to: 'rolling-back',
+          reason: 'verification-failed',
+          stepKey: prepared.stepKey,
+          attempt: prepared.attempt,
+        },
+        actorKind: 'system',
+        actorId: 'container-migration-driver',
+        auditPlatform: true,
+        auditOutcome: 'success',
+      })
+    }
+    return {
+      kind: 'failed',
+      ...base,
+      state: updated.state,
+      retryable: rollback ? false : error.retryable,
+      ...(rollback ? { rollback: true } : {}),
+    }
   }
 
   if (result.status === 'CONFLICT') {
@@ -520,6 +650,10 @@ async function settleExecution(
       status: 'CONFLICT',
       output: null,
       error,
+      cellOpId: result.cellOpId ?? prepared.resumption?.cellOpId ?? null,
+      publicationCellId: result.publicationCellId ?? prepared.resumption?.publicationCellId ?? null,
+      publicationRevision:
+        result.publicationRevision ?? prepared.resumption?.publicationRevision ?? null,
       finished: true,
     })
     await tx.updateMigration({
@@ -633,6 +767,7 @@ export async function driveContainerMigrationOnce(
             attempt: prepared.attempt,
             idempotencyKey: prepared.idempotencyKey,
             input: prepared.input,
+            resumption: prepared.resumption,
           })
         )
       } catch (error) {

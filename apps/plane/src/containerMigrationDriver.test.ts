@@ -375,6 +375,93 @@ describe('container migration driver', () => {
     })
   })
 
+  it('preserves pending output and publication evidence across a plane restart', async () => {
+    const store = new MemoryStore(migrationFixture())
+    const seen: (unknown | null)[] = []
+    let calls = 0
+    const executors: ContainerMigrationStepExecutors = {
+      planned: (context) => {
+        calls += 1
+        seen.push(context.resumption)
+        if (calls === 1) {
+          return {
+            status: 'PENDING',
+            output: { phase: 'published' },
+            publicationCellId: 'cell_target',
+            publicationRevision: 42,
+          }
+        }
+        return { status: 'PENDING' }
+      },
+    }
+
+    const first = await driveContainerMigrationOnce(store, 'mig_test', executors)
+    expect(first.kind).toBe('pending')
+    const second = await driveContainerMigrationOnce(store, 'mig_test', executors)
+    expect(second.kind).toBe('pending')
+    expect(seen[1]).toMatchObject({
+      output: { phase: 'published' },
+      publicationCellId: 'cell_target',
+      publicationRevision: 42,
+    })
+    expect(store.steps[0]).toMatchObject({
+      output: { phase: 'published' },
+      publicationCellId: 'cell_target',
+      publicationRevision: 42,
+    })
+    // An unchanged repeat poll is progress-free: it must not append another
+    // event when the periodic reconciler is driving the migration.
+    expect(
+      store.events.filter(
+        (entry) => entry.event.kind === 'step' && entry.event.status === 'PENDING'
+      )
+    ).toHaveLength(1)
+  })
+
+  it('moves a rollback-marked verification failure into rolling-back atomically', async () => {
+    const store = new MemoryStore(migrationFixture('verifying'))
+    const executors: ContainerMigrationStepExecutors = {
+      verifying: () => ({
+        status: 'FAILED',
+        error: {
+          code: 'TARGET_HEALTH_CHECK_FAILED',
+          message: 'target never became healthy',
+          retryable: false,
+          details: { readyReplicas: 0 },
+        },
+        rollbackOnFailure: true,
+      }),
+    }
+
+    const outcome = await driveContainerMigrationOnce(store, 'mig_test', executors)
+    expect(outcome).toMatchObject({
+      kind: 'failed',
+      state: 'rolling-back',
+      retryable: false,
+      rollback: true,
+    })
+    expect(store.migration).toMatchObject({
+      state: 'rolling-back',
+      rollbackOriginState: 'verifying',
+      errorCode: 'TARGET_HEALTH_CHECK_FAILED',
+      retryCount: 1,
+    })
+    expect(store.steps[0]?.status).toBe('FAILED')
+    const stateEvent = store.events.find((entry) => entry.event.kind === 'state')
+    expect(stateEvent?.event).toMatchObject({
+      state: 'rolling-back',
+      actorKind: 'system',
+      auditPlatform: true,
+    })
+    expect(stateEvent?.event.details).toMatchObject({
+      from: 'verifying',
+      to: 'rolling-back',
+      reason: 'verification-failed',
+      stepKey: 'verifying',
+      attempt: 1,
+    })
+  })
+
   it('rolls back from a pre-cutover state and drives rolling-back to rolled-back', async () => {
     const store = new MemoryStore(migrationFixture('verifying'))
     const rolledBack = await requestContainerMigrationRollback(store, 'mig_test', {
