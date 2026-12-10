@@ -159,6 +159,8 @@ export async function collectRenderInputs(
     })
     tenant.secrets[`ctrsec:${row.container_id}:${row.key}`] = secrets.decrypt(row.value)
   }
+  // Only shadows the desired-state projection still renders (active,
+  // undeleted containers) receive values, matching planeCellStandalone.
   // Migration target shadows never read mutable secret rows. Once the shadow
   // first deploys, values come only from the migration's sealed frozen env
   // snapshot; rolling back or finishing the migration removes this future
@@ -170,7 +172,7 @@ export async function collectRenderInputs(
        join plane_containers c on c.container_id=mig.container_id
        left join plane_container_env_snapshots snap on snap.snapshot_id=mig.env_snapshot_id
       where mig.target_cell_id=$1 and mig.state = any($2::text[])
-        and c.cluster_id <> $1
+        and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
       order by mig.team_id, mig.container_id`,
     [cellId, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
   )
@@ -373,7 +375,7 @@ export async function collectRenderInputs(
          join plane_container_deployments d
            on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
         where mig.target_cell_id=$1 and mig.state = any($2::text[])
-          and c.cluster_id <> $1
+          and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
      )
      select distinct r.credential_ref, r.registry, r.username, r.password,
             r.repository_prefix, r.revision
