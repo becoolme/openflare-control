@@ -2,6 +2,8 @@ import { mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { conciseText, RunnerError, SpawnProcessRunner } from 'openflare-runner-core'
 
+const IMAGE_NAME = /^[A-Za-z0-9._:/-]+$/
+
 /**
  * @typedef {import('./claim.mjs').BuildClaim} BuildClaim
  * @typedef {import('./executor.mjs').BuildExecutor} BuildExecutor
@@ -382,6 +384,13 @@ export async function readEffectiveDockerfile(repoDir, dockerfile) {
 export function buildctlBuildArguments(input) {
   const { claim } = input
   const imageName = `${claim.push.registry}/${claim.push.repository}:${claim.push.tag}`
+  // The image name is embedded in a CSV exporter attribute; a comma, quote or
+  // `=` would add or rewrite exporter options.
+  if (!IMAGE_NAME.test(imageName)) {
+    throw new RunnerError('PLANE_JOB_INVALID', 'push image name has unsupported characters', {
+      step: 'build',
+    })
+  }
   const args = [
     '--addr',
     `docker-container://${input.containerName}`,

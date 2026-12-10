@@ -70,6 +70,10 @@ const PRINTABLE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const REGISTRY = /^[A-Za-z0-9][A-Za-z0-9.-]{0,251}(?::[0-9]{1,5})?$/
 const STRATEGY = /^[a-z][a-z0-9-]{0,31}$/
+// Mirrors the plane container-name rule. The name becomes a registry
+// repository component and part of the BuildKit `--output` CSV value, so the
+// runner re-checks it instead of trusting the claim.
+const CONTAINER_NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) {
@@ -285,7 +289,7 @@ export function validateBuildClaim(input, expectedRunnerId) {
   if (typeof deploymentId !== 'string' || !PLANE_ID.test(deploymentId)) throw invalid()
   if (typeof teamId !== 'string' || !PRINTABLE_ID.test(teamId)) throw invalid()
   if (typeof cellId !== 'string' || !PRINTABLE_ID.test(cellId)) throw invalid()
-  if (!isText(containerName, 200) || containerName.includes('/')) throw invalid()
+  if (typeof containerName !== 'string' || !CONTAINER_NAME.test(containerName)) throw invalid()
   if (input.status !== 'PREPARING') throw invalid('claimed image build is not PREPARING')
 
   const strategy = input.strategy

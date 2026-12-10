@@ -363,6 +363,23 @@ test('buildctl argv is exact, carries no secret value and separates the two pass
   assert.equal(push.join('\n').includes(PUSH_PASSWORD), false)
 })
 
+test('buildctl refuses an image name that could inject exporter attributes', () => {
+  const claim = buildClaim()
+  claim.push = { ...claim.push, repository: 'team-a/api,registry.insecure=true' }
+  assert.throws(
+    () =>
+      buildctlBuildArguments({
+        claim,
+        repoDir: '/tmp/ofbk-workspace/repo',
+        containerName: CONTAINER,
+        secretFiles: [],
+        metadataFile: null,
+        output: 'image',
+      }),
+    (error) => error instanceof Error && 'code' in error && error.code === 'PLANE_JOB_INVALID'
+  )
+})
+
 test('build metadata parsing requires the exact sha256 digest and image name', () => {
   assert.equal(
     parseBuildMetadataDigest(
