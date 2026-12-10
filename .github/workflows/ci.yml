@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@v7
       - id: contract-quality
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
@@ -113,7 +113,7 @@ jobs:
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
           fetch-depth: 0
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
@@ -155,7 +155,7 @@ jobs:
           --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
@@ -199,7 +199,7 @@ jobs:
       DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
@@ -308,7 +308,7 @@ jobs:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
@@ -370,7 +370,7 @@ jobs:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
@@ -438,7 +438,7 @@ jobs:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
@@ -529,7 +529,7 @@ jobs:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
@@ -625,7 +625,7 @@ jobs:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
@@ -705,7 +705,7 @@ jobs:
           # Pin the same contract revision as every other lane — an unpinned
           # floating checkout can drift from the contract this branch tests.
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
