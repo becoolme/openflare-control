@@ -401,7 +401,20 @@ that could reach the platform or a cloud control plane:
 The policy is implemented with network-namespace rules owned by the runner,
 not by user-supplied Dockerfile instructions. Tests start a fake metadata
 server and a fake plane-internal service and assert that build steps cannot
-reach either.
+reach either. The runner creates a dedicated bridge per build, starts BuildKit
+on that bridge with only the configured public resolvers as DNS upstreams,
+then starts an idle holder container in the daemon's network namespace and
+installs and verifies an nftables output chain there before the first
+`buildctl` call. The only DNS destinations the namespace can reach are the
+operator's public resolvers and Docker's embedded resolver, which forwards
+exclusively to those upstreams; no cell or plane resolver is configured.
+Setup failures are terminal `BUILD_NETWORK_POLICY_FAILED` failures; there is no
+unfiltered fallback.
+
+Operators can tune the policy with `BUILD_RUNNER_DNS_SERVERS` (comma-separated
+public resolvers), `BUILD_RUNNER_DENY_CIDRS` (extra plane/cell/registry ranges)
+and `BUILD_RUNNER_NETWORK_IMAGE` (an explicit holder image; the runner defaults
+to its own image).
 
 ### 5.4 Context extraction
 

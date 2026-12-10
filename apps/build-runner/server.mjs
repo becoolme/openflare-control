@@ -25,7 +25,12 @@ try {
   // is stale at startup (§12.4).
   await workspaceManager.cleanupStale()
 
-  const executor = new BuildKitExecutor({ redactor })
+  const executor = new BuildKitExecutor({
+    redactor,
+    networkImage: config.networkImage,
+    dnsServers: config.dnsServers,
+    denyCidrs: config.denyCidrs,
+  })
   try {
     const sweep = await executor.sweepOrphanedDaemons({ runnerId: config.runnerId })
     logger.info(
