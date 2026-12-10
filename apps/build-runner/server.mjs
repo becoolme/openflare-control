@@ -3,6 +3,7 @@ import { loadConfig } from './lib/config.mjs'
 import { BuildContextExtractor } from './lib/context.mjs'
 import { BuildKitExecutor } from './lib/buildkit.mjs'
 import { BuildCacheSlotManager } from './lib/cacheSlots.mjs'
+import { BuildCacheEvictionManager } from './lib/cacheEviction.mjs'
 import { createConsoleLogger } from './lib/logger.mjs'
 import { PlaneClient } from './lib/planeClient.mjs'
 import { BuildRunnerService } from './lib/runner.mjs'
@@ -33,6 +34,8 @@ try {
   // loads or creates the runner cache key before any build is claimed.
   /** @type {BuildCacheSlotManager | null} */
   let cacheSlots = null
+  /** @type {BuildCacheEvictionManager | null} */
+  let cacheEviction = null
   /** @type {Uint8Array | null} */
   let runnerCacheKey = null
   if (config.cacheMode === 'per-project') {
@@ -45,14 +48,24 @@ try {
     const initialized = await cacheSlots.initialize()
     runnerCacheKey = initialized.runnerCacheKey
     logger.info(
-      `build cache sweep removed ${initialized.sweep.removedWorkDirs} stale work dirs and cleared ${initialized.sweep.clearedLeases} expired leases`
+      `build cache sweep removed ${initialized.sweep.removedWorkDirs} stale work dirs, ` +
+        `${initialized.sweep.removedEvictionDirs} interrupted eviction dirs and cleared ` +
+        `${initialized.sweep.clearedLeases} expired leases`
     )
+    cacheEviction = new BuildCacheEvictionManager({
+      cacheRoot: config.cacheRoot,
+      config: config.cacheConfig,
+      slots: cacheSlots,
+      logger,
+    })
   }
 
   const executor = new BuildKitExecutor({
     redactor,
     cacheSlots,
     runnerCacheKey,
+    cacheAdmission: cacheEviction,
+    logger,
     networkImage: config.networkImage,
     dnsServers: config.dnsServers,
     denyCidrs: config.denyCidrs,
@@ -74,6 +87,15 @@ try {
     )
   }
 
+  if (cacheEviction !== null) {
+    // Enforce the cap and TTL once before the first claim, after any
+    // crashed runner's daemon containers are gone. The queued-owner snapshot
+    // is unavailable until a claim arrives, so this pass runs in degraded
+    // mode by design.
+    await cacheEviction.run('startup')
+    cacheEviction.start()
+  }
+
   const service = new BuildRunnerService({
     config,
     planeClient,
@@ -82,12 +104,17 @@ try {
     workspaceManager,
     redactor,
     logger,
+    cacheMaintenance: cacheEviction ?? undefined,
   })
 
   process.on('SIGTERM', () => service.stop())
   process.on('SIGINT', () => service.stop())
   logger.info(`build-runner ${config.runnerId} polling ${config.planeUrl}`)
-  await service.run()
+  try {
+    await service.run()
+  } finally {
+    cacheEviction?.stop()
+  }
   // Stop idle cache workers on shutdown; their state stays for next start.
   await cacheSlots?.close()
 } catch (error) {

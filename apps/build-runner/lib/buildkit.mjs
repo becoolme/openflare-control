@@ -665,6 +665,8 @@ export class BuildKitExecutor {
    *   clock?: () => number,
    *   cacheSlots?: import('./cacheSlots.mjs').BuildCacheSlotManager | null,
    *   runnerCacheKey?: Uint8Array | null,
+   *   cacheAdmission?: { admitNewWrites(): boolean } | null,
+   *   logger?: { info(message: string): void, warn(message: string): void, error(message: string): void },
    * }} [options]
    */
   constructor(options = {}) {
@@ -678,6 +680,8 @@ export class BuildKitExecutor {
     this.clock = options.clock ?? (() => Date.now())
     this.cacheSlots = options.cacheSlots ?? null
     this.runnerCacheKey = options.runnerCacheKey ?? null
+    this.cacheAdmission = options.cacheAdmission ?? null
+    this.logger = options.logger ?? { info: () => {}, warn: () => {}, error: () => {} }
     if (this.cacheSlots !== null && this.runnerCacheKey === null) {
       throw new Error('BuildKitExecutor cache slots require the runner cache key')
     }
@@ -1269,7 +1273,20 @@ export class BuildKitExecutor {
     const secretDir = join(workspace.rootDir, 'build-secrets')
     const authDir = join(workspace.rootDir, 'registry-auth')
     const metadataFile = join(workspace.artifactDir, 'buildkit-metadata.json')
-    const cacheIdentity = this.cacheIdentityForClaim(claim)
+    let cacheIdentity = this.cacheIdentityForClaim(claim)
+    if (
+      cacheIdentity !== null &&
+      this.cacheAdmission !== null &&
+      !this.cacheAdmission.admitNewWrites()
+    ) {
+      // The protected set alone fills the cache cap (§8.3 step 7, §8.5).
+      // Running without cache writes keeps the attached caches intact; it
+      // never evicts them to make room for this build.
+      this.logger.warn(
+        'cache_over_capacity: protected cache state fills the cap; running this build without cache writes'
+      )
+      cacheIdentity = null
+    }
     const containerName =
       cacheIdentity === null
         ? buildKitContainerName(claim.buildId)

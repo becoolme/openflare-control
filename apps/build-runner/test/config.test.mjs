@@ -47,6 +47,29 @@ test('cache configuration reads the documented environment variables', () => {
   assert.equal(config.cacheRoot, '/tmp/of-cache-root')
   assert.equal(config.cacheWorkerIdleMs, 5_000)
   assert.equal(config.cacheLeaseMs, 30_000)
+  assert.equal(config.cacheConfig.workerIdleMs, 5_000)
+  assert.equal(config.cacheConfig.capBytes > 0, true)
+  assert.equal(config.cacheConfig.targetBytes <= config.cacheConfig.capBytes, true)
+})
+
+test('cache policy settings parse caps, TTL, per-owner ceiling and interval', () => {
+  const config = loadConfig({
+    BUILD_RUNNER_TOKEN: TOKEN,
+    BUILD_CACHE_MODE: 'per-project',
+    BUILD_CACHE_ROOT: '/tmp/of-cache-policy-root',
+    BUILD_CACHE_MAX_BYTES: '1048576',
+    BUILD_CACHE_MIN_BYTES: '0',
+    BUILD_CACHE_TTL_HOURS: '2',
+    BUILD_CACHE_TARGET_PERCENT: '50',
+    BUILD_CACHE_PER_OWNER_MAX_BYTES: '4096',
+    BUILD_CACHE_EVICTION_INTERVAL_MS: '15000',
+  })
+  assert.equal(config.cacheConfig.maxBytes, 1_048_576)
+  assert.equal(config.cacheConfig.capBytes, 1_048_576)
+  assert.equal(config.cacheConfig.targetBytes, 524_288)
+  assert.equal(config.cacheConfig.ttlMs, 2 * 3_600_000)
+  assert.equal(config.cacheConfig.perOwnerMaxBytes, 4_096)
+  assert.equal(config.cacheConfig.evictionIntervalMs, 15_000)
 })
 
 test('cache configuration rejects bad modes, bad roots and workspace overlap', () => {
@@ -56,7 +79,7 @@ test('cache configuration rejects bad modes, bad roots and workspace overlap', (
   )
   assert.throws(
     () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_WORKER_IDLE_MS: 'soon' }),
-    /BUILD_CACHE_WORKER_IDLE_MS must be an integer/
+    /BUILD_CACHE_WORKER_IDLE_MS must be/
   )
   assert.throws(
     () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_ROOT: '/tmp/has,comma' }),

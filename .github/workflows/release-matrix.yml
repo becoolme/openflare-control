@@ -28,6 +28,10 @@ jobs:
         env:
           OF_BUILD_NETWORK_INTEGRATION: '1'
         run: pnpm --filter openflare-build-runner exec node --test test/networkPolicy.integration.test.mjs
+      - name: Cache eviction host-resource isolation
+        env:
+          OF_BUILD_CACHE_INTEGRATION: '1'
+        run: pnpm --filter openflare-build-runner exec node --test test/cacheEviction.integration.test.mjs
 
   # All-in-one compose e2e: the whole stack (control plane + cell) really
   # comes up via docker compose — cell-init bootstrap, cell pull, deploy,

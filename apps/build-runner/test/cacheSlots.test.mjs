@@ -458,12 +458,16 @@ test('the startup sweep removes stale work dirs and expired leases only', async 
     await writeFile(join(layout.workDir, '0123456789abcdef01234567', 'leftover'), 'x')
     await mkdir(join(layout.workDir, 'keep-me'))
     await writeFile(join(layout.metaDir, '.tmp-interrupted-write'), 'partial')
+    const evictionDir = `.evict-${'e'.repeat(64)}-0123456789abcdef`
+    await mkdir(join(layout.stateDir, evictionDir))
+    await writeFile(join(layout.stateDir, evictionDir, 'leftover'), 'x')
     await writeFile(join(cacheRoot, 'runner-cache.key'), Buffer.alloc(32, 7), { mode: 0o600 })
 
     const summary = await sweepBuildCacheRoot(cacheRoot, { now: START })
     assert.deepEqual(summary, {
       removedWorkDirs: 1,
       removedTempFiles: 1,
+      removedEvictionDirs: 1,
       clearedLeases: 1,
       keptLiveLeases: 1,
       skippedEntries: 1,

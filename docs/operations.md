@@ -560,9 +560,24 @@ the first-party registry lands.
   cache state across runner restarts.
 - `BUILD_CACHE_WORKER_IDLE_MS` (default `600000`): stop an idle per-owner
   worker after this long without deleting its state.
+- `BUILD_CACHE_MAX_PERCENT` (default `20`) and `BUILD_CACHE_MAX_BYTES`
+  (default `0`): hard cap for the cache root, as a share of its filesystem or
+  an absolute override. `BUILD_CACHE_MIN_BYTES` (default `2 GiB`) is the floor
+  when the percentage is small.
+- `BUILD_CACHE_TTL_HOURS` (default `168`) and `BUILD_CACHE_TARGET_PERCENT`
+  (default `90`): expire idle state after this age and evict down to this share
+  of the cap. `BUILD_CACHE_PER_OWNER_MAX_BYTES` (default `0`) adds an optional
+  per-owner ceiling.
+- `BUILD_CACHE_EVICTION_INTERVAL_MS` (default `900000`): single-flight periodic
+  eviction interval. A pass also runs after every build. Eviction deletes only
+  whole owner state directories, never host images, volumes, networks or
+  unrelated entries, and never an attached cache; when the protected set fills
+  the cap, new cache writes are refused instead.
 - `BUILD_CACHE_LEASE_TTL_MS` (default `120000`): protection-lease lifetime
   for an attached cache. The lease is renewed on every plane heartbeat; a
-  crashed runner's expired lease is cleared by the startup sweep.
+  crashed runner's expired lease is cleared by the startup sweep. Eviction also
+  protects every owner in the latest claim's bounded queued-owner snapshot, and
+  falls back to leases and running workers only when no snapshot is available.
 
 ## Cutting a release
 

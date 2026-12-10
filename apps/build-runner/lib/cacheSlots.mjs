@@ -100,6 +100,8 @@ const BUILD_ID = /^bld_[0-9a-f]{24}$/
 const BUILD_HEX = /^[0-9a-f]{24}$/
 const META_FILE = /^([0-9a-f]{64})\.json$/
 const TEMP_META_PREFIX = '.tmp-'
+/** Temporary name used only while one eviction renames a state directory. */
+export const EVICTION_DIR = /^\.evict-[0-9a-f]{64}-[0-9a-f]{16}$/
 const RUNNER_KEY_FILE = 'runner-cache.key'
 
 /**
@@ -419,15 +421,15 @@ export async function ensureBuildCacheRunnerKey(cacheRoot) {
 }
 
 /**
- * Startup sweep (§8.5): remove abandoned per-build work directories and
- * metadata temp files, and clear only expired protection leases. Valid
- * state directories, metadata with a live lease, the runner cache key and
- * any entry whose name is not a generated hex id are left untouched, so a
- * sweep can never widen into a cache prune.
+ * Startup sweep (§8.5): remove abandoned per-build work directories,
+ * metadata temp files and temporary eviction directories, and clear only
+ * expired protection leases. Valid state directories, metadata with a live
+ * lease, the runner cache key and any entry whose name is not a generated hex
+ * id are left untouched, so a sweep can never widen into a cache prune.
  *
  * @param {string} cacheRoot
  * @param {{ now?: number }} [options]
- * @returns {Promise<{ removedWorkDirs: number, removedTempFiles: number, clearedLeases: number, keptLiveLeases: number, skippedEntries: number }>}
+ * @returns {Promise<{ removedWorkDirs: number, removedTempFiles: number, removedEvictionDirs: number, clearedLeases: number, keptLiveLeases: number, skippedEntries: number }>}
  */
 export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
   const now = options.now ?? Date.now()
@@ -435,9 +437,24 @@ export async function sweepBuildCacheRoot(cacheRoot, options = {}) {
   const summary = {
     removedWorkDirs: 0,
     removedTempFiles: 0,
+    removedEvictionDirs: 0,
     clearedLeases: 0,
     keptLiveLeases: 0,
     skippedEntries: 0,
+  }
+
+  // A crash between the state-directory rename and its removal leaves a
+  // temporary eviction directory behind. Only the exact generated pattern is
+  // removed; everything else in `state/` is a real owner directory.
+  for (const entry of await readdir(layout.stateDir, { withFileTypes: true })) {
+    if (!EVICTION_DIR.test(entry.name)) continue
+    const path = join(layout.stateDir, entry.name)
+    if (!entry.isDirectory()) {
+      summary.skippedEntries += 1
+      continue
+    }
+    await rm(path, { recursive: true, force: true })
+    summary.removedEvictionDirs += 1
   }
 
   for (const entry of await readdir(layout.workDir, { withFileTypes: true })) {
@@ -597,6 +614,8 @@ export class BuildCacheSlotManager {
     this.logger = options.logger ?? { info: () => {}, warn: () => {}, error: () => {} }
     /** @type {Map<string, BuildCacheSlotInternal>} */
     this.slots = new Map()
+    /** @type {Map<string, Promise<void>>} per-storage lock tails */
+    this.storageLocks = new Map()
     this.closed = false
     /** @type {Promise<ReturnType<typeof buildCacheLayoutPaths>> | null} */
     this.layoutPromise = null
@@ -608,6 +627,33 @@ export class BuildCacheSlotManager {
       this.layoutPromise = ensureBuildCacheLayout(this.cacheRoot)
     }
     return this.layoutPromise
+  }
+
+  /**
+   * Serialize work on one state directory across slots and eviction. A build
+   * takes this lock while it creates the state directory and writes its
+   * protection lease; eviction takes it while it re-checks protection and
+   * deletes. That ordering means an acquire either sees a deleted state and
+   * starts cold, or eviction sees the new lease and skips the state.
+   *
+   * @template T
+   * @param {string} storageId
+   * @param {() => Promise<T>} task
+   * @returns {Promise<T>}
+   */
+  withStorageLock(storageId, task) {
+    validateBuildCacheStorageId(storageId)
+    const previous = this.storageLocks.get(storageId) ?? Promise.resolve()
+    const run = previous.then(() => task())
+    const tail = run.then(
+      () => undefined,
+      () => undefined
+    )
+    this.storageLocks.set(storageId, tail)
+    tail.then(() => {
+      if (this.storageLocks.get(storageId) === tail) this.storageLocks.delete(storageId)
+    })
+    return run
   }
 
   /**
@@ -831,8 +877,6 @@ export class BuildCacheSlotManager {
         'cache storage id must be 64 hex characters'
       )
     }
-    await mkdir(stateDir, { recursive: true, mode: 0o700 })
-    await chmod(stateDir, 0o700)
     const workDir = join(layout.workDir, input.buildHex)
     if (dirname(workDir) !== layout.workDir) {
       throw cacheError(
@@ -857,13 +901,21 @@ export class BuildCacheSlotManager {
 
     let leased = false
     try {
-      await this.writeLease(slot, {
-        ...context,
-        buildId: input.buildId,
-        deploymentId: input.deploymentId,
-        metadata: input.metadata,
+      // Creating the state directory and writing the protection lease is one
+      // critical section against eviction for this storage id. Eviction that
+      // runs after this sees the lease and skips; eviction that runs before
+      // makes this build start from a fresh, cold state.
+      await this.withStorageLock(input.storageId, async () => {
+        await mkdir(stateDir, { recursive: true, mode: 0o700 })
+        await chmod(stateDir, 0o700)
+        await this.writeLease(slot, {
+          ...context,
+          buildId: input.buildId,
+          deploymentId: input.deploymentId,
+          metadata: input.metadata,
+        })
+        leased = true
       })
-      leased = true
 
       const reusable =
         slot.worker !== null &&
@@ -1122,7 +1174,7 @@ export class BuildCacheSlotManager {
 
   /**
    * Number of slots that currently hold a running worker. Exposed for
-   * tests and for the deferred eviction step's protected-set accounting.
+   * tests and for the eviction step's protected-set accounting.
    *
    * @returns {number}
    */
@@ -1135,13 +1187,28 @@ export class BuildCacheSlotManager {
   }
 
   /**
+   * Storage ids that are attached in this process: a live build holds the
+   * slot, or its worker is still running. Eviction never selects these.
+   *
+   * @returns {string[]}
+   */
+  protectedStorageIds() {
+    const ids = new Set()
+    for (const slot of this.slots.values()) {
+      if (slot.activeHandle !== null || slot.worker !== null) ids.add(slot.storageId)
+    }
+    return [...ids]
+  }
+
+  /**
    * @param {string} storageId
-   * @returns {boolean} true when a live lease or running worker protects
+   * @returns {boolean} true when a live build or a running worker protects
    *   this storage id in this process
    */
-  hasRunningWorker(storageId) {
+  isStorageAttached(storageId) {
     for (const slot of this.slots.values()) {
-      if (slot.worker !== null && slot.storageId === storageId) return true
+      if (slot.storageId !== storageId) continue
+      if (slot.activeHandle !== null || slot.worker !== null) return true
     }
     return false
   }

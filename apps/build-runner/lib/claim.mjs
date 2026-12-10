@@ -42,6 +42,8 @@ import { hasControlCharacters, RunnerError } from 'openflare-runner-core'
  * @property {string | null} templateId
  * @property {{ mode: 'off' | 'per-project' }} cachePolicy
  * @property {{ teamId: string, projectId: string, environmentId: string, containerId: string }[]} protectedOwners
+ * @property {boolean} protectedOwnersAvailable false when the claim carried no
+ *   queue snapshot, so eviction must fall back to leases and workers only
  * @property {'auto' | 'dockerfile' | 'generated'} strategyPreference
  * @property {import('openflare-app-build').AppBuildOverrides} overrides
  * @property {{ sha256: string, bytes: number, expiresAt: string }} context
@@ -544,6 +546,7 @@ export function validateBuildClaim(input, expectedRunnerId) {
     templateId,
     cachePolicy: normalizeCachePolicy(input.cachePolicy),
     protectedOwners: normalizeProtectedOwners(input.protectedOwners),
+    protectedOwnersAvailable: Array.isArray(input.protectedOwners),
     strategyPreference,
     overrides,
     context: {

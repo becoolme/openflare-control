@@ -71,6 +71,10 @@ export class BuildRunnerService {
    *   workspaceManager: { create(id: string): Promise<{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> }> },
    *   redactor: import('openflare-runner-core').Redactor,
    *   logger: { info(message: string): void, warn(message: string): void, error(message: string): void },
+   *   cacheMaintenance?: {
+   *     updateProtectedOwners(owners: readonly import('./cacheSlots.mjs').BuildCacheOwner[], available: boolean): void,
+   *     run(reason?: 'startup' | 'periodic' | 'post-build' | 'manual'): Promise<unknown>,
+   *   },
    *   sleep?: (ms: number) => Promise<void>,
    *   clock?: import('openflare-runner-core').RunnerClock,
    * }} options
@@ -83,6 +87,7 @@ export class BuildRunnerService {
     this.workspaceManager = options.workspaceManager
     this.redactor = options.redactor
     this.logger = options.logger
+    this.cacheMaintenance = options.cacheMaintenance ?? null
     this.clock = options.clock ?? systemClock
     this.sleep = options.sleep ?? defaultSleep
     this.shutdownGraceMs =
@@ -299,6 +304,14 @@ export class BuildRunnerService {
         failureReported,
       }
     }
+
+    // The queued-owner snapshot protects state for builds that are queued but
+    // not claimed yet (§8.4). A claim without the field marks the snapshot
+    // unavailable, which puts eviction into its documented degraded mode.
+    this.cacheMaintenance?.updateProtectedOwners(
+      claim.protectedOwners,
+      claim.protectedOwnersAvailable
+    )
 
     const abortController = new AbortController()
     this.activeAbortController = abortController
@@ -569,6 +582,13 @@ export class BuildRunnerService {
         }
       }
       for (const secret of jobSecrets) this.redactor.remove(secret)
+      if (this.cacheMaintenance) {
+        try {
+          await this.cacheMaintenance.run('post-build')
+        } catch (error) {
+          this.logger.warn(`post-build cache eviction failed: ${this.formatErrorForLog(error)}`)
+        }
+      }
     }
   }
 
@@ -582,7 +602,12 @@ export class BuildRunnerService {
   async runOnce() {
     if (this.stopRequested) return { claimed: false }
     const claimed = await this.planeClient.claimBuild(this.config.runnerId)
-    if (!claimed) return { claimed: false }
+    if (!claimed) {
+      // No claim means no queue snapshot. Eviction falls back to active
+      // leases and running workers and reports its degraded state (§8.4).
+      this.cacheMaintenance?.updateProtectedOwners([], false)
+      return { claimed: false }
+    }
     return this.executeJob(claimed)
   }
 

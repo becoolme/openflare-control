@@ -1484,6 +1484,49 @@ test('a cache-off claim stays on the per-build daemon even when slots exist', as
   }
 })
 
+test('an over-capacity cache claim runs uncached without touching its attached worker', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-exec-cap-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const processes = fakeProcesses()
+  /** @type {string[]} */
+  const messages = []
+  const exec = executor(processes, {
+    cacheSlots: slots,
+    runnerCacheKey: RUNNER_CACHE_KEY,
+    cacheAdmission: { admitNewWrites: () => false },
+    logger: {
+      info: () => {},
+      warn: (/** @type {string} */ message) => messages.push(message),
+      error: () => {},
+    },
+  })
+  try {
+    const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
+    await exec.execute(executeInput({ processes, workspace, claim }))
+    const run = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'run')
+    assert.ok(run)
+    // The per-build daemon (hex build id), not the owner slot name.
+    assert.ok(run.args.includes(`--name=${CONTAINER}`))
+    assert.equal(
+      run.args.some((arg) => arg.startsWith('--mount=')),
+      false
+    )
+    assert.equal(slots.runningWorkerCount(), 0)
+    assert.equal(
+      messages.some((message) => message.includes('cache_over_capacity')),
+      true
+    )
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
 test('a cache build that fails before acquiring its slot leaves the shared worker running', async () => {
   const { workspace, cleanup } = await fixture()
   const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-exec-'))
