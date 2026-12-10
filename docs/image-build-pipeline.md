@@ -912,9 +912,15 @@ Metrics and logs:
 - Stage logs are the primary user-facing diagnostic; the plane records the
   terminal error code and a bounded message.
 
-Notifications can reuse the existing deploy-failure channel once the event
-source exists; a separate `container.build.failed` event is a follow-up so this
-phase does not widen the notification contract.
+Notifications use the team-scoped `container.build.failed` event. The plane
+emits it inside the same transaction as a terminal build failure when the
+runner reports `/fail`, when the final lease expires, or when claim-time
+validation refuses a queued build. Its dedupe key is
+`container.build.failed:<build-id>`; superseded and canceled builds do not
+emit it. The payload contract is documented in
+[notifications.md](notifications.md#payload): app, deployment id, build id,
+cell id, attempt, error code and bounded terminal error message only — no log
+content, build metadata, credentials or secret values.
 
 ## 16. Contracts and generated artifacts
 

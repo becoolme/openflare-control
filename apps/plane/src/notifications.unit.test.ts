@@ -65,6 +65,7 @@ import {
   prepareTelegramDelivery,
 } from './notifications/telegram.js'
 import { quotaLevel } from './notifications/evaluators.js'
+import { containerBuildFailedDataSchema } from './imageBuildNotifications.js'
 
 const publicDns = async () => [{ address: '93.184.215.14', family: 4 }]
 const privateDns = async () => [
@@ -206,11 +207,47 @@ describe('event catalog', () => {
   it('limits team channels to team-scoped events', () => {
     const team = subscribableEventTypes('acme')
     expect(team).toContain('deploy.failed')
+    expect(team).toContain('container.build.failed')
     expect(team).not.toContain('backup.failed')
     expect(team).not.toContain('cell.offline')
     expect(subscribableEventTypes(null)).toHaveLength(Object.keys(NOTIFICATION_EVENTS).length)
     expect(isNotificationEventType('toString')).toBe(false)
     expect(isNotificationEventType('deploy.failed')).toBe(true)
+    expect(isNotificationEventType('container.build.failed')).toBe(true)
+  })
+})
+
+describe('container.build.failed payload schema', () => {
+  const valid = {
+    app: { id: 'ctr_0123456789abcdefghij', name: 'api' },
+    deploymentId: 'dep_0123456789abcdefghij',
+    buildId: 'bld_0123456789abcdef01234567',
+    cellId: 'cell-1',
+    attempt: 1,
+    errorCode: 'REGISTRY_PUSH_FAILED',
+    errorMessage: 'registry rejected the push',
+  }
+
+  it('accepts the documented payload shape', () => {
+    expect(containerBuildFailedDataSchema.parse(valid)).toEqual(valid)
+    expect(containerBuildFailedDataSchema.parse({ ...valid, errorMessage: null })).toEqual({
+      ...valid,
+      errorMessage: null,
+    })
+  })
+
+  it('rejects missing identifiers, invalid error codes and log-carrying extra fields', () => {
+    for (const value of [
+      { ...valid, app: { id: valid.app.id } },
+      { ...valid, deploymentId: '' },
+      { ...valid, buildId: 'build-1' },
+      { ...valid, errorCode: 'registry_push_failed' },
+      { ...valid, stdout: 'build log content' },
+      { ...valid, stderr: 'build log content' },
+      { ...valid, stageLog: 'build log content' },
+    ]) {
+      expect(containerBuildFailedDataSchema.safeParse(value).success).toBe(false)
+    }
   })
 })
 
