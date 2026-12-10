@@ -13,6 +13,7 @@ import { DirAssetStore } from './assetStore.js'
 import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
+import { parseBuildLimits } from './buildLimits.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
@@ -382,6 +383,9 @@ const imageBuilds = {
     1024 * 1024 * 1024 * 1024
   ),
   leaseMs: buildRunnerLeaseMs,
+  // Validated unconditionally: a bad limit must fail startup even while the
+  // image-build flag is off, before an operator can flip it on.
+  limits: parseBuildLimits(process.env),
 }
 const d1TransferArtifactMaxBytes = Number(
   process.env.PLANE_D1_TRANSFER_MAX_BYTES ?? 256 * 1024 * 1024

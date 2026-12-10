@@ -455,6 +455,42 @@ maybe('internal image-build runner queue e2e', () => {
     )
   })
 
+  it('caps claimed builds at the team buildConcurrency quota, even under concurrent claims', async () => {
+    const setConcurrency = async (value: number | null) => {
+      const res = await call(app, 'PATCH', `/api/v1/teams/${team}`, {
+        quotas: { buildConcurrency: value },
+      })
+      expect(res.status).toBe(200)
+    }
+    const first = await uploadAndEnqueue('quota-claim-a')
+    const second = await uploadAndEnqueue('quota-claim-b')
+    await setConcurrency(1)
+    try {
+      const claims = await Promise.all(
+        ['runner-a', 'runner-b', 'runner-c'].map((runnerId) => claim(app, runnerId))
+      )
+      for (const res of claims) expect(res.status).toBe(200)
+      const won = claims.map((res) => res.body.data.job).filter(Boolean)
+      expect(won).toHaveLength(1)
+      expect(won[0].buildId).toBe(first.build.buildId)
+
+      // The second build stays queued until the running one finishes or the
+      // team gets another slot; it is not failed or leased.
+      const waiting = await pool.query(
+        'select status, runner_id, attempt_count from plane_image_builds where build_id=$1',
+        [second.build.buildId]
+      )
+      expect(waiting.rows[0]).toMatchObject({ status: 'QUEUED', runner_id: null, attempt_count: 0 })
+
+      await setConcurrency(2)
+      const next = await claim(app, 'runner-d')
+      expect(next.status).toBe(200)
+      expect(next.body.data.job?.buildId).toBe(second.build.buildId)
+    } finally {
+      await setConcurrency(null)
+    }
+  })
+
   it('fences every mutation from a runner that lost its lease to a newer attempt', async () => {
     const fixture = await uploadAndEnqueue('fencing')
     const first = await claim(app, 'runner-one')

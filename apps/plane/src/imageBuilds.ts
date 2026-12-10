@@ -6,6 +6,13 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import {
+  buildClaimLimits,
+  DEFAULT_BUILD_LIMITS,
+  type BuildClaimLimits,
+  type BuildLimits,
+} from './buildLimits.js'
+import { DEFAULT_BUILD_CONCURRENCY, lockTeamBuildQuota } from './imageBuildQuotas.js'
 
 export const IMAGE_BUILD_PROGRESS_STATUSES = ['PREPARING', 'BUILDING', 'PUSHING'] as const
 export type ImageBuildProgressStatus = (typeof IMAGE_BUILD_PROGRESS_STATUSES)[number]
@@ -26,26 +33,6 @@ export const IMAGE_BUILD_STAGE_LOG_BYTES = 2 * 1024 * 1024
 export const IMAGE_BUILD_METADATA_BYTES = 16 * 1024
 export const BUILD_LEASE_EXPIRED_MESSAGE =
   'build runner lease expired before the attempt finished; the attempt was fenced'
-
-export interface ImageBuildLimits {
-  cpus: string
-  memory: string
-  pidsLimit: number
-  diskMb: number
-  timeoutMs: number
-  outputLimitBytes: number
-  maxImageBytes: number
-}
-
-export const DEFAULT_IMAGE_BUILD_LIMITS: ImageBuildLimits = {
-  cpus: '2',
-  memory: '2g',
-  pidsLimit: 512,
-  diskMb: 10 * 1024,
-  timeoutMs: 20 * 60_000,
-  outputLimitBytes: IMAGE_BUILD_STAGE_LOG_BYTES,
-  maxImageBytes: 5 * 1024 * 1024 * 1024,
-}
 
 type SqlRow = Record<string, unknown>
 type JsonObject = Record<string, unknown>
@@ -79,30 +66,6 @@ export function normalizeImageBuildLeaseMs(
     throw new Error(`${name} must be an integer between 30000 and 21600000`)
   }
   return leaseMs
-}
-
-export function normalizeImageBuildLimits(
-  overrides: Partial<ImageBuildLimits> | undefined
-): ImageBuildLimits {
-  const limits = { ...DEFAULT_IMAGE_BUILD_LIMITS, ...(overrides ?? {}) }
-  const integer = (name: keyof ImageBuildLimits, min: number, max: number): void => {
-    const value = limits[name]
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
-      throw new Error(`imageBuilds.limits.${name} must be an integer between ${min} and ${max}`)
-    }
-  }
-  if (!/^[0-9]+(?:\.[0-9]+)?$/.test(limits.cpus)) {
-    throw new Error('imageBuilds.limits.cpus must be a positive decimal string')
-  }
-  if (!/^[1-9][0-9]*(?:[kmg])$/.test(limits.memory)) {
-    throw new Error('imageBuilds.limits.memory must use a positive integer k/m/g suffix')
-  }
-  integer('pidsLimit', 16, 65_536)
-  integer('diskMb', 512, 1024 * 1024)
-  integer('timeoutMs', 60_000, 2 * 60 * 60_000)
-  integer('outputLimitBytes', 64 * 1024, IMAGE_BUILD_STAGE_LOG_BYTES)
-  integer('maxImageBytes', 64 * 1024 * 1024, 20 * 1024 * 1024 * 1024)
-  return limits
 }
 
 export interface ImageBuildPushCredentialInput {
@@ -153,7 +116,7 @@ export interface ImageBuildClaim {
     repository: string
     tag: string
   }
-  limits: ImageBuildLimits
+  limits: BuildClaimLimits
   attempt: number
   leaseExpiresAt: string
   heartbeatIntervalMs: number
@@ -417,6 +380,43 @@ async function attemptView(client: PoolClient, row: SqlRow): Promise<ImageBuildA
 }
 
 /**
+ * Runnable queued builds in FIFO order: a verified, unexpired context, retry
+ * budget left, no other active build for the same container, and a free
+ * running slot under the team's `buildConcurrency` (claimed builds only; the
+ * queued total was already bounded at enqueue). Teams at their limit are
+ * skipped, so one busy team does not hold the head of the queue.
+ * Parameters: $1 max attempts, $2 default build concurrency, and $3 the team
+ * when `forTeam` is set.
+ */
+function runnableImageBuildsSql(forTeam: boolean): string {
+  return `
+     from plane_image_builds b
+     join plane_containers c on c.container_id=b.container_id
+     join plane_container_uploads u
+       on u.team_id=b.team_id and u.cell_id=b.cell_id and u.container_name=c.name
+      and u.sha256=b.source_ref and u.status='READY'
+     left join plane_team_quotas q on q.team_id=b.team_id
+    where b.status='QUEUED'
+      and b.attempt_count < $1::int
+      and c.deleted_at is null
+      and u.expires_at > now()
+      and not exists (
+        select 1
+          from plane_image_builds active
+         where active.container_id=b.container_id
+           and active.status in ('PREPARING','BUILDING','PUSHING')
+      )
+      and coalesce(q.build_concurrency, $2::int) > (
+        select count(*)
+          from plane_image_builds running
+         where running.team_id=b.team_id
+           and running.status in ('PREPARING','BUILDING','PUSHING')
+      )
+      ${forTeam ? 'and b.team_id=$3' : ''}
+    order by b.created_at asc, b.build_id asc`
+}
+
+/**
  * Atomically claim the oldest runnable queued image build. The queue scan uses
  * FOR UPDATE SKIP LOCKED; a missing push credential provider result leaves the
  * row queued and returns null, so the default installation fails closed.
@@ -426,38 +426,37 @@ export async function claimNextImageBuild(
   runnerId: string,
   options: {
     leaseMs?: number
-    limits?: Partial<ImageBuildLimits>
+    /** Validated limits (main.ts parses them at startup); defaults otherwise. */
+    limits?: BuildLimits
     pushCredentialProvider?: ImageBuildPushCredentialProvider
   } = {}
 ): Promise<ImageBuildClaim | null> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
-  const limits = normalizeImageBuildLimits(options.limits)
+  const limits = buildClaimLimits(options.limits ?? DEFAULT_BUILD_LIMITS)
   const provider = options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider
   const execute = (): Promise<ImageBuildClaim | null> =>
     inTransaction(pool, async (client) => {
       await expireImageBuildLeasesWithClient(client)
+      // Pick the team first without locking rows, then take that team's build
+      // quota lock before locking any build row. Enqueue takes the same lock
+      // and then supersedes queued rows, so holding a row lock while waiting
+      // for the team lock could deadlock. Under the lock, the running-build
+      // count below is current, so concurrent claims for one team cannot
+      // exceed its `buildConcurrency`.
+      const candidate = await client.query(
+        `select b.team_id ${runnableImageBuildsSql(false)} limit 1`,
+        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY]
+      )
+      const candidateTeam = candidate.rows[0]?.team_id as string | undefined
+      if (!candidateTeam) return null
+      await lockTeamBuildQuota(client, candidateTeam)
       const selected = await client.query(
         `select b.*, c.name as container_name, c.cluster_id as container_cell_id,
-              u.expires_at as context_expires_at
-         from plane_image_builds b
-         join plane_containers c on c.container_id=b.container_id
-         join plane_container_uploads u
-           on u.team_id=b.team_id and u.cell_id=b.cell_id and u.container_name=c.name
-          and u.sha256=b.source_ref and u.status='READY'
-        where b.status='QUEUED'
-          and b.attempt_count < $1::int
-          and c.deleted_at is null
-          and u.expires_at > now()
-          and not exists (
-            select 1
-              from plane_image_builds active
-             where active.container_id=b.container_id
-               and active.status in ('PREPARING','BUILDING','PUSHING')
-          )
-        order by b.created_at asc, b.build_id asc
-        limit 1
-        for update of b skip locked`,
-        [IMAGE_BUILD_MAX_ATTEMPTS]
+                u.expires_at as context_expires_at
+           ${runnableImageBuildsSql(true)}
+          limit 1
+          for update of b skip locked`,
+        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY, candidateTeam]
       )
       const row = selected.rows[0] as SqlRow | undefined
       if (!row) return null

@@ -14,6 +14,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { MemoryContainerUploadStore, pruneContainerUploads } from './containerUploadStore.js'
+import { assertBuildClaimQuota, readTeamBuildQuota } from './imageBuildQuotas.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -80,6 +81,8 @@ maybe('container upload intake e2e', () => {
   const team = `upl-a-${suffix}`
   const otherTeam = `upl-b-${suffix}`
   const quotaTeam = `upl-q-${suffix}`
+  const concurrentBuildTeam = `upl-cb-${suffix}`
+  const monthlyBuildTeam = `upl-mb-${suffix}`
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
 
   function makeApp(enabled: boolean) {
@@ -205,6 +208,15 @@ maybe('container upload intake e2e', () => {
     )
   }
 
+  async function setBuildQuotas(
+    targetTeam: string,
+    quotas: Record<string, number | null>
+  ): Promise<any> {
+    const res = await call(app, 'PATCH', `/api/v1/teams/${targetTeam}`, { quotas })
+    expect(res.status).toBe(200)
+    return res.body.data.team.quotas
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -219,6 +231,8 @@ maybe('container upload intake e2e', () => {
       [team, 'uploads-a'],
       [otherTeam, 'uploads-b'],
       [quotaTeam, 'uploads-q'],
+      [concurrentBuildTeam, 'uploads-cb'],
+      [monthlyBuildTeam, 'uploads-mb'],
     ]) {
       expect((await call(app, 'POST', '/api/v1/teams', { teamId: id, name })).status).toBe(201)
     }
@@ -631,6 +645,179 @@ maybe('container upload intake e2e', () => {
       [created.container.containerId]
     )
     expect(containerRow.rows[0].active_deployment_id).toBe(activeBefore)
+  })
+
+  it('serializes concurrent enqueues at the team concurrency boundary', async () => {
+    await setBuildQuotas(concurrentBuildTeam, {
+      buildConcurrency: 1,
+      buildsMonth: 100,
+      buildMinutesMonth: 100,
+    })
+    const uploadIds: string[] = []
+    for (const name of ['build-concurrent-a', 'build-concurrent-b']) {
+      await createContainer(name, concurrentBuildTeam)
+      const uploaded = await upload(
+        name,
+        tarGz({ Dockerfile: 'FROM scratch\n' }),
+        {},
+        concurrentBuildTeam
+      )
+      expect(uploaded.status).toBe(201)
+      uploadIds.push(uploaded.body.data.uploadId)
+    }
+
+    const [first, second] = await Promise.all([
+      deployUpload(
+        'build-concurrent-a',
+        uploadIds[0]!,
+        {},
+        {
+          team: concurrentBuildTeam,
+        }
+      ),
+      deployUpload(
+        'build-concurrent-b',
+        uploadIds[1]!,
+        {},
+        {
+          team: concurrentBuildTeam,
+        }
+      ),
+    ])
+    expect([first.status, second.status].sort()).toEqual([202, 429])
+    const refused = first.status === 429 ? first : second
+    expect(refused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+    expect(refused.body.error.message).toContain('buildConcurrency')
+
+    const active = await pool.query(
+      `select count(*)::int as n from plane_image_builds
+        where team_id=$1 and status in ('QUEUED','PREPARING','BUILDING','PUSHING')`,
+      [concurrentBuildTeam]
+    )
+    expect(active.rows[0].n).toBe(1)
+
+    // A team whose admitted queue is full can still claim its queued build:
+    // claim counts builds a runner holds, not the queued build itself.
+    const accepted = first.status === 202 ? first : second
+    const acceptedBuildId = accepted.body.data.deployment.buildId
+    const claimClient = await pool.connect()
+    try {
+      await claimClient.query('begin')
+      await expect(assertBuildClaimQuota(claimClient, concurrentBuildTeam)).resolves.toMatchObject({
+        concurrency: 1,
+      })
+      await claimClient.query(
+        `update plane_image_builds set status='BUILDING', claimed_at=now() where build_id=$1`,
+        [acceptedBuildId]
+      )
+      await expect(assertBuildClaimQuota(claimClient, concurrentBuildTeam)).rejects.toMatchObject({
+        errorCode: 'OF_BUILD_QUOTA_EXCEEDED',
+      })
+    } finally {
+      await claimClient.query('rollback')
+      claimClient.release()
+    }
+  })
+
+  it('derives monthly build usage from terminal rows and survives a plane restart', async () => {
+    const name = 'build-monthly'
+    await setBuildQuotas(monthlyBuildTeam, {
+      buildConcurrency: 2,
+      buildsMonth: 1,
+      buildMinutesMonth: 10,
+    })
+    await createContainer(name, monthlyBuildTeam)
+    const uploaded = await upload(
+      name,
+      tarGz({ Dockerfile: 'FROM scratch\n' }),
+      {},
+      monthlyBuildTeam
+    )
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    const first = await deployUpload(name, uploadId, {}, { team: monthlyBuildTeam })
+    expect(first.status).toBe(202)
+    await pool.query(
+      `update plane_image_builds
+          set status='SUCCEEDED',
+              claimed_at=now() - interval '2 minutes',
+              finished_at=now(),
+              updated_at=now()
+        where build_id=$1`,
+      [first.body.data.deployment.buildId]
+    )
+
+    const buildsRefused = await deployUpload(name, uploadId, {}, { team: monthlyBuildTeam })
+    expect(buildsRefused.status).toBe(429)
+    expect(buildsRefused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
+    expect(buildsRefused.body.error.message).toContain('buildsMonth')
+
+    await setBuildQuotas(monthlyBuildTeam, {
+      buildConcurrency: null,
+      buildsMonth: null,
+      buildMinutesMonth: 2,
+    })
+    const minutesRefused = await deployUpload(name, uploadId, {}, { team: monthlyBuildTeam })
+    expect(minutesRefused.status).toBe(429)
+    expect(minutesRefused.body.error.message).toContain('buildMinutesMonth')
+
+    // A fresh app instance has no in-memory counters; the terminal row still
+    // provides the same two actual minutes.
+    const restarted = makeApp(true)
+    const afterRestart = await deployUpload(
+      name,
+      uploadId,
+      {},
+      {
+        team: monthlyBuildTeam,
+        target: restarted,
+      }
+    )
+    expect(afterRestart.status).toBe(429)
+    expect(afterRestart.body.error.message).toContain('buildMinutesMonth')
+
+    await setBuildQuotas(monthlyBuildTeam, { buildMinutesMonth: 3 })
+    const allowed = await deployUpload(
+      name,
+      uploadId,
+      {},
+      {
+        team: monthlyBuildTeam,
+        target: restarted,
+      }
+    )
+    expect(allowed.status).toBe(202)
+
+    await setBuildQuotas(monthlyBuildTeam, { buildConcurrency: 0 })
+    const disabled = await deployUpload(
+      name,
+      uploadId,
+      {},
+      {
+        team: monthlyBuildTeam,
+        target: restarted,
+      }
+    )
+    expect(disabled.status).toBe(429)
+    expect(disabled.body.error.message).toContain('buildConcurrency (0/0')
+
+    // A build canceled before any runner claimed it never ran, so its queue
+    // wait is not charged as build minutes (it still counts as a build).
+    await pool.query(
+      `update plane_image_builds
+          set status='CANCELED', created_at=now() - interval '30 minutes',
+              finished_at=now(), updated_at=now()
+        where build_id=$1`,
+      [allowed.body.data.deployment.buildId]
+    )
+    const quotaClient = await pool.connect()
+    try {
+      const { usage } = await readTeamBuildQuota(quotaClient, monthlyBuildTeam)
+      expect(usage).toMatchObject({ buildsThisMonth: 2, minutesThisMonth: 2, runningBuilds: 0 })
+    } finally {
+      quotaClient.release()
+    }
   })
 
   it('refuses unknown, cross-team, expired, incapable-cell and disabled-plane build enqueues', async () => {

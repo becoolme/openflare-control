@@ -386,11 +386,12 @@ removed before deletion) so the action is observable.
 
 ### Container build uploads
 
-Image-build upload intake is disabled unless `PLANE_IMAGE_BUILDS=1`. While
-disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`, as do
-upload-backed deployments and the internal runner queue. `GET /api/v1/image-builds/settings`
-reports the same flag and the configured upload limits so the console and the
-CLI can show the disabled state before packing a context.
+Image-build upload intake, upload-backed deployment enqueue and the internal
+runner queue are disabled unless `PLANE_IMAGE_BUILDS=1`. While disabled, those
+requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`.
+`GET /api/v1/image-builds/settings` reports the same flag and the configured
+upload limits so the console and the CLI can show the disabled state before
+packing a context.
 
 - `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
   plane-private object store for gzip-compressed build contexts, separate from
@@ -425,12 +426,46 @@ credential; neither the admin token nor the git-runner token is accepted.
   requeued exactly once; an expired second attempt fails with
   `BUILD_LEASE_EXPIRED` without changing the active deployment.
 
+A claim also respects the team `buildConcurrency` quota: the queue skips teams
+whose claimed (`PREPARING`/`BUILDING`/`PUSHING`) builds already fill their
+limit, so a busy team never blocks other teams at the head of the queue, and
+their queued builds wait until a running build finishes.
+
 Until the registry-credential issuer is configured, the default push-credential
 provider returns no credential and `POST /api/internal/image-builds/jobs/claim`
 therefore returns no job. This is deliberate fail-closed behavior: a runner is
 never leased a build it cannot push, and push credentials are not read from the
 admin token, host Docker configuration or the job row. Stage log captures are
 bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
+
+Team build quotas live on `plane_team_quotas`. A `null` value uses the platform
+default and `0` disables builds for that team:
+
+- `buildConcurrency` (default `2`): non-terminal builds (`QUEUED`, `PREPARING`,
+  `BUILDING`, `PUSHING`) admitted at once.
+- `buildsMonth` (default `500`): terminal builds finished in the current UTC
+  month.
+- `buildMinutesMonth` (default `1000`): claimed execution minutes
+  (`claimed_at` to `finished_at`) of terminal build rows, plus one estimated
+  minute per 10 MiB of compressed context at enqueue. A build superseded or
+  canceled before a runner claimed it uses no minutes.
+
+Monthly usage is derived from terminal build rows on every request, so it
+survives a plane restart and a lost replica. An over-quota enqueue returns
+`429 OF_BUILD_QUOTA_EXCEEDED` and names the limiting dimension.
+
+Per-build sandbox limits are validated at startup. Each value may be lowered
+from the documented default but never raised:
+
+| Variable                         | Default      |
+| -------------------------------- | ------------ |
+| `PLANE_BUILD_CPU`                | `2`          |
+| `PLANE_BUILD_MEMORY_MB`          | `2048`       |
+| `PLANE_BUILD_PIDS_LIMIT`         | `512`        |
+| `PLANE_BUILD_DISK_MB`            | `10240`      |
+| `PLANE_BUILD_TIMEOUT_MS`         | `1200000`    |
+| `PLANE_BUILD_OUTPUT_LIMIT_BYTES` | `2097152`    |
+| `PLANE_BUILD_MAX_IMAGE_BYTES`    | `5368709120` |
 
 ## Cutting a release
 

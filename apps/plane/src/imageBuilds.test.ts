@@ -5,10 +5,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { assertBuildRunnerTokenIsDistinct, resolveBuildRunnerToken } from './buildRunnerAuth.js'
 import {
-  DEFAULT_IMAGE_BUILD_LIMITS,
   defaultImageBuildPushCredentialProvider,
   normalizeImageBuildLeaseMs,
-  normalizeImageBuildLimits,
 } from './imageBuilds.js'
 
 describe('image build runner configuration', () => {
@@ -73,22 +71,10 @@ describe('image build runner configuration', () => {
     ).toBeNull()
   })
 
-  it('bounds the operator-configured lease and runner limits', () => {
+  it('bounds the operator-configured runner lease', () => {
     expect(normalizeImageBuildLeaseMs(undefined)).toBe(15 * 60_000)
     expect(normalizeImageBuildLeaseMs(30_000)).toBe(30_000)
     expect(() => normalizeImageBuildLeaseMs(29_999)).toThrow('imageBuilds.leaseMs')
     expect(() => normalizeImageBuildLeaseMs(6 * 60 * 60_000 + 1)).toThrow('imageBuilds.leaseMs')
-    expect(normalizeImageBuildLimits(undefined)).toEqual(DEFAULT_IMAGE_BUILD_LIMITS)
-    expect(
-      normalizeImageBuildLimits({ cpus: '1.5', memory: '1536m', timeoutMs: 600_000 })
-    ).toMatchObject({
-      cpus: '1.5',
-      memory: '1536m',
-      timeoutMs: 600_000,
-    })
-    expect(() => normalizeImageBuildLimits({ outputLimitBytes: 2 * 1024 * 1024 + 1 })).toThrow(
-      'outputLimitBytes'
-    )
-    expect(() => normalizeImageBuildLimits({ memory: '0g' })).toThrow('memory')
   })
 })

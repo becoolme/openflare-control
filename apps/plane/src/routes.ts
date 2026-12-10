@@ -102,8 +102,8 @@ export interface AppDeps {
     uploadStorageBytes?: number
     /** Runner lease in milliseconds (default 15 minutes, bounded). */
     leaseMs?: number
-    /** Per-build resource limits handed to the runner in the claim payload. */
-    limits?: Partial<import('./imageBuilds.js').ImageBuildLimits>
+    /** Validated per-build sandbox limits sent to the runner in a claim. */
+    limits?: import('./buildLimits.js').BuildLimits
     /** Registry push credential issuer. Absent: claims fail closed with no job. */
     pushCredentialProvider?: import('./imageBuilds.js').ImageBuildPushCredentialProvider
   }

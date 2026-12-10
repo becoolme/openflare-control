@@ -78,8 +78,8 @@ export interface AdminDeps {
     uploadStorageBytes?: number
     /** Runner lease in milliseconds (default 15 minutes, bounded). */
     leaseMs?: number
-    /** Per-build resource limits handed to the runner in the claim payload. */
-    limits?: Partial<import('../imageBuilds.js').ImageBuildLimits>
+    /** Validated per-build sandbox limits sent to the runner in a claim. */
+    limits?: import('../buildLimits.js').BuildLimits
     /** Registry push credential issuer. Absent: claims fail closed with no job. */
     pushCredentialProvider?: import('../imageBuilds.js').ImageBuildPushCredentialProvider
   }
@@ -385,7 +385,10 @@ export const mapTeam = (r: Row) => ({
   ...(r.requests_month === undefined &&
   r.cpu_ms_month === undefined &&
   r.workers_max === undefined &&
-  r.app_previews_max === undefined
+  r.app_previews_max === undefined &&
+  r.build_concurrency === undefined &&
+  r.builds_month === undefined &&
+  r.build_minutes_month === undefined
     ? {}
     : {
         quotas: {
@@ -403,6 +406,19 @@ export const mapTeam = (r: Row) => ({
             : {
                 uploadStorageBytes:
                   r.upload_storage_bytes == null ? null : n(r.upload_storage_bytes),
+              }),
+          ...(r.build_concurrency === undefined
+            ? {}
+            : {
+                buildConcurrency: r.build_concurrency == null ? null : n(r.build_concurrency),
+              }),
+          ...(r.builds_month === undefined
+            ? {}
+            : { buildsMonth: r.builds_month == null ? null : n(r.builds_month) }),
+          ...(r.build_minutes_month === undefined
+            ? {}
+            : {
+                buildMinutesMonth: r.build_minutes_month == null ? null : n(r.build_minutes_month),
               }),
         },
       }),

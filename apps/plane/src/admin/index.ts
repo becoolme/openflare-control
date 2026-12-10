@@ -58,7 +58,7 @@ import { registerBrowserRun } from './browserRun.js'
 import { assertGitRunnerTokenIsDistinct } from '../gitRunnerAuth.js'
 import { assertBuildRunnerTokenIsDistinct } from '../buildRunnerAuth.js'
 import { normalizeGitDeploymentLeaseMs } from '../gitDeployments.js'
-import { normalizeImageBuildLeaseMs, normalizeImageBuildLimits } from '../imageBuilds.js'
+import { normalizeImageBuildLeaseMs } from '../imageBuilds.js'
 import { AUDITED_RUNNER_ROUTES, auditMiddleware } from '../audit.js'
 import { registerAudit } from './audit.js'
 import { registerStepUp } from './stepUp.js'
@@ -94,7 +94,6 @@ export function createAdminApp(deps: AdminDeps): Hono {
       ? {
           ...deps.imageBuilds,
           leaseMs: normalizeImageBuildLeaseMs(deps.imageBuilds.leaseMs),
-          limits: normalizeImageBuildLimits(deps.imageBuilds.limits),
         }
       : deps.imageBuilds,
     defaultWorkerDomain:
