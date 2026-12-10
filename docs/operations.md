@@ -348,6 +348,29 @@ the password alone and should enroll a new factor right away
 (Settings → Two-factor authentication). Members who lose their factor are
 reset by the admin with `DELETE /api/v1/members/:login/mfa` instead.
 
+## Database connection pool
+
+Every plane request shares one Postgres connection pool. Its size and wait
+bounds are set in the plane's env, so a slow request or lock holder cannot
+leave every other request queued forever:
+
+| Env                                 | Default   | Effect                                                                                                                                                                                                                 |
+| ----------------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLANE_DB_POOL_MAX`                 | `10`      | maximum pooled connections (`1`–`1000`); keep the sum over all plane replicas below the server's `max_connections`                                                                                                     |
+| `PLANE_DB_CONNECTION_TIMEOUT_MS`    | `10000`   | how long a request waits for a free pooled connection (or for a new connection to open); `0` waits forever                                                                                                             |
+| `PLANE_DB_IDLE_TIMEOUT_MS`          | `10000`   | close pooled connections idle this long; `0` keeps them open                                                                                                                                                           |
+| `PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS` | `30000`   | how long a request waits for a resource lock another request holds (project, environment, secrets, container and binding changes); `0` waits forever                                                                   |
+| `PLANE_DB_STATEMENT_TIMEOUT_MS`     | `0` (off) | server-side `statement_timeout` for every pooled connection                                                                                                                                                            |
+| `PLANE_DB_LOCK_TIMEOUT_MS`          | `0` (off) | server-side `lock_timeout` for every pooled connection; it also bounds row, table and transaction-scoped lock waits, including background jobs and the boot-time schema migration, so size it above their longest wait |
+
+Timeouts are in milliseconds, up to `86400000` (24 hours). When a bound is
+reached the request fails with HTTP 503 and `Retry-After: 1` instead of
+hanging: `OF_RESOURCE_BUSY` when another request holds the resource lock, and
+`OF_DATABASE_BUSY` when no pooled connection freed up in time or a statement
+hit `PLANE_DB_STATEMENT_TIMEOUT_MS` / `PLANE_DB_LOCK_TIMEOUT_MS`. Clients can
+retry both. Persistent 503s mean the pool is too small for the load or a
+request is holding a lock for too long.
+
 ## Retention
 
 The plane keeps several kinds of operator data, each with a deployment-level
