@@ -3,6 +3,25 @@ import { normalizedLogText, stripAnsiSequences } from './logTail.mjs'
 /** @typedef {Pick<import('./process.mjs').ProcessResult,'stdout'|'stderr'|'outputTruncated'>} StageOutput */
 /** @typedef {(stage:string,output:StageOutput) => Promise<void>} RecordOutput */
 
+/**
+ * The plane's per-stage image-build log cap: at most this many bytes of
+ * `stdout` plus `stderr` are accepted for one `(build, attempt, stage)`.
+ * The plane imports this same constant to enforce its bound, so runner and
+ * plane can never disagree. Runners must truncate to it before uploading,
+ * or the plane rejects the capture at the end of a long build.
+ */
+export const IMAGE_BUILD_STAGE_LOG_BYTES = 2 * 1024 * 1024
+
+/** The plane's per-stage worker git-deploy log cap (4 MiB, applied the same way). */
+export const GIT_STAGE_LOG_BYTES = 4 * 1024 * 1024
+
+/**
+ * Marker appended to a capture that `stageCapture` cut to fit its byte
+ * limit, so the stored log can never be mistaken for complete output. The
+ * marker's bytes count toward the limit.
+ */
+export const STAGE_LOG_TRUNCATION_MARKER = '\n[truncated: output exceeded the stage-log limit]\n'
+
 /** @param {string} value */
 export function shellQuote(value) {
   return `'${value.replace(/'/g, `'\\''`)}'`
@@ -89,11 +108,17 @@ export function maskBuildOutput(result, env) {
 }
 
 /** Redact the whole capture before enforcing the storage byte limit.
+ * `maxBytes` bounds `stdout` plus `stderr` together. The default is the
+ * strictest plane stage-log cap, so a capture built without an explicit
+ * limit is accepted by every plane log endpoint. When the limit cuts the
+ * capture, the truncation marker is appended inside the same budget and
+ * `truncated` is set.
  * @param {StageOutput} output
  * @param {import('./job.mjs').BuildVariable[]} env
  * @param {import('./redaction.mjs').Redactor} redactor
+ * @param {number} [maxBytes]
  */
-export function stageCapture(output, env, redactor) {
+export function stageCapture(output, env, redactor, maxBytes = IMAGE_BUILD_STAGE_LOG_BYTES) {
   // A partial process capture can end inside a credential.
   if (output.outputTruncated) return { stdout: '', stderr: '', truncated: true }
   const normalize = (/** @type {string} */ value) =>
@@ -102,18 +127,32 @@ export function stageCapture(output, env, redactor) {
     { ...output, stdout: normalize(output.stdout), stderr: normalize(output.stderr) },
     env
   )
-  let remaining = 4 * 1024 * 1024
-  let truncated = false
-  const clean = (/** @type {string} */ value) => {
-    const text = redactor.redact(value)
+  const limit =
+    Number.isSafeInteger(maxBytes) && maxBytes > 0 ? maxBytes : IMAGE_BUILD_STAGE_LOG_BYTES
+  const stdoutText = redactor.redact(masked.stdout)
+  const stderrText = redactor.redact(masked.stderr)
+  const totalBytes = Buffer.byteLength(stdoutText) + Buffer.byteLength(stderrText)
+  const truncated = totalBytes > limit
+  const markerBytes = Buffer.byteLength(STAGE_LOG_TRUNCATION_MARKER)
+  const marker = truncated && markerBytes < limit ? STAGE_LOG_TRUNCATION_MARKER : ''
+  let remaining = limit - Buffer.byteLength(marker)
+  /** @param {string} text */
+  const clean = (text) => {
     const bytes = Buffer.from(text)
     let end = Math.min(remaining, bytes.length)
     if (end < bytes.length) {
-      truncated = true
       while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
     }
     remaining -= end
     return end === bytes.length ? text : Buffer.from(bytes.subarray(0, end)).toString('utf8')
   }
-  return { stdout: clean(masked.stdout), stderr: clean(masked.stderr), truncated }
+  let stdout = clean(stdoutText)
+  let stderr = clean(stderrText)
+  if (marker) {
+    // The marker belongs to the stream the limit actually cut: stdout when
+    // it consumed the budget, otherwise stderr.
+    if (Buffer.byteLength(stdout) < Buffer.byteLength(stdoutText)) stdout += marker
+    else stderr += marker
+  }
+  return { stdout, stderr, truncated }
 }

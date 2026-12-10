@@ -3,6 +3,190 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "app-git-source-settings",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "io": "body",
+          "fields": [
+            "branch",
+            "buildArgs.*",
+            "buildTarget",
+            "dockerfilePath",
+            "installationId",
+            "overrides.build",
+            "overrides.framework",
+            "overrides.install",
+            "overrides.outputDir",
+            "overrides.port",
+            "overrides.runtimeVersion",
+            "overrides.start",
+            "repository",
+            "rootDirectory",
+            "strategy",
+            "watchPaths[]"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production strict zod schema appGitBindingInput in apps/plane/src/admin/appGitSources.ts is imported by both the handler and the OpenAPI registry. It reuses containerDockerfilePath and containerBuildArgs from admin/standaloneContainers.ts and appBuildOverridesSchema/appBuildStrategyPreferenceSchema from appBuildSchemas.ts. apps/plane/src/appGitSources.e2e.test.ts covers the connect round-trip, unknown keys, repository shape, Dockerfile path, build-arg bounds and override validation through the real HTTP route."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "fields": [
+            "binding.bindingId",
+            "binding.branch",
+            "binding.buildArgs.*",
+            "binding.buildCommand",
+            "binding.buildTarget",
+            "binding.cellId",
+            "binding.connectionId",
+            "binding.containerId",
+            "binding.containerName",
+            "binding.createdAt",
+            "binding.dockerfilePath",
+            "binding.installationId",
+            "binding.installCommand",
+            "binding.overrides.build",
+            "binding.overrides.framework",
+            "binding.overrides.install",
+            "binding.overrides.outputDir",
+            "binding.overrides.port",
+            "binding.overrides.runtimeVersion",
+            "binding.overrides.start",
+            "binding.provider",
+            "binding.repository",
+            "binding.repositoryName",
+            "binding.repositoryOwner",
+            "binding.rootDirectory",
+            "binding.status",
+            "binding.strategy",
+            "binding.target.id",
+            "binding.target.name",
+            "binding.target.type",
+            "binding.targetType",
+            "binding.teamId",
+            "binding.updatedAt",
+            "binding.watchPaths[]",
+            "binding.workerId",
+            "binding.workerName"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema AppGitBinding in apps/plane/src/openapi/registry.ts mirrors mapGitRepositoryBinding from apps/plane/src/gitDeploymentModel.ts. apps/plane/src/appGitSources.e2e.test.ts reads every stored setting back through the real route."
+        },
+        {
+          "operation": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "method": "PUT",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "fields": [
+            "binding.bindingId",
+            "binding.branch",
+            "binding.buildArgs.*",
+            "binding.buildCommand",
+            "binding.buildTarget",
+            "binding.cellId",
+            "binding.connectionId",
+            "binding.containerId",
+            "binding.containerName",
+            "binding.createdAt",
+            "binding.dockerfilePath",
+            "binding.installationId",
+            "binding.installCommand",
+            "binding.overrides.build",
+            "binding.overrides.framework",
+            "binding.overrides.install",
+            "binding.overrides.outputDir",
+            "binding.overrides.port",
+            "binding.overrides.runtimeVersion",
+            "binding.overrides.start",
+            "binding.provider",
+            "binding.repository",
+            "binding.repositoryName",
+            "binding.repositoryOwner",
+            "binding.rootDirectory",
+            "binding.status",
+            "binding.strategy",
+            "binding.target.id",
+            "binding.target.name",
+            "binding.target.type",
+            "binding.targetType",
+            "binding.teamId",
+            "binding.updatedAt",
+            "binding.watchPaths[]",
+            "binding.workerId",
+            "binding.workerName"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema AppGitBinding in apps/plane/src/openapi/registry.ts; apps/plane/src/appGitSources.e2e.test.ts asserts the create and replace responses carry the normalized target and every stored setting."
+        },
+        {
+          "operation": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "method": "DELETE",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+          "fields": [
+            "binding.bindingId",
+            "binding.branch",
+            "binding.buildArgs.*",
+            "binding.buildCommand",
+            "binding.buildTarget",
+            "binding.cellId",
+            "binding.connectionId",
+            "binding.containerId",
+            "binding.containerName",
+            "binding.createdAt",
+            "binding.dockerfilePath",
+            "binding.installationId",
+            "binding.installCommand",
+            "binding.overrides.build",
+            "binding.overrides.framework",
+            "binding.overrides.install",
+            "binding.overrides.outputDir",
+            "binding.overrides.port",
+            "binding.overrides.runtimeVersion",
+            "binding.overrides.start",
+            "binding.provider",
+            "binding.repository",
+            "binding.repositoryName",
+            "binding.repositoryOwner",
+            "binding.rootDirectory",
+            "binding.status",
+            "binding.strategy",
+            "binding.target.id",
+            "binding.target.name",
+            "binding.target.type",
+            "binding.targetType",
+            "binding.teamId",
+            "binding.updatedAt",
+            "binding.watchPaths[]",
+            "binding.workerId",
+            "binding.workerName"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema AppGitBinding in apps/plane/src/openapi/registry.ts; apps/plane/src/appGitSources.e2e.test.ts disconnects through the real route, asserts status DISABLED, keeps every setting and proves the app configuration and build environment are unchanged."
+        }
+      ],
+      "file": "app-git-source-settings.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "app-preview-settings",
       "version": 1,
       "owner": "containers",
@@ -8201,7 +8385,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 3136,
+    "generatedCases": 3195,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -239380,6 +239564,3524 @@
       "status": "supported"
     },
     {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.branch.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "branch",
+      "derivedField": {
+        "path": "branch",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.branch.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "branch",
+      "derivedField": {
+        "path": "branch",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.branch.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "branch",
+      "derivedField": {
+        "path": "branch",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.buildArgs.*.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "buildArgs.*",
+      "derivedField": {
+        "path": "buildArgs.*",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "constraints": {
+          "check:custom": true
+        },
+        "defaultValue": {}
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.buildArgs.*.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "buildArgs.*",
+      "derivedField": {
+        "path": "buildArgs.*",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "constraints": {
+          "check:custom": true
+        },
+        "defaultValue": {}
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": {}
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.buildArgs.*.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "buildArgs.*",
+      "derivedField": {
+        "path": "buildArgs.*",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "constraints": {
+          "check:custom": true
+        },
+        "defaultValue": {}
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.buildTarget.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "buildTarget",
+      "derivedField": {
+        "path": "buildTarget",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.buildTarget.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "buildTarget",
+      "derivedField": {
+        "path": "buildTarget",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.buildTarget.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "buildTarget",
+      "derivedField": {
+        "path": "buildTarget",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.buildTarget.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "buildTarget",
+      "derivedField": {
+        "path": "buildTarget",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.dockerfilePath.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "dockerfilePath",
+      "derivedField": {
+        "path": "dockerfilePath",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.dockerfilePath.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "dockerfilePath",
+      "derivedField": {
+        "path": "dockerfilePath",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.dockerfilePath.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "dockerfilePath",
+      "derivedField": {
+        "path": "dockerfilePath",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.dockerfilePath.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "dockerfilePath",
+      "derivedField": {
+        "path": "dockerfilePath",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "a"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "a"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.dockerfilePath.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "dockerfilePath",
+      "derivedField": {
+        "path": "dockerfilePath",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.dockerfilePath.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "dockerfilePath",
+      "derivedField": {
+        "path": "dockerfilePath",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.dockerfilePath.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "dockerfilePath",
+      "derivedField": {
+        "path": "dockerfilePath",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 1,
+          "maxLength": 256,
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.installationId.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "installationId",
+      "derivedField": {
+        "path": "installationId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,39}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.installationId.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "installationId",
+      "derivedField": {
+        "path": "installationId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,39}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.installationId.pattern-negative",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "installationId",
+      "derivedField": {
+        "path": "installationId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,39}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "pattern-negative",
+        "value": "not valid!",
+        "expectReject": true,
+        "reason": "pattern"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "pattern"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.installationId.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "installationId",
+      "derivedField": {
+        "path": "installationId",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "stringFormat": "regex",
+          "pattern": "^[0-9]{1,39}$"
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.build.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.build",
+      "derivedField": {
+        "path": "overrides.build",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.build.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.build",
+      "derivedField": {
+        "path": "overrides.build",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.build.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.build",
+      "derivedField": {
+        "path": "overrides.build",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.framework.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.framework",
+      "derivedField": {
+        "path": "overrides.framework",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.framework.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.framework",
+      "derivedField": {
+        "path": "overrides.framework",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.framework.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.framework",
+      "derivedField": {
+        "path": "overrides.framework",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.install.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.install",
+      "derivedField": {
+        "path": "overrides.install",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.install.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.install",
+      "derivedField": {
+        "path": "overrides.install",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.install.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.install",
+      "derivedField": {
+        "path": "overrides.install",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.outputDir.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.outputDir",
+      "derivedField": {
+        "path": "overrides.outputDir",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.outputDir.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.outputDir",
+      "derivedField": {
+        "path": "overrides.outputDir",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.outputDir.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.outputDir",
+      "derivedField": {
+        "path": "overrides.outputDir",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.port.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.port",
+      "derivedField": {
+        "path": "overrides.port",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.port.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.port",
+      "derivedField": {
+        "path": "overrides.port",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.port.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.port",
+      "derivedField": {
+        "path": "overrides.port",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.runtimeVersion.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.runtimeVersion",
+      "derivedField": {
+        "path": "overrides.runtimeVersion",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.runtimeVersion.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.runtimeVersion",
+      "derivedField": {
+        "path": "overrides.runtimeVersion",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.runtimeVersion.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.runtimeVersion",
+      "derivedField": {
+        "path": "overrides.runtimeVersion",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.start.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.start",
+      "derivedField": {
+        "path": "overrides.start",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.start.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.start",
+      "derivedField": {
+        "path": "overrides.start",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.overrides.start.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "overrides.start",
+      "derivedField": {
+        "path": "overrides.start",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.repository.above-max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "repository",
+      "derivedField": {
+        "path": "repository",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 140
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "above-max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "expectReject": true,
+        "reason": "too-long"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-long"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.repository.below-min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "repository",
+      "derivedField": {
+        "path": "repository",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 140
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "below-min-length",
+        "value": "aa",
+        "expectReject": true,
+        "reason": "too-short"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "too-short"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.repository.max-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "repository",
+      "derivedField": {
+        "path": "repository",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 140
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "max-length",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.repository.min-length",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "repository",
+      "derivedField": {
+        "path": "repository",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 140
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "valid",
+        "label": "min-length",
+        "value": "aaa"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "value",
+        "value": "aaa"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.repository.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "repository",
+      "derivedField": {
+        "path": "repository",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 140
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.repository.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "repository",
+      "derivedField": {
+        "path": "repository",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 140
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "required-omitted"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.repository.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "repository",
+      "derivedField": {
+        "path": "repository",
+        "type": "string",
+        "optional": false,
+        "nullable": false,
+        "defaulted": false,
+        "constraints": {
+          "minLength": 3,
+          "maxLength": 140
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.rootDirectory.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "rootDirectory",
+      "derivedField": {
+        "path": "rootDirectory",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": ".",
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.rootDirectory.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "rootDirectory",
+      "derivedField": {
+        "path": "rootDirectory",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": ".",
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": "."
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.rootDirectory.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "rootDirectory",
+      "derivedField": {
+        "path": "rootDirectory",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": ".",
+        "constraints": {
+          "check:custom": true
+        }
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.strategy.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.strategy.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.strategy.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": "auto"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.strategy.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "strategy",
+      "derivedField": {
+        "path": "strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.watchPaths[].null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "watchPaths[]",
+      "derivedField": {
+        "path": "watchPaths[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "constraints": {
+          "check:custom": true
+        },
+        "defaultValue": []
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.watchPaths[].omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "watchPaths[]",
+      "derivedField": {
+        "path": "watchPaths[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "constraints": {
+          "check:custom": true
+        },
+        "defaultValue": []
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": []
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
+      "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_binding.body.watchPaths[].wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding",
+      "operationPart": "body",
+      "path": "watchPaths[]",
+      "derivedField": {
+        "path": "watchPaths[]",
+        "type": "string",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "constraints": {
+          "check:custom": true
+        },
+        "defaultValue": []
+      },
+      "base": {
+        "branch": "valid",
+        "buildArgs": {
+          "contractkey": "valid"
+        },
+        "buildTarget": "valid",
+        "dockerfilePath": "valid",
+        "installationId": "1",
+        "overrides": {
+          "build": "valid",
+          "framework": "valid",
+          "install": "valid",
+          "outputDir": "valid",
+          "port": 1,
+          "runtimeVersion": "valid",
+          "start": "valid"
+        },
+        "repository": "aaa",
+        "rootDirectory": "valid",
+        "strategy": "auto",
+        "watchPaths": [
+          "valid"
+        ]
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported"
+    },
+    {
       "id": "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.invalid-choice",
       "kind": "derived-parser-input",
       "layer": "structure",
@@ -249631,6 +253333,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "3224703c1b597467a969cee27833f605c81425349cff32e1d313328a8a2f4952",
-  "planDigest": "42084712b1695edb034689a3ac17020b1aa2ea3dc7f2ec120242fcd3b7b404f2"
+  "definitionsDigest": "f3c5d1102c9d92151e984f79ebe55ef5cc435256087362160efa5706bc7271fc",
+  "planDigest": "bc7ab0ae567e1d410b708a2e34733d2c0614804379473906c2f40b47d6ee1f68"
 }

@@ -1912,6 +1912,99 @@ begin
 end
 $$;
 
+-- App-target build settings (docs/app-git-sources.md §4.3). Worker rows keep
+-- these columns NULL; the strict API sentence rejects Worker-only fields on an
+-- app binding. The sealed build environment is not duplicated here: app build
+-- secrets live on the container row (containerBuildEnvironment.ts) and the
+-- enqueue path reuses them.
+alter table plane_git_repositories add column if not exists strategy_preference text;
+alter table plane_git_repositories add column if not exists dockerfile_path text;
+alter table plane_git_repositories add column if not exists build_target text;
+alter table plane_git_repositories add column if not exists build_args jsonb;
+alter table plane_git_repositories add column if not exists build_overrides jsonb;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_strategy_preference_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_strategy_preference_check
+      check (strategy_preference is null or strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_dockerfile_path_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_dockerfile_path_check
+      check (
+        dockerfile_path is null
+        or (
+          length(dockerfile_path) between 1 and 256
+          and dockerfile_path !~ '^/'
+          and dockerfile_path !~ '(^|/)\.\.(/|$)'
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_target_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_target_check
+      check (build_target is null or build_target ~ '^[A-Za-z0-9_.-]{1,128}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_args_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_args_check
+      check (
+        build_args is null
+        or (jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_overrides_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_overrides_check
+      check (
+        build_overrides is null
+        or (jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384)
+      );
+  end if;
+  -- Worker bindings cannot carry app-only build settings. Existing worker and
+  -- app rows backfill to NULL and remain valid.
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_target_fields_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_target_fields_check
+      check (
+        target_type = 'app'
+        or (
+          strategy_preference is null
+          and dockerfile_path is null
+          and build_target is null
+          and build_args is null
+          and build_overrides is null
+        )
+      );
+  end if;
+end
+$$;
+
 -- Pre-deploy backups that gated this deployment (issue #363): a list of
 -- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
 -- had no pre-deploy policy (or whose image-major condition did not match).

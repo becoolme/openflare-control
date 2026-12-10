@@ -265,13 +265,20 @@ the same way the git runner token is checked.
 | `POST` | `/jobs/:buildId/state`       | Record `PREPARING`, `BUILDING` or `PUSHING` with bounded metadata. |
 | `GET`  | `/jobs/:buildId/context`     | Stream the compressed context; verify the digest.                  |
 | `PUT`  | `/jobs/:buildId/logs/:stage` | Store one redacted stage capture.                                  |
+| `POST` | `/jobs/:buildId/release`     | Release the lease on shutdown; requeue without failing the build.  |
 | `POST` | `/jobs/:buildId/complete`    | Report the digest and image reference.                             |
 | `POST` | `/jobs/:buildId/fail`        | Report a terminal error code and message.                          |
 
 Claim, heartbeat, complete and fail use the same fencing rules as
 `git-runner`: a runner that no longer owns the current attempt gets a typed
 `409` and cannot mutate the job. A lease that expires is requeued once, then
-failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded.
+failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded. A
+runner that shuts down mid-build stops claiming, gives the attempt a bounded
+grace period to finish, and otherwise calls `release`: the attempt returns
+to `QUEUED` under the same budget (releasing the final attempt fails it with
+`BUILD_LEASE_EXPIRED`), so a routine restart never fails a user's build. If
+the release cannot reach the plane, the lease expires and requeues from
+there instead.
 
 Stage logs, state reports and failures are redacted with the attempt's build
 secrets and registry push credentials. That material is re-derived from
