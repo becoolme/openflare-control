@@ -1,3 +1,8 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { IMAGE_BUILD_STAGE_LOG_BYTES } from 'openflare-runner-core'
+
 export const RUNNER_ID = 'build-runner-test'
 export const BUILD_ID = 'bld_0123456789abcdef01234567'
 export const DEPLOYMENT_ID = 'dep0123456789abcdef0123456'
@@ -14,6 +19,7 @@ export function config(overrides = {}) {
     heartbeatIntervalMs: 1000,
     leaseMarginMs: 100,
     planeTimeoutMs: 1000,
+    shutdownGraceMs: 30_000,
     workspaceRoot: '/tmp/openflare-build-runner-test',
     ...overrides,
   }
@@ -105,10 +111,16 @@ export class FakePlaneClient {
     this.transitions = []
     /** @type {{ buildId: string, stage: string, data: Record<string, unknown> }[]} */
     this.stageLogs = []
+    /** @type {{ buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string } }[]} */
+    this.completions = []
     /** @type {{ buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> } }[]} */
     this.failures = []
+    /** @type {{ buildId: string, runnerId: string, attempt: number }[]} */
+    this.releases = []
     /** @type {Error | null} */
     this.failError = null
+    /** @type {Error | null} */
+    this.releaseError = null
   }
 
   /**
@@ -162,7 +174,43 @@ export class FakePlaneClient {
    * @param {Record<string, unknown>} data
    */
   async putStageLog(buildId, stage, data) {
+    // Mirror the plane bound so a runner-side oversize capture fails here
+    // the way it would against the real endpoint.
+    const bytes =
+      Buffer.byteLength(String(data.stdout ?? '')) + Buffer.byteLength(String(data.stderr ?? ''))
+    if (bytes > IMAGE_BUILD_STAGE_LOG_BYTES) {
+      throw new Error(`stage log exceeds the ${IMAGE_BUILD_STAGE_LOG_BYTES}-byte plane limit`)
+    }
     this.stageLogs.push({ buildId, stage, data })
+  }
+
+  /**
+   * Release a claimed attempt the way the plane does: requeue it for the
+   * next attempt while budget remains, otherwise leave nothing claimable.
+   *
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {number} attempt
+   */
+  async releaseBuild(buildId, runnerId, attempt) {
+    if (this.releaseError) throw this.releaseError
+    this.releases.push({ buildId, runnerId, attempt })
+    if (attempt < 2) {
+      this.claim = buildClaim({ attempt: attempt + 1 })
+      return leaseView({ status: 'QUEUED', attempt })
+    }
+    this.claim = null
+    return leaseView({ status: 'FAILED', attempt })
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {{ attempt: number, digest: string, image: string }} completion
+   */
+  async completeBuild(buildId, runnerId, completion) {
+    this.completions.push({ buildId, runnerId, completion })
+    return leaseView({ status: 'SUCCEEDED' })
   }
 
   /**
@@ -178,23 +226,45 @@ export class FakePlaneClient {
 }
 
 export class FakeWorkspaceManager {
-  constructor() {
+  /**
+   * @param {{ files?: Record<string, string> }} [options] context files written
+   *   into every workspace. Defaults to one readable Dockerfile so the runner's
+   *   build-time strategy resolution succeeds.
+   */
+  constructor(options = {}) {
     /** @type {string[]} */
     this.created = []
     /** @type {string[]} */
     this.cleaned = []
+    this.files = options.files ?? { Dockerfile: 'FROM scratch\n' }
+    /** @type {string[]} */
+    this.roots = []
   }
 
   /** @param {string} id */
   async create(id) {
     this.created.push(id)
+    const rootDir = await mkdtemp(join(tmpdir(), 'ofbr-workspace-'))
+    const repoDir = join(rootDir, 'repo')
+    const artifactDir = join(rootDir, 'artifact')
+    const homeDir = join(rootDir, 'home')
+    for (const directory of [repoDir, artifactDir, homeDir]) {
+      await mkdir(directory, { recursive: true })
+    }
+    for (const [path, content] of Object.entries(this.files)) {
+      const target = join(repoDir, path)
+      await mkdir(dirname(target), { recursive: true })
+      await writeFile(target, content)
+    }
+    this.roots.push(rootDir)
     return {
-      rootDir: `/tmp/fake-build-workspace/${id}`,
-      repoDir: `/tmp/fake-build-workspace/${id}/repo`,
-      artifactDir: `/tmp/fake-build-workspace/${id}/artifact`,
-      homeDir: `/tmp/fake-build-workspace/${id}/home`,
+      rootDir,
+      repoDir,
+      artifactDir,
+      homeDir,
       cleanup: async () => {
         this.cleaned.push(id)
+        await rm(rootDir, { recursive: true, force: true })
       },
     }
   }
@@ -242,6 +312,7 @@ export class BlockingExecutor {
       outcome: 'succeeded',
       digest: `sha256:${'0'.repeat(64)}`,
       image: 'registry.example.test/team-a/api:build',
+      effectiveDockerfile: 'FROM scratch\n',
     }
   }
 }

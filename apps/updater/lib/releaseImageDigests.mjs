@@ -16,8 +16,11 @@ const RELEASE_RECORD_MAX_BYTES = 64 * 1024
 // pull/evidence set must simply be present and match. Discovery is stricter
 // (see validateReleaseImageDigestTrainCompleteness below) because a missing
 // current member is indistinguishable from truncated evidence. The release
-// workflow and same-tag installer still enforce the exact twelve-image train
-// for their own release.
+// workflow and same-tag installer still enforce the exact published train for
+// their own release. This discovery set stays at the runtime images the
+// updater deploys: build-only images (for example the build-runner) are extra
+// evidence entries, which the parser deliberately accepts, and adding them
+// here would make every older release fixture look truncated.
 export const RELEASE_TRAIN_IMAGE_NAMES = Object.freeze([
   'openflare-host',
   'openflare-provider',

@@ -234,6 +234,16 @@ describe('OpenAPI management spec', () => {
       ).toBeDefined()
   })
 
+  it('documents the build-argument/secret collision at build enqueue', () => {
+    const operation = op('POST', '/api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments')
+    expect(operation?.description).toContain('400 OF_BUILD_ARG_SECRET_COLLISION')
+    expect(operation?.description).toContain('during this enqueue')
+    expect(operation?.description).toContain('build-environment write cannot perform that check')
+    const save = op('PUT', '/api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment')
+    expect(save?.description).toContain('does not compare names')
+    expect(save?.description).toContain('when a build is enqueued')
+  })
+
   it('has unique operationIds', () => {
     const ids = Object.values(doc.paths).flatMap((item) =>
       Object.values(item).map((operation) => operation.operationId)

@@ -822,6 +822,13 @@ installer_run_install() {
     finish_stage checkout
   fi
 
+  # Authenticate the release evidence - and, through the signed commit
+  # binding, the checkout itself - before configuration writes, template
+  # rendering, or compose validation consume any checkout content. A
+  # clobbered tag that was never re-released dies here, before its compose
+  # model can shape the installation.
+  compose_fetch_release_image_digests_early_or_die
+
   installer_apply_configuration_or_die
   if [[ $INSTALLER_STAGE == configure ]]; then
     finish_stage configure

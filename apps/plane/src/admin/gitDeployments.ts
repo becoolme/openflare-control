@@ -15,7 +15,7 @@ import { appBuildOverridesSchema, appBuildStrategyPreferenceSchema } from '../ap
 import { containerName } from '../containerSpec.js'
 import { readDeploymentCommitStatuses, registerGitCommitStatuses } from './gitCommitStatuses.js'
 import { gitWorkerScope, registerGitBuildEnvironment } from './gitBuildEnvironment.js'
-import { registerGitCatalog } from './gitCatalog.js'
+import { registerGitCatalog, registerGitSourceDiscovery } from './gitCatalog.js'
 import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
@@ -48,6 +48,7 @@ import { assertGitHubRepositoryBinding } from '../gitProviders/githubBinding.js'
 import { readSecretReference } from '../gitPushChangedFiles.js'
 import { registerGitConnections } from './gitConnections.js'
 import { registerGitPreviews } from './gitPreviews.js'
+import { registerAppGitSources } from './appGitSources.js'
 import { registerGitDeploymentArtifacts } from './gitDeploymentArtifacts.js'
 import { registerGitDeploymentResources } from './gitDeploymentResources.js'
 import {
@@ -533,6 +534,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
   })
 
   registerGitCatalog(app, deps)
+  registerGitSourceDiscovery(app, deps)
   registerGitConnections(app, deps)
 
   app.put('/api/v1/git-deploy/installations/:installationId', async (c) => {
@@ -590,6 +592,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
 
   registerGitBuildEnvironment(app, deps)
   registerGitPreviews(app, deps)
+  registerAppGitSources(app, deps)
 
   app.put(`${scoped}/binding`, async (c) => {
     const params = scopedParams(c)

@@ -21,6 +21,7 @@ import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  createContainerFromUploadInput,
   exposePublicPortInput,
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
@@ -45,6 +46,8 @@ import {
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
+import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../admin/gitCatalog.js'
+import { appGitBindingInput } from '../admin/appGitSources.js'
 import {
   appBuildDetectionSchema,
   appBuildFrameworkSchema,
@@ -117,6 +120,7 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 // Large request fragments shared by several operations.
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
+named('ContainerSourceInput', createContainerFromUploadInput)
 named('ContainerPatch', patchContainerInput)
 named('ContainerExecInput', containerExecInput)
 
@@ -680,6 +684,24 @@ const TlsCheckResult = z.looseObject({
   tlsStale: z.boolean().optional(),
 })
 
+const DomainConnectOffer = z.looseObject({
+  supported: z.boolean(),
+  applyUrl: z.string().optional(),
+  providerName: z.string().optional(),
+  reason: z
+    .enum([
+      'not_configured',
+      'no_domain_connect',
+      'no_synchronous_flow',
+      'template_not_supported',
+      'apex_not_supported',
+      'no_cname_target',
+      'verification_expired',
+      'unavailable',
+    ])
+    .optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -1030,6 +1052,36 @@ export const ContainerDeployment = named(
   })
 )
 
+export const ContainerBuildCancellation = named(
+  'ContainerBuildCancellation',
+  z.looseObject({
+    outcome: z
+      .enum(['CANCELED', 'CANCEL_REQUESTED'])
+      .describe(
+        'CANCELED when a queued build became terminal atomically; CANCEL_REQUESTED when a running build was signaled for runner acknowledgment.'
+      ),
+    deployment: ContainerDeployment,
+    build: z.looseObject({
+      buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
+      deploymentId: z.string(),
+      status: z.enum([
+        'QUEUED',
+        'PREPARING',
+        'BUILDING',
+        'PUSHING',
+        'SUCCEEDED',
+        'FAILED',
+        'CANCELED',
+        'SUPERSEDED',
+      ]),
+      attempt: z.number().int().nonnegative(),
+      cancelRequested: z.boolean(),
+      supersedeRequested: z.boolean(),
+    }),
+  }),
+  'Result of a user cancellation request for a build-backed container deployment.'
+)
+
 /** Deployment view used by the deployment list and upload-deploy responses:
  * the same deployment plus its linked image build (strategy, framework,
  * template id, detection evidence and overrides), or `null` for image
@@ -1316,6 +1368,53 @@ export const AppPreviewSettings = named(
   'Pull request preview settings of a git-bound standalone app. Secret values are never returned.'
 )
 
+export const AppGitBinding = named(
+  'AppGitBinding',
+  z.looseObject({
+    bindingId: z.string(),
+    provider: z.literal('github'),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.literal('app'),
+    target: z.looseObject({
+      type: z.literal('app'),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.null(),
+    workerName: z.null(),
+    containerId: z.string(),
+    containerName: z.string(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    rootDirectory: z.string(),
+    watchPaths: z.array(z.string()),
+    strategy: z.enum(['auto', 'dockerfile', 'generated']).nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({
+      framework: z.string().nullable().optional(),
+      install: z.string().nullable().optional(),
+      build: z.string().nullable().optional(),
+      start: z.string().nullable().optional(),
+      outputDir: z.string().nullable().optional(),
+      port: z.number().nullable().optional(),
+      runtimeVersion: z.string().nullable().optional(),
+    }),
+    installCommand: z.null(),
+    buildCommand: z.null(),
+    status: z.enum(['ACTIVE', 'DISABLED']),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
+)
+
 export const Preview = named(
   'Preview',
   z.looseObject({
@@ -1375,6 +1474,28 @@ export interface OperationContract {
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
 const C = '/api/v1/cells/:cellId/teams/:teamId/containers'
+const GitSourceInstallation = named(
+  'GitSourceInstallation',
+  z.looseObject({
+    installationId: z.string(),
+    appId: z.string(),
+    accountLogin: z.string(),
+    accountType: z.string(),
+    status: z.string(),
+  })
+)
+const GitSourceRepository = named(
+  'GitSourceRepository',
+  z.looseObject({
+    id: z.number().int().positive(),
+    name: z.string(),
+    defaultBranch: z.string(),
+  })
+)
+const GitSourceBranch = named(
+  'GitSourceBranch',
+  z.looseObject({ name: z.string(), sha: z.string() })
+)
 const P = '/api/v1/teams/:teamId/projects'
 const GN = '/api/v1/notifications/channels'
 const TN = '/api/v1/teams/:teamId/notifications/channels'
@@ -1753,6 +1874,28 @@ export const contracts: Record<string, OperationContract> = {
   [`POST ${W}/hostnames/:hostname/verify`]: {
     summary: 'Verify a pending hostname',
     response: z.looseObject({ hostname: z.string(), status: z.string() }),
+  },
+  [`GET ${W}/hostnames/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending hostname',
+    description:
+      'Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: z.looseObject({
+      supported: z.boolean(),
+      applyUrl: z.string().optional(),
+      providerName: z.string().optional(),
+      reason: z
+        .enum([
+          'not_configured',
+          'no_domain_connect',
+          'no_synchronous_flow',
+          'template_not_supported',
+          'apex_not_supported',
+          'no_cname_target',
+          'verification_expired',
+          'unavailable',
+        ])
+        .optional(),
+    }),
   },
   [`POST ${W}/hostnames/:hostname/tls-check`]: {
     summary: 'Probe a verified custom worker hostname TLS state now',
@@ -2453,6 +2596,50 @@ export const contracts: Record<string, OperationContract> = {
     body: appPreviewSettingsInput,
     response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
   },
+  [`GET ${C}/git-deploy/installations`]: {
+    summary: 'List GitHub App installations usable by the team for an app source',
+    description:
+      'Returns ACTIVE installations the team may bind under the first-team claim rule: ' +
+      'an installation no other team binds, or one this team already binds. ' +
+      'The response carries only the public installation account fields, never secret references or secret values. ' +
+      'Paged by `page` (100 per page); `nextPage` is the following page or null.',
+    query: gitSourceInstallationsQuery,
+    response: z.looseObject({
+      installations: z.array(GitSourceInstallation),
+      nextPage: z.number().int().positive().nullable(),
+    }),
+  },
+  [`GET ${C}/git-deploy/installations/:installationId/catalog`]: {
+    summary: 'List repositories or branches of a team-usable GitHub App installation',
+    description:
+      'Without `repositoryId`, returns the repositories the installation can reach; with it, that ' +
+      "repository's branches. Both lists are read through the installation token by the trusted runner " +
+      'catalog and paged by `page` (100 per page). An installation another team has claimed is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+    query: gitSourceCatalogQuery,
+    response: z.looseObject({
+      repositories: z.array(GitSourceRepository).optional(),
+      branches: z.array(GitSourceBranch).optional(),
+      nextPage: z.number().int().positive().nullable(),
+    }),
+  },
+  [`GET ${C}/:name/git-deploy/binding`]: {
+    summary: 'Get the GitHub source settings of a standalone app',
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`PUT ${C}/:name/git-deploy/binding`]: {
+    summary: 'Connect a standalone app to a GitHub repository',
+    description:
+      'Creates or replaces the app target binding. Repository, branch, root directory, build strategy, Dockerfile path, Dockerfile stage, public build arguments, app-build overrides and watch paths are stored. Build secrets stay on the container build environment. An installation already owned by another team, or a repository outside the installation account, is refused. Returns 201 on create and 200 on replace.',
+    body: appGitBindingInput,
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`DELETE ${C}/:name/git-deploy/binding`]: {
+    summary: 'Disconnect a standalone app from its GitHub repository',
+    description:
+      'Sets the binding to DISABLED. The binding row, app name, domains, variables, volumes and sealed build environment are kept; repeating the call is idempotent.',
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
   'GET /api/v1/image-builds/settings': {
     summary: 'Read image build availability and upload limits',
     description:
@@ -2567,12 +2754,18 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`POST ${C}`]: {
-    summary: 'Create a standalone container (from an image or a template)',
-    body: z.union([createContainerInput, createFromTemplateInput]),
+    summary: 'Create a standalone container (from an image, an upload or a template)',
+    description:
+      'Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. ' +
+      'An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ' +
+      'ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. ' +
+      'A failed first build leaves the container `ERROR` and deletable, and a later deployment can retry the build.',
+    body: z.union([createContainerInput, createFromTemplateInput, createContainerFromUploadInput]),
     status: 201,
     response: z.looseObject({
       container: Container,
       deployment: ContainerDeployment,
+      build: ContainerBuild.optional(),
       revision,
       generatedSecrets: z
         .array(z.looseObject({ name: z.string(), value: z.string() }))
@@ -2641,11 +2834,30 @@ export const contracts: Record<string, OperationContract> = {
       'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
     response: TlsCheckResult,
   },
+  [`GET ${C}/:name/domains/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
+  },
+  [`GET ${C}/:name/hostnames/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Alias of the container domains Domain Connect route, mirroring the worker hostnames route naming. Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
+  },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
     description:
       'Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.',
     response: z.looseObject({ deployments: z.array(ContainerDeploymentWithBuild) }),
+  },
+  [`POST ${C}/:name/deployments/:deploymentId/cancel`]: {
+    summary: 'Cancel a build-backed container deployment',
+    description:
+      'Returns 202 after recording cancellation. A queued build becomes CANCELED atomically; a running build keeps its state with `cancelRequested: true` until the owning runner reports the CANCELED terminal state. Once activation committed the route returns 409 OF_BUILD_TERMINAL and rollback is the recovery path. The route remains available while the plane image-build flag is off so an operator can explicitly cancel a running build.',
+    status: 202,
+    response: ContainerBuildCancellation,
   },
   [`GET ${C}/:name/build-environment`]: {
     summary: 'Get the sealed container build environment',
@@ -2656,7 +2868,7 @@ export const contracts: Record<string, OperationContract> = {
   [`PUT ${C}/:name/build-environment`]: {
     summary: 'Set the sealed container build environment',
     description:
-      'Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited.',
+      'Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited. This write does not compare names with future per-build public arguments; the `OF_BUILD_ARG_SECRET_COLLISION` check runs when a build is enqueued.',
     body: containerBuildEnvironmentInput,
     response: ContainerBuildEnvironment,
   },
@@ -2698,6 +2910,11 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. ' +
       'An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. ' +
+      'Public `source.buildArgs` values can appear in image metadata and must never contain secrets. ' +
+      'A key that names a sealed build secret is rejected during this enqueue with `400 OF_BUILD_ARG_SECRET_COLLISION` ' +
+      'before any deployment or build row is created. The build-environment write cannot perform that check because ' +
+      'build arguments arrive with each deployment; if a matching secret is added while a build is queued, the queued ' +
+      'build fails at claim with the same error code. ' +
       '`source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides ' +
       '(framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build ' +
       'validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the ' +

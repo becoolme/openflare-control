@@ -1953,6 +1953,129 @@ test_dotenv_secret_preservation() {
   expect_failure_with 'E_ENV_FILE' collect_or_generate_secrets || return 1
 }
 
+test_release_generated_secrets_from_manifest() {
+  test_begin 'release generatedSecrets drive fresh-install generation by length and profile'
+  set_valid_inputs
+  use_isolated_install_paths generated-secrets
+  mkdir -p "$OPENFLARE_INSTALL_DIR/apps/updater" "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json" <<'EOF'
+{
+  "schemaVersion": 1,
+  "generatedSecrets": [
+    { "key": "OF_FEATURE_TOKEN", "length": 64 },
+    { "key": "OF_UPDATE_ONLY_TOKEN", "length": 48, "profiles": ["update"] },
+    { "key": "OF_GIT_ONLY_TOKEN", "length": 32, "profiles": ["gitdeploy"] }
+  ]
+}
+EOF
+
+  collect_or_generate_secrets
+  local content feature update git_value
+  content=$(render_env_content)
+  feature=$(printf '%s\n' "$content" | sed -n 's/^OF_FEATURE_TOKEN=//p')
+  update=$(printf '%s\n' "$content" | sed -n 's/^OF_UPDATE_ONLY_TOKEN=//p')
+  git_value=$(printf '%s\n' "$content" | sed -n 's/^OF_GIT_ONLY_TOKEN=//p')
+  assert_eq 64 "${#feature}" 'unconditional generated secret uses declared length' || return 1
+  [[ $feature =~ ^[0-9a-f]{64}$ ]] || { test_fail 'generated secret is not lowercase hex'; return 1; }
+  assert_eq '' "$update" 'inactive update profile does not generate its secret' || return 1
+  assert_eq '' "$git_value" 'inactive gitdeploy profile does not generate its secret' || return 1
+
+  # Persisting the rendered env and rerunning must preserve the exact value.
+  printf '%s\n' "$content" >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets
+  local after
+  after=$(render_env_content)
+  assert_eq "$feature" "$(printf '%s\n' "$after" | sed -n 's/^OF_FEATURE_TOKEN=//p')" \
+    'existing generated secret is never rotated' || return 1
+
+  # Add-only preserves an operator value even when it predates the declared
+  # length; the installer must not treat an upgrade as an opportunity to
+  # replace it.
+  printf 'OF_FEATURE_TOKEN=operator-value\n' >"$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets
+  after=$(render_env_content)
+  assert_eq 'operator-value' "$(printf '%s\n' "$after" | sed -n 's/^OF_FEATURE_TOKEN=//p')" \
+    'short existing assignment is preserved instead of being padded or rotated' || return 1
+  feature='operator-value'
+  printf '%s\n' "$after" >"$OPENFLARE_ENV_FILE"
+
+  # Enabling a gated profile adds only that profile's missing key; the
+  # already-generated unconditional key stays stable.
+  OPENFLARE_ENABLE_UPDATER=1
+  collect_or_generate_secrets
+  after=$(render_env_content)
+  update=$(printf '%s\n' "$after" | sed -n 's/^OF_UPDATE_ONLY_TOKEN=//p')
+  assert_eq 48 "${#update}" 'newly active profile generates its declared length' || return 1
+  [[ $update =~ ^[0-9a-f]{48}$ ]] || { test_fail 'profile secret is not lowercase hex'; return 1; }
+  assert_eq "$feature" "$(printf '%s\n' "$after" | sed -n 's/^OF_FEATURE_TOKEN=//p')" \
+    'enabling a profile does not rotate another generated secret' || return 1
+  assert_eq '' "$(printf '%s\n' "$after" | sed -n 's/^OF_GIT_ONLY_TOKEN=//p')" \
+    'still-inactive profile stays absent' || return 1
+  validate_rendered_env_or_die "$after" || return 1
+}
+
+test_release_generated_secret_overrides_builtin_length() {
+  test_begin 'a manifest declaration controls the length of a built-in generated secret'
+  set_valid_inputs
+  use_isolated_install_paths generated-secrets-builtin
+  mkdir -p "$OPENFLARE_INSTALL_DIR/apps/updater" "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json" <<'EOF'
+{
+  "schemaVersion": 1,
+  "generatedSecrets": [{ "key": "POSTGRES_PASSWORD", "length": 64 }]
+}
+EOF
+
+  collect_or_generate_secrets
+  assert_eq 64 "${#SECRET_POSTGRES_PASSWORD}" 'built-in secret follows the declared manifest length' || return 1
+  [[ $SECRET_POSTGRES_PASSWORD =~ ^[0-9a-f]{64}$ ]] || {
+    test_fail 'built-in generated secret is not lowercase hex'
+    return 1
+  }
+
+  printf 'POSTGRES_PASSWORD=%s\n' "$SECRET_POSTGRES_PASSWORD" >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets
+  assert_eq "$SECRET_POSTGRES_PASSWORD" \
+    "$(sed -n 's/^POSTGRES_PASSWORD=//p' "$OPENFLARE_ENV_FILE")" \
+    'declared built-in secret is preserved rather than rotated' || return 1
+}
+
+test_release_generated_secrets_fail_closed() {
+  test_begin 'malformed or unsafe generatedSecrets stop the install instead of diverging'
+  set_valid_inputs
+  use_isolated_install_paths generated-secrets-invalid
+  mkdir -p "$OPENFLARE_INSTALL_DIR/apps/updater" "$OPENFLARE_CONFIG_ROOT"
+  local manifest="$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json"
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_ODD_TOKEN","length":33}]}\n' >"$manifest"
+  expect_failure_with 'even integer between 32 and 512' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,\n' >"$manifest"
+  expect_failure_with 'not valid JSON' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":{}}\n' >"$manifest"
+  expect_failure_with 'generatedSecrets must be an array' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_FEATURE_TOKEN","length":64,"future":true}]}\n' >"$manifest"
+  expect_failure_with 'unknown field: future' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_FEATURE_TOKEN","length":32},{"key":"OF_FEATURE_TOKEN","length":64}]}\n' >"$manifest"
+  expect_failure_with 'duplicate generatedSecrets key' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"requiredEnv":[{"key":"OF_PRIMARY_TOKEN","aliases":["OF_LEGACY_TOKEN"]}],"generatedSecrets":[{"key":"OF_LEGACY_TOKEN","length":64}]}\n' >"$manifest"
+  expect_failure_with 'must not be a requiredEnv alias' collect_or_generate_secrets || return 1
+
+  # Add-only includes an explicit empty assignment: it is never replaced, so
+  # the install fails on the operator-provided value instead of rotating it.
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_FEATURE_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'OF_FEATURE_TOKEN=\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  expect_failure_with 'OF_FEATURE_TOKEN is empty' collect_or_generate_secrets || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OF_FEATURE_TOKEN=' || return 1
+}
+
 test_reconfigure_fallback_and_precedence() {
   test_begin 'reconfigure reads non-secret state without overriding explicit input'
   set_valid_inputs
@@ -3999,7 +4122,7 @@ test_cloudflare_write_probe_fails_before_acme_prereqs() {
 }
 
 test_dns_mutation_happens_after_release_runnability_verification() {
-  test_begin 'traffic-bearing DNS mutation is ordered after checkout, render, compose validation, and image pull'
+  test_begin 'traffic-bearing DNS mutation is ordered after checkout, release evidence verification, render, compose validation, and image pull'
   set_valid_inputs
   use_isolated_install_paths dns-ordering
   local order="$TEST_TMP/dns-ordering.log"
@@ -4021,6 +4144,7 @@ test_dns_mutation_happens_after_release_runnability_verification() {
     }
     ensure_exact_release_checkout() { printf 'release-checkout\n' >>"$order"; }
     release_assert_m3_template_inputs() { :; }
+    compose_fetch_release_image_digests_early_or_die() { printf 'release-evidence-verify\n' >>"$order"; }
     prepare_config_layout() { printf 'config-layout\n' >>"$order"; }
     write_env_configuration() { printf 'env-write\n' >>"$order"; }
     render_traefik_configuration() { printf 'traefik-render\n' >>"$order"; }
@@ -4041,6 +4165,7 @@ test_dns_mutation_happens_after_release_runnability_verification() {
 cf-token-verify
 dns-plan-and-write-probe
 release-checkout
+release-evidence-verify
 config-layout
 env-write
 traefik-render
@@ -5712,13 +5837,13 @@ test_release_image_digest_enforcement() {
     : >"$file"
     for image in \
       host provider sql cell-controller container-agent plane console updater \
-      git-builder git-runner cell-router backup-runner; do
+      git-builder git-runner cell-router backup-runner build-runner; do
       printf 'ghcr.io/becoolme/openflare-%s@sha256:%s\n' "$image" "$digest_a" >>"$file"
     done
   }
   write_release_digest_fixture "$asset_dir/complete.txt"
   if ! compose_validate_release_image_digest_asset_or_die "$asset_dir/complete.txt"; then
-    test_fail 'complete twelve-image release digest evidence was rejected'
+    test_fail 'complete thirteen-image release digest evidence was rejected'
     return 1
   fi
   grep -v 'openflare-container-agent@' "$asset_dir/complete.txt" >"$asset_dir/truncated.txt"
@@ -5808,6 +5933,61 @@ test_release_image_digest_enforcement() {
     "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION ghcr.io/becoolme/openflare-plane@sha256:$digest_a" || return 1
   assert_file_line "$OPENFLARE_CONFIG_ROOT/image-digests.txt" \
     "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION mirror.local/openflare-plane@sha256:$digest_a" || return 1
+
+  # Early evidence fetch: dry-run never touches the network, a missing
+  # asset fails before the flag is set, and a successful fetch marks the
+  # evidence verified so the pull path reuses it instead of re-downloading.
+  if ! (
+    curl() { return 99; }
+    INSTALLER_DRY_RUN=1
+    compose_fetch_release_image_digests_early_or_die
+  ); then
+    test_fail 'early evidence fetch attempted a network fetch in dry-run'
+    return 1
+  fi
+  early_fetch_missing_asset_fixture() {
+    curl() {
+      printf '%s\n' 'curl: (22) The requested URL returned error: 404' >&2
+      return 22
+    }
+    INSTALLER_DRY_RUN=0
+    compose_fetch_release_image_digests_early_or_die
+  }
+  expect_failure_with 'unable to download the release image digest evidence' \
+    early_fetch_missing_asset_fixture || return 1
+  if ! (
+    compose_fetch_release_image_digests_or_die() { :; }
+    INSTALLER_DRY_RUN=0
+    INSTALLER_RELEASE_DIGESTS_VERIFIED=0
+    compose_fetch_release_image_digests_early_or_die || exit 1
+    [[ $INSTALLER_RELEASE_DIGESTS_VERIFIED == 1 ]] || exit 1
+  ); then
+    test_fail 'successful early evidence fetch did not mark the evidence verified'
+    return 1
+  fi
+  if ! (
+    # exit, not return: expect_failure/assert contexts suppress set -e, and
+    # the real fetch dies rather than returning on failure.
+    compose_fetch_release_image_digests_or_die() {
+      printf '%s\n' 'evidence re-fetch attempted' >&2
+      exit 99
+    }
+    INSTALLER_RELEASE_DIGESTS_VERIFIED=1
+    compose_pull_images_or_die
+  ); then
+    test_fail 'pull path re-fetched evidence the early fetch already verified'
+    return 1
+  fi
+  pull_without_early_evidence_fixture() {
+    compose_fetch_release_image_digests_or_die() {
+      printf '%s\n' 'evidence fetch attempted' >&2
+      exit 99
+    }
+    INSTALLER_RELEASE_DIGESTS_VERIFIED=0
+    compose_pull_images_or_die
+  }
+  expect_failure_with 'evidence fetch attempted' \
+    pull_without_early_evidence_fixture || return 1
 }
 
 
@@ -7465,7 +7645,7 @@ test_ofctl_upgrade_enable_updater_holds_lock() {
 }
 
 test_ofctl_bootstrap_installs_and_execs() {
-  test_begin 'one-line bootstrap verifies sha256, installs ofctl and runs install'
+  test_begin 'one-line bootstrap verifies sha256 and sigstore bundle, installs ofctl and runs install'
   local root="$TEST_TMP/ofctl-bootstrap"
   local tmpdir="$root/tmpdir"
   mkdir -p "$root/releases" "$root/bin" "$tmpdir"
@@ -7474,10 +7654,13 @@ test_ofctl_bootstrap_installs_and_execs() {
   printf '%s  ofctl\n' "$(sha256_hex "$root/releases/v9.9.9/ofctl")" \
     >"$root/releases/v9.9.9/ofctl.sha256"
 
+  # The sha256-only path remains reachable only through the explicit
+  # unsigned-assets hatch; signature verification below is the default.
   local out
   out=$(
     TMPDIR="$tmpdir" \
       OPENFLARE_VERSION=v9.9.9 \
+      OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 \
       OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
       OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
       sh "$INSTALLER_ROOT/install-bootstrap.sh" --base-domain example.com
@@ -7508,12 +7691,121 @@ test_ofctl_bootstrap_installs_and_execs() {
   out=$(
     TMPDIR="$tmpdir" \
       OPENFLARE_VERSION=v9.9.8 \
+      OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1 \
       OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
       OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
       sh "$INSTALLER_ROOT/install-bootstrap.sh"
   )
   [[ $out == *'FAKE_OFCTL:v9.9.8:install'* ]] || {
     test_fail "hash-only checksum file was rejected: $out"
+    return 1
+  }
+
+  # Sigstore verification is the default: without the hatch a release with
+  # no bundle fails closed before anything is installed or executed.
+  write_fake_ofctl_asset "$root/releases/v9.9.5"
+  printf '%s  ofctl\n' "$(sha256_hex "$root/releases/v9.9.5/ofctl")" \
+    >"$root/releases/v9.9.5/ofctl.sha256"
+  mkdir -p "$root/bin-unsigned"
+  expect_failure_with 'unable to download the ofctl sigstore bundle' \
+    env TMPDIR="$tmpdir" OPENFLARE_VERSION=v9.9.5 \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin-unsigned" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  [[ ! -e $root/bin-unsigned/ofctl ]] || {
+    test_fail 'bootstrap installed ofctl from an unsigned release'
+    return 1
+  }
+
+  # A pin-verified cosign (staged binary, honestly hashed through the same
+  # OPENFLARE_COSIGN_SHA256 override the installer supports) verifies the
+  # bundle with the exact per-tag identity before execution.
+  write_fake_ofctl_asset "$root/releases/v9.9.6"
+  printf '%s  ofctl\n' "$(sha256_hex "$root/releases/v9.9.6/ofctl")" \
+    >"$root/releases/v9.9.6/ofctl.sha256"
+  printf '%s\n' '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}' \
+    >"$root/releases/v9.9.6/ofctl.sigstore.json"
+  cat >"$root/fake-cosign" <<'EOF_FAKE_BOOTSTRAP_COSIGN'
+#!/bin/sh
+if [ "$1" = "version" ]; then
+  echo "fixture cosign v0.0.0"
+  exit 0
+fi
+printf '%s\n' "$*" >>"$FAKE_COSIGN_LOG"
+[ "${FAKE_COSIGN_REJECT:-0}" != 1 ]
+EOF_FAKE_BOOTSTRAP_COSIGN
+  chmod 755 "$root/fake-cosign"
+  local fake_cosign_sha
+  fake_cosign_sha=$(sha256_hex "$root/fake-cosign")
+  local cosign_log="$root/cosign.log"
+  : >"$cosign_log"
+  out=$(
+    TMPDIR="$tmpdir" \
+      FAKE_COSIGN_LOG="$cosign_log" \
+      OPENFLARE_VERSION=v9.9.6 \
+      OPENFLARE_COSIGN_BIN="$root/fake-cosign" \
+      OPENFLARE_COSIGN_SHA256="$fake_cosign_sha" \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" 2>"$root/bootstrap.err"
+  )
+  [[ $out == *'FAKE_OFCTL:v9.9.6:install'* ]] || {
+    test_fail "sigstore-verified bootstrap did not install and run ofctl: $out"
+    return 1
+  }
+  grep -Fq 'verified ofctl sigstore bundle for v9.9.6' "$root/bootstrap.err" || {
+    test_fail "bootstrap did not report sigstore verification: $(cat "$root/bootstrap.err")"
+    return 1
+  }
+  grep -Fq -- '--certificate-identity https://github.com/becoolme/openflare-control/.github/workflows/release-images.yml@refs/tags/v9.9.6' "$cosign_log" || {
+    test_fail "bootstrap did not require the exact release identity for the tag: $(cat "$cosign_log")"
+    return 1
+  }
+  grep -Fq -- '--certificate-oidc-issuer https://token.actions.githubusercontent.com' "$cosign_log" || {
+    test_fail "bootstrap did not require the GitHub Actions OIDC issuer: $(cat "$cosign_log")"
+    return 1
+  }
+  grep -Fq -- '--bundle ' "$cosign_log" || {
+    test_fail "bootstrap did not pass the sigstore bundle to cosign: $(cat "$cosign_log")"
+    return 1
+  }
+
+  # The downloaded-verifier path (mirror URL) is pin-verified identically.
+  rm -f "$root/bin/ofctl"
+  out=$(
+    TMPDIR="$tmpdir" \
+      FAKE_COSIGN_LOG="$cosign_log" \
+      OPENFLARE_VERSION=v9.9.6 \
+      OPENFLARE_COSIGN_URL="file://$root/fake-cosign" \
+      OPENFLARE_COSIGN_SHA256="$fake_cosign_sha" \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh"
+  )
+  [[ $out == *'FAKE_OFCTL:v9.9.6:install'* ]] || {
+    test_fail "mirror-downloaded pinned cosign path was rejected: $out"
+    return 1
+  }
+
+  # A verifier whose bytes do not match the pin never executes, and a
+  # rejected bundle leaves the install directory untouched.
+  mkdir -p "$root/bin-reject"
+  expect_failure_with 'cosign verifier sha256 mismatch' \
+    env TMPDIR="$tmpdir" FAKE_COSIGN_LOG="$cosign_log" OPENFLARE_VERSION=v9.9.6 \
+      OPENFLARE_COSIGN_BIN="$root/fake-cosign" \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin-reject" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  expect_failure_with 'sigstore verification failed' \
+    env TMPDIR="$tmpdir" FAKE_COSIGN_LOG="$cosign_log" FAKE_COSIGN_REJECT=1 \
+      OPENFLARE_VERSION=v9.9.6 \
+      OPENFLARE_COSIGN_BIN="$root/fake-cosign" \
+      OPENFLARE_COSIGN_SHA256="$fake_cosign_sha" \
+      OPENFLARE_RELEASE_BASE_URL="file://$root/releases" \
+      OPENFLARE_OFCTL_INSTALL_DIR="$root/bin-reject" \
+      sh "$INSTALLER_ROOT/install-bootstrap.sh" || return 1
+  [[ ! -e $root/bin-reject/ofctl ]] || {
+    test_fail 'bootstrap installed ofctl after a failed signature verification'
     return 1
   }
 
@@ -7580,6 +7872,9 @@ main() {
   test_restore_verifies_archive_checksum
   test_atomic_writes
   test_dotenv_secret_preservation
+  test_release_generated_secrets_from_manifest
+  test_release_generated_secret_overrides_builtin_length
+  test_release_generated_secrets_fail_closed
   test_containers_inputs_env_and_compose
   test_standalone_trust_preflight
   test_trust_tightening_preflight_leaves_env_untouched

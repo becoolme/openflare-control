@@ -1912,6 +1912,99 @@ begin
 end
 $$;
 
+-- App-target build settings (docs/app-git-sources.md §4.3). Worker rows keep
+-- these columns NULL; the strict API sentence rejects Worker-only fields on an
+-- app binding. The sealed build environment is not duplicated here: app build
+-- secrets live on the container row (containerBuildEnvironment.ts) and the
+-- enqueue path reuses them.
+alter table plane_git_repositories add column if not exists strategy_preference text;
+alter table plane_git_repositories add column if not exists dockerfile_path text;
+alter table plane_git_repositories add column if not exists build_target text;
+alter table plane_git_repositories add column if not exists build_args jsonb;
+alter table plane_git_repositories add column if not exists build_overrides jsonb;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_strategy_preference_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_strategy_preference_check
+      check (strategy_preference is null or strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_dockerfile_path_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_dockerfile_path_check
+      check (
+        dockerfile_path is null
+        or (
+          length(dockerfile_path) between 1 and 256
+          and dockerfile_path !~ '^/'
+          and dockerfile_path !~ '(^|/)\.\.(/|$)'
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_target_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_target_check
+      check (build_target is null or build_target ~ '^[A-Za-z0-9_.-]{1,128}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_args_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_args_check
+      check (
+        build_args is null
+        or (jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_overrides_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_overrides_check
+      check (
+        build_overrides is null
+        or (jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384)
+      );
+  end if;
+  -- Worker bindings cannot carry app-only build settings. Existing worker and
+  -- app rows backfill to NULL and remain valid.
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_target_fields_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_target_fields_check
+      check (
+        target_type = 'app'
+        or (
+          strategy_preference is null
+          and dockerfile_path is null
+          and build_target is null
+          and build_args is null
+          and build_overrides is null
+        )
+      );
+  end if;
+end
+$$;
+
 -- Pre-deploy backups that gated this deployment (issue #363): a list of
 -- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
 -- had no pre-deploy policy (or whose image-major condition did not match).
@@ -2007,8 +2100,13 @@ $$;
 -- container image rather than a Worker artifact. Secrets and registry push
 -- credentials are never stored here; they are assembled only in a claim
 -- response by the internal runner endpoint.
+-- Insertion order is a sequence, not `created_at`: `now()` is the transaction
+-- start time, so two enqueues serialized by the per-container lock can otherwise
+-- appear in the opposite order when the second transaction began while waiting.
+create sequence if not exists plane_image_builds_enqueue_seq;
 create table if not exists plane_image_builds (
   build_id text primary key check (build_id ~ '^bld_[0-9a-f]{24}$'),
+  enqueue_seq bigint not null default nextval('plane_image_builds_enqueue_seq'),
   team_id text not null references plane_teams(team_id) on delete cascade,
   cell_id text not null,
   container_id text not null references plane_containers(container_id) on delete cascade,
@@ -2061,6 +2159,49 @@ create table if not exists plane_image_builds (
     or status in ('SUCCEEDED','FAILED','CANCELED','SUPERSEDED')
   )
 );
+-- Existing databases receive the same monotonic enqueue order. Rows that
+-- predate the column are backfilled once in their former created_at order; the
+-- sequence is then placed beyond the greatest assigned value. The guarded form
+-- keeps repeated boot schema application inexpensive and idempotent.
+alter table plane_image_builds add column if not exists enqueue_seq bigint;
+do $$
+declare
+  max_enqueue_seq bigint;
+  sequence_last bigint;
+  sequence_called boolean;
+begin
+  with ordered as (
+    select build_id, row_number() over (order by created_at, build_id) as rn
+      from plane_image_builds
+     where enqueue_seq is null
+  ), bounds as (
+    select coalesce(max(enqueue_seq), 0) as max_seq from plane_image_builds
+  )
+  update plane_image_builds b
+     set enqueue_seq=ordered.rn + bounds.max_seq
+    from ordered, bounds
+   where b.build_id=ordered.build_id
+     and b.enqueue_seq is null;
+  alter table plane_image_builds alter column enqueue_seq set default nextval('plane_image_builds_enqueue_seq');
+  select coalesce(max(enqueue_seq), 0) into max_enqueue_seq from plane_image_builds;
+  select last_value, is_called into sequence_last, sequence_called
+    from plane_image_builds_enqueue_seq;
+  if max_enqueue_seq > 0 and ((not sequence_called) or sequence_last < max_enqueue_seq) then
+    perform setval('plane_image_builds_enqueue_seq', max_enqueue_seq, true);
+  end if;
+  if exists (
+    select 1 from pg_attribute
+     where attrelid='plane_image_builds'::regclass
+       and attname='enqueue_seq'
+       and not attnotnull
+  ) then
+    alter table plane_image_builds alter column enqueue_seq set not null;
+  end if;
+end
+$$;
+create unique index if not exists plane_image_builds_enqueue_order
+  on plane_image_builds(enqueue_seq);
+
 -- Existing databases widen the source-kind check the same way fresh ones are
 -- created above, and every source kind records its provenance shape: a
 -- github build's `source_ref` is the packed context SHA-256 and its
@@ -2164,7 +2305,7 @@ $$;
 create unique index if not exists plane_image_builds_deployment
   on plane_image_builds(deployment_id);
 create index if not exists plane_image_builds_queue
-  on plane_image_builds(created_at, build_id) where status='QUEUED';
+  on plane_image_builds(enqueue_seq) where status='QUEUED';
 create index if not exists plane_image_builds_container_created
   on plane_image_builds(container_id, created_at desc);
 create index if not exists plane_image_builds_lease_expiry
@@ -2204,7 +2345,9 @@ create table if not exists plane_build_stage_logs (
 -- Tighten the first-release 4 MiB combined-output prototype to the design
 -- invariant: 2 MiB total per (build, attempt, stage). The original inline
 -- constraint was auto-named, so drop that exact auto name on existing planes
--- before converging on the explicit constraint name.
+-- before converging on the explicit constraint name. Add the new constraint
+-- as NOT VALID: it still checks every new row, but a legacy row above the cap
+-- cannot block schema apply on boot.
 alter table plane_build_stage_logs drop constraint if exists plane_build_stage_logs_check;
 do $$
 begin
@@ -2212,7 +2355,7 @@ begin
     select 1 from pg_constraint where conname = 'plane_build_stage_logs_output_bytes'
   ) then
     alter table plane_build_stage_logs add constraint plane_build_stage_logs_output_bytes
-      check (octet_length(stdout) + octet_length(stderr) <= 2097152);
+      check (octet_length(stdout) + octet_length(stderr) <= 2097152) not valid;
   end if;
 end
 $$;

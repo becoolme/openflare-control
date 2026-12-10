@@ -6,6 +6,8 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import { insertAuditEvent } from './audit.js'
+import { IMAGE_BUILD_STAGE_LOG_BYTES } from 'openflare-runner-core'
 import {
   APP_BUILD_STRATEGY_VERSION,
   DOCKERFILE_STRATEGY_VERSION,
@@ -32,12 +34,14 @@ import {
   secretBuildVariableNames,
   type BuildVariable,
 } from './gitBuildEnvironment.js'
+import { jsonbTextByteLength } from './jsonbText.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import {
   emitImageBuildTerminals,
   type ImageBuildMetricsSink,
   type ImageBuildTerminalMetricInput,
 } from './metrics/imageBuilds.js'
+import { enqueueImageBuildFailedNotification } from './imageBuildNotifications.js'
 
 export type { ImageBuildMetricsSink } from './metrics/imageBuilds.js'
 
@@ -56,8 +60,13 @@ export type ImageBuildStage = (typeof IMAGE_BUILD_STAGES)[number]
 /** The first expired lease is retried once; the second expired lease is terminal. */
 export const IMAGE_BUILD_MAX_ATTEMPTS = 2
 export const DEFAULT_IMAGE_BUILD_LEASE_MS = 15 * 60_000
-export const IMAGE_BUILD_STAGE_LOG_BYTES = 2 * 1024 * 1024
+/** Shared with the runners: the same constant bounds runner-side truncation. */
+export { IMAGE_BUILD_STAGE_LOG_BYTES }
 export const IMAGE_BUILD_METADATA_BYTES = 16 * 1024
+/** Headroom a runner-supplied event metadata payload leaves for the fields
+ * the core adds after the request is parsed (`attempt`, the resolution
+ * summary, `errorCode`). Their longest encodings stay well below this. */
+export const IMAGE_BUILD_EVENT_METADATA_RESERVE_BYTES = 512
 /** Byte cap for the runner-reported rendered Dockerfile (mirrors the column check). */
 export const IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES = 262144
 /** Byte cap for the stored detection JSON (evidence included). */
@@ -277,7 +286,7 @@ const timestampMs = (value: unknown): number | null => {
  * the transaction runs, emitted by the transaction owner only after commit,
  * so a rollback never counts a transition that did not happen.
  */
-type TerminalCollector = ImageBuildTerminalMetricInput[]
+export type TerminalCollector = ImageBuildTerminalMetricInput[]
 
 async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect()
@@ -315,20 +324,33 @@ export interface ImageBuildPushCredentialInput {
   attempt: number
 }
 
-export interface ImageBuildPushCredentials {
+export interface ImageBuildRegistryCredentials {
   registry: string
   username: string
   password: string
 }
 
+export type ImageBuildPushCredentials = ImageBuildRegistryCredentials
+
 export type ImageBuildPushCredentialProvider = (
   input: ImageBuildPushCredentialInput
 ) => Promise<ImageBuildPushCredentials | null> | ImageBuildPushCredentials | null
+
+/** Read-side registry credential issuer used by manifest verification. The
+ * input is the same build attempt identity as the push issuer; implementations
+ * must scope the returned credential to `<teamId>/`. */
+export type ImageBuildReadCredentialProvider = (
+  input: ImageBuildPushCredentialInput
+) => Promise<ImageBuildRegistryCredentials | null> | ImageBuildRegistryCredentials | null
 
 /** Until the first-party registry credential issuer exists there is deliberately
  * no ambient credential source: a missing provider means "no claim", never a
  * fallback to an admin token or a host Docker configuration. */
 export const defaultImageBuildPushCredentialProvider: ImageBuildPushCredentialProvider = () => null
+
+/** No ambient pull credential exists either: completion verification fails
+ * closed until the registry credential issuer (or a test) injects one. */
+export const defaultImageBuildReadCredentialProvider: ImageBuildReadCredentialProvider = () => null
 
 export const IMAGE_BUILD_CACHE_MODES = ['off', 'per-project'] as const
 export type ImageBuildCacheMode = (typeof IMAGE_BUILD_CACHE_MODES)[number]
@@ -520,7 +542,9 @@ function normalizeRegistry(registry: unknown): string | null {
   return registry.toLowerCase()
 }
 
-function normalizePushCredentials(value: ImageBuildPushCredentials | null): {
+export function normalizeImageBuildRegistryCredentials(
+  value: ImageBuildRegistryCredentials | null
+): {
   registry: string
   username: string
   password: string
@@ -534,13 +558,95 @@ function normalizePushCredentials(value: ImageBuildPushCredentials | null): {
   return { registry, username: value.username, password: value.password }
 }
 
+export interface ImageBuildRedactionOptions {
+  /** Re-derives the push credentials the claim delivered. */
+  pushCredentialProvider?: ImageBuildPushCredentialProvider
+  /** Decrypts the app's sealed build environment. */
+  secrets?: SecretsCipher
+}
+
+/**
+ * Redaction material for one build attempt, re-derived from durable state
+ * rather than kept in the memory of the process that served the claim.
+ *
+ * A restarted plane or a second replica serves the runner's later stage logs,
+ * state reports and failure, and it must still mask the attempt's build
+ * secrets and registry push credentials. Both sources are durable: the sealed
+ * environment is read from the container row, and the push credentials are
+ * requested from the configured provider with the same inputs the claim used.
+ * Before the first-party credential issuer lands, that provider is expected to
+ * be deterministic for one attempt; once it mints credentials, it must also
+ * persist a resolvable reference so redaction can follow the attempt.
+ *
+ * Build-secret values and push credentials are returned to the caller only;
+ * they are never written by this function.
+ */
+export async function loadImageBuildRedactionValues(
+  pool: Pool,
+  buildId: string,
+  attempt: number,
+  options: ImageBuildRedactionOptions = {}
+): Promise<string[]> {
+  const { rows } = await pool.query(
+    `select b.deployment_id, b.team_id, b.cell_id, b.container_id,
+            c.name as container_name,
+            c.build_environment as container_build_environment
+       from plane_image_builds b
+       join plane_containers c on c.container_id=b.container_id
+      where b.build_id=$1`,
+    [buildId]
+  )
+  const row = rows[0] as SqlRow | undefined
+  if (!row) return []
+  const values: string[] = []
+
+  const sealed =
+    row.container_build_environment == null ? null : text(row.container_build_environment)
+  if (sealed && options.secrets) {
+    try {
+      for (const entry of readBuildEnvironment(options.secrets, sealed)) {
+        if (entry.secret) values.push(entry.value)
+      }
+    } catch {
+      // ignore: an unreadable sealed environment cannot be re-derived for redaction.
+      // A sealed environment that is no longer readable (key rotation, corrupt
+      // row) cannot be re-derived; keep whatever else is known and let the
+      // claim path fail the build with its typed error.
+    }
+  }
+
+  try {
+    const credentials = normalizeImageBuildRegistryCredentials(
+      await (options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider)({
+        buildId,
+        deploymentId: text(row.deployment_id),
+        teamId: text(row.team_id),
+        cellId: text(row.cell_id),
+        containerId: text(row.container_id),
+        containerName: text(row.container_name),
+        attempt,
+      })
+    )
+    if (credentials) values.push(credentials.username, credentials.password)
+  } catch {
+    // ignore: a credential provider outage only narrows best-effort plane-side redaction.
+    // Redaction is best effort for later reports: a provider outage must not
+    // reject a runner's log or turn its failure report into a 500.
+  }
+
+  return [...new Set(values.filter((value) => value.length > 0))]
+}
+
 function assertEventMetadataSize(metadata: JsonObject): void {
-  if (Buffer.byteLength(JSON.stringify(metadata), 'utf8') > IMAGE_BUILD_METADATA_BYTES) {
+  // The column CHECK measures `octet_length(metadata::text)`. Compare against
+  // that same rendering, not compact JSON, so a near-limit payload is a typed
+  // 400 here instead of a constraint 500 at insert time.
+  if (jsonbTextByteLength(metadata) > IMAGE_BUILD_METADATA_BYTES) {
     throw new OfControlError(400, 'metadata exceeds the 16 KiB limit')
   }
 }
 
-async function insertBuildEvent(
+export async function insertBuildEvent(
   client: PoolClient,
   buildId: string,
   input: {
@@ -566,6 +672,140 @@ async function insertBuildEvent(
 export interface ImageBuildLeaseExpiryResult {
   requeuedBuildIds: string[]
   failedBuildIds: string[]
+  canceledBuildIds: string[]
+  supersededBuildIds: string[]
+}
+
+type TerminalBuildStatus = 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+
+async function terminalBuildWithClient(
+  client: PoolClient,
+  row: SqlRow,
+  input: {
+    status: TerminalBuildStatus
+    errorCode: string
+    errorMessage: string | null
+    step?: string
+    message?: string | null
+    metadata?: JsonObject
+    /** Statuses the build may leave; defaults to the leased states. */
+    fromStatuses?: readonly string[]
+    /** Exact attempt secrets the failure notification payload must redact. */
+    secrets?: readonly (string | null | undefined)[]
+  },
+  terminal?: TerminalCollector
+): Promise<boolean> {
+  const updated = await client.query(
+    `update plane_image_builds
+        set status=$5, error_code=$2, error_message=$3,
+            cancel_requested_at=case
+              when $5='CANCELED' then coalesce(cancel_requested_at, now())
+              else cancel_requested_at
+            end,
+            finished_at=now(), lease_expires_at=null, updated_at=now()
+      where build_id=$1 and status = any($4::text[])
+      returning build_id`,
+    [
+      text(row.build_id),
+      input.errorCode,
+      input.errorMessage,
+      [...(input.fromStatuses ?? ['PREPARING', 'BUILDING', 'PUSHING'])],
+      input.status,
+    ]
+  )
+  if ((updated.rowCount ?? 0) === 0) return false
+  await client.query(
+    `update plane_container_deployments
+        set status=$5, error_code=$2, error_message=$3,
+            spec=coalesce(spec, (
+              select active.spec
+                from plane_containers owner
+                join plane_container_deployments active
+                  on active.deployment_id=owner.active_deployment_id
+               where owner.container_id=$4
+            )),
+            finished_at=coalesce(finished_at, now())
+      where deployment_id=$1 and status='BUILDING'`,
+    [
+      text(row.deployment_id),
+      input.errorCode,
+      input.errorMessage,
+      text(row.container_id),
+      input.status,
+    ]
+  )
+  await client.query(
+    `update plane_containers c
+        set status='ERROR', updated_at=now()
+      where c.container_id=$1 and c.status='BUILDING'
+        and not exists (
+          select 1 from plane_image_builds pending
+           where pending.container_id=c.container_id
+             and pending.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+        )`,
+    [text(row.container_id)]
+  )
+  const metadata = { errorCode: input.errorCode, ...(input.metadata ?? {}) }
+  assertEventMetadataSize(metadata)
+  await insertBuildEvent(client, text(row.build_id), {
+    state: input.status,
+    step: input.step ?? 'fail',
+    message: input.message ?? input.errorMessage,
+    metadata,
+  })
+  // Only a real failure notifies the team: a canceled or superseded build
+  // ended because someone asked for it.
+  if (input.status === 'FAILED') {
+    await enqueueImageBuildFailedNotification(client, {
+      teamId: text(row.team_id),
+      cellId: text(row.cell_id),
+      containerId: text(row.container_id),
+      containerName: nullableText(row.container_name),
+      deploymentId: text(row.deployment_id),
+      buildId: text(row.build_id),
+      attempt: Number(row.attempt_count),
+      errorCode: input.errorCode,
+      errorMessage: input.errorMessage,
+      secrets: input.secrets,
+    })
+  }
+  terminal?.push({
+    cellId: text(row.cell_id),
+    strategy: text(row.strategy),
+    state: input.status,
+    errorCode: input.errorCode,
+    createdAtMs: timestampMs(row.created_at),
+    claimedAtMs: timestampMs(row.claimed_at),
+  })
+  return true
+}
+
+export async function cancelImageBuildWithClient(
+  client: PoolClient,
+  row: SqlRow,
+  input: {
+    errorMessage?: string | null
+    step?: string
+    message?: string | null
+    metadata?: JsonObject
+    fromStatuses?: readonly string[]
+  } = {},
+  terminal?: TerminalCollector
+): Promise<boolean> {
+  return terminalBuildWithClient(
+    client,
+    row,
+    {
+      status: 'CANCELED',
+      errorCode: 'CANCELED',
+      errorMessage: input.errorMessage ?? 'canceled by operator',
+      step: input.step ?? 'cancel',
+      message: input.message ?? input.errorMessage ?? 'canceled by operator',
+      metadata: input.metadata,
+      fromStatuses: input.fromStatuses,
+    },
+    terminal
+  )
 }
 
 async function failBuildWithClient(
@@ -579,60 +819,12 @@ async function failBuildWithClient(
     metadata?: JsonObject
     /** Statuses the build may be failed from; defaults to the leased states. */
     fromStatuses?: readonly string[]
+    /** Exact attempt secrets the notification payload must redact. */
+    secrets?: readonly (string | null | undefined)[]
   },
   terminal?: TerminalCollector
 ): Promise<boolean> {
-  const updated = await client.query(
-    `update plane_image_builds
-        set status='FAILED', error_code=$2, error_message=$3,
-            finished_at=now(), lease_expires_at=null, updated_at=now()
-      where build_id=$1 and status = any($4::text[])
-      returning build_id`,
-    [
-      text(row.build_id),
-      input.errorCode,
-      input.errorMessage,
-      [...(input.fromStatuses ?? ['PREPARING', 'BUILDING', 'PUSHING'])],
-    ]
-  )
-  if ((updated.rowCount ?? 0) === 0) return false
-  await client.query(
-    `update plane_container_deployments
-        set status='FAILED', error_code=$2, error_message=$3,
-            spec=coalesce(spec, (
-              select active.spec
-                from plane_containers owner
-                join plane_container_deployments active
-                  on active.deployment_id=owner.active_deployment_id
-               where owner.container_id=$4
-            )),
-            finished_at=coalesce(finished_at, now())
-      where deployment_id=$1 and status='BUILDING'`,
-    [text(row.deployment_id), input.errorCode, input.errorMessage, text(row.container_id)]
-  )
-  await client.query(
-    `update plane_containers
-        set status='ERROR', updated_at=now()
-      where container_id=$1 and status='BUILDING'`,
-    [text(row.container_id)]
-  )
-  const metadata = { errorCode: input.errorCode, ...(input.metadata ?? {}) }
-  assertEventMetadataSize(metadata)
-  await insertBuildEvent(client, text(row.build_id), {
-    state: 'FAILED',
-    step: input.step ?? 'fail',
-    message: input.message ?? input.errorMessage,
-    metadata,
-  })
-  terminal?.push({
-    cellId: text(row.cell_id),
-    strategy: text(row.strategy),
-    state: 'FAILED',
-    errorCode: input.errorCode,
-    createdAtMs: timestampMs(row.created_at),
-    claimedAtMs: timestampMs(row.claimed_at),
-  })
-  return true
+  return terminalBuildWithClient(client, row, { ...input, status: 'FAILED' }, terminal)
 }
 
 /**
@@ -646,20 +838,54 @@ export async function expireImageBuildLeasesWithClient(
   terminal?: TerminalCollector
 ): Promise<ImageBuildLeaseExpiryResult> {
   const candidates = await client.query(
-    `select build_id, deployment_id, container_id, cell_id, strategy, created_at, claimed_at,
-            status, attempt_count
-       from plane_image_builds
-      where status in ('PREPARING','BUILDING','PUSHING')
-        and lease_expires_at is not null
-        and lease_expires_at <= now()
-      order by build_id
+    `select b.build_id, b.deployment_id, b.container_id, b.team_id, b.cell_id, b.strategy,
+            b.created_at, b.claimed_at, b.status, b.attempt_count, b.cancel_requested_at,
+            b.enqueue_seq, c.name as container_name
+       from plane_image_builds b
+       join plane_containers c on c.container_id=b.container_id
+      where b.status in ('PREPARING','BUILDING','PUSHING')
+        and b.lease_expires_at is not null
+        and b.lease_expires_at <= now()
+      order by b.build_id
       limit 500
-      for update skip locked`
+      for update of b skip locked`
   )
-  const result: ImageBuildLeaseExpiryResult = { requeuedBuildIds: [], failedBuildIds: [] }
+  const result: ImageBuildLeaseExpiryResult = {
+    requeuedBuildIds: [],
+    failedBuildIds: [],
+    canceledBuildIds: [],
+    supersededBuildIds: [],
+  }
   for (const row of candidates.rows as SqlRow[]) {
     const buildId = text(row.build_id)
     const attempt = Number(row.attempt_count)
+    const superseded = await supersedeRequested(client, row)
+    if (row.cancel_requested_at != null || superseded) {
+      const state = row.cancel_requested_at != null ? 'CANCELED' : 'SUPERSEDED'
+      if (
+        await terminalBuildWithClient(
+          client,
+          row,
+          {
+            status: state,
+            errorCode: state,
+            errorMessage:
+              state === 'CANCELED' ? 'canceled by operator' : 'build superseded by a newer build',
+            step: 'lease-expiry',
+            message:
+              state === 'CANCELED'
+                ? 'canceled build reached lease expiry without a runner terminal report'
+                : 'superseded build reached lease expiry without a runner terminal report',
+            metadata: { expiredAttempt: attempt },
+          },
+          terminal
+        )
+      ) {
+        if (state === 'CANCELED') result.canceledBuildIds.push(buildId)
+        else result.supersededBuildIds.push(buildId)
+      }
+      continue
+    }
     if (attempt < IMAGE_BUILD_MAX_ATTEMPTS) {
       const requeued = await client.query(
         `update plane_image_builds
@@ -713,7 +939,67 @@ export async function expireImageBuildLeases(
   return result
 }
 
-function buildAttemptFenceError(): OfControlError {
+export interface ImageBuildQueueCancellationResult {
+  canceledBuildIds: string[]
+}
+
+export async function cancelQueuedImageBuilds(
+  pool: Pool,
+  options: { metrics?: ImageBuildMetricsSink; reason?: string } = {}
+): Promise<ImageBuildQueueCancellationResult> {
+  const terminal: TerminalCollector = []
+  const result = await inTransaction(pool, async (client) => {
+    const selected = await client.query(
+      `select b.*, c.name as container_name
+         from plane_image_builds b
+         join plane_containers c on c.container_id=b.container_id
+        where b.status='QUEUED'
+        order by b.enqueue_seq
+        limit 500
+        for update of b skip locked`
+    )
+    const canceledBuildIds: string[] = []
+    for (const row of selected.rows as SqlRow[]) {
+      const canceled = await cancelImageBuildWithClient(
+        client,
+        row,
+        {
+          errorMessage: 'image builds are disabled on this control plane',
+          step: 'feature-disabled',
+          message: 'queued build canceled because image builds are disabled',
+          metadata: { reason: options.reason ?? 'image-builds-disabled' },
+          fromStatuses: ['QUEUED'],
+        },
+        terminal
+      )
+      if (!canceled) continue
+      canceledBuildIds.push(text(row.build_id))
+      await insertAuditEvent(client, {
+        actorKind: 'system',
+        actorId: 'image-builds-disabled',
+        teamId: text(row.team_id),
+        action: 'container.build.cancel',
+        resourceKind: 'container.build',
+        resourceId: text(row.build_id),
+        details: {
+          containerId: text(row.container_id),
+          containerName: text(row.container_name),
+          deploymentId: text(row.deployment_id),
+          buildId: text(row.build_id),
+          sha256: text(row.source_ref),
+          strategy: text(row.strategy),
+          outcome: 'CANCELED',
+          reason: options.reason ?? 'image-builds-disabled',
+        },
+      })
+    }
+    return { canceledBuildIds }
+  })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return result
+}
+
+export function buildAttemptFenceError(): OfControlError {
   return new OfControlError(
     409,
     'Build attempt is no longer owned by this runner',
@@ -721,25 +1007,37 @@ function buildAttemptFenceError(): OfControlError {
   )
 }
 
-async function lockBuildAttempt(
+/** Lock one build row inside the caller's transaction after reconciling
+ * expired leases. Completion uses this lower-level row lock because a
+ * successful terminal row is the idempotent-replay path rather than a fence;
+ * every other mutation must use `lockImageBuildAttempt`. */
+export async function lockImageBuildRow(
   client: PoolClient,
   buildId: string,
-  runnerId: string,
-  attempt: number,
   terminal?: TerminalCollector
 ): Promise<SqlRow> {
   await expireImageBuildLeasesWithClient(client, terminal)
   const selected = await client.query(
-    `select *, (lease_expires_at is not null and lease_expires_at > now()) as lease_active
-       from plane_image_builds
-      where build_id=$1
-      for update`,
+    `select b.*, c.name as container_name,
+            (b.lease_expires_at is not null and b.lease_expires_at > now()) as lease_active
+       from plane_image_builds b
+       join plane_containers c on c.container_id=b.container_id
+      where b.build_id=$1
+      for update of b`,
     [buildId]
   )
   const row = selected.rows[0] as SqlRow | undefined
   if (!row) {
     throw new OfControlError(404, 'Image build not found', 'OF_BUILD_NOT_FOUND')
   }
+  return row
+}
+
+export function assertImageBuildAttemptOwnership(
+  row: SqlRow,
+  runnerId: string,
+  attempt: number
+): void {
   if (
     !(IMAGE_BUILD_ACTIVE_STATUSES as readonly string[]).includes(text(row.status)) ||
     row.runner_id == null ||
@@ -749,24 +1047,34 @@ async function lockBuildAttempt(
   ) {
     throw buildAttemptFenceError()
   }
+}
+
+export async function lockImageBuildAttempt(
+  client: PoolClient,
+  buildId: string,
+  runnerId: string,
+  attempt: number,
+  terminal?: TerminalCollector
+): Promise<SqlRow> {
+  const row = await lockImageBuildRow(client, buildId, terminal)
+  assertImageBuildAttemptOwnership(row, runnerId, attempt)
   return row
 }
 
-async function supersedeRequested(client: PoolClient, row: SqlRow): Promise<boolean> {
+export async function supersedeRequested(client: PoolClient, row: SqlRow): Promise<boolean> {
   const newer = await client.query(
     `select 1
        from plane_image_builds newer
       where newer.container_id=$1
         and newer.build_id <> $2
-        and newer.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
-        and (newer.created_at > $3 or (newer.created_at = $3 and newer.build_id > $2))
+        and newer.enqueue_seq > $3
       limit 1`,
-    [text(row.container_id), text(row.build_id), row.created_at]
+    [text(row.container_id), text(row.build_id), Number(row.enqueue_seq)]
   )
   return (newer.rowCount ?? 0) > 0
 }
 
-async function attemptView(client: PoolClient, row: SqlRow): Promise<ImageBuildAttemptView> {
+export async function attemptView(client: PoolClient, row: SqlRow): Promise<ImageBuildAttemptView> {
   return {
     buildId: text(row.build_id),
     runnerId: nullableText(row.runner_id),
@@ -792,10 +1100,10 @@ async function attemptView(client: PoolClient, row: SqlRow): Promise<ImageBuildA
  * running slot under the team's `buildConcurrency` (claimed builds only; the
  * queued total was already bounded at enqueue). Teams at their limit are
  * skipped, so one busy team does not hold the head of the queue.
- * Parameters: $1 max attempts, $2 default build concurrency, and $3 the team
- * when `forTeam` is set.
+ * Parameters: $1 max attempts, $2 default build concurrency, $3 the team when
+ * `forTeam` is set, and $4 the build when `forBuild` is set.
  */
-function runnableImageBuildsSql(forTeam: boolean): string {
+function runnableImageBuildsSql(forTeam: boolean, forBuild = false): string {
   return `
      from plane_image_builds b
      join plane_containers c on c.container_id=b.container_id
@@ -821,7 +1129,51 @@ function runnableImageBuildsSql(forTeam: boolean): string {
            and running.status in ('PREPARING','BUILDING','PUSHING')
       )
       ${forTeam ? 'and b.team_id=$3' : ''}
-    order by b.created_at asc, b.build_id asc`
+      ${forBuild ? 'and b.build_id=$4' : ''}
+    order by b.enqueue_seq asc`
+}
+
+interface ImageBuildClaimCandidate {
+  buildId: string
+  deploymentId: string
+  teamId: string
+  cellId: string
+  containerId: string
+  containerName: string
+  /** The attempt this claim would create. */
+  attempt: number
+}
+
+/**
+ * Read the next runnable build's coordinates without locking. The claim
+ * re-reads them under `FOR UPDATE`; this unlocked pass exists so the push
+ * credential provider can be called before the transaction takes the team
+ * quota lock or a build row lock.
+ */
+// Runs outside any transaction, so the row lock is released when the
+// statement ends. SKIP LOCKED still passes over a build another runner is
+// claiming right now, so concurrent runners pick different candidates instead
+// of racing for the oldest one.
+async function scanImageBuildClaimCandidate(pool: Pool): Promise<ImageBuildClaimCandidate | null> {
+  const selected = await pool.query(
+    `select b.build_id, b.deployment_id, b.team_id, b.cell_id, b.container_id,
+            b.attempt_count, c.name as container_name
+       ${runnableImageBuildsSql(false)}
+      limit 1
+      for update of b skip locked`,
+    [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY]
+  )
+  const row = selected.rows[0] as SqlRow | undefined
+  if (!row) return null
+  return {
+    buildId: text(row.build_id),
+    deploymentId: text(row.deployment_id),
+    teamId: text(row.team_id),
+    cellId: text(row.cell_id),
+    containerId: text(row.container_id),
+    containerName: text(row.container_name),
+    attempt: Number(row.attempt_count) + 1,
+  }
 }
 
 export const BUILD_ENV_UNREADABLE_CODE = 'OF_BUILD_ENV_UNREADABLE'
@@ -831,15 +1183,18 @@ export const BUILD_ARG_SECRET_COLLISION_CODE = 'OF_BUILD_ARG_SECRET_COLLISION'
 export const BUILD_ARG_SECRET_COLLISION_MESSAGE =
   'A build argument now shares its name with a sealed build secret; rename one and redeploy'
 const SKIPPED_UNREADABLE = Symbol('skipped-unclaimable-build')
+const CLAIM_RACED = Symbol('claim-candidate-taken')
 const CLAIM_MAX_UNREADABLE_SKIPS = 8
 
 /**
- * Atomically claim the oldest runnable queued image build. The queue scan uses
- * FOR UPDATE SKIP LOCKED; a missing push credential provider result leaves the
- * row queued and returns null, so the default installation fails closed. A
- * successful claim carries the cache owner fields, the cache policy recorded
- * on the job row, and the bounded protected-owner snapshot for the claimed
- * build's cell (§8.4); no snapshot is returned when no job is claimed.
+ * Atomically claim the oldest runnable queued image build. Registry
+ * credentials are fetched before the transaction opens, then the row is
+ * re-read with FOR UPDATE SKIP LOCKED and the attempt is re-checked. A missing
+ * push credential provider result leaves the row queued and returns null, so
+ * the default installation fails closed. A successful claim carries the cache
+ * owner fields, the cache policy recorded on the job row, and the bounded
+ * protected-owner snapshot for the claimed build's cell (§8.4); no snapshot is
+ * returned when no job is claimed.
  */
 export async function claimNextImageBuild(
   pool: Pool,
@@ -862,37 +1217,61 @@ export async function claimNextImageBuild(
   const provider = options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider
   // Each attempt is its own transaction, so each gets its own collector:
   // terminal metrics are emitted only after that transaction commits.
-  const execute = (
+  const execute = async (
     terminal: TerminalCollector
-  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> =>
-    inTransaction(pool, async (client) => {
+  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE | typeof CLAIM_RACED> => {
+    // Requeue or fail expired leases before the unlocked scan, so a freshly
+    // expired attempt is visible to the candidate query. The claim transaction
+    // repeats this under its locks; the second pass is a no-op.
+    const expired: TerminalCollector = []
+    await inTransaction(pool, (client) => expireImageBuildLeasesWithClient(client, expired))
+    emitImageBuildTerminals(options.metrics, expired)
+
+    // Resolve the next candidate and its registry credentials before opening a
+    // transaction. The provider may call another service, so it must not run
+    // while the claim holds the team quota lock or a build row lock.
+    const candidate = await scanImageBuildClaimCandidate(pool)
+    if (!candidate) return null
+    const credentials = normalizeImageBuildRegistryCredentials(
+      await provider({
+        buildId: candidate.buildId,
+        deploymentId: candidate.deploymentId,
+        teamId: candidate.teamId,
+        cellId: candidate.cellId,
+        containerId: candidate.containerId,
+        containerName: candidate.containerName,
+        attempt: candidate.attempt,
+      })
+    )
+    // No registry credential means no claim. The row is left untouched and
+    // stays QUEUED rather than being leased to a runner that could never
+    // finish the push.
+    if (!credentials) return null
+
+    return inTransaction(pool, async (client) => {
       await expireImageBuildLeasesWithClient(client, terminal)
-      // Pick the team first without locking rows, then take that team's build
-      // quota lock before locking any build row. Enqueue takes the same lock
-      // and then supersedes queued rows, so holding a row lock while waiting
-      // for the team lock could deadlock. Under the lock, the running-build
-      // count below is current, so concurrent claims for one team cannot
-      // exceed its `buildConcurrency`.
-      const candidate = await client.query(
-        `select b.team_id ${runnableImageBuildsSql(false)} limit 1`,
-        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY]
-      )
-      const candidateTeam = candidate.rows[0]?.team_id as string | undefined
-      if (!candidateTeam) return null
-      await lockTeamBuildQuota(client, candidateTeam)
+      // Take that team's build quota lock before locking any build row.
+      // Enqueue takes the same lock and then supersedes queued rows, so
+      // holding a row lock while waiting for the team lock could deadlock.
+      // Under the lock, the running-build count below is current, so
+      // concurrent claims for one team cannot exceed its `buildConcurrency`.
+      await lockTeamBuildQuota(client, candidate.teamId)
       const selected = await client.query(
         `select b.*, c.name as container_name, c.cluster_id as container_cell_id,
                 c.environment_id as container_environment_id,
                 e.project_id as container_project_id,
                 c.build_environment as container_build_environment,
                 u.expires_at as context_expires_at
-           ${runnableImageBuildsSql(true)}
+           ${runnableImageBuildsSql(true, true)}
           limit 1
           for update of b skip locked`,
-        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY, candidateTeam]
+        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY, candidate.teamId, candidate.buildId]
       )
       const row = selected.rows[0] as SqlRow | undefined
-      if (!row) return null
+      // The build was claimed, requeued, or deleted after the scan. Do not
+      // lease it with credentials minted for a different attempt; scan again
+      // so another runnable build can still be claimed by this runner.
+      if (!row || Number(row.attempt_count) + 1 !== candidate.attempt) return CLAIM_RACED
 
       // Decrypt the app's sealed build environment for this claim only. The
       // values live on the container row (never the job row) and travel in
@@ -954,22 +1333,8 @@ export async function claimNextImageBuild(
       const teamId = text(row.team_id)
       const cellId = text(row.cell_id)
       const containerName = text(row.container_name)
+      // Equal to `candidate.attempt`, checked above.
       const attempt = Number(row.attempt_count) + 1
-      const credentials = normalizePushCredentials(
-        await provider({
-          buildId,
-          deploymentId,
-          teamId,
-          cellId,
-          containerId: text(row.container_id),
-          containerName,
-          attempt,
-        })
-      )
-      // No registry credential means no claim. Because this transaction has not
-      // updated the row, the job remains QUEUED rather than being leased to a
-      // runner that could never finish the push.
-      if (!credentials) return null
 
       const updated = await client.query(
         `update plane_image_builds
@@ -1066,15 +1431,17 @@ export async function claimNextImageBuild(
         heartbeatIntervalMs: Math.floor(leaseMs / 5),
       }
     })
+  }
   try {
     // A build failed at claim (unreadable sealed environment or a build
-    // argument colliding with a secret) commits on its own,
-    // then the scan continues so the next runnable build is still claimed.
+    // argument colliding with a secret) commits on its own, and a candidate
+    // taken by another runner after the scan is passed over; either way the
+    // scan continues so the next runnable build is still claimed.
     for (let skipped = 0; skipped < CLAIM_MAX_UNREADABLE_SKIPS; skipped++) {
       const terminal: TerminalCollector = []
       const claim = await execute(terminal)
       emitImageBuildTerminals(options.metrics, terminal)
-      if (claim !== SKIPPED_UNREADABLE) return claim
+      if (claim !== SKIPPED_UNREADABLE && claim !== CLAIM_RACED) return claim
     }
     return null
   } catch (error) {
@@ -1103,7 +1470,7 @@ export async function heartbeatImageBuild(
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
   const terminal: TerminalCollector = []
   const view = await inTransaction(pool, async (client) => {
-    await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
+    await lockImageBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
     const updated = await client.query(
       `update plane_image_builds
           set heartbeat_at=now(),
@@ -1145,7 +1512,13 @@ export async function transitionImageBuildState(
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
   const terminal: TerminalCollector = []
   const view = await inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
     const current = text(row.status) as ImageBuildProgressStatus
     const order: Record<ImageBuildProgressStatus, number> = {
       PREPARING: 1,
@@ -1268,7 +1641,13 @@ export async function lockImageBuildContext(
 ): Promise<ImageBuildContextAccess> {
   const terminal: TerminalCollector = []
   const access = await inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
     const uploads = await client.query(
       `select u.storage_key, u.sha256, u.bytes, u.expires_at
          from plane_container_uploads u
@@ -1315,7 +1694,13 @@ export async function recordImageBuildStageLog(
 ): Promise<{ stage: ImageBuildStage; attempt: number }> {
   const terminal: TerminalCollector = []
   const written = await inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
     if (!STAGE_STATUSES[input.stage].includes(text(row.status) as ImageBuildProgressStatus)) {
       throw new OfControlError(
         409,
@@ -1358,31 +1743,163 @@ export interface ImageBuildFailInput extends ImageBuildMutationInput {
   metadata?: JsonObject
 }
 
-/** Terminal runner-reported failure. The pending deployment becomes FAILED and
- * a first-build container in BUILDING becomes ERROR; activation is deliberately
- * untouched, so the previous deployment keeps serving. */
+/** Terminal runner report. Activation is deliberately untouched, so the
+ * previous deployment keeps serving. */
 export async function failImageBuild(
   pool: Pool,
   buildId: string,
   input: ImageBuildFailInput,
-  options: { metrics?: ImageBuildMetricsSink } = {}
+  options: {
+    metrics?: ImageBuildMetricsSink
+    notificationSecrets?: readonly (string | null | undefined)[]
+  } = {}
 ): Promise<ImageBuildAttemptView> {
   const terminal: TerminalCollector = []
   const view = await inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
-    const failed = await failBuildWithClient(
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
+    let terminalStatus: TerminalBuildStatus = 'FAILED'
+    if (input.errorCode === 'CANCELED') {
+      if (row.cancel_requested_at == null) {
+        throw new OfControlError(
+          409,
+          'Build cancellation was not requested',
+          'OF_BUILD_CANCEL_NOT_REQUESTED'
+        )
+      }
+      terminalStatus = 'CANCELED'
+    } else if (input.errorCode === 'SUPERSEDED') {
+      if (!(await supersedeRequested(client, row))) {
+        throw new OfControlError(
+          409,
+          'Build supersede was not requested',
+          'OF_BUILD_SUPERSEDE_NOT_REQUESTED'
+        )
+      }
+      terminalStatus = 'SUPERSEDED'
+    }
+    const errorMessage =
+      input.errorMessage ??
+      (terminalStatus === 'CANCELED'
+        ? 'canceled by operator'
+        : terminalStatus === 'SUPERSEDED'
+          ? 'build superseded by a newer build'
+          : null)
+    const failed = await terminalBuildWithClient(
       client,
       row,
       {
+        status: terminalStatus,
         errorCode: input.errorCode,
-        errorMessage: input.errorMessage,
+        errorMessage,
         step: input.step ?? 'runner-report',
-        message: input.message ?? input.errorMessage,
+        message: input.message ?? errorMessage,
         metadata: { ...(input.metadata ?? {}), attempt: input.attempt },
+        secrets: options.notificationSecrets,
       },
       terminal
     )
     if (!failed) throw buildAttemptFenceError()
+    const updated = await client.query('select * from plane_image_builds where build_id=$1', [
+      buildId,
+    ])
+    return attemptView(client, updated.rows[0] as SqlRow)
+  })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
+}
+
+/**
+ * Release a claimed attempt without a terminal runner-reported failure, so
+ * a runner that shuts down mid-build requeues the build instead of failing
+ * the user's deployment. Semantics mirror lease expiry: an attempt below
+ * the budget returns to QUEUED (the linked deployment stays BUILDING), and
+ * releasing the final attempt fails it with BUILD_LEASE_EXPIRED. A release
+ * that races an operator cancellation or a superseding build acknowledges
+ * that terminal intent instead of requeueing the build.
+ */
+export async function releaseImageBuild(
+  pool: Pool,
+  buildId: string,
+  input: ImageBuildMutationInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
+): Promise<ImageBuildAttemptView> {
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
+    const attempt = Number(row.attempt_count)
+    if (row.cancel_requested_at != null) {
+      const failed = await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'CANCELED',
+          errorMessage: 'canceled by operator',
+          step: 'runner-release',
+          message: 'build runner released a canceled attempt',
+          metadata: { attempt, releasedAttempt: attempt },
+        },
+        terminal
+      )
+      if (!failed) throw buildAttemptFenceError()
+    } else if (await supersedeRequested(client, row)) {
+      const failed = await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'SUPERSEDED',
+          errorMessage: 'build superseded by a newer build',
+          step: 'runner-release',
+          message: 'build runner released a superseded attempt',
+          metadata: { attempt, releasedAttempt: attempt },
+        },
+        terminal
+      )
+      if (!failed) throw buildAttemptFenceError()
+    } else if (attempt < IMAGE_BUILD_MAX_ATTEMPTS) {
+      const released = await client.query(
+        `update plane_image_builds
+            set status='QUEUED', runner_id=null, claimed_at=null, lease_expires_at=null,
+                heartbeat_at=null, updated_at=now()
+          where build_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
+          returning *`,
+        [buildId]
+      )
+      const releasedRow = released.rows[0] as SqlRow | undefined
+      if (!releasedRow) throw buildAttemptFenceError()
+      await insertBuildEvent(client, buildId, {
+        state: 'QUEUED',
+        step: 'runner-release',
+        message: 'build runner released the lease on shutdown; attempt requeued',
+        metadata: { releasedAttempt: attempt },
+      })
+      return attemptView(client, releasedRow)
+    } else {
+      const failed = await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'BUILD_LEASE_EXPIRED',
+          errorMessage: BUILD_LEASE_EXPIRED_MESSAGE,
+          step: 'runner-release',
+          message: 'build runner released its final attempt; attempt budget exhausted',
+          metadata: { releasedAttempt: attempt },
+        },
+        terminal
+      )
+      if (!failed) throw buildAttemptFenceError()
+    }
     const updated = await client.query('select * from plane_image_builds where build_id=$1', [
       buildId,
     ])

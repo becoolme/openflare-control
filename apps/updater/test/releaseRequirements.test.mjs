@@ -7,6 +7,8 @@ import {
   evaluateReleaseRequirements,
   formatRequirementProblems,
   parseReleaseRequirements,
+  planGeneratedSecrets,
+  provisionGeneratedSecrets,
 } from '../lib/releaseRequirements.mjs'
 
 test('the checked-in release requirements manifest is valid schema v1', async () => {
@@ -296,4 +298,117 @@ test('conditional requirements apply only when the condition value matches', asy
     absentCondition.map((entry) => entry.key),
     ['OPENFLARE_CLOUDFLARE_EDGE_MODE']
   )
+})
+
+test('generatedSecrets schema is strict and profile-aware', () => {
+  const manifest = parseReleaseRequirements(
+    JSON.stringify({
+      schemaVersion: 1,
+      generatedSecrets: [
+        { key: 'OF_FEATURE_TOKEN', length: 64 },
+        { key: 'OF_PROFILE_TOKEN', length: 32, profiles: ['update'] },
+      ],
+    })
+  )
+  assert.deepEqual(manifest.generatedSecrets, [
+    { key: 'OF_FEATURE_TOKEN', length: 64, profiles: [] },
+    { key: 'OF_PROFILE_TOKEN', length: 32, profiles: ['update'] },
+  ])
+
+  const invalid = [
+    [[{ key: 'OF_FEATURE_TOKEN', length: 64, future: true }], /unknown field/],
+    [[{ key: 'of_feature_token', length: 64 }], /upper-case environment key/],
+    [
+      [
+        { key: 'OF_FEATURE_TOKEN', length: 64 },
+        { key: 'OF_FEATURE_TOKEN', length: 64 },
+      ],
+      /duplicate generatedSecrets key/,
+    ],
+    [[{ key: 'OF_FEATURE_TOKEN', length: 31 }], /even integer between 32 and 512/],
+    [[{ key: 'OF_FEATURE_TOKEN', length: 33 }], /even integer between 32 and 512/],
+    [[{ key: 'OF_FEATURE_TOKEN', length: 513 }], /even integer between 32 and 512/],
+    [[{ key: 'OF_FEATURE_TOKEN', length: 64.5 }], /even integer between 32 and 512/],
+    [[{ key: 'OF_FEATURE_TOKEN', length: '64' }], /even integer between 32 and 512/],
+    [[{ key: 'OF_FEATURE_TOKEN', length: 64, profiles: 'update' }], /profiles must be an array/],
+  ]
+  for (const [entries, pattern] of invalid) {
+    assert.throws(
+      () =>
+        parseReleaseRequirements(JSON.stringify({ schemaVersion: 1, generatedSecrets: entries })),
+      pattern,
+      `expected ${pattern} for ${JSON.stringify(entries)}`
+    )
+  }
+
+  assert.throws(
+    () =>
+      parseReleaseRequirements(
+        JSON.stringify({
+          schemaVersion: 1,
+          requiredEnv: [{ key: 'OF_PRIMARY_TOKEN', aliases: ['OF_LEGACY_TOKEN'] }],
+          generatedSecrets: [{ key: 'OF_LEGACY_TOKEN', length: 64 }],
+        })
+      ),
+    /must not be a requiredEnv alias/
+  )
+})
+
+test('generated secret provisioning is add-only, exact-length, and never overwrites', () => {
+  const manifest = parseReleaseRequirements(
+    JSON.stringify({
+      schemaVersion: 1,
+      requiredEnv: [{ key: 'OF_REQUIRED_TOKEN', secret: true, aliases: ['OF_LEGACY_TOKEN'] }],
+      generatedSecrets: [
+        { key: 'OF_REQUIRED_TOKEN', length: 32 },
+        { key: 'OF_NEW_TOKEN', length: 64 },
+        { key: 'OF_EXISTING_TOKEN', length: 32 },
+        { key: 'OF_EMPTY_TOKEN', length: 32 },
+        { key: 'OF_PROFILE_TOKEN', length: 32, profiles: ['update'] },
+      ],
+    })
+  )
+  const before = [
+    'OF_LEGACY_TOKEN=legacy-value',
+    'OF_EXISTING_TOKEN=operator-value',
+    'OF_EMPTY_TOKEN=',
+    '',
+  ].join('\n')
+
+  assert.deepEqual(
+    planGeneratedSecrets(manifest, before).map((entry) => entry.key),
+    ['OF_NEW_TOKEN']
+  )
+  const randomBytesImpl = (size) => Buffer.alloc(size, 0xab)
+  const inactiveProfile = provisionGeneratedSecrets(before, manifest, { randomBytesImpl })
+  assert.deepEqual(
+    inactiveProfile.added.map((entry) => entry.key),
+    ['OF_NEW_TOKEN'],
+    'profile-gated secrets are not generated for inactive profiles'
+  )
+
+  const provisioned = provisionGeneratedSecrets(before, manifest, {
+    activeProfiles: ['update'],
+    randomBytesImpl,
+  })
+  assert.deepEqual(provisioned.added, [
+    { key: 'OF_NEW_TOKEN', length: 64 },
+    { key: 'OF_PROFILE_TOKEN', length: 32 },
+  ])
+  assert.match(provisioned.text, new RegExp(`^OF_NEW_TOKEN=${'ab'.repeat(32)}$`, 'm'))
+  assert.match(provisioned.text, new RegExp(`^OF_PROFILE_TOKEN=${'ab'.repeat(16)}$`, 'm'))
+  assert.match(provisioned.text, /^OF_EXISTING_TOKEN=operator-value$/m)
+  assert.match(provisioned.text, /^OF_EMPTY_TOKEN=$/m)
+  assert.doesNotMatch(
+    provisioned.text,
+    /^OF_REQUIRED_TOKEN=/m,
+    'an active legacy alias satisfies the group; generating a divergent primary would conflict'
+  )
+
+  const second = provisionGeneratedSecrets(provisioned.text, manifest, {
+    activeProfiles: ['update'],
+    randomBytesImpl: (size) => Buffer.alloc(size, 0xcd),
+  })
+  assert.deepEqual(second.added, [])
+  assert.equal(second.text, provisioned.text, 'a repeated upgrade never rotates generated secrets')
 })

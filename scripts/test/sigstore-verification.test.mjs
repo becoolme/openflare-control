@@ -87,6 +87,16 @@ test('the cosign pin is byte-identical across installer, updater and pipeline', 
     installCosign.includes('cosign-pin.env'),
     'install-cosign.sh must source the shared pin file'
   )
+
+  const bootstrap = await readFile(join(repoRoot, 'scripts/install-bootstrap.sh'), 'utf8')
+  assert.ok(
+    bootstrap.includes(pinEnv.sha256),
+    'install-bootstrap.sh cosign sha256 drifted from cosign-pin.env'
+  )
+  assert.ok(
+    bootstrap.includes(pinEnv.version),
+    'install-bootstrap.sh cosign version drifted from cosign-pin.env'
+  )
 })
 
 async function acquireCosign(t) {
@@ -243,10 +253,19 @@ test('the installer and updater enforce the identical exact-identity constructio
   // both sides construct the identity at the exact tag ref, never a prefix
   assert.ok(sigstoreSh.includes('@refs/tags/'), 'installer identity must pin the exact tag ref')
   assert.ok(pinMjs.includes('@refs/tags/'), 'updater identity must pin the exact tag ref')
+  // the one-line bootstrap constructs the same exact identity (from the
+  // repository slug it downloads from) and honors the same escape hatch
+  const bootstrap = await readFile(join(repoRoot, 'scripts/install-bootstrap.sh'), 'utf8')
+  assert.ok(
+    bootstrap.includes('.github/workflows/release-images.yml@refs/tags/'),
+    'bootstrap identity must pin the exact tag ref'
+  )
+  assert.ok(bootstrap.includes(issuer), 'bootstrap OIDC issuer missing')
   // the escape hatch key is identical on both sides
   for (const source of [
     sigstoreSh,
     pinMjs,
+    bootstrap,
     await readFile(join(repoRoot, 'apps/updater/lib/releaseSignatureVerification.mjs'), 'utf8'),
   ]) {
     assert.ok(

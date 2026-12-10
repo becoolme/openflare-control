@@ -680,6 +680,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Deploy a container service',
       [`POST ${CONTAINER}/deployments`],
     ],
+    [
+      'containers.build.cancel',
+      'low',
+      'Cancel a container image build',
+      [`POST ${CONTAINER}/deployments/:deploymentId/cancel`],
+    ],
     ['containers.restart', 'low', 'Restart a container service', [`POST ${CONTAINER}/restart`]],
     [
       'containers.rollback',
@@ -692,6 +698,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'medium',
       'Change container rollback retention',
       [`PUT ${CONTAINER}/rollback-settings`],
+    ],
+    [
+      'containers.git.bind',
+      'medium',
+      'Connect a container to a git repository',
+      [`PUT ${CONTAINER}/git-deploy/binding`],
+    ],
+    [
+      'containers.git.disable',
+      'medium',
+      'Disconnect a container from its git repository',
+      [`DELETE ${CONTAINER}/git-deploy/binding`],
     ],
     [
       'containers.git.preview_settings.set',

@@ -47,6 +47,26 @@ test('claim and heartbeat use the internal image-build routes and attempt fencin
   assert.deepEqual(JSON.parse(String(calls[1].init.body)), { runnerId: RUNNER_ID, attempt: 2 })
 })
 
+test('release uses the internal release route with attempt fencing', async () => {
+  /** @type {{ url: string, init: RequestInit }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test/',
+    token: TOKEN,
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      return jsonResponse({ data: { job: leaseView({ status: 'QUEUED', runnerId: null }) } })
+    },
+  })
+
+  const view = await client.releaseBuild(BUILD_ID, RUNNER_ID, 1)
+
+  assert.equal(view.status, 'QUEUED')
+  assert.equal(calls[0].url, `http://plane.test/api/internal/image-builds/jobs/${BUILD_ID}/release`)
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { runnerId: RUNNER_ID, attempt: 1 })
+})
+
 test('stage logs retry once on a transient plane failure with the same bytes', async () => {
   /** @type {{ url: string, init: RequestInit }[]} */
   const calls = []
@@ -103,6 +123,95 @@ test('plane errors stay typed and never add the bearer token themselves', async 
       !error.message.includes(TOKEN) &&
       !error.message.includes(BUILD_SECRET)
   )
+})
+
+test('completion posts the digest and image with attempt fencing', async () => {
+  /** @type {{ url: string, init: RequestInit }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      return jsonResponse({ data: { job: leaseView({ status: 'SUCCEEDED' }) } })
+    },
+  })
+
+  const completion = {
+    attempt: 2,
+    digest: `sha256:${'f'.repeat(64)}`,
+    image: 'registry.example.test/team-a/api:build-bld_0123456789abcdef01234567',
+  }
+  const view = await client.completeBuild(BUILD_ID, RUNNER_ID, completion)
+
+  assert.equal(view.status, 'SUCCEEDED')
+  assert.equal(
+    calls[0].url,
+    `http://plane.test/api/internal/image-builds/jobs/${BUILD_ID}/complete`
+  )
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { runnerId: RUNNER_ID, ...completion })
+})
+
+test('completion retries a transient failure with the same payload and stops on a 4xx', async () => {
+  const completion = {
+    attempt: 1,
+    digest: `sha256:${'e'.repeat(64)}`,
+    image: 'registry.example.test/team-a/api:build-bld_0123456789abcdef01234567',
+  }
+  /** @type {string[]} */
+  const bodies = []
+  let calls = 0
+  const flaky = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    completeRetryDelayMs: 0,
+    fetchImpl: async (_url, init = {}) => {
+      bodies.push(String(init.body))
+      calls += 1
+      if (calls === 1) throw new TypeError('socket hang up')
+      if (calls === 2) {
+        return jsonResponse({ error: { code: 'PLANE_UNAVAILABLE', message: 'retry' } }, 502)
+      }
+      return jsonResponse({ data: { job: leaseView({ status: 'SUCCEEDED' }) } })
+    },
+  })
+  const view = await flaky.completeBuild(BUILD_ID, RUNNER_ID, completion)
+  assert.equal(view.status, 'SUCCEEDED')
+  assert.equal(bodies.length, 3)
+  assert.equal(new Set(bodies).size, 1)
+
+  let fenced = 0
+  const rejecting = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    completeRetryDelayMs: 0,
+    fetchImpl: async () => {
+      fenced += 1
+      return jsonResponse({ error: { code: 'OF_BUILD_ATTEMPT_FENCED', message: 'fenced' } }, 409)
+    },
+  })
+  await assert.rejects(
+    () => rejecting.completeBuild(BUILD_ID, RUNNER_ID, completion),
+    (error) => error instanceof PlaneApiError && error.status === 409
+  )
+  assert.equal(fenced, 1)
+
+  let down = 0
+  const unavailable = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    completeRetryDelayMs: 0,
+    fetchImpl: async () => {
+      down += 1
+      return jsonResponse({ error: { code: 'PLANE_UNAVAILABLE', message: 'down' } }, 503)
+    },
+  })
+  await assert.rejects(
+    () => unavailable.completeBuild(BUILD_ID, RUNNER_ID, completion),
+    (error) => error instanceof PlaneApiError && error.status === 503
+  )
+  assert.equal(down, 3)
 })
 
 test('context download uses attempt headers and streams the gzip body', async () => {

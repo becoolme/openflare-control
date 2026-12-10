@@ -1,6 +1,7 @@
 import { hostname, tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { hasControlCharacters } from 'openflare-runner-core'
+import { parseDenyCidrs, parseDnsServers, validateNetworkImage } from './networkPolicy.mjs'
 import { envSecret } from './secrets.mjs'
 
 /**
@@ -12,7 +13,11 @@ import { envSecret } from './secrets.mjs'
  * @property {number} heartbeatIntervalMs
  * @property {number} leaseMarginMs
  * @property {number} planeTimeoutMs
+ * @property {number} shutdownGraceMs
  * @property {string} workspaceRoot
+ * @property {string | null} [networkImage]
+ * @property {string[]} [dnsServers]
+ * @property {string[]} [denyCidrs]
  */
 
 /** @param {string} value @param {string} name */
@@ -131,8 +136,30 @@ export function loadConfig(env = process.env) {
       500,
       60_000
     ),
+    // On SIGTERM/SIGINT the runner stops claiming and lets the in-flight
+    // attempt finish for this long; after that it aborts the attempt and
+    // releases the lease for requeue instead of failing the build.
+    shutdownGraceMs: integerInRange(
+      env.BUILD_RUNNER_SHUTDOWN_GRACE_MS,
+      'BUILD_RUNNER_SHUTDOWN_GRACE_MS',
+      30_000,
+      0,
+      300_000
+    ),
     workspaceRoot: validateWorkspaceRoot(
       env.BUILD_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-build-runner-${process.pid}`)
     ),
+    // The network holder is the runner's own image by default so it carries
+    // the pinned nftables userspace. An operator can name an explicit
+    // immutable image instead; resolution happens at the first build and
+    // fails closed if the runner cannot prove its own image.
+    networkImage:
+      env.BUILD_RUNNER_NETWORK_IMAGE === undefined || env.BUILD_RUNNER_NETWORK_IMAGE === ''
+        ? null
+        : validateNetworkImage(env.BUILD_RUNNER_NETWORK_IMAGE),
+    dnsServers: parseDnsServers(env.BUILD_RUNNER_DNS_SERVERS),
+    // Plane, cell, registry and any other platform-internal networks the
+    // operator wants denied in addition to the fixed public-only ranges.
+    denyCidrs: parseDenyCidrs(env.BUILD_RUNNER_DENY_CIDRS),
   }
 }

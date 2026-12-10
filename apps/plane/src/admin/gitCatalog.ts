@@ -2,12 +2,12 @@ import { createHmac } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
-import { type AdminDeps, parse, rows } from './context.js'
+import { type AdminDeps, cellId, parse, requireTeam, rows, s, teamId } from './context.js'
 import { readBoundedResponseJson } from '../httpResponse.js'
 
 const id = z.string().regex(/^[0-9]{1,39}$/)
 const positive = z.number().int().positive().safe()
-const pageNumber = z.coerce.number().int().positive().safe().default(1)
+const pageNumber = z.coerce.number().int().min(1).safe().default(1)
 const next = (page: number) => z.literal(page + 1).nullable()
 const repository = z.object({
   id: positive,
@@ -25,6 +25,17 @@ const installation = z.object({
   accountType: z.enum(['User', 'Organization']),
   status: z.enum(['ACTIVE', 'SUSPENDED']),
 })
+
+export const gitSourceInstallationsQuery = z.object({ page: pageNumber }).strict()
+export const gitSourceCatalogQuery = z
+  .object({
+    page: pageNumber,
+    repositoryId: z.coerce.number().int().min(1).safe().optional(),
+  })
+  .strict()
+
+/** Team-scoped app GitHub source discovery, under the `containers` resource. */
+export const gitSourceDiscoveryScope = '/api/v1/cells/:cellId/teams/:teamId/containers/git-deploy'
 
 async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.ZodTypeAny) {
   if (!deps.gitCatalogUrl || !deps.gitRunnerToken)
@@ -53,6 +64,32 @@ async function fetchCatalog(deps: AdminDeps, query: URLSearchParams, schema: z.Z
   }
 }
 
+/**
+ * Repositories (or, with a repository id, that repository's branches) for one
+ * installation, through the trusted runner catalog. The runner mints a
+ * short-lived installation token scoped to the metadata (or single-repository
+ * contents) read, so installation credentials never enter the plane response.
+ */
+async function fetchInstallationCatalog(
+  deps: AdminDeps,
+  appId: unknown,
+  installationId: string,
+  page: number,
+  repositoryId: number | undefined
+) {
+  const query = new URLSearchParams({
+    appId: String(appId),
+    installationId,
+    page: String(page),
+  })
+  if (repositoryId !== undefined) query.set('repositoryId', String(repositoryId))
+  const schema =
+    repositoryId === undefined
+      ? z.object({ repositories: z.array(repository).max(100), nextPage: next(page) })
+      : z.object({ branches: z.array(branch).max(100), nextPage: next(page) })
+  return fetchCatalog(deps, query, schema)
+}
+
 export function registerGitCatalog(app: Hono, deps: AdminDeps): void {
   app.get('/api/v1/git-deploy/available-installations', async (c) => {
     const { page } = parse(z.object({ page: pageNumber }).strict(), c.req.query())
@@ -67,15 +104,7 @@ export function registerGitCatalog(app: Hono, deps: AdminDeps): void {
   })
   app.get('/api/v1/git-deploy/installations/:installationId/catalog', async (c) => {
     const installationId = parse(id, c.req.param('installationId'))
-    const { page, repositoryId } = parse(
-      z
-        .object({
-          page: pageNumber,
-          repositoryId: z.coerce.number().int().positive().safe().optional(),
-        })
-        .strict(),
-      c.req.query()
-    )
+    const { page, repositoryId } = parse(gitSourceCatalogQuery, c.req.query())
     const [install] = await rows(
       deps,
       'select app_id,status from plane_github_installations where installation_id=$1',
@@ -84,17 +113,125 @@ export function registerGitCatalog(app: Hono, deps: AdminDeps): void {
     if (!install) throw new OfControlError(404, 'GitHub installation not found')
     if (install.status !== 'ACTIVE')
       throw new OfControlError(409, 'GitHub installation is not active')
-    const query = new URLSearchParams({
-      appId: String(install.app_id),
-      installationId,
-      page: String(page),
-    })
-    if (repositoryId !== undefined) query.set('repositoryId', String(repositoryId))
     c.header('Cache-Control', 'no-store')
-    const schema =
-      repositoryId === undefined
-        ? z.object({ repositories: z.array(repository).max(100), nextPage: next(page) })
-        : z.object({ branches: z.array(branch).max(100), nextPage: next(page) })
-    return c.json({ data: await fetchCatalog(deps, query, schema) })
+    const data = await fetchInstallationCatalog(
+      deps,
+      install.app_id,
+      installationId,
+      page,
+      repositoryId
+    )
+    return c.json({ data })
+  })
+}
+
+/**
+ * The first-team claim rule for an installation-wide GitHub App installation:
+ * a team may use an installation while no other team binds it, or once it
+ * binds the installation itself. This mirrors the ownership check the app
+ * binding write performs when the first team claims the installation.
+ */
+const usableByTeam = `
+  not exists (
+    select 1 from plane_git_repositories b
+     where b.installation_id=i.installation_id and b.team_id<>$1
+  ) or exists (
+    select 1 from plane_git_repositories b
+     where b.installation_id=i.installation_id and b.team_id=$1
+  )`
+
+/**
+ * Team-scoped discovery for the app GitHub source flow (import and source
+ * settings). Members reach these reads with the containers write
+ * authorization (see the authorization inventory): the lists are derived
+ * through the installation token, like an upload detection preview. The
+ * responses carry only the public installation account fields — never secret
+ * references, secret values or webhook material.
+ */
+export function registerGitSourceDiscovery(app: Hono, deps: AdminDeps): void {
+  app.get(`${gitSourceDiscoveryScope}/installations`, async (c) => {
+    parse(cellId, c.req.param('cellId'))
+    const team = parse(teamId, c.req.param('teamId'))
+    const { page } = parse(gitSourceInstallationsQuery, c.req.query())
+    await requireTeam(deps, team)
+    const pageSize = 100
+    const list = await rows(
+      deps,
+      `select i.installation_id, i.app_id, i.account_login, i.account_type, i.status
+         from plane_github_installations i
+        where i.status='ACTIVE' and (${usableByTeam})
+        order by i.installation_id
+        limit $2 offset $3`,
+      [team, pageSize + 1, (page - 1) * pageSize]
+    )
+    const pageRows = list.slice(0, pageSize)
+    c.header('Cache-Control', 'no-store')
+    return c.json({
+      data: {
+        installations: pageRows.map((row) => ({
+          installationId: s(row.installation_id),
+          appId: s(row.app_id),
+          accountLogin: s(row.account_login),
+          accountType: s(row.account_type),
+          status: s(row.status),
+        })),
+        nextPage: list.length > pageSize ? page + 1 : null,
+      },
+    })
+  })
+
+  app.get(`${gitSourceDiscoveryScope}/installations/:installationId/catalog`, async (c) => {
+    parse(cellId, c.req.param('cellId'))
+    const team = parse(teamId, c.req.param('teamId'))
+    const installationId = parse(id, c.req.param('installationId'))
+    const { page, repositoryId } = parse(gitSourceCatalogQuery, c.req.query())
+    await requireTeam(deps, team)
+    const [install] = await rows(
+      deps,
+      'select app_id,status from plane_github_installations where installation_id=$1',
+      [installationId]
+    )
+    if (!install) {
+      throw new OfControlError(
+        404,
+        'GitHub installation not found',
+        'OF_GITHUB_INSTALLATION_NOT_FOUND'
+      )
+    }
+    if (install.status !== 'ACTIVE') {
+      throw new OfControlError(
+        409,
+        'GitHub installation is not active',
+        'OF_GITHUB_INSTALLATION_INACTIVE'
+      )
+    }
+    const [claim] = await rows(
+      deps,
+      `select exists(
+         select 1 from plane_git_repositories
+          where installation_id=$1 and team_id<>$2
+       ) as other_team,
+       exists(
+         select 1 from plane_git_repositories
+          where installation_id=$1 and team_id=$2
+       ) as own_team`,
+      [installationId, team]
+    )
+    if (claim?.other_team === true && claim?.own_team !== true) {
+      throw new OfControlError(
+        403,
+        'GitHub installation is not owned by this team',
+        'OF_GIT_INSTALLATION_NOT_OWNED'
+      )
+    }
+    c.header('Cache-Control', 'no-store')
+    const data = await fetchInstallationCatalog(
+      deps,
+      install.app_id,
+      installationId,
+      page,
+      repositoryId
+    )
+    return c.json({ data })
   })
 }

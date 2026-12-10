@@ -1,7 +1,8 @@
 # Notifications
 
 The plane can tell operators and teams when something needs attention:
-deploys, backups, certificates, cells and quotas. Events go to **channels**:
+deploys, container image builds, backups, certificates, cells and quotas.
+Events go to **channels**:
 
 - **webhook**: an HTTPS `POST` of a JSON body, signed with HMAC-SHA256;
 - **slack**: an HTTPS `POST` to a Slack incoming-webhook URL, rendered in
@@ -32,6 +33,7 @@ the management API described below.
 | -------------------------------------- | ------ | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `deploy.succeeded`                     | team   | info          | Git deployment reaches `SUCCEEDED` (`completeGitDeployment`).                                                                                        |
 | `deploy.failed`                        | team   | error         | Git deployment reaches `FAILED`: the runner reports a failure, or the lease expires after the attempt became externally visible.                     |
+| `container.build.failed`               | team   | error         | A container image build reaches `FAILED`: the runner reports failure, the final lease expires, or claim-time validation refuses the build.           |
 | `backup.failed`                        | global | error         | The backup runner reports a job with `outcome != done` or with any failed offsite upload.                                                            |
 | `upgrade.failed`                       | global | error         | **Not emitted yet.** See [Gaps](#gaps).                                                                                                              |
 | `cert.expiring`                        | team   | warning       | Periodic check: a custom hostname certificate expires within `PLANE_CERT_EXPIRY_WARN_DAYS` (default 14).                                             |
@@ -57,7 +59,8 @@ The key names the condition, for example:
 - `quota:<team>:<metric>:<month>:<level>`;
 - `cert.expiring:<hostname>:<notAfter>`;
 - `cell.offline:<cell>:<startedAt>`;
-- `deploy:<id>:<outcome>`.
+- `deploy:<id>:<outcome>`;
+- `container.build.failed:<build-id>`.
 
 ### Gaps
 
@@ -88,6 +91,29 @@ message formats instead.
   "data": { "deploymentId": "…", "worker": "api", "errorCode": "BUILD_FAILED" }
 }
 ```
+
+For `container.build.failed`, `data` is a stable per-event contract (validated by
+`containerBuildFailedDataSchema` in `apps/plane/src/imageBuildNotifications.ts`):
+
+```json
+{
+  "app": { "id": "ctr_0123456789abcdefghij", "name": "api" },
+  "deploymentId": "dep_0123456789abcdefghij",
+  "buildId": "bld_0123456789abcdef01234567",
+  "cellId": "prod-cell-1",
+  "attempt": 2,
+  "errorCode": "BUILD_LEASE_EXPIRED",
+  "errorMessage": "build runner lease expired before the attempt finished; the attempt was fenced"
+}
+```
+
+`app` is the container app identity, `attempt` is the claimed attempt that
+failed, or `0` when claim-time validation refused a queued build before any
+runner claim. `errorMessage` is the bounded terminal reason and may be `null`;
+it is not stage-log content. The event never carries `stdout`, `stderr`, stage
+logs, build metadata, build arguments, environment values, registry
+credentials or sealed build-secret values. Superseded and canceled builds do
+not produce this event.
 
 Before an event is stored in the outbox, it passes through secret redaction
 (`apps/plane/src/redaction.ts`, the same module that backs the audit log's

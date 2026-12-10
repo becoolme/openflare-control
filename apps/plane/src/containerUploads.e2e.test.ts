@@ -334,6 +334,67 @@ maybe('container upload intake e2e', () => {
     expect(JSON.stringify(audits.rows)).not.toContain(body.toString('base64'))
   })
 
+  it('validates create-from-upload ports and domains before enqueueing a build', async () => {
+    const name = 'create-invalid'
+    const uploaded = await upload(name, payload('create-invalid'))
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+    const common = {
+      name,
+      source: { upload: uploadId },
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+    }
+
+    const duplicatePort = await call(app, 'POST', `${base}`, {
+      ...common,
+      ports: [
+        { name: 'http', containerPort: 8080 },
+        { name: 'http', containerPort: 8081 },
+      ],
+    })
+    expect(duplicatePort.status).toBe(400)
+
+    const invalidDomain = await call(app, 'POST', `${base}`, {
+      ...common,
+      domains: [{ hostname: 'create-invalid.example.test', portName: 'metrics' }],
+    })
+    expect(invalidDomain.status).toBe(400)
+    expect(invalidDomain.body.error.message).toContain('domains.portName')
+
+    const mixedSourceAndImage = await call(app, 'POST', `${base}`, {
+      ...common,
+      image: 'ghcr.io/acme/api:1.2.3',
+    })
+    expect(mixedSourceAndImage.status).toBe(400)
+
+    // An unknown upload must roll the container insert back with the enqueue.
+    const unknown = await call(app, 'POST', `${base}`, {
+      ...common,
+      source: { upload: 'upl_' + 'a'.repeat(24) },
+    })
+    expect(unknown.status).toBe(404)
+    expect(unknown.body.error.code).toBe('OF_BUILD_CONTEXT_NOT_FOUND')
+
+    const containers = await pool.query(
+      'select count(*)::int as n from plane_containers where team_id=$1 and name=$2',
+      [team, name]
+    )
+    expect(containers.rows[0].n).toBe(0)
+    const builds = await pool.query(
+      `select count(*)::int as n from plane_image_builds b
+         join plane_containers c on c.container_id=b.container_id
+        where c.team_id=$1 and c.name=$2`,
+      [team, name]
+    )
+    expect(builds.rows[0].n).toBe(0)
+    const storedUpload = await pool.query(
+      'select used_at from plane_container_uploads where upload_id=$1',
+      [uploadId]
+    )
+    expect(storedUpload.rows[0].used_at).toBeNull()
+  })
+
   it('scopes digest reuse by team and rejects keys or members without container write access', async () => {
     const body = payload('shared')
     const first = await upload('shared', body)

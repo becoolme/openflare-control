@@ -17,12 +17,14 @@ import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
+import { cancelQueuedImageBuilds } from './imageBuilds.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
+import { parseDomainConnectConfig } from './domainConnect.js'
 import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
@@ -421,6 +423,16 @@ const metrics = openMetrics(process.env)
 const tlsProbeSettings = parseTlsProbeConfig()
 const secrets = createSecretsCipher(secretsKey)
 const certificateTakeoverDays = parseCertificateTakeoverDays()
+// Domain Connect stays disabled unless a signing key is configured; a partial
+// configuration fails at boot rather than emitting URLs providers reject.
+const domainConnectConfig = parseDomainConnectConfig({
+  privateKey: envSecret('PLANE_DOMAIN_CONNECT_PRIVATE_KEY'),
+  providerId: process.env.PLANE_DOMAIN_CONNECT_PROVIDER_ID,
+  serviceId: process.env.PLANE_DOMAIN_CONNECT_SERVICE_ID,
+  syncPubKeyDomain: process.env.PLANE_DOMAIN_CONNECT_SYNC_PUB_KEY_DOMAIN,
+  keyName: process.env.PLANE_DOMAIN_CONNECT_KEY_NAME,
+  redirectUri: process.env.PLANE_DOMAIN_CONNECT_REDIRECT_URI,
+})
 
 function intEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name]
@@ -511,6 +523,7 @@ const app = createApp({
   // PLANE_SIGNING_SECRET must never make stored secrets unreadable.
   secrets,
   certificateTakeoverDays,
+  ...(domainConnectConfig ? { domainConnect: { config: domainConnectConfig } } : {}),
   notifications: notificationsConfig,
   assetStore,
   browserRunArtifactStore,
@@ -541,6 +554,15 @@ const app = createApp({
   mcp: parseMcpConfig(),
   advisories,
 })
+
+if (!imageBuilds.enabled) {
+  const canceled = await cancelQueuedImageBuilds(pool, { metrics })
+  if (canceled.canceledBuildIds.length > 0) {
+    structuredLog('image builds disabled; canceled queued builds', {
+      canceled: canceled.canceledBuildIds.length,
+    })
+  }
+}
 
 console.log(`openflare-plane listening on :${port}`)
 console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`)
@@ -773,6 +795,7 @@ if (containerMigrationReconcileMs > 0) {
 const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS)
 const jobSweeper = startJobSweeper({
   pool,
+  imageBuildsEnabled: imageBuilds.enabled,
   metrics,
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   log: (msg) => logPlaneEvent('info', msg),

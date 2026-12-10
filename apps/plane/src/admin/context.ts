@@ -50,6 +50,13 @@ export interface AdminDeps {
       hostname — a fresh worker is browsable with zero extra steps. */
   resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Domain Connect signing identity. Absent: one-click DNS setup is not
+      offered and the console keeps the manual TXT/CNAME guidance. */
+  domainConnect?: {
+    config: import('../domainConnect.js').DomainConnectConfig
+    /** Test-only transport override. Production uses a pinned HTTPS GET. */
+    http?: import('../domainConnect.js').DomainConnectHttp
+  }
   /** Zone pull request previews are served under (`pr-<n>--<worker>.<zone>`).
       Defaults to `defaultWorkerDomain`; undefined disables preview creation. */
   previewDomain?: string
@@ -84,6 +91,11 @@ export interface AdminDeps {
     limits?: import('../buildLimits.js').BuildLimits
     /** Registry push credential issuer. Absent: claims fail closed with no job. */
     pushCredentialProvider?: import('../imageBuilds.js').ImageBuildPushCredentialProvider
+    /** Team-scoped registry read credential issuer used by completion verification. */
+    readCredentialProvider?: import('../imageBuilds.js').ImageBuildReadCredentialProvider
+    /** Completion manifest verifier. Tests and embedders can replace the default
+        imageResolver+read-credential implementation. */
+    manifestVerifier?: import('../imageBuildCompletion.js').ImageBuildManifestVerifier
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number

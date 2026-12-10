@@ -464,6 +464,20 @@ export function staticScopeRequirement(
   ) {
     return anyOf(['containers:write'])
   }
+  // App GitHub source discovery (installations, repositories, branches)
+  // keeps the binding write's authorization even though it is a GET: the
+  // lists are derived through the installation token while preparing a
+  // binding write, like the upload detection preview above.
+  if (
+    cellPath &&
+    (method === 'GET' || method === 'HEAD') &&
+    segments[6] === 'containers' &&
+    segments[7] === 'git-deploy' &&
+    segments[8] === 'installations' &&
+    (segments.length === 9 || (segments.length === 11 && segments[10] === 'catalog'))
+  ) {
+    return anyOf(['containers:write'])
+  }
   // Standalone containers: everything under a team's containers path
   // (domains, secrets, vars, deployments …) is the container resource, not
   // the last matching segment (`domains` would otherwise win).
