@@ -10,7 +10,7 @@
  */
 import type { Context, Hono } from 'hono'
 import { DOCKERFILE_STRATEGY_VERSION } from 'openflare-app-build'
-import { recordAudit } from '../audit.js'
+import { recordAudit, type AuditActor } from '../audit.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import type { PoolClient } from 'pg'
@@ -323,6 +323,7 @@ export async function writeAudit(
     targetKind: string
     targetId: string
     detail?: Record<string, unknown>
+    actor?: AuditActor
   }
 ): Promise<void> {
   // Same transaction as the mutation when `db` is a client.
@@ -334,6 +335,7 @@ export async function writeAudit(
       resourceKind: event.targetKind,
       resourceId: event.targetId,
       details: event.detail,
+      ...(event.actor ? { actor: event.actor } : {}),
     },
     'pool' in db ? db.pool : db
   )
@@ -946,6 +948,229 @@ const containerLock = (team: string, cell: string, name: string) => async (clien
   await client.query('select pg_advisory_xact_lock(hashtext($1))', [
     `plane-container:${team}:${cell}:${name}`,
   ])
+}
+
+export interface EnqueueContainerBuildInput {
+  team: string
+  cell: string
+  name: string
+  /** Stored build-context upload this build consumes (user upload or a
+   * git-packed context handed off by the git-runner). */
+  uploadId: string
+  sourceKind: 'upload' | 'github'
+  /** Exact commit the context was packed from; required for github builds. */
+  sourceCommit: string | null
+  dockerfile: string
+  target: string | null
+  buildArgs: Record<string, string>
+  createdBy: string
+  auditActor?: AuditActor
+}
+
+export interface EnqueueContainerBuildOutcome {
+  deployment: Row
+  build: Row
+  upload: Row
+  /** True when a github handoff replayed an already-queued build for the
+   * same context and commit instead of inserting a second one. */
+  replayed: boolean
+}
+
+/**
+ * The one transaction that turns a stored build context into a queued image
+ * build plus its BUILDING deployment: per-container lock, capability and
+ * feature-flag gates, older queued builds superseded, deployment and build
+ * rows inserted, the context upload grace-extended while the build is
+ * non-terminal, and the enqueue audit event — all atomic. Enqueueing never
+ * moves `active_deployment_id`; the previous deployment keeps serving.
+ */
+export async function enqueueContainerBuild(
+  deps: AdminDeps,
+  c: Context,
+  input: EnqueueContainerBuildInput
+): Promise<EnqueueContainerBuildOutcome> {
+  if (deps.imageBuilds?.enabled !== true) {
+    throw new OfControlError(
+      409,
+      'Image builds are disabled on this control plane',
+      'OF_IMAGE_BUILDS_DISABLED'
+    )
+  }
+  const { team, cell, name } = input
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    await containerLock(team, cell, name)(client)
+    await assertCapability(client, cell)
+    const row = await loadContainer(client, team, cell, name, true)
+    const containerId = s(row.container_id)
+
+    if (!CONTAINER_UPLOAD_ID_SHAPE.test(input.uploadId)) {
+      throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
+    }
+    const uploadRows = await client.query(
+      `select upload_id, sha256, bytes, storage_key, status, expires_at
+         from plane_container_uploads
+        where upload_id=$1 and team_id=$2 and cell_id=$3 and container_name=$4
+        for update`,
+      [input.uploadId, team, cell, name]
+    )
+    const upload = uploadRows.rows[0] as Row | undefined
+    if (!upload) {
+      throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
+    }
+    if (
+      s(upload.status) === 'EXPIRED' ||
+      new Date(String(upload.expires_at)).getTime() <= Date.now()
+    ) {
+      throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
+    }
+
+    if (input.sourceKind === 'github' && input.sourceCommit) {
+      const existing = await client.query(
+        `select b.*
+           from plane_image_builds b
+          where b.container_id=$1 and b.source_kind='github'
+            and b.source_ref=$2 and b.source_commit=$3
+            and b.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+          order by b.created_at desc, b.build_id desc
+          limit 1`,
+        [containerId, s(upload.sha256), input.sourceCommit]
+      )
+      const existingBuild = existing.rows[0] as Row | undefined
+      if (existingBuild) {
+        const deploymentRows = await client.query(
+          'select * from plane_container_deployments where deployment_id=$1',
+          [s(existingBuild.deployment_id)]
+        )
+        await client.query('commit')
+        return {
+          deployment: deploymentRows.rows[0] as Row,
+          build: existingBuild,
+          upload,
+          replayed: true,
+        }
+      }
+    }
+
+    // Quota admission is per team, not per app: serialize it so two
+    // concurrent enqueues cannot both observe the last free slot. Supersede
+    // first so a replacement for the same app never consumes an extra slot.
+    await lockTeamBuildQuota(client, team)
+    const superseded = await client.query(
+      `update plane_image_builds
+          set status='SUPERSEDED', finished_at=now(), updated_at=now()
+        where container_id=$1 and status='QUEUED'
+        returning build_id, deployment_id`,
+      [containerId]
+    )
+    const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
+    if (supersededDeploymentIds.length > 0) {
+      await client.query(
+        `update plane_container_deployments
+            set status='SUPERSEDED', finished_at=coalesce(finished_at, now()),
+                spec=coalesce(spec, $2::jsonb)
+          where deployment_id = any($1::text[]) and status='BUILDING'`,
+        [supersededDeploymentIds, row.spec == null ? null : JSON.stringify(row.spec)]
+      )
+    }
+    await assertBuildEnqueueQuota(client, team, estimateBuildMinutes(Number(upload.bytes)))
+
+    const deploymentId = newDeploymentId()
+    const buildId = newBuildId()
+    await client.query(
+      `insert into plane_container_deployments
+         (deployment_id, container_id, spec, cause, created_by, status, source, source_ref, source_commit)
+       values ($1,$2,null,'DEPLOY',$3,'BUILDING',$4,$5,$6)`,
+      [
+        deploymentId,
+        containerId,
+        input.createdBy,
+        input.sourceKind,
+        s(upload.sha256),
+        input.sourceCommit,
+      ]
+    )
+    const buildRows = await client.query(
+      `insert into plane_image_builds
+         (build_id, team_id, cell_id, container_id, deployment_id,
+          strategy, strategy_version, dockerfile_path, target, build_args,
+          source_kind, source_ref, source_commit, source_bytes, status)
+       values ($1,$2,$3,$4,$5,'dockerfile',$6,$7,$8,$9,$10,$11,$12,$13,'QUEUED')
+       returning *`,
+      [
+        buildId,
+        team,
+        cell,
+        containerId,
+        deploymentId,
+        DOCKERFILE_STRATEGY_VERSION,
+        input.dockerfile,
+        input.target,
+        JSON.stringify(input.buildArgs),
+        input.sourceKind,
+        s(upload.sha256),
+        input.sourceCommit,
+        Number(upload.bytes),
+      ]
+    )
+    const deploymentRows = await client.query(
+      `update plane_container_deployments
+          set build_id=$2
+        where deployment_id=$1
+        returning *`,
+      [deploymentId, buildId]
+    )
+    const uploadRowsUpdated = await client.query(
+      `update plane_container_uploads
+          set used_at=now(),
+              expires_at=greatest(
+                expires_at,
+                now() + ($2::bigint * interval '1 millisecond')
+              )
+        where upload_id=$1
+        returning upload_id, sha256, bytes, expires_at`,
+      [input.uploadId, CONTAINER_UPLOAD_BUILD_GRACE_MS]
+    )
+    await writeAudit(client, c, {
+      teamId: team,
+      action: 'container.build.enqueue',
+      targetKind: 'container.build',
+      targetId: buildId,
+      ...(input.auditActor ? { actor: input.auditActor } : {}),
+      detail: {
+        containerId,
+        containerName: name,
+        deploymentId,
+        buildId,
+        uploadId: input.uploadId,
+        sha256: s(upload.sha256),
+        bytes: Number(upload.bytes),
+        strategy: 'dockerfile',
+        strategyVersion: DOCKERFILE_STRATEGY_VERSION,
+        dockerfilePath: input.dockerfile,
+        target: input.target,
+        buildArgCount: Object.keys(input.buildArgs).length,
+        supersededBuildIds: superseded.rows.map((build) => s(build.build_id)),
+        ...(input.sourceKind === 'github'
+          ? { sourceKind: 'github', commitSha: input.sourceCommit }
+          : {}),
+      },
+    })
+    const outcome: EnqueueContainerBuildOutcome = {
+      deployment: deploymentRows.rows[0] as Row,
+      build: buildRows.rows[0] as Row,
+      upload: uploadRowsUpdated.rows[0] as Row,
+      replayed: false,
+    }
+    await client.query('commit')
+    return outcome
+  } catch (error) {
+    await client.query('rollback').catch(() => undefined)
+    throw error
+  } finally {
+    client.release()
+  }
 }
 
 export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
@@ -1567,164 +1792,23 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
   })
 
   async function deployFromUpload(c: Context, source: ContainerUploadBuildSourceInput) {
-    if (deps.imageBuilds?.enabled !== true) {
-      throw new OfControlError(
-        409,
-        'Image builds are disabled on this control plane',
-        'OF_IMAGE_BUILDS_DISABLED'
-      )
-    }
     const {
       cellId: cell,
       teamId: team,
       name,
     } = c.req.param() as { cellId: string; teamId: string; name: string }
-    const client = await deps.pool.connect()
-    let outcome: { deployment: Row; build: Row; upload: Row } | null = null
-    try {
-      await client.query('begin')
-      await containerLock(team, cell, name)(client)
-      await assertCapability(client, cell)
-      const row = await loadContainer(client, team, cell, name, true)
-      const containerId = s(row.container_id)
-
-      if (!CONTAINER_UPLOAD_ID_SHAPE.test(source.upload)) {
-        throw new OfControlError(
-          404,
-          'Build context upload not found',
-          'OF_BUILD_CONTEXT_NOT_FOUND'
-        )
-      }
-      const uploadRows = await client.query(
-        `select upload_id, sha256, bytes, storage_key, status, expires_at
-           from plane_container_uploads
-          where upload_id=$1 and team_id=$2 and cell_id=$3 and container_name=$4
-          for update`,
-        [source.upload, team, cell, name]
-      )
-      const upload = uploadRows.rows[0] as Row | undefined
-      if (!upload) {
-        throw new OfControlError(
-          404,
-          'Build context upload not found',
-          'OF_BUILD_CONTEXT_NOT_FOUND'
-        )
-      }
-      if (
-        s(upload.status) === 'EXPIRED' ||
-        new Date(String(upload.expires_at)).getTime() <= Date.now()
-      ) {
-        throw new OfControlError(
-          410,
-          'Build context upload has expired',
-          'OF_BUILD_CONTEXT_EXPIRED'
-        )
-      }
-
-      // Quota admission is per team, not per app: serialize it so two
-      // concurrent enqueues cannot both observe the last free slot. Supersede
-      // first so a replacement for the same app never consumes an extra slot.
-      await lockTeamBuildQuota(client, team)
-      const superseded = await client.query(
-        `update plane_image_builds
-            set status='SUPERSEDED', finished_at=now(), updated_at=now()
-          where container_id=$1 and status='QUEUED'
-          returning build_id, deployment_id`,
-        [containerId]
-      )
-      const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
-      if (supersededDeploymentIds.length > 0) {
-        await client.query(
-          `update plane_container_deployments
-              set status='SUPERSEDED', finished_at=coalesce(finished_at, now()),
-                  spec=coalesce(spec, $2::jsonb)
-            where deployment_id = any($1::text[]) and status='BUILDING'`,
-          [supersededDeploymentIds, row.spec == null ? null : JSON.stringify(row.spec)]
-        )
-      }
-      await assertBuildEnqueueQuota(client, team, estimateBuildMinutes(Number(upload.bytes)))
-
-      const deploymentId = newDeploymentId()
-      const buildId = newBuildId()
-      await client.query(
-        `insert into plane_container_deployments
-           (deployment_id, container_id, spec, cause, created_by, status, source, source_ref)
-         values ($1,$2,null,'DEPLOY',$3,'BUILDING','upload',$4)`,
-        [deploymentId, containerId, actorOf(c), s(upload.sha256)]
-      )
-      const buildRows = await client.query(
-        `insert into plane_image_builds
-           (build_id, team_id, cell_id, container_id, deployment_id,
-            strategy, strategy_version, dockerfile_path, target, build_args,
-            source_kind, source_ref, source_bytes, status)
-         values ($1,$2,$3,$4,$5,'dockerfile',$6,$7,$8,$9,'upload',$10,$11,'QUEUED')
-         returning *`,
-        [
-          buildId,
-          team,
-          cell,
-          containerId,
-          deploymentId,
-          DOCKERFILE_STRATEGY_VERSION,
-          source.dockerfile,
-          source.target ?? null,
-          JSON.stringify(source.buildArgs),
-          s(upload.sha256),
-          Number(upload.bytes),
-        ]
-      )
-      const deploymentRows = await client.query(
-        `update plane_container_deployments
-            set build_id=$2
-          where deployment_id=$1
-          returning *`,
-        [deploymentId, buildId]
-      )
-      const uploadRowsUpdated = await client.query(
-        `update plane_container_uploads
-            set used_at=now(),
-                expires_at=greatest(
-                  expires_at,
-                  now() + ($2::bigint * interval '1 millisecond')
-                )
-          where upload_id=$1
-          returning upload_id, sha256, bytes, expires_at`,
-        [source.upload, CONTAINER_UPLOAD_BUILD_GRACE_MS]
-      )
-      await writeAudit(client, c, {
-        teamId: team,
-        action: 'container.build.enqueue',
-        targetKind: 'container.build',
-        targetId: buildId,
-        detail: {
-          containerId,
-          containerName: name,
-          deploymentId,
-          buildId,
-          uploadId: source.upload,
-          sha256: s(upload.sha256),
-          bytes: Number(upload.bytes),
-          strategy: 'dockerfile',
-          strategyVersion: DOCKERFILE_STRATEGY_VERSION,
-          dockerfilePath: source.dockerfile,
-          target: source.target ?? null,
-          buildArgCount: Object.keys(source.buildArgs).length,
-          supersededBuildIds: superseded.rows.map((build) => s(build.build_id)),
-        },
-      })
-      outcome = {
-        deployment: deploymentRows.rows[0] as Row,
-        build: buildRows.rows[0] as Row,
-        upload: uploadRowsUpdated.rows[0] as Row,
-      }
-      await client.query('commit')
-    } catch (error) {
-      await client.query('rollback').catch(() => undefined)
-      throw error
-    } finally {
-      client.release()
-    }
-    if (!outcome) throw new OfControlError(500, 'Image build enqueue did not round-trip')
+    const outcome = await enqueueContainerBuild(deps, c, {
+      team,
+      cell,
+      name,
+      uploadId: source.upload,
+      sourceKind: 'upload',
+      sourceCommit: null,
+      dockerfile: source.dockerfile,
+      target: source.target ?? null,
+      buildArgs: source.buildArgs,
+      createdBy: actorOf(c),
+    })
     const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     const build = outcome.build
     return {
@@ -1740,6 +1824,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
         buildArgs: (build.build_args as Record<string, string> | null) ?? {},
         sourceKind: s(build.source_kind),
         sourceRef: s(build.source_ref),
+        sourceCommit: build.source_commit == null ? null : s(build.source_commit),
         sourceBytes: Number(build.source_bytes),
         expiresAt: iso(outcome.upload.expires_at),
       },

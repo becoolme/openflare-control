@@ -18,6 +18,8 @@ import {
   DEFAULT_CONTAINER_UPLOAD_STORAGE_BYTES,
   DEFAULT_CONTAINER_UPLOAD_TTL_MS,
 } from '../containerUploadStore.js'
+import type { Context } from 'hono'
+import type { AuditActor } from '../audit.js'
 import { type AdminDeps, iso, parse, requireTeam, s, withAdvisoryLocks } from './context.js'
 import { writeAudit } from './standaloneContainers.js'
 
@@ -34,11 +36,11 @@ function mapUpload(row: UploadRow) {
   }
 }
 
-function uploadsEnabled(deps: AdminDeps): boolean {
+export function uploadsEnabled(deps: AdminDeps): boolean {
   return deps.imageBuilds?.enabled === true
 }
 
-function uploadSettings(deps: AdminDeps) {
+export function uploadSettings(deps: AdminDeps) {
   return {
     maxBytes: deps.imageBuilds?.uploadMaxBytes ?? DEFAULT_CONTAINER_UPLOAD_MAX_BYTES,
     ttlMs: deps.imageBuilds?.uploadTtlMs ?? DEFAULT_CONTAINER_UPLOAD_TTL_MS,
@@ -46,7 +48,7 @@ function uploadSettings(deps: AdminDeps) {
   }
 }
 
-function assertUploadsEnabled(deps: AdminDeps): void {
+export function assertUploadsEnabled(deps: AdminDeps): void {
   if (!uploadsEnabled(deps)) {
     throw new OfControlError(
       409,
@@ -56,7 +58,7 @@ function assertUploadsEnabled(deps: AdminDeps): void {
   }
 }
 
-function assertGzipContentType(header: string | undefined): void {
+export function assertGzipContentType(header: string | undefined): void {
   const mediaType = (header ?? '').split(';', 1)[0]?.trim().toLowerCase()
   if (mediaType !== 'application/gzip') {
     throw new OfControlError(
@@ -119,6 +121,126 @@ async function assertUploadQuota(
   }
 }
 
+export interface StoreContainerUploadInput {
+  team: string
+  cell: string
+  name: string
+  body: Readable
+  auditActor?: AuditActor
+  auditDetailExtra?: Record<string, unknown>
+}
+
+/**
+ * Stream one compressed context into the build-context store and record its
+ * upload row: byte cap enforced while streaming, same-digest READY rows are
+ * replayed idempotently, expired same-digest rows are replaced, the team
+ * upload quota is serialized under the per-team advisory lock, and the
+ * intake is audited. Shared by the user upload endpoint and the internal
+ * git-runner context intake; callers own their feature-flag, content-type,
+ * declared-length and empty-body prechecks.
+ */
+export async function storeContainerUpload(
+  deps: AdminDeps,
+  c: Context,
+  input: StoreContainerUploadInput
+): Promise<UploadRow> {
+  const store = deps.containerUploadStore
+  if (!store) {
+    throw new OfControlError(
+      503,
+      'Container upload object store is not configured',
+      'OF_BUILD_CONTEXT_STORE_UNAVAILABLE'
+    )
+  }
+  const { team, cell, name } = input
+  const settings = uploadSettings(deps)
+  const uploadId = newUploadId()
+  const cleanup = new Set<string>()
+  let row: UploadRow | null = null
+  let stored: { sha256: string; bytes: number } | null = null
+  let keepStored = false
+  let idempotentReplay = false
+
+  try {
+    let storedResult: { sha256: string; bytes: number }
+    try {
+      storedResult = await store.putStream(uploadId, input.body, settings.maxBytes)
+    } catch (error) {
+      if (error instanceof ContainerUploadTooLargeError) {
+        throw new OfControlError(
+          413,
+          `Build context exceeds the ${settings.maxBytes}-byte compressed upload limit`,
+          'OF_BUILD_CONTEXT_TOO_LARGE'
+        )
+      }
+      throw error
+    }
+    stored = storedResult
+    const digest = storedResult.sha256
+    const expiresAt = new Date(Date.now() + settings.ttlMs)
+    await withAdvisoryLocks(deps, [`plane-container-uploads:${team}`], async (client) => {
+      await client.query('begin')
+      try {
+        for (const expired of await expiredReadyUploads(client, team, cell, name, digest)) {
+          cleanup.add(s(expired.storage_key))
+        }
+        const existing = await client.query(
+          `select upload_id, sha256, bytes, expires_at, storage_key
+             from plane_container_uploads
+            where team_id=$1 and cell_id=$2 and container_name=$3 and sha256=$4
+              and status='READY' and expires_at > now()
+            order by expires_at desc, upload_id desc
+            limit 1
+            for update`,
+          [team, cell, name, digest]
+        )
+        if (existing.rows[0]) {
+          row = existing.rows[0] as UploadRow
+          idempotentReplay = true
+        } else {
+          await assertUploadQuota(client, team, storedResult.bytes, settings.storageBytes)
+          const inserted = await client.query(
+            `insert into plane_container_uploads
+               (upload_id, team_id, cell_id, container_name, sha256, bytes, storage_key, expires_at)
+             values ($1,$2,$3,$4,$5,$6,$7,$8)
+             returning upload_id, sha256, bytes, expires_at, storage_key`,
+            [uploadId, team, cell, name, digest, storedResult.bytes, uploadId, expiresAt]
+          )
+          row = inserted.rows[0] as UploadRow
+          keepStored = true
+        }
+        await writeAudit(client, c, {
+          teamId: team,
+          action: 'container.upload.create',
+          targetKind: 'container.upload',
+          targetId: s(row.upload_id),
+          ...(input.auditActor ? { actor: input.auditActor } : {}),
+          detail: {
+            containerName: name,
+            sha256: digest,
+            bytes: storedResult.bytes,
+            expiresAt: iso(row.expires_at),
+            ...(idempotentReplay ? { idempotentReplay: true } : {}),
+            ...(input.auditDetailExtra ?? {}),
+          },
+        })
+        await client.query('commit')
+      } catch (error) {
+        await client.query('rollback').catch(() => undefined)
+        throw error
+      }
+    })
+  } catch (error) {
+    if (stored && !keepStored) await store.delete(uploadId)
+    throw error
+  }
+
+  if (!row || !stored) throw new OfControlError(500, 'Container upload did not round-trip')
+  if (!keepStored) await store.delete(uploadId)
+  for (const key of cleanup) await store.delete(key)
+  return row
+}
+
 export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
   // Read-only build availability. The console uses it to explain the upload
   // CLI command on New app, and a client can read the limits before it packs
@@ -163,92 +285,12 @@ export function registerContainerUploads(app: Hono, deps: AdminDeps): void {
       throw new OfControlError(400, 'Build context upload body is empty', 'OF_BUILD_CONTEXT_EMPTY')
     }
 
-    const uploadId = newUploadId()
-    const cleanup = new Set<string>()
-    let row: UploadRow | null = null
-    let stored: { sha256: string; bytes: number } | null = null
-    let keepStored = false
-    let idempotentReplay = false
-
-    try {
-      let storedResult: { sha256: string; bytes: number }
-      try {
-        storedResult = await store.putStream(
-          uploadId,
-          Readable.fromWeb(c.req.raw.body as never),
-          settings.maxBytes
-        )
-      } catch (error) {
-        if (error instanceof ContainerUploadTooLargeError) {
-          throw new OfControlError(
-            413,
-            `Build context exceeds the ${settings.maxBytes}-byte compressed upload limit`,
-            'OF_BUILD_CONTEXT_TOO_LARGE'
-          )
-        }
-        throw error
-      }
-      stored = storedResult
-      const digest = storedResult.sha256
-      const expiresAt = new Date(Date.now() + settings.ttlMs)
-      await withAdvisoryLocks(deps, [`plane-container-uploads:${team}`], async (client) => {
-        await client.query('begin')
-        try {
-          for (const expired of await expiredReadyUploads(client, team, cell, name, digest)) {
-            cleanup.add(s(expired.storage_key))
-          }
-          const existing = await client.query(
-            `select upload_id, sha256, bytes, expires_at, storage_key
-               from plane_container_uploads
-              where team_id=$1 and cell_id=$2 and container_name=$3 and sha256=$4
-                and status='READY' and expires_at > now()
-              order by expires_at desc, upload_id desc
-              limit 1
-              for update`,
-            [team, cell, name, digest]
-          )
-          if (existing.rows[0]) {
-            row = existing.rows[0] as UploadRow
-            idempotentReplay = true
-          } else {
-            await assertUploadQuota(client, team, storedResult.bytes, settings.storageBytes)
-            const inserted = await client.query(
-              `insert into plane_container_uploads
-                 (upload_id, team_id, cell_id, container_name, sha256, bytes, storage_key, expires_at)
-               values ($1,$2,$3,$4,$5,$6,$7,$8)
-               returning upload_id, sha256, bytes, expires_at, storage_key`,
-              [uploadId, team, cell, name, digest, storedResult.bytes, uploadId, expiresAt]
-            )
-            row = inserted.rows[0] as UploadRow
-            keepStored = true
-          }
-          await writeAudit(client, c, {
-            teamId: team,
-            action: 'container.upload.create',
-            targetKind: 'container.upload',
-            targetId: s(row.upload_id),
-            detail: {
-              containerName: name,
-              sha256: digest,
-              bytes: storedResult.bytes,
-              expiresAt: iso(row.expires_at),
-              ...(idempotentReplay ? { idempotentReplay: true } : {}),
-            },
-          })
-          await client.query('commit')
-        } catch (error) {
-          await client.query('rollback').catch(() => undefined)
-          throw error
-        }
-      })
-    } catch (error) {
-      if (stored && !keepStored) await store.delete(uploadId)
-      throw error
-    }
-
-    if (!row || !stored) throw new OfControlError(500, 'Container upload did not round-trip')
-    if (!keepStored) await store.delete(uploadId)
-    for (const key of cleanup) await store.delete(key)
+    const row = await storeContainerUpload(deps, c, {
+      team,
+      cell,
+      name,
+      body: Readable.fromWeb(c.req.raw.body as never),
+    })
     return c.json({ data: mapUpload(row) }, 201)
   })
 
