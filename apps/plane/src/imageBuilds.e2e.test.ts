@@ -16,6 +16,7 @@ import { testMetricsStore } from './metrics/testing.js'
 import { sampleImageBuildQueue } from './metrics/imageBuilds.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
+import { jsonbTextByteLength } from './jsonbText.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -1410,6 +1411,87 @@ maybe('internal image-build runner queue e2e', () => {
     expect(stored.rows[0].stdout).not.toContain(PUSH_PASSWORD)
     expect(stored.rows[0].stdout).not.toContain(encoded)
     expect(stored.rows[0].stdout).toContain('[redacted]')
+  })
+
+  it('re-derives attempt redaction material on a plane instance that did not serve the claim', async () => {
+    await uploadAndEnqueue('replica-redaction')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    // A separate app instance shares the database and the configured keys but
+    // none of the first process's memory, like a restarted pod or a second
+    // replica serving the runner's next request.
+    const replica = makeApp(true)
+    const logged = await runnerCall(
+      'PUT',
+      `/api/internal/image-builds/jobs/${job.buildId}/logs/prepare`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        stdout: `registry login ${PUSH_USER} ${PUSH_PASSWORD}`,
+        stderr: 'prepare output',
+        truncated: false,
+      },
+      replica
+    )
+    expect(logged.status).toBe(200)
+    const stored = await pool.query(
+      'select stdout, stderr from plane_build_stage_logs where build_id=$1 and attempt=$2 and stage=$3',
+      [job.buildId, job.attempt, 'prepare']
+    )
+    expect(stored.rows[0].stdout).not.toContain(PUSH_PASSWORD)
+    expect(stored.rows[0].stdout).not.toContain(PUSH_USER)
+    expect(stored.rows[0].stdout).toContain('[redacted]')
+  })
+
+  it('rejects metadata by its jsonb column size before the database constraint', async () => {
+    await uploadAndEnqueue('metadata-limit')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    // Compact JSON stays under the documented limit, but jsonb's text form
+    // adds a space after each separator and crosses it. The old check let this
+    // reach the column CHECK and answer 500.
+    const metadata = {
+      blobs: Array.from({ length: 50 }, () =>
+        Array.from({ length: 50 }, () => Array.from({ length: 2 }, () => 0))
+      ),
+    }
+    const encoded = JSON.stringify(metadata)
+    const columnBytes = Number(
+      (await pool.query('select octet_length($1::jsonb::text) as n', [encoded])).rows[0].n
+    )
+    expect(Buffer.byteLength(encoded, 'utf8')).toBeLessThan(16 * 1024)
+    expect(columnBytes).toBeGreaterThan(16 * 1024)
+    expect(jsonbTextByteLength(metadata)).toBe(columnBytes)
+
+    const rejectedState = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      { runnerId: 'runner-one', attempt: job.attempt, state: 'PREPARING', metadata }
+    )
+    expect(rejectedState.status).toBe(400)
+    expect(rejectedState.body.error.message).toContain('16 KiB')
+
+    const rejectedFail = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/fail`,
+      { runnerId: 'runner-one', attempt: job.attempt, errorCode: 'BUILD_FAILED', metadata }
+    )
+    expect(rejectedFail.status).toBe(400)
+    const stored = await pool.query('select status from plane_image_builds where build_id=$1', [
+      job.buildId,
+    ])
+    expect(stored.rows[0].status).toBe('PREPARING')
+
+    // A bounded failure report still commits; the rejection was not a 500 that
+    // left the attempt waiting for lease expiry.
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      metadata: { note: 'small enough' },
+    })
+    expect(failed.status).toBe(200)
+    expect(failed.body.data.job.status).toBe('FAILED')
   })
 
   it('rejects a transition that skips the build stage', async () => {
