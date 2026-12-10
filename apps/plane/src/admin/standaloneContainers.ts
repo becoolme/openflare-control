@@ -2999,8 +2999,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             `Container is bound by worker '${s(ref.name)}'; remove the service binding first`,
             'OF_CONTAINER_REFERENCED'
           )
+        // Clear the sealed build environment with the runtime secrets: a
+        // deleted container never builds again, and the row is retained for
+        // volume retention, so its ciphertext must not linger. The revision is
+        // cleared too, so a re-created container starts from its own identity.
         await client.query(
-          `update plane_containers set deleted_at=now(), status='DELETED', updated_at=now()
+          `update plane_containers
+              set deleted_at=now(), status='DELETED',
+                  build_environment=null, build_env_revision=null, updated_at=now()
             where container_id=$1`,
           [id]
         )

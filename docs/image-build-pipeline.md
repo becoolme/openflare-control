@@ -246,6 +246,15 @@ Claim, heartbeat, complete and fail use the same fencing rules as
 `409` and cannot mutate the job. A lease that expires is requeued once, then
 failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded.
 
+Stage logs, state reports and failures are redacted with the attempt's build
+secrets and registry push credentials. That material is re-derived from
+durable state on each report — the sealed build environment is read from the
+container row and the push credentials are requested with the same claim
+inputs — so a restarted plane or another replica redacts the attempt the same
+way. Once the registry credential issuer exists it must persist a resolvable
+reference per attempt, because a re-issued credential is not necessarily the
+value the claim delivered.
+
 ### 4.4 Completion and activation
 
 `complete` is idempotent. The plane:

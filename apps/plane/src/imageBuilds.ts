@@ -32,6 +32,7 @@ import {
   secretBuildVariableNames,
   type BuildVariable,
 } from './gitBuildEnvironment.js'
+import { jsonbTextByteLength } from './jsonbText.js'
 import type { SecretsCipher } from './secretsCipher.js'
 import {
   emitImageBuildTerminals,
@@ -58,6 +59,10 @@ export const IMAGE_BUILD_MAX_ATTEMPTS = 2
 export const DEFAULT_IMAGE_BUILD_LEASE_MS = 15 * 60_000
 export const IMAGE_BUILD_STAGE_LOG_BYTES = 2 * 1024 * 1024
 export const IMAGE_BUILD_METADATA_BYTES = 16 * 1024
+/** Headroom a runner-supplied event metadata payload leaves for the fields
+ * the core adds after the request is parsed (`attempt`, the resolution
+ * summary, `errorCode`). Their longest encodings stay well below this. */
+export const IMAGE_BUILD_EVENT_METADATA_RESERVE_BYTES = 512
 /** Byte cap for the runner-reported rendered Dockerfile (mirrors the column check). */
 export const IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES = 262144
 /** Byte cap for the stored detection JSON (evidence included). */
@@ -415,8 +420,88 @@ function normalizePushCredentials(value: ImageBuildPushCredentials | null): {
   return { registry, username: value.username, password: value.password }
 }
 
+export interface ImageBuildRedactionOptions {
+  /** Re-derives the push credentials the claim delivered. */
+  pushCredentialProvider?: ImageBuildPushCredentialProvider
+  /** Decrypts the app's sealed build environment. */
+  secrets?: SecretsCipher
+}
+
+/**
+ * Redaction material for one build attempt, re-derived from durable state
+ * rather than kept in the memory of the process that served the claim.
+ *
+ * A restarted plane or a second replica serves the runner's later stage logs,
+ * state reports and failure, and it must still mask the attempt's build
+ * secrets and registry push credentials. Both sources are durable: the sealed
+ * environment is read from the container row, and the push credentials are
+ * requested from the configured provider with the same inputs the claim used.
+ * Before the first-party credential issuer lands, that provider is expected to
+ * be deterministic for one attempt; once it mints credentials, it must also
+ * persist a resolvable reference so redaction can follow the attempt.
+ *
+ * Build-secret values and push credentials are returned to the caller only;
+ * they are never written by this function.
+ */
+export async function loadImageBuildRedactionValues(
+  pool: Pool,
+  buildId: string,
+  attempt: number,
+  options: ImageBuildRedactionOptions = {}
+): Promise<string[]> {
+  const { rows } = await pool.query(
+    `select b.deployment_id, b.team_id, b.cell_id, b.container_id,
+            c.name as container_name,
+            c.build_environment as container_build_environment
+       from plane_image_builds b
+       join plane_containers c on c.container_id=b.container_id
+      where b.build_id=$1`,
+    [buildId]
+  )
+  const row = rows[0] as SqlRow | undefined
+  if (!row) return []
+  const values: string[] = []
+
+  const sealed =
+    row.container_build_environment == null ? null : text(row.container_build_environment)
+  if (sealed && options.secrets) {
+    try {
+      for (const entry of readBuildEnvironment(options.secrets, sealed)) {
+        if (entry.secret) values.push(entry.value)
+      }
+    } catch {
+      // A sealed environment that is no longer readable (key rotation, corrupt
+      // row) cannot be re-derived; keep whatever else is known and let the
+      // claim path fail the build with its typed error.
+    }
+  }
+
+  try {
+    const credentials = normalizePushCredentials(
+      await (options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider)({
+        buildId,
+        deploymentId: text(row.deployment_id),
+        teamId: text(row.team_id),
+        cellId: text(row.cell_id),
+        containerId: text(row.container_id),
+        containerName: text(row.container_name),
+        attempt,
+      })
+    )
+    if (credentials) values.push(credentials.username, credentials.password)
+  } catch {
+    // Redaction is best effort for later reports: a provider outage must not
+    // reject a runner's log or turn its failure report into a 500.
+  }
+
+  return [...new Set(values.filter((value) => value.length > 0))]
+}
+
 function assertEventMetadataSize(metadata: JsonObject): void {
-  if (Buffer.byteLength(JSON.stringify(metadata), 'utf8') > IMAGE_BUILD_METADATA_BYTES) {
+  // The column CHECK measures `octet_length(metadata::text)`. Compare against
+  // that same rendering, not compact JSON, so a near-limit payload is a typed
+  // 400 here instead of a constraint 500 at insert time.
+  if (jsonbTextByteLength(metadata) > IMAGE_BUILD_METADATA_BYTES) {
     throw new OfControlError(400, 'metadata exceeds the 16 KiB limit')
   }
 }
@@ -673,10 +758,10 @@ async function attemptView(client: PoolClient, row: SqlRow): Promise<ImageBuildA
  * running slot under the team's `buildConcurrency` (claimed builds only; the
  * queued total was already bounded at enqueue). Teams at their limit are
  * skipped, so one busy team does not hold the head of the queue.
- * Parameters: $1 max attempts, $2 default build concurrency, and $3 the team
- * when `forTeam` is set.
+ * Parameters: $1 max attempts, $2 default build concurrency, $3 the team when
+ * `forTeam` is set, and $4 the build when `forBuild` is set.
  */
-function runnableImageBuildsSql(forTeam: boolean): string {
+function runnableImageBuildsSql(forTeam: boolean, forBuild = false): string {
   return `
      from plane_image_builds b
      join plane_containers c on c.container_id=b.container_id
@@ -701,7 +786,46 @@ function runnableImageBuildsSql(forTeam: boolean): string {
            and running.status in ('PREPARING','BUILDING','PUSHING')
       )
       ${forTeam ? 'and b.team_id=$3' : ''}
+      ${forBuild ? 'and b.build_id=$4' : ''}
     order by b.created_at asc, b.build_id asc`
+}
+
+interface ImageBuildClaimCandidate {
+  buildId: string
+  deploymentId: string
+  teamId: string
+  cellId: string
+  containerId: string
+  containerName: string
+  /** The attempt this claim would create. */
+  attempt: number
+}
+
+/**
+ * Read the next runnable build's coordinates without locking. The claim
+ * re-reads them under `FOR UPDATE`; this unlocked pass exists so the push
+ * credential provider can be called before the transaction takes the team
+ * quota lock or a build row lock.
+ */
+async function scanImageBuildClaimCandidate(pool: Pool): Promise<ImageBuildClaimCandidate | null> {
+  const selected = await pool.query(
+    `select b.build_id, b.deployment_id, b.team_id, b.cell_id, b.container_id,
+            b.attempt_count, c.name as container_name
+       ${runnableImageBuildsSql(false)}
+      limit 1`,
+    [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY]
+  )
+  const row = selected.rows[0] as SqlRow | undefined
+  if (!row) return null
+  return {
+    buildId: text(row.build_id),
+    deploymentId: text(row.deployment_id),
+    teamId: text(row.team_id),
+    cellId: text(row.cell_id),
+    containerId: text(row.container_id),
+    containerName: text(row.container_name),
+    attempt: Number(row.attempt_count) + 1,
+  }
 }
 
 export const BUILD_ENV_UNREADABLE_CODE = 'OF_BUILD_ENV_UNREADABLE'
@@ -714,9 +838,11 @@ const SKIPPED_UNREADABLE = Symbol('skipped-unclaimable-build')
 const CLAIM_MAX_UNREADABLE_SKIPS = 8
 
 /**
- * Atomically claim the oldest runnable queued image build. The queue scan uses
- * FOR UPDATE SKIP LOCKED; a missing push credential provider result leaves the
- * row queued and returns null, so the default installation fails closed.
+ * Atomically claim the oldest runnable queued image build. Registry
+ * credentials are fetched before the transaction opens, then the row is
+ * re-read with FOR UPDATE SKIP LOCKED and the attempt is re-checked. A missing
+ * push credential provider result leaves the row queued and returns null, so
+ * the default installation fails closed.
  */
 export async function claimNextImageBuild(
   pool: Pool,
@@ -739,35 +865,59 @@ export async function claimNextImageBuild(
   const provider = options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider
   // Each attempt is its own transaction, so each gets its own collector:
   // terminal metrics are emitted only after that transaction commits.
-  const execute = (
+  const execute = async (
     terminal: TerminalCollector
-  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> =>
-    inTransaction(pool, async (client) => {
+  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> => {
+    // Requeue or fail expired leases before the unlocked scan, so a freshly
+    // expired attempt is visible to the candidate query. The claim transaction
+    // repeats this under its locks; the second pass is a no-op.
+    const expired: TerminalCollector = []
+    await inTransaction(pool, (client) => expireImageBuildLeasesWithClient(client, expired))
+    emitImageBuildTerminals(options.metrics, expired)
+
+    // Resolve the next candidate and its registry credentials before opening a
+    // transaction. The provider may call another service, so it must not run
+    // while the claim holds the team quota lock or a build row lock.
+    const candidate = await scanImageBuildClaimCandidate(pool)
+    if (!candidate) return null
+    const credentials = normalizePushCredentials(
+      await provider({
+        buildId: candidate.buildId,
+        deploymentId: candidate.deploymentId,
+        teamId: candidate.teamId,
+        cellId: candidate.cellId,
+        containerId: candidate.containerId,
+        containerName: candidate.containerName,
+        attempt: candidate.attempt,
+      })
+    )
+    // No registry credential means no claim. The row is left untouched and
+    // stays QUEUED rather than being leased to a runner that could never
+    // finish the push.
+    if (!credentials) return null
+
+    return inTransaction(pool, async (client) => {
       await expireImageBuildLeasesWithClient(client, terminal)
-      // Pick the team first without locking rows, then take that team's build
-      // quota lock before locking any build row. Enqueue takes the same lock
-      // and then supersedes queued rows, so holding a row lock while waiting
-      // for the team lock could deadlock. Under the lock, the running-build
-      // count below is current, so concurrent claims for one team cannot
-      // exceed its `buildConcurrency`.
-      const candidate = await client.query(
-        `select b.team_id ${runnableImageBuildsSql(false)} limit 1`,
-        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY]
-      )
-      const candidateTeam = candidate.rows[0]?.team_id as string | undefined
-      if (!candidateTeam) return null
-      await lockTeamBuildQuota(client, candidateTeam)
+      // Take that team's build quota lock before locking any build row.
+      // Enqueue takes the same lock and then supersedes queued rows, so
+      // holding a row lock while waiting for the team lock could deadlock.
+      // Under the lock, the running-build count below is current, so
+      // concurrent claims for one team cannot exceed its `buildConcurrency`.
+      await lockTeamBuildQuota(client, candidate.teamId)
       const selected = await client.query(
         `select b.*, c.name as container_name, c.cluster_id as container_cell_id,
                 c.build_environment as container_build_environment,
                 u.expires_at as context_expires_at
-           ${runnableImageBuildsSql(true)}
+           ${runnableImageBuildsSql(true, true)}
           limit 1
           for update of b skip locked`,
-        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY, candidateTeam]
+        [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY, candidate.teamId, candidate.buildId]
       )
       const row = selected.rows[0] as SqlRow | undefined
-      if (!row) return null
+      // The build was claimed, requeued, or deleted after the unlocked scan.
+      // Do not lease it with credentials minted for a different attempt;
+      // the runner's next claim re-derives them.
+      if (!row || Number(row.attempt_count) + 1 !== candidate.attempt) return null
 
       // Decrypt the app's sealed build environment for this claim only. The
       // values live on the container row (never the job row) and travel in
@@ -829,22 +979,8 @@ export async function claimNextImageBuild(
       const teamId = text(row.team_id)
       const cellId = text(row.cell_id)
       const containerName = text(row.container_name)
+      // Equal to `candidate.attempt`, checked above.
       const attempt = Number(row.attempt_count) + 1
-      const credentials = normalizePushCredentials(
-        await provider({
-          buildId,
-          deploymentId,
-          teamId,
-          cellId,
-          containerId: text(row.container_id),
-          containerName,
-          attempt,
-        })
-      )
-      // No registry credential means no claim. Because this transaction has not
-      // updated the row, the job remains QUEUED rather than being leased to a
-      // runner that could never finish the push.
-      if (!credentials) return null
 
       const updated = await client.query(
         `update plane_image_builds
@@ -903,6 +1039,7 @@ export async function claimNextImageBuild(
         heartbeatIntervalMs: Math.floor(leaseMs / 5),
       }
     })
+  }
   try {
     // A build failed at claim (unreadable sealed environment or a build
     // argument colliding with a secret) commits on its own,
