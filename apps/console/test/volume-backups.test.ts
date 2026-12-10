@@ -559,6 +559,46 @@ describe('backups page tabs', () => {
     expect(w.text()).toContain('Back up now')
   })
 
+  it('polls backups only while a job is active', async () => {
+    vi.useFakeTimers()
+    let backupFetches = 0
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/backups') {
+        backupFetches += 1
+        return {
+          backups:
+            backupFetches === 1
+              ? [
+                  {
+                    id: 'backup-1',
+                    kind: 'manual',
+                    status: 'running',
+                    requestedAt: null,
+                    finishedAt: null,
+                    artifactFile: null,
+                    artifactBytes: null,
+                    artifactSha256: null,
+                    uploads: [],
+                    error: null,
+                  },
+                ]
+              : [],
+        }
+      }
+      return { destinations: [] }
+    })
+    page()
+    await flushPromises()
+    expect(backupFetches).toBe(1)
+    await vi.advanceTimersByTimeAsync(3000)
+    await flushPromises()
+    expect(backupFetches).toBe(2)
+    await vi.advanceTimersByTimeAsync(9000)
+    await flushPromises()
+    expect(backupFetches).toBe(2)
+    vi.useRealTimers()
+  })
+
   it('switches to the apps tab from ?tab=apps', async () => {
     route.query = { tab: 'apps' }
     api.mockResolvedValue({ backups: [], destinations: [] })

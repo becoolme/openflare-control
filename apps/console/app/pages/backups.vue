@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useVisiblePolling } from '~/composables/useVisiblePolling'
 definePageMeta({
   nav: 'Backups',
   crumbs: () => [{ label: 'backups' }],
@@ -39,18 +40,11 @@ const { data, pending, error, refresh } = useLazyAsyncData('backups', () =>
 const backups = computed(() => data.value?.backups ?? [])
 
 // While any job is active the page polls — backup progress should appear
-// without a manual refresh.
-let pollTimer: ReturnType<typeof setInterval> | null = null
-onMounted(() => {
-  pollTimer = setInterval(() => {
-    if (backups.value.some((b) => b.status === 'pending' || b.status === 'running')) {
-      void refresh()
-    }
-  }, 3000)
-})
-onUnmounted(() => {
-  if (pollTimer) clearInterval(pollTimer)
-})
+// without a manual refresh. Hidden or finished job lists do not poll.
+const backupsActive = computed(() =>
+  backups.value.some((b) => b.status === 'pending' || b.status === 'running')
+)
+useVisiblePolling(() => refresh(), 3000, backupsActive)
 
 const fmtDate = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
 const fmtBytes = (n: number | null) => {
