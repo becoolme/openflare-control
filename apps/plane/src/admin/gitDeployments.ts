@@ -6,7 +6,12 @@ import {
   storeContainerUpload,
   uploadSettings,
 } from './containerUploads.js'
-import { containerUploadBuildSourceInput, enqueueContainerBuild } from './standaloneContainers.js'
+import {
+  containerUploadBuildSourceInput,
+  enqueueContainerBuild,
+  mapContainerBuild,
+} from './standaloneContainers.js'
+import { appBuildOverridesSchema, appBuildStrategyPreferenceSchema } from '../appBuildSchemas.js'
 import { containerName } from '../containerSpec.js'
 import { readDeploymentCommitStatuses, registerGitCommitStatuses } from './gitCommitStatuses.js'
 import { gitWorkerScope, registerGitBuildEnvironment } from './gitBuildEnvironment.js'
@@ -15,6 +20,7 @@ import { randomBytes } from 'node:crypto'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { isValidChangedFilesWatchPath, OfControlError } from 'openflare-control'
+import type { AppBuildOverrides } from 'openflare-app-build'
 import {
   GIT_DEPLOYMENT_PROGRESS_STATUSES,
   GIT_DEPLOYMENT_STATUSES,
@@ -339,6 +345,8 @@ const gitBuildHandoffBody = z
     dockerfile: z.string().optional(),
     target: z.string().optional(),
     buildArgs: z.record(z.string(), z.unknown()).optional(),
+    strategy: appBuildStrategyPreferenceSchema.optional(),
+    overrides: appBuildOverridesSchema.optional(),
     runnerId: runnerId.optional(),
   })
   .strict()
@@ -410,6 +418,8 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
       ...(body.dockerfile !== undefined ? { dockerfile: body.dockerfile } : {}),
       ...(body.target !== undefined ? { target: body.target } : {}),
       ...(body.buildArgs !== undefined ? { buildArgs: body.buildArgs } : {}),
+      ...(body.strategy !== undefined ? { strategy: body.strategy } : {}),
+      ...(body.overrides !== undefined ? { overrides: body.overrides } : {}),
     })
     const runnerIdValue = body.runnerId ?? c.req.header('x-git-runner-id') ?? ''
     const outcome = await enqueueContainerBuild(deps, c, {
@@ -422,6 +432,8 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
       dockerfile: source.dockerfile,
       target: source.target ?? null,
       buildArgs: source.buildArgs,
+      strategyPreference: source.strategy,
+      overrides: (source.overrides ?? null) as AppBuildOverrides | null,
       createdBy: runnerIdValue ? `git_runner:${runnerIdValue}` : 'git_runner',
       auditActor: { kind: 'git_runner', id: runnerIdValue },
     })
@@ -430,17 +442,7 @@ function registerGitBuildContexts(app: Hono, deps: AdminDeps): void {
       {
         data: {
           deploymentId: s(outcome.deployment.deployment_id),
-          buildId: s(build.build_id),
-          status: s(build.status),
-          strategy: s(build.strategy),
-          strategyVersion: s(build.strategy_version),
-          dockerfilePath: s(build.dockerfile_path),
-          target: build.target == null ? null : s(build.target),
-          buildArgs: (build.build_args as Record<string, string> | null) ?? {},
-          sourceKind: s(build.source_kind),
-          sourceRef: s(build.source_ref),
-          sourceCommit: build.source_commit == null ? null : s(build.source_commit),
-          sourceBytes: Number(build.source_bytes),
+          ...mapContainerBuild(build),
           expiresAt: iso(outcome.upload.expires_at),
           replayed: outcome.replayed,
         },

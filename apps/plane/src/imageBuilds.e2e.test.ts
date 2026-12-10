@@ -135,7 +135,7 @@ maybe('internal image-build runner queue e2e', () => {
     return res.body.data
   }
 
-  async function uploadAndEnqueue(name: string) {
+  async function uploadAndEnqueue(name: string, source: Record<string, unknown> = {}) {
     const created = await createContainer(name)
     const bytes = contextBytes(name)
     const sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -152,6 +152,8 @@ maybe('internal image-build runner queue e2e', () => {
         dockerfile: 'docker/Dockerfile.web',
         target: 'production',
         buildArgs: { NODE_ENV: 'production' },
+        strategy: 'dockerfile',
+        ...source,
       },
     })
     expect(deployed.status).toBe(202)
@@ -724,6 +726,245 @@ maybe('internal image-build runner queue e2e', () => {
     )
     expect(skipped.status).toBe(409)
     expect(skipped.body.error.code).toBe('OF_BUILD_STATE_INVALID')
+  })
+
+  it('carries strategy and overrides in the claim and stores the reported resolution', async () => {
+    const fixture = await uploadAndEnqueue('generated-flow', {
+      strategy: 'generated',
+      overrides: {
+        framework: 'next',
+        install: 'pnpm install --frozen-lockfile',
+        build: 'pnpm run build',
+        start: 'pnpm start',
+        outputDir: '.next',
+        port: 3000,
+        runtimeVersion: '22',
+      },
+    })
+    expect(fixture.build).toMatchObject({
+      strategy: 'generated',
+      strategyVersion: 'generated-v1',
+      strategyPreference: 'generated',
+      framework: 'next',
+    })
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    expect(job).toMatchObject({
+      strategy: 'generated',
+      strategyVersion: 'generated-v1',
+      strategyPreference: 'generated',
+      framework: 'next',
+      templateId: null,
+      detection: null,
+      effectiveDockerfile: null,
+      overrides: {
+        framework: 'next',
+        install: 'pnpm install --frozen-lockfile',
+        build: 'pnpm run build',
+        start: 'pnpm start',
+        outputDir: '.next',
+        port: 3000,
+        runtimeVersion: '22',
+      },
+    })
+
+    const deploymentPath = `${base}/generated-flow/deployments/${fixture.deployment.deploymentId}`
+    const tooEarly = await call(app, 'GET', `${deploymentPath}/dockerfile`)
+    expect(tooEarly.status).toBe(404)
+    expect(tooEarly.body.error.code).toBe('OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND')
+
+    // Oversized rendered Dockerfile is refused before anything is stored.
+    // Two-byte characters keep the JSON string under the zod character cap
+    // while exceeding the 256 KiB byte cap the core enforces.
+    const oversized = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'PREPARING',
+        effectiveDockerfile: 'é'.repeat(200 * 1024),
+      }
+    )
+    expect(oversized.status).toBe(413)
+    expect(oversized.body.error.code).toBe('OF_BUILD_EFFECTIVE_DOCKERFILE_TOO_LARGE')
+
+    // A detection with an out-of-range port is rejected by the core validator.
+    const badDetection = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'PREPARING',
+        detection: {
+          framework: 'next',
+          confidence: 'high',
+          evidence: ['package.json depends on next@^15'],
+          packageManager: 'pnpm',
+          packageManagerVersion: null,
+          runtimeVersion: '22',
+          install: 'pnpm install --frozen-lockfile',
+          build: 'pnpm run build',
+          start: 'pnpm start',
+          outputDir: '.next',
+          port: 99999,
+          templateId: 'next@1',
+          outputMode: 'standalone',
+          lockfile: 'pnpm-lock.yaml',
+          manifestFiles: ['package.json'],
+          hasPublicDir: false,
+        },
+      }
+    )
+    expect(badDetection.status).toBe(400)
+    expect(badDetection.body.error.code).toBe('OF_BUILD_DETECTION_INVALID')
+
+    const dockerfile = [
+      'FROM node:22-alpine AS build',
+      'RUN echo push-password-is-' + PUSH_PASSWORD,
+      'CMD ["node", "server.js"]',
+      '',
+    ].join('\n')
+    const detection = {
+      framework: 'next',
+      confidence: 'high',
+      evidence: ['package.json depends on next@^15', 'pnpm-lock.yaml present'],
+      packageManager: 'pnpm',
+      packageManagerVersion: null,
+      runtimeVersion: '22',
+      install: 'pnpm install --frozen-lockfile',
+      build: 'pnpm run build',
+      start: 'pnpm start',
+      outputDir: '.next',
+      port: 3000,
+      templateId: 'next@1',
+      outputMode: 'standalone',
+      lockfile: 'pnpm-lock.yaml',
+      manifestFiles: ['package.json', 'pnpm-lock.yaml'],
+      hasPublicDir: false,
+    }
+    const reported = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'BUILDING',
+        resolvedStrategy: 'generated',
+        detection,
+        effectiveDockerfile: dockerfile,
+      }
+    )
+    expect(reported.status).toBe(200)
+    expect(reported.body.data.job).toMatchObject({
+      status: 'BUILDING',
+      strategy: 'generated',
+      strategyVersion: 'generated-v1',
+      strategyPreference: 'generated',
+      framework: 'next',
+      templateId: 'next@1',
+      detection: { framework: 'next', templateId: 'next@1', port: 3000 },
+    })
+
+    const stored = await pool.query(
+      `select strategy, strategy_version, strategy_preference, framework, template_id,
+              detection, effective_dockerfile
+         from plane_image_builds where build_id=$1`,
+      [job.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      strategy: 'generated',
+      strategy_version: 'generated-v1',
+      strategy_preference: 'generated',
+      framework: 'next',
+      template_id: 'next@1',
+    })
+    expect(stored.rows[0].detection).toMatchObject({
+      framework: 'next',
+      evidence: ['package.json depends on next@^15', 'pnpm-lock.yaml present'],
+      templateId: 'next@1',
+    })
+    // The push credential is redacted out of the stored Dockerfile.
+    expect(stored.rows[0].effective_dockerfile).not.toContain(PUSH_PASSWORD)
+    expect(stored.rows[0].effective_dockerfile).toContain('[redacted]')
+
+    // Management APIs expose the resolution and serve the exact stored bytes.
+    const list = await call(app, 'GET', `${base}/generated-flow/deployments`)
+    expect(list.status).toBe(200)
+    const listed = list.body.data.deployments.find(
+      (d: any) => d.deploymentId === fixture.deployment.deploymentId
+    )
+    expect(listed.build).toMatchObject({
+      buildId: job.buildId,
+      strategy: 'generated',
+      framework: 'next',
+      templateId: 'next@1',
+      evidence: ['package.json depends on next@^15', 'pnpm-lock.yaml present'],
+      detection: { framework: 'next', port: 3000 },
+    })
+
+    const download = await app.request(`${deploymentPath}/dockerfile`, {
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+    })
+    expect(download.status).toBe(200)
+    expect(download.headers.get('content-type')).toContain('text/plain')
+    expect(download.headers.get('content-disposition')).toContain('attachment')
+    expect(download.headers.get('content-disposition')).toContain('Dockerfile')
+    const downloaded = await download.text()
+    expect(downloaded).toBe(stored.rows[0].effective_dockerfile)
+    expect(downloaded).not.toContain(PUSH_PASSWORD)
+
+    const missing = await call(
+      app,
+      'GET',
+      `${base}/generated-flow/deployments/dep_${'0'.repeat(20)}/dockerfile`
+    )
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('OF_DEPLOYMENT_NOT_FOUND')
+  })
+
+  it('resolves an auto build from the runner report', async () => {
+    const fixture = await uploadAndEnqueue('auto-flow', { strategy: 'auto', overrides: {} })
+    expect(fixture.build).toMatchObject({
+      strategy: 'auto',
+      strategyVersion: 'auto-v1',
+      strategyPreference: 'auto',
+    })
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job).toMatchObject({ strategy: 'auto', strategyPreference: 'auto', overrides: {} })
+
+    const reported = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'BUILDING',
+        resolvedStrategy: 'dockerfile',
+        effectiveDockerfile: 'FROM scratch\n',
+      }
+    )
+    expect(reported.status).toBe(200)
+    expect(reported.body.data.job).toMatchObject({
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      strategyPreference: 'auto',
+    })
+    const stored = await pool.query(
+      'select strategy, strategy_version, strategy_preference, effective_dockerfile from plane_image_builds where build_id=$1',
+      [job.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      strategy: 'dockerfile',
+      strategy_version: 'dockerfile-v1',
+      strategy_preference: 'auto',
+      effective_dockerfile: 'FROM scratch\n',
+    })
   })
 
   it('samples per-cell queue gauges from the queued builds', async () => {

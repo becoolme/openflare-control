@@ -568,7 +568,16 @@ without changing `active_deployment_id`.
 
 Stage captures are bounded to 2 MiB per `(build, attempt, stage)`, redacted with
 the attempt's memory-only push/build-secret values plus the plane credential
-patterns, and are immutable once written. Terminal runner failure is audited as
+patterns, and are immutable once written. The claim payload also carries the
+build's requested strategy preference (`auto`, `dockerfile` or `generated`),
+the validated app-build overrides stored at enqueue, and any resolution an
+earlier attempt already reported. The state endpoint accepts the runner's
+resolved strategy (`dockerfile` or `generated`), a bounded detection result
+(16 KiB stored JSON) and the rendered effective Dockerfile (256 KiB cap);
+both are redacted with the attempt's memory-only credential material before
+storage, and malformed or oversized values are refused with typed
+`400 OF_BUILD_DETECTION_INVALID` / `413 OF_BUILD_*_TOO_LARGE` errors without
+mutating the build. Terminal runner failure is audited as
 `container.build.fail` with the internal system actor `image-build-runner`; high-volume claim,
 heartbeat, state, context and log plumbing is not audited per request, but
 credential failures are rate-limited audit events. The behavior and negative
@@ -595,6 +604,29 @@ capability before any build row is written. A successful enqueue is audited as
 supersede metadata. Negative authorization cases are pinned by
 `authz.e2e.test.ts`; enqueue behavior is pinned by
 `containerUploads.e2e.test.ts`.
+
+The source may also carry `strategy` (`auto` by default, `dockerfile` or
+`generated`) and app-build `overrides` (framework, install/build/start
+commands, output directory, port, runtime version). Overrides are validated
+with the `openflare-app-build` package validator before anything is queued;
+invalid values return `400 OF_BUILD_OVERRIDES_INVALID` with the package
+validator's message. The normalized overrides and any requested framework are
+stored on the build row and echoed in the enqueue response and in each
+deployment's linked `build` summary; override command values are never
+written to the audit event (only the field names are).
+
+## Effective Dockerfile download
+
+`GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile`
+serves the exact Dockerfile bytes the runner reported for one build-backed
+deployment (`text/plain` attachment, `no-store`). It follows the container
+read boundary like the deployment list and build logs: API keys need
+`containers:read` or `containers:write`, members need any grant on the team
+in the URL (viewers included), and worker tokens are not admitted. An unknown
+deployment is `404 OF_DEPLOYMENT_NOT_FOUND`; a deployment whose build has not
+reported an effective Dockerfile yet is
+`404 OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND`. Pinned by
+`imageBuilds.e2e.test.ts` and `authz.e2e.test.ts`.
 
 ## Container sealed build environment
 

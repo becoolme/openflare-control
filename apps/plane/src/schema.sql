@@ -2015,6 +2015,15 @@ create table if not exists plane_image_builds (
   deployment_id text not null references plane_container_deployments(deployment_id) on delete cascade,
   strategy text not null check (strategy ~ '^[a-z][a-z0-9-]{0,63}$'),
   strategy_version text not null check (length(strategy_version) between 1 and 128),
+  -- Requested strategy preference (`auto` until the runner resolves it) and
+  -- the validated app-build overrides the claim payload carries. The resolved
+  -- strategy/framework/template/detection are reported back by the runner
+  -- through the state endpoint and stored below (image build pipeline §10).
+  strategy_preference text not null default 'dockerfile',
+  framework text,
+  template_id text,
+  detection jsonb,
+  build_overrides jsonb not null default '{}'::jsonb,
   dockerfile_path text not null check (
     length(dockerfile_path) between 1 and 256
     and dockerfile_path !~ '^/'
@@ -2056,10 +2065,56 @@ create table if not exists plane_image_builds (
 -- github build's `source_ref` is the packed context SHA-256 and its
 -- `source_commit` is the exact commit the context was packed from.
 alter table plane_image_builds add column if not exists source_commit text;
+alter table plane_image_builds add column if not exists strategy_preference text not null default 'dockerfile';
+alter table plane_image_builds add column if not exists framework text;
+alter table plane_image_builds add column if not exists template_id text;
+alter table plane_image_builds add column if not exists detection jsonb;
+alter table plane_image_builds add column if not exists build_overrides jsonb not null default '{}'::jsonb;
 -- Each step is guarded so a boot that already applied it does not re-take an
 -- ACCESS EXCLUSIVE lock and re-validate every row.
 do $$
 begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_strategy_preference_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_strategy_preference_check
+      check (strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_framework_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_framework_check
+      check (
+        framework is null
+        or framework in ('nuxt','next','sveltekit','astro','vite-spa','cra','angular','node','python','go','static')
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_template_id_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_template_id_check
+      check (
+        template_id is null
+        or template_id ~ '^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$'
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_detection_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_detection_check
+      check (
+        detection is null
+        or (jsonb_typeof(detection)='object' and octet_length(detection::text) <= 16384)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_build_overrides_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_build_overrides_check
+      check (
+        jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384
+      );
+  end if;
   if not exists (
     select 1 from pg_constraint
      where conname = 'plane_image_builds_source_kind_check'

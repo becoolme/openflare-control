@@ -9,7 +9,14 @@
  * the request instead of silently not running.
  */
 import type { Context, Hono } from 'hono'
-import { DOCKERFILE_STRATEGY_VERSION } from 'openflare-app-build'
+import {
+  validateOverrides,
+  type AppBuildDetection,
+  type AppBuildOverrides,
+  type AppBuildStrategyPreference,
+} from 'openflare-app-build'
+import { imageBuildStrategyVersionForPreference } from '../imageBuilds.js'
+import { appBuildOverridesSchema, appBuildStrategyPreferenceSchema } from '../appBuildSchemas.js'
 import { recordAudit, type AuditActor } from '../audit.js'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
@@ -270,6 +277,13 @@ export const containerUploadBuildSourceInput = z
       .regex(/^[A-Za-z0-9_.-]{1,128}$/)
       .optional(),
     buildArgs: buildArgs.default({}),
+    // Requested build strategy (image build pipeline §10). Omitted means
+    // `auto`: the runner resolves `dockerfile` vs `generated` and reports the
+    // resolution, detection and rendered Dockerfile back on the state endpoint.
+    strategy: appBuildStrategyPreferenceSchema.default('auto'),
+    // Framework/command overrides for generated builds, validated with the
+    // openflare-app-build `validateOverrides` rules at enqueue time.
+    overrides: appBuildOverridesSchema.optional(),
   })
   .strict()
 export type ContainerUploadBuildSourceInput = z.infer<typeof containerUploadBuildSourceInput>
@@ -565,7 +579,33 @@ function templateConnectionOf(
   )
 }
 
-const mapDeployment = (r: Row, activeId: string | null) => ({
+/** Public summary of one `plane_image_builds` row: strategy (requested and
+ * resolved), framework/template evidence and the validated overrides. The
+ * effective Dockerfile itself is served by the download route, never inline. */
+export function mapContainerBuild(r: Row) {
+  const detection = (r.detection as AppBuildDetection | null) ?? null
+  return {
+    buildId: s(r.build_id),
+    status: s(r.status),
+    strategy: s(r.strategy),
+    strategyVersion: s(r.strategy_version),
+    strategyPreference: r.strategy_preference == null ? s(r.strategy) : s(r.strategy_preference),
+    framework: r.framework == null ? null : s(r.framework),
+    templateId: r.template_id == null ? null : s(r.template_id),
+    detection,
+    evidence: detection?.evidence ?? [],
+    overrides: (r.build_overrides as AppBuildOverrides | null) ?? {},
+    dockerfilePath: s(r.dockerfile_path),
+    target: r.target == null ? null : s(r.target),
+    buildArgs: (r.build_args as Record<string, string> | null) ?? {},
+    sourceKind: s(r.source_kind),
+    sourceRef: s(r.source_ref),
+    sourceCommit: r.source_commit == null ? null : s(r.source_commit),
+    sourceBytes: Number(r.source_bytes),
+  }
+}
+
+const mapDeployment = (r: Row, activeId: string | null, build?: Row | null) => ({
   deploymentId: s(r.deployment_id),
   cause: s(r.cause),
   createdBy: r.created_by == null ? null : s(r.created_by),
@@ -589,6 +629,7 @@ const mapDeployment = (r: Row, activeId: string | null) => ({
   spec: r.spec == null ? null : publicSpec(r.spec as ContainerSpec),
   tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
   preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
+  build: build ? mapContainerBuild(build) : null,
 })
 
 const newExecId = () => 'cex_' + randomBytes(10).toString('hex')
@@ -978,8 +1019,27 @@ export interface EnqueueContainerBuildInput {
   dockerfile: string
   target: string | null
   buildArgs: Record<string, string>
+  /** Requested strategy; omitted means `auto` (runner resolves). */
+  strategyPreference?: AppBuildStrategyPreference
+  /** App-build overrides, validated with `validateOverrides` at enqueue. */
+  overrides?: AppBuildOverrides | null
   createdBy: string
   auditActor?: AuditActor
+}
+
+/**
+ * Validate deployment-source overrides with the package's own rules and return
+ * the normalized override set the build row stores. Invalid input is a typed
+ * `400 OF_BUILD_OVERRIDES_INVALID` carrying the package validator's message.
+ */
+export function normalizeBuildOverrides(
+  overrides: AppBuildOverrides | null | undefined
+): AppBuildOverrides {
+  const validated = validateOverrides(overrides ?? null)
+  if (!validated.ok) {
+    throw new OfControlError(400, validated.message, 'OF_BUILD_OVERRIDES_INVALID')
+  }
+  return validated.value
 }
 
 export interface EnqueueContainerBuildOutcome {
@@ -1004,6 +1064,20 @@ export async function enqueueContainerBuild(
   c: Context,
   input: EnqueueContainerBuildInput
 ): Promise<EnqueueContainerBuildOutcome> {
+  const strategyPreference: AppBuildStrategyPreference = input.strategyPreference ?? 'auto'
+  if (
+    strategyPreference !== 'auto' &&
+    strategyPreference !== 'dockerfile' &&
+    strategyPreference !== 'generated'
+  ) {
+    throw new OfControlError(
+      400,
+      `Unsupported build strategy: ${String(strategyPreference)}`,
+      'OF_BUILD_OVERRIDES_INVALID'
+    )
+  }
+  const overrides = normalizeBuildOverrides(input.overrides)
+  const strategyVersion = imageBuildStrategyVersionForPreference(strategyPreference)
   if (deps.imageBuilds?.enabled !== true) {
     throw new OfControlError(
       409,
@@ -1140,9 +1214,10 @@ export async function enqueueContainerBuild(
     const buildRows = await client.query(
       `insert into plane_image_builds
          (build_id, team_id, cell_id, container_id, deployment_id,
-          strategy, strategy_version, dockerfile_path, target, build_args,
+          strategy, strategy_version, strategy_preference, framework, build_overrides,
+          dockerfile_path, target, build_args,
           source_kind, source_ref, source_commit, source_bytes, status)
-       values ($1,$2,$3,$4,$5,'dockerfile',$6,$7,$8,$9,$10,$11,$12,$13,'QUEUED')
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'QUEUED')
        returning *`,
       [
         buildId,
@@ -1150,7 +1225,11 @@ export async function enqueueContainerBuild(
         cell,
         containerId,
         deploymentId,
-        DOCKERFILE_STRATEGY_VERSION,
+        strategyPreference,
+        strategyVersion,
+        strategyPreference,
+        overrides.framework ?? null,
+        JSON.stringify(overrides),
         input.dockerfile,
         input.target,
         JSON.stringify(input.buildArgs),
@@ -1192,8 +1271,13 @@ export async function enqueueContainerBuild(
         uploadId: input.uploadId,
         sha256: s(upload.sha256),
         bytes: Number(upload.bytes),
-        strategy: 'dockerfile',
-        strategyVersion: DOCKERFILE_STRATEGY_VERSION,
+        strategy: strategyPreference,
+        strategyVersion,
+        strategyPreference,
+        // Override values (commands included) are never audited; only which
+        // fields were set.
+        ...(overrides.framework ? { framework: overrides.framework } : {}),
+        overrideFields: Object.keys(overrides),
         dockerfilePath: input.dockerfile,
         target: input.target,
         buildArgCount: Object.keys(input.buildArgs).length,
@@ -1854,25 +1938,19 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       dockerfile: source.dockerfile,
       target: source.target ?? null,
       buildArgs: source.buildArgs,
+      strategyPreference: source.strategy,
+      // The wire schema keeps framework permissive so the package validator
+      // (run at enqueue) produces the typed rejection message.
+      overrides: (source.overrides ?? null) as AppBuildOverrides | null,
       createdBy: actorOf(c),
     })
     const container = await viewOf(deps, team, cell, name, deps.tlsVerification?.intervalMs)
     const build = outcome.build
     return {
       container,
-      deployment: mapDeployment(outcome.deployment, container.activeDeploymentId),
+      deployment: mapDeployment(outcome.deployment, container.activeDeploymentId, build),
       build: {
-        buildId: s(build.build_id),
-        status: s(build.status),
-        strategy: s(build.strategy),
-        strategyVersion: s(build.strategy_version),
-        dockerfilePath: s(build.dockerfile_path),
-        target: build.target == null ? null : s(build.target),
-        buildArgs: (build.build_args as Record<string, string> | null) ?? {},
-        sourceKind: s(build.source_kind),
-        sourceRef: s(build.source_ref),
-        sourceCommit: build.source_commit == null ? null : s(build.source_commit),
-        sourceBytes: Number(build.source_bytes),
+        ...mapContainerBuild(build),
         expiresAt: iso(outcome.upload.expires_at),
       },
       revision: null,
@@ -1954,12 +2032,81 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     const row = await loadContainer(deps, team, cell, name)
     const list = await rows(
       deps,
-      `select * from plane_container_deployments where container_id=$1
-        order by created_at desc, deployment_id desc limit 100`,
+      `select d.*, b.build_id as joined_build_id, b.status as build_status,
+              b.strategy as build_strategy, b.strategy_version as build_strategy_version,
+              b.strategy_preference as build_strategy_preference, b.framework as build_framework,
+              b.template_id as build_template_id, b.detection as build_detection,
+              b.build_overrides as build_overrides, b.dockerfile_path as build_dockerfile_path,
+              b.target as build_target, b.build_args as build_build_args,
+              b.source_kind as build_source_kind, b.source_ref as build_source_ref,
+              b.source_commit as build_source_commit, b.source_bytes as build_source_bytes
+         from plane_container_deployments d
+         left join plane_image_builds b on b.build_id=d.build_id
+        where d.container_id=$1
+        order by d.created_at desc, d.deployment_id desc limit 100`,
       [row.container_id]
     )
     const active = row.active_deployment_id == null ? null : s(row.active_deployment_id)
-    return c.json({ data: { deployments: list.map((d) => mapDeployment(d, active)) } })
+    const deployments = list.map((d) => {
+      if (d.joined_build_id == null) return mapDeployment(d, active)
+      const build: Row = {
+        build_id: d.joined_build_id,
+        status: d.build_status,
+        strategy: d.build_strategy,
+        strategy_version: d.build_strategy_version,
+        strategy_preference: d.build_strategy_preference,
+        framework: d.build_framework,
+        template_id: d.build_template_id,
+        detection: d.build_detection,
+        build_overrides: d.build_overrides,
+        dockerfile_path: d.build_dockerfile_path,
+        target: d.build_target,
+        build_args: d.build_build_args,
+        source_kind: d.build_source_kind,
+        source_ref: d.build_source_ref,
+        source_commit: d.build_source_commit,
+        source_bytes: d.build_source_bytes,
+      }
+      return mapDeployment(d, active, build)
+    })
+    return c.json({ data: { deployments } })
+  })
+
+  // Download the exact Dockerfile the builder used for one build-backed
+  // deployment (image build pipeline §10). The bytes are tenant-scoped build
+  // metadata: container read authorization applies, like the deployment list.
+  app.get(`${base}/:name/deployments/:deploymentId/dockerfile`, async (c) => {
+    const { cellId: cell, teamId: team, name, deploymentId } = c.req.param()
+    const row = await loadContainer(deps, team, cell, name)
+    const [deployment] = await rows(
+      deps,
+      `select b.effective_dockerfile, b.build_id
+         from plane_container_deployments d
+         left join plane_image_builds b on b.build_id=d.build_id
+        where d.deployment_id=$1 and d.container_id=$2`,
+      [deploymentId, row.container_id]
+    )
+    if (!deployment) {
+      throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+    }
+    if (deployment.effective_dockerfile == null) {
+      throw new OfControlError(
+        404,
+        'No effective Dockerfile has been reported for this build yet',
+        'OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND'
+      )
+    }
+    const dockerfile = s(deployment.effective_dockerfile)
+    return new Response(dockerfile, {
+      status: 200,
+      headers: {
+        'content-type': 'text/plain; charset=utf-8',
+        'content-disposition': 'attachment; filename="Dockerfile"',
+        'content-length': String(Buffer.byteLength(dockerfile, 'utf8')),
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+      },
+    })
   })
 
   app.get(`${base}/:name/rollback/:deploymentId/plan`, async (c) => {

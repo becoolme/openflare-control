@@ -193,8 +193,63 @@ export type ContainerBuild = {
     | 'FAILED'
     | 'CANCELED'
     | 'SUPERSEDED'
-  strategy: string
+  strategy: 'auto' | 'dockerfile' | 'generated'
   strategyVersion: string
+  strategyPreference: 'auto' | 'dockerfile' | 'generated'
+  framework:
+    | 'nuxt'
+    | 'next'
+    | 'sveltekit'
+    | 'astro'
+    | 'vite-spa'
+    | 'cra'
+    | 'angular'
+    | 'node'
+    | 'python'
+    | 'go'
+    | 'static'
+    | null
+  templateId: string | null
+  detection: {
+    framework:
+      | 'nuxt'
+      | 'next'
+      | 'sveltekit'
+      | 'astro'
+      | 'vite-spa'
+      | 'cra'
+      | 'angular'
+      | 'node'
+      | 'python'
+      | 'go'
+      | 'static'
+      | null
+    confidence: 'high' | 'low'
+    evidence: Array<string>
+    packageManager: 'npm' | 'pnpm' | 'yarn' | null
+    packageManagerVersion: string | null
+    runtimeVersion: string | null
+    install: string | null
+    build: string | null
+    start: string | null
+    outputDir: string | null
+    port: number | null
+    templateId: string | null
+    outputMode: 'standalone' | 'server' | 'node' | 'static' | null
+    lockfile: string | null
+    manifestFiles: Array<string>
+    hasPublicDir: boolean
+  } | null
+  evidence: Array<string>
+  overrides: {
+    framework?: string | null
+    install?: string | null
+    build?: string | null
+    start?: string | null
+    outputDir?: string | null
+    port?: number | null
+    runtimeVersion?: string | null
+  }
   dockerfilePath: string
   target: string | null
   buildArgs: {
@@ -232,6 +287,85 @@ export type ContainerBuildStageLogSummary = {
   truncated: boolean
   bytes: number
   createdAt: string | null
+}
+
+export type ContainerBuildSummary = {
+  buildId: string
+  status:
+    | 'QUEUED'
+    | 'PREPARING'
+    | 'BUILDING'
+    | 'PUSHING'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'CANCELED'
+    | 'SUPERSEDED'
+  strategy: 'auto' | 'dockerfile' | 'generated'
+  strategyVersion: string
+  strategyPreference: 'auto' | 'dockerfile' | 'generated'
+  framework:
+    | 'nuxt'
+    | 'next'
+    | 'sveltekit'
+    | 'astro'
+    | 'vite-spa'
+    | 'cra'
+    | 'angular'
+    | 'node'
+    | 'python'
+    | 'go'
+    | 'static'
+    | null
+  templateId: string | null
+  detection: {
+    framework:
+      | 'nuxt'
+      | 'next'
+      | 'sveltekit'
+      | 'astro'
+      | 'vite-spa'
+      | 'cra'
+      | 'angular'
+      | 'node'
+      | 'python'
+      | 'go'
+      | 'static'
+      | null
+    confidence: 'high' | 'low'
+    evidence: Array<string>
+    packageManager: 'npm' | 'pnpm' | 'yarn' | null
+    packageManagerVersion: string | null
+    runtimeVersion: string | null
+    install: string | null
+    build: string | null
+    start: string | null
+    outputDir: string | null
+    port: number | null
+    templateId: string | null
+    outputMode: 'standalone' | 'server' | 'node' | 'static' | null
+    lockfile: string | null
+    manifestFiles: Array<string>
+    hasPublicDir: boolean
+  } | null
+  evidence: Array<string>
+  overrides: {
+    framework?: string | null
+    install?: string | null
+    build?: string | null
+    start?: string | null
+    outputDir?: string | null
+    port?: number | null
+    runtimeVersion?: string | null
+  }
+  dockerfilePath: string
+  target: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  sourceKind: 'upload' | 'github'
+  sourceRef: string
+  sourceCommit: string | null
+  sourceBytes: number
 }
 
 export type ContainerDeployment = {
@@ -274,6 +408,49 @@ export type ContainerDeployment = {
     bytes: number | null
     sha256: string | null
   }>
+}
+
+export type ContainerDeploymentWithBuild = {
+  deploymentId: string
+  cause: string
+  createdBy: string | null
+  createdAt: string | null
+  active: boolean
+  status: 'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+  source: 'image' | 'upload' | 'github'
+  sourceRef: string | null
+  buildId: string | null
+  error: {
+    code: string | null
+    message: string | null
+  } | null
+  freezeState: 'legacy' | 'frozen'
+  imageDigest: string | null
+  envKeys: Array<string>
+  sourceCommit: string | null
+  spec: Record<string, unknown> | null
+  tlsAudit: {
+    version: number
+    status: 'ok' | 'failed' | 'unknown'
+    error: string | null
+    checkedAt: string
+    hostnames: Array<{
+      hostname: string
+      status: string
+      error: string | null
+      errorKind: string | null
+      certExpiresAt: string | null
+      actionRequired: boolean
+    }>
+  } | null
+  preDeployBackups: Array<{
+    backupId: string
+    volumeId: string
+    status: string
+    bytes: number | null
+    sha256: string | null
+  }>
+  build: ContainerBuildSummary | null
 }
 
 export type ContainerExec = {

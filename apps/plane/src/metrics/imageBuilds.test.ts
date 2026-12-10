@@ -28,6 +28,7 @@ describe('bounded build labels', () => {
   it('keeps known strategies and folds everything else into other', () => {
     expect(boundedBuildStrategy('dockerfile')).toBe('dockerfile')
     expect(boundedBuildStrategy('generated')).toBe('generated')
+    expect(boundedBuildStrategy('auto')).toBe('auto')
     expect(boundedBuildStrategy('surprise-strategy')).toBe('other')
     expect(boundedBuildStrategy(undefined)).toBe('other')
     expect(boundedBuildStrategy(null)).toBe('other')
