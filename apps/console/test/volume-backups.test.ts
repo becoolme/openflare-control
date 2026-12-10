@@ -555,8 +555,20 @@ describe('backups page tabs', () => {
     await flushPromises()
     expect(w.find('[data-system-tab]').exists()).toBe(true)
     expect(w.find('[data-apps-tab]').exists()).toBe(false)
-    expect(w.text()).toContain('Offsite destinations')
+    expect(w.text()).not.toContain('Offsite destinations')
     expect(w.text()).toContain('Back up now')
+  })
+
+  it('shows offsite destinations on their own tab from ?tab=destinations', async () => {
+    route.query = { tab: 'destinations' }
+    api.mockResolvedValue({ backups: [], destinations: [] })
+    const w = page()
+    await flushPromises()
+    expect(w.text()).toContain('Offsite destinations')
+    expect(w.text()).toContain('No offsite destinations')
+    expect(w.find('[data-system-tab]').exists()).toBe(false)
+    expect(w.find('[data-apps-tab]').exists()).toBe(false)
+    expect(w.text()).not.toContain('Back up now')
   })
 
   it('switches to the apps tab from ?tab=apps', async () => {

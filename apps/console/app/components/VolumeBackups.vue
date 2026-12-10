@@ -198,7 +198,7 @@ async function toggleProtected(b: VolumeBackup) {
     data-not-ready="destination"
   >
     Volume backups need an S3 destination — cells upload archives straight to it. Add one under
-    <NuxtLink :to="{ query: { tab: 'system' } }">System → Offsite destinations</NuxtLink>.
+    <NuxtLink :to="{ query: { tab: 'destinations' } }">Destinations</NuxtLink>.
   </UiBanner>
   <UiBanner v-if="runError" tone="err" icon="warn">{{ runError }}</UiBanner>
 
@@ -231,7 +231,8 @@ async function toggleProtected(b: VolumeBackup) {
               @change="toggleAll(($event.target as HTMLInputElement).checked)"
             />
           </th>
-          <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th><th>Size</th><th>Cell</th
+          <th>Team</th><th>Container</th><th>Volume</th><th>Mount path</th
+          ><th title="Allocated quota, not current usage">Capacity</th><th>Cell</th
           ><th>Capability</th><th>Policy</th><th>Last backup</th><th style="text-align: right"></th>
         </tr>
       </thead>
@@ -264,7 +265,11 @@ async function toggleProtected(b: VolumeBackup) {
             >
           </td>
           <td class="sm mono">{{ v.mountPath ?? '—' }}</td>
-          <td class="num">{{ v.sizeGb ? `${v.sizeGb} GB` : '—' }}</td>
+          <td
+            class="num"
+            :title="v.sizeGb ? `${v.sizeGb} GB allocated; actual usage is not reported` : undefined"
+            >{{ v.sizeGb ? `${v.sizeGb} GB` : '—' }}</td
+          >
           <td class="sm mono">{{ v.cellId }}</td>
           <td class="sm">
             <span v-if="v.capability" style="color: var(--ok)">supported</span>
@@ -287,6 +292,9 @@ async function toggleProtected(b: VolumeBackup) {
               <div class="muted">{{
                 fmtDate(v.lastBackup.finishedAt ?? v.lastBackup.createdAt)
               }}</div>
+              <div v-if="v.lastBackup.bytes != null" class="muted" data-last-bytes>
+                archive <UiNum :value="v.lastBackup.bytes" kind="bytes" />
+              </div>
               <div
                 v-if="backupFailure(v.lastBackup)"
                 class="vb-err"
@@ -549,10 +557,15 @@ async function toggleProtected(b: VolumeBackup) {
   margin-left: 6px;
 }
 .vb-err {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   color: var(--err);
   font-size: 12px;
   max-width: 280px;
-  word-break: break-word;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .vb-errors {
   margin: 0;
