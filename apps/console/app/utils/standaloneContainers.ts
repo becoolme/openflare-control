@@ -5,6 +5,10 @@
  * share one implementation.
  */
 import type { ContainerInstanceType } from './containers'
+import type {
+  ContainerBuildSummary,
+  ContainerDeployment,
+} from '../types/generated/plane-openapi.v1'
 
 export type ContainerKind = 'worker' | 'standalone'
 export type RestartPolicy = 'always' | 'onFailure'
@@ -179,6 +183,13 @@ export interface StandaloneDeployment {
   createdBy?: string | null
   active?: boolean
   createdAt: string
+  status?: ContainerDeployment['status']
+  source?: ContainerDeployment['source']
+  sourceRef?: string | null
+  buildId?: string | null
+  error?: ContainerDeployment['error']
+  build?: ContainerBuildSummary | null
+  sourceCommit?: string | null
   freezeState?: 'frozen' | 'legacy'
   imageDigest?: string | null
   envKeys?: string[]
@@ -188,7 +199,6 @@ export interface StandaloneDeployment {
   /** Volume backups a deploy waited for before it started. */
   preDeployBackups?: PreDeployBackup[]
   /** Older mocked shape. */
-  status?: string
   image?: string
   reason?: string | null
 }

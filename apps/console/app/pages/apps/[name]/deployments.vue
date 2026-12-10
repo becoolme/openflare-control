@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import GitStageLogs from '~/components/GitStageLogs.vue'
 import {
   deploymentImage,
   type ContainerRollbackEnvDiff,
@@ -11,8 +12,9 @@ definePageMeta({
 })
 const route = useRoute()
 const name = computed(() => String((route.params as { name?: string }).name))
-const { detail, apiPath, refresh } = useStandaloneContainer(name)
+const { detail, apiPath, teamId, refresh } = useStandaloneContainer(name)
 const action = useAction()
+const auth = useConsoleAuth()
 const deployments = ref<StandaloneDeployment[]>([])
 const loading = ref(false)
 const loadError = ref<string | null>(null)
@@ -34,6 +36,31 @@ async function load() {
 }
 watch(apiPath, () => void load(), { immediate: true })
 const activeId = computed(() => detail.value?.container.activeDeploymentId ?? deployments.value.find((d) => d.active)?.deploymentId ?? null)
+
+const memberRole = ref<string | null>(null)
+let roleSeq = 0
+watch(
+  [teamId, () => auth.principal.value, () => auth.legacyBasicAuth.value],
+  async () => {
+    const mine = ++roleSeq
+    memberRole.value = null
+    if (auth.legacyBasicAuth.value || auth.principal.value?.kind !== 'member' || !teamId.value) return
+    try {
+      const res = await consoleApi<{ teams?: { teamId: string; role: string }[] }>('/api/v1/identity/workers')
+      if (mine === roleSeq) memberRole.value = res.teams?.find((t) => t.teamId === teamId.value)?.role ?? 'viewer'
+    } catch {
+      if (mine === roleSeq) memberRole.value = null
+    }
+  },
+  { immediate: true }
+)
+const canWrite = computed(() => {
+  if (auth.legacyBasicAuth.value) return true
+  const principal = auth.principal.value
+  if (principal?.kind === 'admin') return true
+  if (principal?.kind === 'member') return memberRole.value === 'deployer'
+  return false
+})
 
 const target = ref<StandaloneDeployment | null>(null)
 const rollbackPlan = ref<ContainerRollbackPlan | null>(null)
@@ -89,6 +116,34 @@ async function rollback() {
     await Promise.all([load(), refresh()])
   }
 }
+
+type CancelOutcome = 'CANCELED' | 'CANCEL_REQUESTED'
+type CancelResponse = { outcome: CancelOutcome }
+const cancelOutcomes = ref<Record<string, CancelOutcome>>({})
+const RUNNING_BUILD_STATUSES = new Set(['QUEUED', 'PREPARING', 'BUILDING', 'PUSHING'])
+const cancellable = (d: StandaloneDeployment) =>
+  canWrite.value &&
+  deploymentStatus(d) === 'BUILDING' &&
+  !!d.buildId &&
+  !cancelOutcomes.value[d.deploymentId] &&
+  (!d.build?.status || RUNNING_BUILD_STATUSES.has(d.build.status))
+async function cancelBuild(d: StandaloneDeployment) {
+  if (!cancellable(d)) return
+  const result = await action.run(
+    () =>
+      consoleApi<CancelResponse>(`${apiPath.value}/deployments/${encodeURIComponent(d.deploymentId)}/cancel`, {
+        method: 'POST',
+      }),
+    { success: (r) => (r.outcome === 'CANCELED' ? 'Build canceled' : 'Cancellation requested') }
+  )
+  if (result) {
+    cancelOutcomes.value = { ...cancelOutcomes.value, [d.deploymentId]: result.outcome }
+    await Promise.all([load(), refresh()])
+  }
+}
+const deploymentLogsPath = (d: StandaloneDeployment) =>
+  `${apiPath.value}/deployments/${encodeURIComponent(d.deploymentId)}/logs`
+
 const keyList = (keys: string[] | undefined) => (keys?.length ? keys.join(', ') : 'none')
 const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
 const CAUSES: Record<string, string> = {
@@ -115,6 +170,64 @@ const digest = (d: StandaloneDeployment) => {
   const at = ref.lastIndexOf('@')
   return at < 0 ? { name: ref, sha: '' } : { name: ref.slice(0, at), sha: ref.slice(at + 1).replace(/^sha256:/, '').slice(0, 12) }
 }
+type Tone = 'ok' | 'warn' | 'err' | 'info' | 'vio' | 'org' | 'neu'
+const deploymentStatus = (d: StandaloneDeployment) => d.status ?? 'ACTIVE'
+const deploymentTone = (status: string): Tone => {
+  if (status === 'ACTIVE') return 'ok'
+  if (status === 'FAILED') return 'err'
+  if (status === 'BUILDING') return 'info'
+  if (status === 'CANCELED' || status === 'SUPERSEDED') return 'warn'
+  return 'neu'
+}
+const buildTone = (status: string): Tone => {
+  if (status === 'SUCCEEDED') return 'ok'
+  if (status === 'FAILED') return 'err'
+  if (status === 'CANCELED' || status === 'SUPERSEDED') return 'warn'
+  if (status === 'QUEUED') return 'neu'
+  return 'info'
+}
+const sourceLabel = (d: StandaloneDeployment) => d.source ?? 'image'
+const shortSha = (sha: string) => sha.slice(0, 12)
+
+const hasRunningBuild = computed(() =>
+  deployments.value.some(
+    (d) =>
+      !!d.buildId &&
+      deploymentStatus(d) === 'BUILDING' &&
+      (!d.build?.status || RUNNING_BUILD_STATUSES.has(d.build.status))
+  )
+)
+let buildPollTimer: ReturnType<typeof setTimeout> | null = null
+let buildPollDisposed = false
+function stopBuildPolling() {
+  if (buildPollTimer !== null) {
+    clearTimeout(buildPollTimer)
+    buildPollTimer = null
+  }
+}
+async function pollBuilds() {
+  await Promise.allSettled([load()])
+  if (!hasRunningBuild.value) await Promise.allSettled([refresh()])
+}
+function scheduleBuildPoll() {
+  if (buildPollDisposed || buildPollTimer !== null) return
+  buildPollTimer = setTimeout(() => {
+    buildPollTimer = null
+    void pollBuilds()
+      .catch(() => undefined)
+      .then(() => {
+        if (!buildPollDisposed && hasRunningBuild.value) scheduleBuildPoll()
+      })
+  }, 2500)
+}
+watch(hasRunningBuild, (running) => {
+  stopBuildPolling()
+  if (running) scheduleBuildPoll()
+})
+onBeforeUnmount(() => {
+  buildPollDisposed = true
+  stopBuildPolling()
+})
 </script>
 
 <template>
@@ -122,21 +235,49 @@ const digest = (d: StandaloneDeployment) => {
     <div style="padding: 12px 16px; border-bottom: 1px solid var(--b1)"><span class="sec-t" style="font-size: 14px">Deployments</span><span class="muted" style="font-size: 12px; margin-left: 8px">each spec change creates one; roll back to redeploy an earlier spec</span></div>
     <p v-if="loadError" role="alert" style="color: var(--err); font-size: 13px; padding: 12px 16px; margin: 0">{{ loadError }}</p>
     <table class="tbl">
-      <thead><tr><th>Deployment</th><th>Cause</th><th>Image</th><th>Created</th><th /></tr></thead>
+      <thead><tr><th>Deployment</th><th>Status</th><th>Source</th><th>Cause</th><th>Image</th><th>Created</th><th /></tr></thead>
       <tbody>
-        <tr v-if="loading && !deployments.length"><td colspan="5" style="padding: 14px 16px"><UiSkeleton :lines="3" label="Loading deployments…" /></td></tr>
-        <tr v-else-if="!deployments.length && !loadError"><td colspan="5" class="muted" style="padding: 14px 16px">No deployments yet.</td></tr>
-        <tr v-for="d in deployments" :key="d.deploymentId" :data-deployment="d.deploymentId">
-          <td class="mono sm">
-            {{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">active</UiBadge>
-            <UiBadge v-if="d.tlsAudit?.status" :tone="d.tlsAudit.status === 'ok' ? 'ok' : d.tlsAudit.status === 'failed' ? 'err' : 'warn'" style="margin-left: 4px">{{ tlsAuditLabel(d) }}</UiBadge>
-            <div v-if="d.tlsAudit?.error" class="muted sm" style="max-width: 420px; overflow-wrap: anywhere">{{ d.tlsAudit.error }}</div>
-          </td>
-          <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">backed up before deploy: {{ d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }}</div></td>
-          <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
-          <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>
-          <td style="text-align: right"><UiButton v-if="d.deploymentId !== activeId" variant="secondary" size="sm" @click="openRollback(d)">Roll back</UiButton></td>
-        </tr>
+        <tr v-if="loading && !deployments.length"><td colspan="7" style="padding: 14px 16px"><UiSkeleton :lines="3" label="Loading deployments…" /></td></tr>
+        <tr v-else-if="!deployments.length && !loadError"><td colspan="7" class="muted" style="padding: 14px 16px">No deployments yet.</td></tr>
+        <template v-for="d in deployments" :key="d.deploymentId">
+          <tr :data-deployment="d.deploymentId">
+            <td class="mono sm">
+              {{ d.deploymentId }} <UiBadge v-if="d.deploymentId === activeId" tone="ok">active</UiBadge>
+              <UiBadge v-if="d.tlsAudit?.status" :tone="d.tlsAudit.status === 'ok' ? 'ok' : d.tlsAudit.status === 'failed' ? 'err' : 'warn'" style="margin-left: 4px">{{ tlsAuditLabel(d) }}</UiBadge>
+              <div v-if="d.tlsAudit?.error" class="muted sm" style="max-width: 420px; overflow-wrap: anywhere">{{ d.tlsAudit.error }}</div>
+            </td>
+            <td class="sm" data-deployment-status>
+              <UiBadge :tone="deploymentTone(deploymentStatus(d))" dot>{{ deploymentStatus(d) }}</UiBadge>
+              <UiBadge v-if="cancelOutcomes[d.deploymentId] === 'CANCEL_REQUESTED' && deploymentStatus(d) === 'BUILDING'" tone="warn" dot style="margin-left: 4px">cancel requested</UiBadge>
+              <div v-if="d.error" role="alert" data-build-error style="color: var(--err); max-width: 280px; overflow-wrap: anywhere">
+                <strong v-if="d.error.code">{{ d.error.code }}</strong><span v-if="d.error.code && d.error.message">: </span>{{ d.error.message }}
+              </div>
+            </td>
+            <td class="sm" data-deployment-source>
+              {{ sourceLabel(d) }}
+              <div v-if="d.sourceRef" class="mono sm" data-source-ref :title="d.sourceRef" style="overflow-wrap: anywhere">context SHA-256 {{ d.sourceRef }}</div>
+              <div v-if="d.sourceCommit" class="mono sm muted" :title="d.sourceCommit">commit {{ shortSha(d.sourceCommit) }}</div>
+              <div v-if="d.build" class="sm" data-build-state>
+                build <UiBadge :tone="buildTone(d.build.status)" dot>{{ d.build.status }}</UiBadge>
+                <span v-if="d.build.strategy" class="dim"> · {{ d.build.strategy }}</span>
+                <div class="mono muted sm" :title="d.build.buildId">{{ d.build.buildId }}</div>
+              </div>
+              <div v-else-if="d.buildId" class="mono muted sm" data-build-state>{{ d.buildId }}</div>
+            </td>
+            <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">backed up before deploy: {{ d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }}</div></td>
+            <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
+            <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>
+            <td style="text-align: right">
+              <div style="display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end">
+                <UiButton v-if="cancellable(d)" variant="secondary" size="sm" :disabled="action.pending.value" @click="cancelBuild(d)">Cancel build</UiButton>
+                <UiButton v-if="d.deploymentId !== activeId && deploymentStatus(d) === 'ACTIVE'" variant="secondary" size="sm" @click="openRollback(d)">Roll back</UiButton>
+              </div>
+            </td>
+          </tr>
+          <tr v-if="d.buildId" :data-build-logs-for="d.deploymentId" class="build-logs-row">
+            <td colspan="7" style="padding: 0 12px 12px"><GitStageLogs :logs-base="deploymentLogsPath(d)" /></td>
+          </tr>
+        </template>
       </tbody>
     </table>
   </section>
@@ -161,3 +302,14 @@ const digest = (d: StandaloneDeployment) => {
     </div>
   </UiDialog>
 </template>
+
+<style scoped>
+.build-logs-row > td {
+  border-top: 0;
+}
+.build-logs-row :deep(.gsl) {
+  margin: 0;
+  border-style: dashed;
+  box-shadow: none;
+}
+</style>
