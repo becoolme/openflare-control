@@ -62,6 +62,12 @@ importers:
 
   apps/backup-runner: {}
 
+  apps/build-runner:
+    dependencies:
+      openflare-runner-core:
+        specifier: workspace:*
+        version: link:../../packages/runner-core
+
   apps/cell-router: {}
 
   apps/console:
