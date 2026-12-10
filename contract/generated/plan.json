@@ -953,6 +953,179 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-build-strategy",
+      "version": 1,
+      "owner": "containers",
+      "inputCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "io": "body",
+          "fields": [
+            "source.overrides.build",
+            "source.overrides.framework",
+            "source.overrides.install",
+            "source.overrides.outputDir",
+            "source.overrides.port",
+            "source.overrides.runtimeVersion",
+            "source.overrides.start",
+            "source.strategy"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Production schema containerUploadBuildSourceInput in apps/plane/src/admin/standaloneContainers.ts (strategy enum plus appBuildOverridesSchema from apps/plane/src/appBuildSchemas.ts) is shared by the route and the OpenAPI registry. apps/plane/src/containerUploads.e2e.test.ts rejects invalid overrides with 400 OF_BUILD_OVERRIDES_INVALID from the openflare-app-build validateOverrides rules and enqueues generated/auto builds carrying the normalized overrides."
+        }
+      ],
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "fields": [
+            "build.detection.build",
+            "build.detection.confidence",
+            "build.detection.evidence[]",
+            "build.detection.framework",
+            "build.detection.hasPublicDir",
+            "build.detection.install",
+            "build.detection.lockfile",
+            "build.detection.manifestFiles[]",
+            "build.detection.outputDir",
+            "build.detection.outputMode",
+            "build.detection.packageManager",
+            "build.detection.packageManagerVersion",
+            "build.detection.port",
+            "build.detection.runtimeVersion",
+            "build.detection.start",
+            "build.detection.templateId",
+            "build.evidence[]",
+            "build.framework",
+            "build.overrides.build",
+            "build.overrides.framework",
+            "build.overrides.install",
+            "build.overrides.outputDir",
+            "build.overrides.port",
+            "build.overrides.runtimeVersion",
+            "build.overrides.start",
+            "build.strategyPreference",
+            "build.templateId",
+            "deployment.build",
+            "deployment.build.buildArgs.*",
+            "deployment.build.buildId",
+            "deployment.build.detection.build",
+            "deployment.build.detection.confidence",
+            "deployment.build.detection.evidence[]",
+            "deployment.build.detection.framework",
+            "deployment.build.detection.hasPublicDir",
+            "deployment.build.detection.install",
+            "deployment.build.detection.lockfile",
+            "deployment.build.detection.manifestFiles[]",
+            "deployment.build.detection.outputDir",
+            "deployment.build.detection.outputMode",
+            "deployment.build.detection.packageManager",
+            "deployment.build.detection.packageManagerVersion",
+            "deployment.build.detection.port",
+            "deployment.build.detection.runtimeVersion",
+            "deployment.build.detection.start",
+            "deployment.build.detection.templateId",
+            "deployment.build.dockerfilePath",
+            "deployment.build.evidence[]",
+            "deployment.build.framework",
+            "deployment.build.overrides.build",
+            "deployment.build.overrides.framework",
+            "deployment.build.overrides.install",
+            "deployment.build.overrides.outputDir",
+            "deployment.build.overrides.port",
+            "deployment.build.overrides.runtimeVersion",
+            "deployment.build.overrides.start",
+            "deployment.build.sourceBytes",
+            "deployment.build.sourceCommit",
+            "deployment.build.sourceKind",
+            "deployment.build.sourceRef",
+            "deployment.build.status",
+            "deployment.build.strategy",
+            "deployment.build.strategyPreference",
+            "deployment.build.strategyVersion",
+            "deployment.build.target",
+            "deployment.build.templateId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schemas ContainerBuild and ContainerDeployment in apps/plane/src/openapi/registry.ts; apps/plane/src/containerUploads.e2e.test.ts asserts the enqueued build carries strategyPreference, framework, overrides and empty evidence, and apps/plane/src/imageBuilds.e2e.test.ts claims a generated build and reports resolvedStrategy, detection and the effective Dockerfile through the internal state endpoint."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+          "fields": [
+            "deployments[].build.buildArgs.*",
+            "deployments[].build.buildId",
+            "deployments[].build.detection.build",
+            "deployments[].build.detection.confidence",
+            "deployments[].build.detection.evidence[]",
+            "deployments[].build.detection.framework",
+            "deployments[].build.detection.hasPublicDir",
+            "deployments[].build.detection.install",
+            "deployments[].build.detection.lockfile",
+            "deployments[].build.detection.manifestFiles[]",
+            "deployments[].build.detection.outputDir",
+            "deployments[].build.detection.outputMode",
+            "deployments[].build.detection.packageManager",
+            "deployments[].build.detection.packageManagerVersion",
+            "deployments[].build.detection.port",
+            "deployments[].build.detection.runtimeVersion",
+            "deployments[].build.detection.start",
+            "deployments[].build.detection.templateId",
+            "deployments[].build.dockerfilePath",
+            "deployments[].build.evidence[]",
+            "deployments[].build.framework",
+            "deployments[].build.overrides.build",
+            "deployments[].build.overrides.framework",
+            "deployments[].build.overrides.install",
+            "deployments[].build.overrides.outputDir",
+            "deployments[].build.overrides.port",
+            "deployments[].build.overrides.runtimeVersion",
+            "deployments[].build.overrides.start",
+            "deployments[].build.sourceBytes",
+            "deployments[].build.sourceCommit",
+            "deployments[].build.sourceKind",
+            "deployments[].build.sourceRef",
+            "deployments[].build.status",
+            "deployments[].build.strategy",
+            "deployments[].build.strategyPreference",
+            "deployments[].build.strategyVersion",
+            "deployments[].build.target",
+            "deployments[].build.templateId"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/imageBuilds.e2e.test.ts reports detection through the runner state endpoint and then reads the deployment list and the dockerfile download route; apps/plane/src/authz.e2e.test.ts pins the download route authorization boundary."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile",
+          "fields": [
+            "<root>"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Raw text/plain download of the stored effective_dockerfile (256 KiB cap enforced at report time in apps/plane/src/imageBuilds.ts). apps/plane/src/imageBuilds.e2e.test.ts asserts the exact bytes, content disposition and the 404 before a runner reports a Dockerfile; apps/plane/src/authz.e2e.test.ts pins who may read it."
+        }
+      ],
+      "file": "container-build-strategy.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-exec",
       "version": 1,
       "owner": "containers",
@@ -8086,7 +8259,7 @@
   ],
   "derivedParser": {
     "zodApprovedSnapshot": "contract/derived/control-zod-surface-approved.v1.json",
-    "generatedCases": 3111,
+    "generatedCases": 3136,
     "deferred": [
       {
         "surface": "zod-operation-body",
@@ -102572,6 +102745,75 @@
                 "check:custom": true
               },
               "defaultValue": {}
+            },
+            {
+              "path": "source.strategy",
+              "type": "enum",
+              "optional": true,
+              "nullable": false,
+              "defaulted": true,
+              "defaultValue": "auto",
+              "constraints": {
+                "values": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              "values": [
+                "auto",
+                "dockerfile",
+                "generated"
+              ]
+            },
+            {
+              "path": "source.overrides.framework",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.install",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.build",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.start",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.outputDir",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.port",
+              "type": "number",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.runtimeVersion",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
             }
           ]
         ]
@@ -102934,6 +103176,75 @@
                 "check:custom": true
               },
               "defaultValue": {}
+            },
+            {
+              "path": "source.strategy",
+              "type": "enum",
+              "optional": true,
+              "nullable": false,
+              "defaulted": true,
+              "defaultValue": "auto",
+              "constraints": {
+                "values": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              "values": [
+                "auto",
+                "dockerfile",
+                "generated"
+              ]
+            },
+            {
+              "path": "source.overrides.framework",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.install",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.build",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.start",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.outputDir",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.port",
+              "type": "number",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.runtimeVersion",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
             }
           ]
         ]
@@ -103293,6 +103604,75 @@
                 "check:custom": true
               },
               "defaultValue": {}
+            },
+            {
+              "path": "source.strategy",
+              "type": "enum",
+              "optional": true,
+              "nullable": false,
+              "defaulted": true,
+              "defaultValue": "auto",
+              "constraints": {
+                "values": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              "values": [
+                "auto",
+                "dockerfile",
+                "generated"
+              ]
+            },
+            {
+              "path": "source.overrides.framework",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.install",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.build",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.start",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.outputDir",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.port",
+              "type": "number",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.runtimeVersion",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
             }
           ]
         ]
@@ -103650,6 +104030,75 @@
                 "check:custom": true
               },
               "defaultValue": {}
+            },
+            {
+              "path": "source.strategy",
+              "type": "enum",
+              "optional": true,
+              "nullable": false,
+              "defaulted": true,
+              "defaultValue": "auto",
+              "constraints": {
+                "values": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              "values": [
+                "auto",
+                "dockerfile",
+                "generated"
+              ]
+            },
+            {
+              "path": "source.overrides.framework",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.install",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.build",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.start",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.outputDir",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.port",
+              "type": "number",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
+            },
+            {
+              "path": "source.overrides.runtimeVersion",
+              "type": "string",
+              "optional": true,
+              "nullable": true,
+              "defaulted": false
             }
           ]
         ]
@@ -111435,6 +111884,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111481,6 +111940,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111528,6 +111997,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111579,6 +112058,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111630,6 +112119,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111681,6 +112180,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111731,6 +112240,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111781,6 +112300,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111829,6 +112358,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111878,6 +112417,1396 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.build.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.build",
+      "derivedField": {
+        "path": "source.overrides.build",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.build.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.build",
+      "derivedField": {
+        "path": "source.overrides.build",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.build.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.build",
+      "derivedField": {
+        "path": "source.overrides.build",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.framework.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.framework",
+      "derivedField": {
+        "path": "source.overrides.framework",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.framework.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.framework",
+      "derivedField": {
+        "path": "source.overrides.framework",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.framework.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.framework",
+      "derivedField": {
+        "path": "source.overrides.framework",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.install.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.install",
+      "derivedField": {
+        "path": "source.overrides.install",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.install.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.install",
+      "derivedField": {
+        "path": "source.overrides.install",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.install.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.install",
+      "derivedField": {
+        "path": "source.overrides.install",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.outputDir.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.outputDir",
+      "derivedField": {
+        "path": "source.overrides.outputDir",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.outputDir.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.outputDir",
+      "derivedField": {
+        "path": "source.overrides.outputDir",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.outputDir.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.outputDir",
+      "derivedField": {
+        "path": "source.overrides.outputDir",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.port.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.port",
+      "derivedField": {
+        "path": "source.overrides.port",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.port.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.port",
+      "derivedField": {
+        "path": "source.overrides.port",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.port.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.port",
+      "derivedField": {
+        "path": "source.overrides.port",
+        "type": "number",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": "1",
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.runtimeVersion.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.runtimeVersion",
+      "derivedField": {
+        "path": "source.overrides.runtimeVersion",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.runtimeVersion.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.runtimeVersion",
+      "derivedField": {
+        "path": "source.overrides.runtimeVersion",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.runtimeVersion.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.runtimeVersion",
+      "derivedField": {
+        "path": "source.overrides.runtimeVersion",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.start.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.start",
+      "derivedField": {
+        "path": "source.overrides.start",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "keep-null"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.start.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.start",
+      "derivedField": {
+        "path": "source.overrides.start",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "absent"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.start.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.overrides.start",
+      "derivedField": {
+        "path": "source.overrides.start",
+        "type": "string",
+        "optional": true,
+        "nullable": true,
+        "defaulted": false
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "wrong-type",
+        "value": 1,
+        "expectReject": true,
+        "reason": "wrong-type"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "wrong-type"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.invalid-choice",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.strategy",
+      "derivedField": {
+        "path": "source.strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "invalid",
+        "label": "invalid-choice",
+        "value": "__invalid__",
+        "expectReject": true,
+        "reason": "invalid-choice"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "invalid-choice"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.null",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.strategy",
+      "derivedField": {
+        "path": "source.strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "null",
+        "label": "null"
+      },
+      "expect": {
+        "outcome": "reject",
+        "reason": "null-not-nullable"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.omit",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.strategy",
+      "derivedField": {
+        "path": "source.strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
+          }
+        }
+      },
+      "input": {
+        "kind": "omit",
+        "label": "omit"
+      },
+      "expect": {
+        "outcome": "accept",
+        "presence": "default",
+        "value": "auto"
+      },
+      "basis": {
+        "kind": "approved-derived-snapshot",
+        "ref": "contract/derived/control-zod-surface-approved.v1.json"
+      },
+      "owner": "derived-zod-surface",
+      "status": "supported",
+      "unionBranch": 1
+    },
+    {
+      "id": "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.wrong-type",
+      "kind": "derived-parser-input",
+      "layer": "structure",
+      "adapter": "derivedOperationParser",
+      "surface": "zod-operation-body",
+      "operationKey": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments",
+      "operationPart": "body",
+      "path": "source.strategy",
+      "derivedField": {
+        "path": "source.strategy",
+        "type": "enum",
+        "optional": true,
+        "nullable": false,
+        "defaulted": true,
+        "defaultValue": "auto",
+        "constraints": {
+          "values": [
+            "auto",
+            "dockerfile",
+            "generated"
+          ]
+        },
+        "values": [
+          "auto",
+          "dockerfile",
+          "generated"
+        ]
+      },
+      "base": {
+        "source": {
+          "upload": "valid",
+          "dockerfile": "valid",
+          "target": "valid",
+          "buildArgs": {
+            "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111927,6 +113856,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -111973,6 +113912,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112019,6 +113968,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112068,6 +114027,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112117,6 +114086,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112166,6 +114145,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112215,6 +114204,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112263,6 +114262,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112311,6 +114320,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112357,6 +114376,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -112403,6 +114432,16 @@
           "target": "valid",
           "buildArgs": {
             "contractkey": "valid"
+          },
+          "strategy": "auto",
+          "overrides": {
+            "framework": "valid",
+            "install": "valid",
+            "build": "valid",
+            "start": "valid",
+            "outputDir": "valid",
+            "port": 1,
+            "runtimeVersion": "valid"
           }
         }
       },
@@ -247650,6 +249689,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "5ad4bbd470d89a3ca538a37f60364483fabc6ea7688f0ae5b304b4bce49fcefd",
-  "planDigest": "aa7209de77e5cfb04c30043a526a9b3d1bcaaaa7ff7672fd6194368281b5551c"
+  "definitionsDigest": "2c614dc381c4f1918c2fb140da847aabcb3b07db96dc11b2e5f8071df7931ee7",
+  "planDigest": "fd4a43c8ae21b6a2500e8b7eca4a70c2616111459022e581cdd48071dd9467fd"
 }

@@ -37,7 +37,9 @@ export const IMAGE_BUILD_DURATION_BUCKETS_SECONDS: readonly number[] = [
   1, 5, 10, 30, 60, 120, 300, 600, 1200, 1800,
 ]
 
-const KNOWN_STRATEGIES: ReadonlySet<string> = new Set(['dockerfile', 'generated'])
+// `auto` is the stored strategy of a build the runner has not resolved yet,
+// e.g. one superseded or cancelled while still queued.
+const KNOWN_STRATEGIES: ReadonlySet<string> = new Set(['auto', 'dockerfile', 'generated'])
 
 /** A runner- or database-supplied strategy name, folded to the allowlist. */
 export function boundedBuildStrategy(strategy: string | null | undefined): string {
