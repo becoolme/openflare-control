@@ -966,6 +966,7 @@
       "container-upload-intake": ["containers", "teams"],
       "container-upload-detection-preview": ["containers"],
       "container-upload-build-enqueue": ["containers", "teams"],
+      "container-create-from-upload": ["containers"],
       "container-build-strategy": ["containers"],
       "container-build-environment": ["containers"],
       "container-build-logs": ["containers"],

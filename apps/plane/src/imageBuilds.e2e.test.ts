@@ -159,9 +159,8 @@ maybe('internal image-build runner queue e2e', () => {
     return res.body.data
   }
 
-  async function uploadAndEnqueue(name: string, source: Record<string, unknown> = {}) {
-    const created = await createContainer(name)
-    const bytes = contextBytes(name)
+  async function uploadContext(name: string, label = name) {
+    const bytes = contextBytes(label)
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     const uploadResponse = await app.request(`${base}/${name}/uploads`, {
       method: 'POST',
@@ -169,10 +168,38 @@ maybe('internal image-build runner queue e2e', () => {
       body: bytes as unknown as BodyInit,
     })
     expect(uploadResponse.status).toBe(201)
-    const upload = (await uploadResponse.json()).data
+    return { bytes, sha256, upload: (await uploadResponse.json()).data as { uploadId: string } }
+  }
+
+  async function createFromUpload(
+    name: string,
+    source: Record<string, unknown> = {},
+    body: Record<string, unknown> = {}
+  ) {
+    const context = await uploadContext(name)
+    const created = await call(app, 'POST', `${base}`, {
+      name,
+      source: {
+        upload: context.upload.uploadId,
+        dockerfile: 'Dockerfile',
+        strategy: 'dockerfile',
+        ...source,
+      },
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+      ...body,
+    })
+    expect(created.status).toBe(201)
+    if (created.body.data.container) createdContainers.push(created.body.data.container.containerId)
+    return { ...context, created }
+  }
+
+  async function uploadAndEnqueue(name: string, source: Record<string, unknown> = {}) {
+    const created = await createContainer(name)
+    const context = await uploadContext(name, name)
     const deployed = await call(app, 'POST', `${base}/${name}/deployments`, {
       source: {
-        upload: upload.uploadId,
+        upload: context.upload.uploadId,
         dockerfile: 'docker/Dockerfile.web',
         target: 'production',
         buildArgs: { NODE_ENV: 'production' },
@@ -183,9 +210,9 @@ maybe('internal image-build runner queue e2e', () => {
     expect(deployed.status).toBe(202)
     return {
       created,
-      bytes,
-      sha256,
-      upload,
+      bytes: context.bytes,
+      sha256: context.sha256,
+      upload: context.upload,
       deployment: deployed.body.data.deployment,
       build: deployed.body.data.build,
     }
@@ -773,6 +800,225 @@ maybe('internal image-build runner queue e2e', () => {
     expect(conflicting.status).toBe(409)
     expect(conflicting.body.error.code).toBe('OF_BUILD_COMPLETION_CONFLICT')
     expect(await publicationStats()).toEqual({ count: before.count + 1, max_revision: revision })
+  })
+
+  it('creates a container from an upload and activates it after the first fake-runner completion', async () => {
+    const name = 'create-from-upload'
+    const before = await publicationStats()
+    const { sha256, created } = await createFromUpload(
+      name,
+      {},
+      {
+        env: [{ name: 'MODE', value: 'production' }],
+        domains: [{ hostname: `${name}.example.test`, portName: 'http' }],
+      }
+    )
+
+    const container = created.body.data.container
+    expect(container).toMatchObject({
+      name,
+      status: 'BUILDING',
+      activeDeploymentId: null,
+      spec: null,
+    })
+    expect(container.hostnames.map((host: any) => host.hostname)).toEqual([`${name}.example.test`])
+    expect(created.body.data.deployment).toMatchObject({
+      active: false,
+      status: 'BUILDING',
+      source: 'upload',
+      sourceRef: sha256,
+      buildId: created.body.data.build.buildId,
+      spec: null,
+    })
+    expect(created.body.data.build).toMatchObject({
+      status: 'QUEUED',
+      strategy: 'dockerfile',
+      sourceKind: 'upload',
+      sourceRef: sha256,
+      dockerfilePath: 'Dockerfile',
+    })
+    expect(created.body.data.revision).toBeNull()
+    // The cell never receives a container before its first build succeeds.
+    expect(await publicationStats()).toEqual(before)
+
+    const storedBefore = await pool.query(
+      `select c.status as container_status, c.active_deployment_id,
+              d.status as deployment_status, d.spec, b.status as build_status
+         from plane_containers c
+         join plane_container_deployments d on d.container_id=c.container_id
+         join plane_image_builds b on b.deployment_id=d.deployment_id
+        where c.container_id=$1`,
+      [container.containerId]
+    )
+    expect(storedBefore.rows[0]).toMatchObject({
+      container_status: 'BUILDING',
+      active_deployment_id: null,
+      deployment_status: 'BUILDING',
+      build_status: 'QUEUED',
+    })
+    expect(storedBefore.rows[0].spec).toMatchObject({
+      env: [{ name: 'MODE', value: 'production' }],
+      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+    })
+
+    const createAudit = await pool.query(
+      `select details from plane_audit_events
+        where action='container.create' and resource_id=$1`,
+      [container.containerId]
+    )
+    expect(createAudit.rowCount).toBe(1)
+    expect(createAudit.rows[0].details).toMatchObject({
+      name,
+      source: 'upload',
+      sourceRef: sha256,
+      deploymentId: created.body.data.deployment.deploymentId,
+      buildId: created.body.data.build.buildId,
+    })
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(created.body.data.build.buildId)
+    expect(job.containerName).toBe(name)
+
+    const completed = await complete(job, name)
+    expect(completed.status).toBe(200)
+    const digestRef = `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`
+    expect(completed.body.data).toMatchObject({
+      deploymentId: created.body.data.deployment.deploymentId,
+      digest: IMAGE_DIGEST,
+      replayed: false,
+    })
+
+    const view = await call(app, 'GET', `${base}/${name}`)
+    expect(view.status).toBe(200)
+    expect(view.body.data.container).toMatchObject({
+      name,
+      status: 'ACTIVE',
+      activeDeploymentId: created.body.data.deployment.deploymentId,
+      spec: {
+        image: `${REGISTRY}/${team}/${name}:build-${job.buildId}`,
+        imageDigest: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+        env: [{ name: 'MODE', value: 'production' }],
+      },
+    })
+    const published = await latestStandaloneContainer(name)
+    expect(published.container).toMatchObject({ name, image: digestRef })
+    expect(published.revision).toBeGreaterThan(before.max_revision)
+  })
+
+  it('leaves a failed first create-from-upload build ERROR, unrendered and retryable', async () => {
+    const name = 'create-from-upload-retry'
+    const before = await publicationStats()
+    const { created } = await createFromUpload(name)
+    const firstDeploymentId = created.body.data.deployment.deploymentId
+
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    const building = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      { runnerId: 'runner-one', attempt: job.attempt, state: 'BUILDING' }
+    )
+    expect(building.status).toBe(200)
+    const logged = await runnerCall(
+      'PUT',
+      `/api/internal/image-builds/jobs/${job.buildId}/logs/build`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        stdout: 'first build output',
+        stderr: '',
+        truncated: false,
+      }
+    )
+    expect(logged.status).toBe(200)
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'first build failed',
+    })
+    expect(failed.status).toBe(200)
+
+    const failedView = await call(app, 'GET', `${base}/${name}`)
+    expect(failedView.body.data.container).toMatchObject({
+      status: 'ERROR',
+      activeDeploymentId: null,
+      spec: null,
+    })
+    const deployments = await call(app, 'GET', `${base}/${name}/deployments`)
+    expect(deployments.body.data.deployments[0]).toMatchObject({
+      deploymentId: firstDeploymentId,
+      status: 'FAILED',
+      source: 'upload',
+      spec: null,
+      error: { code: 'BUILD_FAILED', message: 'first build failed' },
+    })
+    const logs = await call(app, 'GET', `${base}/${name}/deployments/${firstDeploymentId}/logs`)
+    expect(logs.status).toBe(200)
+    expect(logs.body.data.logs).toMatchObject([{ stage: 'build', attempt: job.attempt }])
+    // Failed first builds are not published, so the cell has no container.
+    expect(await publicationStats()).toEqual(before)
+    expect((await latestStandaloneContainer(name)).container).toBeUndefined()
+
+    // A later deployment retries the build with the reserved create spec.
+    const retryContext = await uploadContext(name, `${name}-retry`)
+    const retried = await call(app, 'POST', `${base}/${name}/deployments`, {
+      source: { upload: retryContext.upload.uploadId, strategy: 'dockerfile' },
+    })
+    expect(retried.status).toBe(202)
+    expect(retried.body.data.container.activeDeploymentId).toBeNull()
+    const retryClaim = await claim()
+    const retryJob = retryClaim.body.data.job
+    expect(retryJob.buildId).toBe(retried.body.data.build.buildId)
+    const retryCompleted = await complete(retryJob, name)
+    expect(retryCompleted.status).toBe(200)
+
+    const active = await call(app, 'GET', `${base}/${name}`)
+    expect(active.body.data.container).toMatchObject({
+      status: 'ACTIVE',
+      activeDeploymentId: retried.body.data.deployment.deploymentId,
+      spec: {
+        imageDigest: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+        env: [],
+      },
+    })
+    const published = await latestStandaloneContainer(name)
+    expect(published.container).toMatchObject({
+      name,
+      image: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+    })
+  })
+
+  it('deletes a container whose first create-from-upload build failed', async () => {
+    const name = 'create-from-upload-delete'
+    const before = await publicationStats()
+    const { created } = await createFromUpload(name)
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'cannot build',
+    })
+    expect(failed.status).toBe(200)
+    expect(await publicationStats()).toEqual(before)
+
+    const deleted = await call(app, 'DELETE', `${base}/${name}`)
+    expect(deleted.status).toBe(200)
+    const stored = await pool.query(
+      'select status, deleted_at, active_deployment_id from plane_containers where container_id=$1',
+      [created.body.data.container.containerId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      status: 'DELETED',
+      active_deployment_id: null,
+    })
+    expect(stored.rows[0].deleted_at).not.toBeNull()
+    const missing = await call(app, 'GET', `${base}/${name}`)
+    expect(missing.status).toBe(404)
   })
 
   it('uses the injected manifest verifier and does not call it for an exact successful retry', async () => {
