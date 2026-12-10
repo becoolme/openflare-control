@@ -478,6 +478,60 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('container build environment: containers authorization boundary', () => {
+    const envPath = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/build-environment`
+    const onePath = (team: string) => `${envPath(team)}/NPM_TOKEN`
+    const mutations = (team: string): [string, string, unknown?][] => [
+      ['PUT', envPath(team), { variables: [{ name: 'NPM_TOKEN', secret: true, value: 'x' }] }],
+      ['DELETE', onePath(team)],
+    ]
+
+    it('rejects other-team members, viewers on writes, worker tokens and non-write keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-build-env',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['worker-token-a', workerToken],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        for (const [method, path, body] of mutations('authz-a')) {
+          const res = await call(method, path, auth, body)
+          expect(res.status, `${who} ${method} ${path}`).toBe(403)
+        }
+      }
+      // Reads are closed to the other team, worker tokens and non-container
+      // keys; same-team members and container read keys are pinned below.
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('GET', envPath('authz-a'), auth)
+        expect(res.status, `${who} GET`).toBe(403)
+      }
+    })
+
+    it('admits a same-team viewer and container keys to reads, containers:write to writes', async () => {
+      // No container named buildapp exists here, so an admitted request
+      // reaches the handler and answers 404, never the authorizer's 403.
+      expect((await call('GET', envPath('authz-a'), viewerA)).status).toBe(404)
+      const reader = await key(['containers:read'])
+      expect((await call('GET', envPath('authz-a'), reader)).status).toBe(404)
+      expect((await call('PUT', envPath('authz-a'), reader, { variables: [] })).status).toBe(403)
+      const writer = await key(['containers:write'])
+      expect((await call('GET', envPath('authz-a'), writer)).status).toBe(404)
+      expect((await call('PUT', envPath('authz-a'), writer, { variables: [] })).status).toBe(404)
+      expect((await call('DELETE', onePath('authz-a'), writer)).status).toBe(404)
+    })
+  })
+
   describe('container migrations: containers authorization boundary', () => {
     const base = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/containers/migapp/migrations`

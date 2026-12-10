@@ -156,6 +156,7 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
       leaseMs: deps.imageBuilds?.leaseMs,
       limits: deps.imageBuilds?.limits,
       pushCredentialProvider: deps.imageBuilds?.pushCredentialProvider,
+      secrets: deps.secrets,
     })
     if (job) rememberAttemptSecrets(job)
     return c.json({ data: { job } })

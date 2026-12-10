@@ -13,6 +13,8 @@ import {
   type BuildLimits,
 } from './buildLimits.js'
 import { DEFAULT_BUILD_CONCURRENCY, lockTeamBuildQuota } from './imageBuildQuotas.js'
+import { readBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
+import type { SecretsCipher } from './secretsCipher.js'
 
 export const IMAGE_BUILD_PROGRESS_STATUSES = ['PREPARING', 'BUILDING', 'PUSHING'] as const
 export type ImageBuildProgressStatus = (typeof IMAGE_BUILD_PROGRESS_STATUSES)[number]
@@ -429,6 +431,11 @@ export async function claimNextImageBuild(
     /** Validated limits (main.ts parses them at startup); defaults otherwise. */
     limits?: BuildLimits
     pushCredentialProvider?: ImageBuildPushCredentialProvider
+    /** Decrypts the app's sealed build environment into the claim response.
+     * A build whose app has sealed variables is not claimable without it:
+     * the claim fails closed (null, row stays QUEUED) rather than handing a
+     * runner a job stripped of its build secrets. */
+    secrets?: SecretsCipher
   } = {}
 ): Promise<ImageBuildClaim | null> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
@@ -452,6 +459,7 @@ export async function claimNextImageBuild(
       await lockTeamBuildQuota(client, candidateTeam)
       const selected = await client.query(
         `select b.*, c.name as container_name, c.cluster_id as container_cell_id,
+                c.build_environment as container_build_environment,
                 u.expires_at as context_expires_at
            ${runnableImageBuildsSql(true)}
           limit 1
@@ -460,6 +468,17 @@ export async function claimNextImageBuild(
       )
       const row = selected.rows[0] as SqlRow | undefined
       if (!row) return null
+
+      // Decrypt the app's sealed build environment for this claim only. The
+      // values live on the container row (never the job row) and travel in
+      // memory to the runner, which registers them with its redactor before
+      // any child process starts (§4.2, §6).
+      const sealedEnvironment =
+        row.container_build_environment == null ? null : text(row.container_build_environment)
+      if (sealedEnvironment !== null && !options.secrets) return null
+      const buildEnvironment: BuildVariable[] = sealedEnvironment
+        ? readBuildEnvironment(options.secrets!, sealedEnvironment)
+        : []
 
       const buildId = text(row.build_id)
       const deploymentId = text(row.deployment_id)
@@ -520,10 +539,9 @@ export async function claimNextImageBuild(
         dockerfile: text(claimed.dockerfile_path),
         target: nullableText(claimed.target),
         buildArgs: (claimed.build_args as Record<string, string> | null) ?? {},
-        // Upload-backed phase-1 builds have no sealed build-environment input yet.
-        // The field is still explicit so a runner never invents variables from
-        // runtime container secrets.
-        buildEnvironment: [],
+        // Memory-only: decrypted above from the container's sealed column.
+        // Runtime container secrets are never substituted into a build.
+        buildEnvironment,
         push: {
           ...credentials,
           repository: `${teamId}/${containerName}`,

@@ -930,6 +930,11 @@
           "typed": true
         },
         {
+          "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}",
           "schema": null,
           "typed": false
@@ -971,6 +976,11 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1140,6 +1150,11 @@
           "typed": true
         },
         {
+          "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1239,6 +1254,11 @@
           "repo": "control",
           "id": "compose-import-typed",
           "source": "contract/definitions/compose-import-typed.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-build-environment",
+          "source": "contract/definitions/container-build-environment.v1.json"
         },
         {
           "repo": "control",
@@ -1848,6 +1868,18 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_rollback.body.deploymentId.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].name.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].name.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].name.pattern-negative",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].name.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].secret.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].secret.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].secret.wrong-type",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].value.above-max-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].value.max-length",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].value.null",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].value.omit",
+        "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_build_environment.body.variables[].value.wrong-type",
         "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.invalid-choice",
         "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.null",
         "derived.operation.PUT_api_v1_cells_cellId_teams_teamId_containers_name_git_deploy_preview_settings.body.accessMode.omit",

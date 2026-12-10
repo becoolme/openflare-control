@@ -46,6 +46,7 @@ import {
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
 import { gitDetectionPreviewResponse, uploadDetectionPreviewResponse } from '../appBuildSchemas.js'
+import { containerBuildEnvironmentInput } from '../admin/containerBuildEnvironment.js'
 import {
   createNotificationChannelInput,
   patchNotificationChannelInput,
@@ -864,6 +865,21 @@ export const ContainerUpload = named(
     expiresAt: z.string(),
   }),
   'A short-lived compressed build-context upload. Context bytes are never returned.'
+)
+
+export const ContainerBuildEnvironment = named(
+  'ContainerBuildEnvironment',
+  z.looseObject({
+    revision: z.string(),
+    variables: z.array(
+      z.looseObject({
+        name: z.string(),
+        secret: z.boolean(),
+        value: z.string().optional(),
+      })
+    ),
+  }),
+  'Per-app sealed build environment. Secret entries carry only their name and `secret: true`; their values are never returned.'
 )
 
 export const ContainerBuild = named(
@@ -2552,6 +2568,36 @@ export const contracts: Record<string, OperationContract> = {
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
     response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
+  },
+  [`GET ${C}/:name/build-environment`]: {
+    summary: 'Get the sealed container build environment',
+    description:
+      'Lists the per-app build variables. Secret entries return only their name and `secret: true` — secret values are write-only and never returned. The response revision is the `If-Match` value for the next write.',
+    response: ContainerBuildEnvironment,
+  },
+  [`PUT ${C}/:name/build-environment`]: {
+    summary: 'Set the sealed container build environment',
+    description:
+      'Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited.',
+    body: containerBuildEnvironmentInput,
+    response: ContainerBuildEnvironment,
+  },
+  [`DELETE ${C}/:name/build-environment/:variableName`]: {
+    summary: 'Delete one sealed container build variable',
+    description:
+      'Removes one build variable and requires the current revision in `If-Match` (412 when stale, 404 when the variable does not exist). The response carries the new revision and the remaining variables, with secret values omitted.',
+    response: z.looseObject({
+      revision: z.string(),
+      variables: z.array(
+        z.looseObject({
+          name: z.string(),
+          secret: z.boolean(),
+          value: z.string().optional(),
+        })
+      ),
+      name: z.string(),
+      deleted: z.boolean(),
+    }),
   },
   [`POST ${C}/:name/deployments`]: {
     summary: 'Deploy a container from an image or enqueue an upload-backed build',

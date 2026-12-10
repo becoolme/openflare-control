@@ -207,6 +207,15 @@ export type ContainerBuild = {
   expiresAt: string
 }
 
+export type ContainerBuildEnvironment = {
+  revision: string
+  variables: Array<{
+    name: string
+    secret: boolean
+    value?: string
+  }>
+}
+
 export type ContainerDeployment = {
   deploymentId: string
   cause: string
