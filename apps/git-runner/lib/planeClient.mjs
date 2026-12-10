@@ -54,7 +54,7 @@ export class PlaneClient {
    *
    * @param {string} method
    * @param {string} path absolute plane path beginning with `/`
-   * @param {{ json?: Record<string, unknown>, bytes?: Uint8Array, headers?: Record<string, string>, signal?: AbortSignal, timeoutMs?: number }} input
+   * @param {{ json?: Record<string, unknown>, bytes?: Uint8Array, stream?: ReadableStream<Uint8Array>, headers?: Record<string, string>, signal?: AbortSignal, timeoutMs?: number }} input
    * @param {string} step runner step for error context
    * @returns {Promise<Record<string, unknown>>}
    */
@@ -93,11 +93,13 @@ export class PlaneClient {
       'user-agent': 'openflare-git-runner',
       ...(input.headers ?? {}),
     }
-    /** @type {string | Uint8Array | undefined} */
+    /** @type {string | Uint8Array | ReadableStream<Uint8Array> | undefined} */
     let body
     if (input.bytes !== undefined) {
       body = input.bytes
       headers['content-type'] = 'application/octet-stream'
+    } else if (input.stream !== undefined) {
+      body = input.stream
     } else if (input.json !== undefined) {
       body = JSON.stringify(input.json)
       headers['content-type'] = 'application/json'
@@ -112,6 +114,8 @@ export class PlaneClient {
         // ArrayBufferView to ArrayBuffer-backed views only, so cast here.
         body: /** @type {BodyInit | undefined} */ (/** @type {unknown} */ (body)),
         signal: controller.signal,
+        // Undici requires duplex for streaming request bodies.
+        ...(body instanceof ReadableStream ? { duplex: 'half' } : {}),
       })
     } catch (cause) {
       cleanup()
@@ -414,6 +418,58 @@ export class PlaneClient {
       `/api/internal/git-deploy/jobs/${encodeURIComponent(jobId)}/deploy`,
       {
         json: body,
+        ...(signal ? { signal } : {}),
+      },
+      'deploy'
+    )
+    return this.dataObject(payload, 'deploy')
+  }
+
+  /**
+   * Stream one git-packed build context into the plane's build-context
+   * store. The bytes are inert until `handoffGitBuildContext` enqueues the
+   * image build for them.
+   *
+   * @param {{ teamId: string, cellId: string, containerName: string, runnerId: string }} scope
+   * @param {ReadableStream<Uint8Array>} body compressed context stream
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>} decoded data object ({ uploadId, sha256, bytes, expiresAt })
+   */
+  async putGitBuildContext(scope, body, signal) {
+    const payload = await this.requestRaw(
+      'PUT',
+      `/api/internal/git-deploy/build-contexts/${encodeURIComponent(scope.teamId)}/${encodeURIComponent(scope.cellId)}/${encodeURIComponent(scope.containerName)}`,
+      {
+        stream: body,
+        headers: {
+          'content-type': 'application/gzip',
+          'x-git-runner-id': scope.runnerId,
+        },
+        // A streaming transfer is bounded by the plane's byte cap while it
+        // reads, not by the interactive request timeout.
+        timeoutMs: 10 * 60_000,
+        ...(signal ? { signal } : {}),
+      },
+      'upload'
+    )
+    return this.dataObject(payload, 'upload')
+  }
+
+  /**
+   * Hand a stored git-packed context off for an image build. The plane
+   * enqueues a `github` build whose `sourceRef` is the context SHA-256 and
+   * whose `sourceCommit` is the exact commit the context was packed from.
+   *
+   * @param {{ teamId: string, cellId: string, name: string, uploadId: string, commitSha: string, dockerfile?: string, target?: string, buildArgs?: Record<string, string>, runnerId?: string }} handoff
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>} decoded data object (build view plus `replayed`)
+   */
+  async handoffGitBuildContext(handoff, signal) {
+    const payload = await this.requestRaw(
+      'POST',
+      '/api/internal/git-deploy/build-contexts/handoff',
+      {
+        json: handoff,
         ...(signal ? { signal } : {}),
       },
       'deploy'
