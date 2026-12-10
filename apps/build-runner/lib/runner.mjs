@@ -1,6 +1,7 @@
 import {
   CANCELED_ERROR_CODE,
   failurePayloadForError,
+  IMAGE_BUILD_STAGE_LOG_BYTES,
   LeaseSupervisor,
   RunnerError,
   stageCapture,
@@ -18,6 +19,19 @@ const BUILD_ID = /^bld_[0-9a-f]{24}$/
  * completion lands.
  */
 const COMPLETE_UNAVAILABLE = 'BUILD_COMPLETE_UNAVAILABLE'
+
+/** Fallback when a hand-built config carries no shutdown grace. */
+const DEFAULT_SHUTDOWN_GRACE_MS = 30_000
+
+/**
+ * Per-attempt shutdown state. `shutdownAbort` is set only when the grace
+ * timer (or a second stop signal) aborts the attempt; the catch path uses
+ * it to release the lease instead of reporting a terminal failure.
+ *
+ * @typedef {object} ActiveJobState
+ * @property {boolean} shutdownAbort
+ * @property {unknown} timer
+ */
 
 /** @param {number} ms */
 export function defaultSleep(ms) {
@@ -50,6 +64,7 @@ export class BuildRunnerService {
    *     heartbeatBuild(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
    *     transitionBuild(buildId: string, runnerId: string, attempt: number, state: 'PREPARING' | 'BUILDING' | 'PUSHING', patch?: { step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
    *     putStageLog(buildId: string, stage: 'prepare' | 'build' | 'push', data: Record<string, unknown>, signal: AbortSignal): Promise<void>,
+   *     releaseBuild?(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
    *     failBuild(buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
    *   },
    *   executor: import('./executor.mjs').BuildExecutor,
@@ -71,9 +86,77 @@ export class BuildRunnerService {
     this.logger = options.logger
     this.clock = options.clock ?? systemClock
     this.sleep = options.sleep ?? defaultSleep
+    this.shutdownGraceMs =
+      Number.isSafeInteger(this.config.shutdownGraceMs) && this.config.shutdownGraceMs >= 0
+        ? this.config.shutdownGraceMs
+        : DEFAULT_SHUTDOWN_GRACE_MS
     this.stopRequested = false
+    /** @type {number | null} */
+    this.stopRequestedAtMs = null
     /** @type {AbortController | null} */
     this.activeAbortController = null
+    /** @type {ActiveJobState | null} */
+    this.activeJobState = null
+  }
+
+  /**
+   * Fire the shutdown abort for one attempt: mark it shutdown-caused (so
+   * the failure path releases the lease instead of failing the build) and
+   * abort the attempt's signal.
+   *
+   * @param {ActiveJobState} state
+   * @param {AbortController} abortController
+   */
+  fireShutdownAbort(state, abortController) {
+    if (state.timer !== null) {
+      this.clock.clearTimeout(state.timer)
+      state.timer = null
+    }
+    if (state.shutdownAbort) return
+    state.shutdownAbort = true
+    abortController.abort()
+  }
+
+  /**
+   * Arm the grace timer for one attempt from the moment `stop()` was first
+   * called. An already-elapsed grace aborts immediately.
+   *
+   * @param {ActiveJobState} state
+   * @param {AbortController} abortController
+   */
+  scheduleShutdownAbort(state, abortController) {
+    const elapsed =
+      this.stopRequestedAtMs === null ? 0 : Math.max(0, this.clock.now() - this.stopRequestedAtMs)
+    const remaining = this.shutdownGraceMs - elapsed
+    if (remaining <= 0) {
+      this.fireShutdownAbort(state, abortController)
+      return
+    }
+    state.timer = this.clock.setTimeout(() => {
+      state.timer = null
+      this.fireShutdownAbort(state, abortController)
+    }, remaining)
+  }
+
+  /**
+   * Release a shutdown-aborted attempt so the plane can requeue it. Best
+   * effort: when the plane cannot be reached (or has no release endpoint)
+   * the lease simply expires and the plane requeues from there.
+   *
+   * @param {import('./claim.mjs').BuildClaim} claim
+   * @returns {Promise<boolean>} true when the plane accepted the release
+   */
+  async releaseBuildOnShutdown(claim) {
+    if (typeof this.planeClient.releaseBuild !== 'function') return false
+    try {
+      await this.planeClient.releaseBuild(claim.buildId, this.config.runnerId, claim.attempt)
+      return true
+    } catch (error) {
+      this.logger.warn(
+        `build ${claim.buildId} could not release its lease on shutdown; the lease will expire: ${this.formatErrorForLog(error)}`
+      )
+      return false
+    }
   }
 
   /** @param {unknown} error */
@@ -164,10 +247,12 @@ export class BuildRunnerService {
   /**
    * Execute one already-claimed build. Every terminal path reports to the
    * plane when possible, removes the workspace and drops the per-build
-   * redaction values.
+   * redaction values. The one non-terminal path is a shutdown abort after
+   * the grace period: the lease is released for requeue and no failure is
+   * reported (`outcome: 'released'`).
    *
    * @param {unknown} claimedJob decoded claim response job
-   * @returns {Promise<{ claimed: true, outcome: 'succeeded' | 'failed', buildId?: string, errorCode?: string, failureReported?: boolean }>}
+   * @returns {Promise<{ claimed: true, outcome: 'succeeded' | 'failed' | 'released', buildId?: string, errorCode?: string, failureReported?: boolean, released?: boolean }>}
    */
   async executeJob(claimedJob) {
     const identity = claimIdentity(claimedJob)
@@ -192,7 +277,10 @@ export class BuildRunnerService {
 
     const abortController = new AbortController()
     this.activeAbortController = abortController
-    if (this.stopRequested) abortController.abort()
+    /** @type {ActiveJobState} */
+    const activeState = { shutdownAbort: false, timer: null }
+    this.activeJobState = activeState
+    if (this.stopRequested) this.scheduleShutdownAbort(activeState, abortController)
 
     /** @type {Set<string>} */
     const jobSecrets = new Set()
@@ -240,7 +328,12 @@ export class BuildRunnerService {
       const recordOutput = async (stage, output) => {
         if (abortController.signal.aborted) return
         try {
-          const capture = stageCapture(output, claim.buildEnvironment, this.redactor)
+          const capture = stageCapture(
+            output,
+            claim.buildEnvironment,
+            this.redactor,
+            IMAGE_BUILD_STAGE_LOG_BYTES
+          )
           await this.planeClient.putStageLog(
             claim.buildId,
             stage,
@@ -314,6 +407,13 @@ export class BuildRunnerService {
         assertActive: (step) => supervisor.assertActive(step),
       })
       supervisor.assertActive('complete')
+      if (activeState.shutdownAbort) {
+        // The grace period expired while the executor was finishing. Shut
+        // the attempt down as released, not as a terminal outcome.
+        throw new RunnerError('RUNNER_SHUTDOWN', 'build runner shut down during the build', {
+          step: 'complete',
+        })
+      }
       if (result?.outcome !== 'succeeded') {
         throw new RunnerError(
           'BUILD_EXECUTOR_INVALID_RESULT',
@@ -333,6 +433,30 @@ export class BuildRunnerService {
       )
     } catch (error) {
       supervisor.stop()
+      if (
+        activeState.shutdownAbort &&
+        supervisor.cancelRequestedAt === null &&
+        supervisor.supersedeRequestedAt === null &&
+        !supervisor.leaseLost
+      ) {
+        // Shutdown interrupted this attempt after the grace period. This is
+        // a routine restart, not a build failure: release the lease so the
+        // plane requeues the build (or let it expire) and send no terminal
+        // failure. Operator cancel, supersede and lease loss keep their
+        // terminal handling instead.
+        const released = await this.releaseBuildOnShutdown(claim)
+        this.logger.warn(
+          `build ${claim.buildId} released on shutdown without a terminal failure; ` +
+            (released ? 'the plane requeued it' : 'its lease will expire for requeue')
+        )
+        return {
+          claimed: true,
+          outcome: 'released',
+          buildId: claim.buildId,
+          failureReported: false,
+          released,
+        }
+      }
       const failure = this.failureForExecutionError(error, supervisor)
       const failureReported = await this.reportFailure(claim.buildId, claim.attempt, failure)
       this.logger.error(
@@ -347,6 +471,11 @@ export class BuildRunnerService {
       }
     } finally {
       supervisor.stop()
+      if (activeState.timer !== null) {
+        this.clock.clearTimeout(activeState.timer)
+        activeState.timer = null
+      }
+      if (this.activeJobState === activeState) this.activeJobState = null
       if (this.activeAbortController === abortController) this.activeAbortController = null
       if (workspace) {
         try {
@@ -362,11 +491,14 @@ export class BuildRunnerService {
   }
 
   /**
-   * Claim at most one build and execute it to a terminal state when present.
+   * Claim at most one build and execute it when present. A shutdown in
+   * progress stops claiming; a build claimed in the same instant still
+   * goes through `executeJob`, where the grace timer applies.
    *
-   * @returns {Promise<{ claimed: boolean, outcome?: 'succeeded' | 'failed', buildId?: string, errorCode?: string, failureReported?: boolean }>}
+   * @returns {Promise<{ claimed: boolean, outcome?: 'succeeded' | 'failed' | 'released', buildId?: string, errorCode?: string, failureReported?: boolean, released?: boolean }>}
    */
   async runOnce() {
+    if (this.stopRequested) return { claimed: false }
     const claimed = await this.planeClient.claimBuild(this.config.runnerId)
     if (!claimed) return { claimed: false }
     return this.executeJob(claimed)
@@ -385,8 +517,24 @@ export class BuildRunnerService {
     }
   }
 
+  /**
+   * Begin shutdown: stop claiming new builds and give the in-flight
+   * attempt the configured grace period to finish and report normally.
+   * When the grace expires the attempt is aborted and its lease released
+   * for requeue, never reported as a terminal failure. A second call (a
+   * second SIGTERM/SIGINT) forces the abort immediately.
+   */
   stop() {
+    if (this.stopRequested) {
+      if (this.activeJobState && this.activeAbortController) {
+        this.fireShutdownAbort(this.activeJobState, this.activeAbortController)
+      }
+      return
+    }
     this.stopRequested = true
-    this.activeAbortController?.abort()
+    this.stopRequestedAtMs = this.clock.now()
+    if (this.activeJobState && this.activeAbortController) {
+      this.scheduleShutdownAbort(this.activeJobState, this.activeAbortController)
+    }
   }
 }

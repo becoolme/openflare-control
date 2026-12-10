@@ -16,6 +16,7 @@ import {
   heartbeatImageBuild,
   lockImageBuildContext,
   recordImageBuildStageLog,
+  releaseImageBuild,
   transitionImageBuildState,
   type ImageBuildClaim,
 } from '../imageBuilds.js'
@@ -347,6 +348,14 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
       }
       throw error
     }
+  })
+
+  app.post('/api/internal/image-builds/jobs/:buildId/release', async (c) => {
+    const id = parse(buildId, c.req.param('buildId'))
+    const body = parse(attemptBody, await readJson(c, 16 * 1024))
+    const job = await releaseImageBuild(deps.pool, id, body, { metrics: deps.metrics })
+    attemptSecrets.delete(`${id}:${body.attempt}`)
+    return c.json({ data: { job } })
   })
 
   app.post('/api/internal/image-builds/jobs/:buildId/fail', async (c) => {

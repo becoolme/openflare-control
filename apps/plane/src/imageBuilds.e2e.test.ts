@@ -1112,6 +1112,78 @@ maybe('internal image-build runner queue e2e', () => {
     expect(thirdExpiry.failedBuildIds).toEqual([])
   })
 
+  it('releases a claimed build on shutdown for requeue, and fails the final attempt', async () => {
+    const fixture = await uploadAndEnqueue('shutdown-release')
+    const activeBefore = fixture.created.container.activeDeploymentId
+    const first = await claim(app, 'runner-one')
+    const firstJob = first.body.data.job
+    expect(firstJob.buildId).toBe(fixture.build.buildId)
+    expect(firstJob.attempt).toBe(1)
+
+    const released = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${firstJob.buildId}/release`,
+      { runnerId: 'runner-one', attempt: firstJob.attempt }
+    )
+    expect(released.status).toBe(200)
+    expect(released.body.data.job).toMatchObject({
+      buildId: firstJob.buildId,
+      status: 'QUEUED',
+      runnerId: null,
+      leaseExpiresAt: null,
+      attempt: 1,
+    })
+
+    // The releasing runner is fenced from the requeued build.
+    const stale = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${firstJob.buildId}/heartbeat`,
+      { runnerId: 'runner-one', attempt: firstJob.attempt }
+    )
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.code).toBe('OF_BUILD_ATTEMPT_FENCED')
+
+    const events = await pool.query(
+      "select state, step, message from plane_image_build_events where build_id=$1 and step='runner-release'",
+      [firstJob.buildId]
+    )
+    expect(events.rows).toEqual([
+      {
+        state: 'QUEUED',
+        step: 'runner-release',
+        message: 'build runner released the lease on shutdown; attempt requeued',
+      },
+    ])
+
+    const second = await claim(app, 'runner-two')
+    expect(second.body.data.job.buildId).toBe(firstJob.buildId)
+    expect(second.body.data.job.attempt).toBe(2)
+    const finalRelease = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${firstJob.buildId}/release`,
+      { runnerId: 'runner-two', attempt: 2 }
+    )
+    expect(finalRelease.status).toBe(200)
+    expect(finalRelease.body.data.job.status).toBe('FAILED')
+
+    const stored = await pool.query(
+      `select b.status, b.error_code, b.attempt_count, d.status as deployment_status,
+              c.active_deployment_id
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [firstJob.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      status: 'FAILED',
+      error_code: 'BUILD_LEASE_EXPIRED',
+      attempt_count: 2,
+      deployment_status: 'FAILED',
+      active_deployment_id: activeBefore,
+    })
+  })
+
   it('verifies the pinned context digest before streaming', async () => {
     const fixture = await uploadAndEnqueue('integrity')
     const claimed = await claim()
