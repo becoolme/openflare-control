@@ -778,6 +778,12 @@ Every deployment view gains:
 - `buildId`: present for build-backed deployments.
 - `error`: `{ code, message }` for a failed build, otherwise null.
 
+A generated build also shows the resolved strategy, the generated-Dockerfile
+template id, the detected framework and the bounded evidence strings. Its
+**Download Dockerfile** action reads
+`GET .../containers/{name}/deployments/{deploymentId}/dockerfile`, so the saved
+file is the exact redacted Dockerfile the builder used.
+
 Existing image deployments return `status: "ACTIVE"` and `source: "image"`, so
 the console can use one model for both.
 

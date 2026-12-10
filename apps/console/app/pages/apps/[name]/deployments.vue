@@ -8,6 +8,7 @@ import {
   type ImageBuildSettings,
   type StandaloneDeployment,
 } from '~/utils/standaloneContainers'
+import { appBuildEvidence, appFrameworkLabel } from '~/utils/appBuildDetection'
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'deployments' }],
@@ -165,6 +166,41 @@ const deploymentLogsPath = (d: StandaloneDeployment) =>
 
 const keyList = (keys: string[] | undefined) => (keys?.length ? keys.join(', ') : 'none')
 const fmt = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleString() : '—')
+
+/* Generated builds report the framework, template and evidence the runner
+ * detected. The effective Dockerfile is downloaded from the plane, never
+ * embedded in the deployment response. */
+const generatedBuild = (d: StandaloneDeployment) => d.build?.strategy === 'generated'
+const buildTemplateId = (d: StandaloneDeployment) =>
+  d.build?.templateId ?? d.build?.detection?.templateId ?? null
+const buildFramework = (d: StandaloneDeployment) =>
+  appFrameworkLabel(d.build?.framework ?? d.build?.detection?.framework ?? null)
+const buildEvidence = (d: StandaloneDeployment) =>
+  d.build ? appBuildEvidence(d.build, d.build.detection) : []
+
+const downloading = ref<Record<string, boolean>>({})
+const downloadErrors = ref<Record<string, string>>({})
+const toasts = useToasts()
+async function downloadDockerfile(d: StandaloneDeployment) {
+  if (downloading.value[d.deploymentId]) return
+  downloading.value = { ...downloading.value, [d.deploymentId]: true }
+  downloadErrors.value = { ...downloadErrors.value, [d.deploymentId]: '' }
+  try {
+    await stepUpDownload(
+      `${apiPath.value}/deployments/${encodeURIComponent(d.deploymentId)}/dockerfile`,
+      'Dockerfile'
+    )
+    toasts.ok(`Downloaded the Dockerfile for ${d.deploymentId}`)
+  } catch (e) {
+    downloadErrors.value = {
+      ...downloadErrors.value,
+      [d.deploymentId]: e instanceof Error ? e.message : String(e),
+    }
+  } finally {
+    downloading.value = { ...downloading.value, [d.deploymentId]: false }
+  }
+}
+
 const CAUSES: Record<string, string> = {
   CREATE: 'created',
   CONTAINER_DEPLOY: 'created',
@@ -302,15 +338,30 @@ onBeforeUnmount(() => {
                 <div class="mono muted sm" :title="d.build.buildId">{{ d.build.buildId }}</div>
               </div>
               <div v-else-if="d.buildId" class="mono muted sm" data-build-state>{{ d.buildId }}</div>
+              <div v-if="generatedBuild(d)" class="sm" data-build-detection style="margin-top: 6px">
+                <div style="display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap">
+                  <UiBadge tone="vio" dot>generated</UiBadge>
+                  <span class="mono sm" data-build-template>{{ buildTemplateId(d) ?? 'template pending' }}</span>
+                  <span class="muted sm" data-build-framework>{{ buildFramework(d) }}</span>
+                </div>
+                <details v-if="buildEvidence(d).length" data-build-evidence style="margin-top: 4px">
+                  <summary class="muted sm">evidence ({{ buildEvidence(d).length }})</summary>
+                  <ul style="margin: 4px 0 0; padding-left: 18px; max-width: 380px; overflow-wrap: anywhere">
+                    <li v-for="item in buildEvidence(d)" :key="item">{{ item }}</li>
+                  </ul>
+                </details>
+              </div>
             </td>
             <td class="sm">{{ causeLabel(d) }}<div v-if="d.reason" class="muted sm">{{ d.reason }}</div><div v-if="d.preDeployBackups?.length" class="muted sm" data-pre-deploy :title="d.preDeployBackups.map((b) => `${b.volumeId}: ${b.backupId}`).join('\n')">backed up before deploy: {{ d.preDeployBackups.map((b) => b.status.toLowerCase()).join(', ') }}</div></td>
             <td class="mono sm" style="word-break: break-all" :title="deploymentImage(d) ?? undefined">{{ digest(d).name }}<span v-if="digest(d).sha" class="dim"> @{{ digest(d).sha }}</span></td>
             <td class="sm">{{ fmt(d.createdAt) }}<div v-if="d.createdBy" class="muted sm">by {{ d.createdBy }}</div></td>
             <td style="text-align: right">
               <div style="display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end">
+                <UiButton v-if="generatedBuild(d)" variant="secondary" size="sm" :disabled="downloading[d.deploymentId]" @click="downloadDockerfile(d)">{{ downloading[d.deploymentId] ? 'Downloading…' : 'Download Dockerfile' }}</UiButton>
                 <UiButton v-if="cancellable(d)" variant="secondary" size="sm" :disabled="action.pending.value" @click="cancelBuild(d)">Cancel build</UiButton>
                 <UiButton v-if="d.deploymentId !== activeId && deploymentStatus(d) === 'ACTIVE'" variant="secondary" size="sm" @click="openRollback(d)">Roll back</UiButton>
               </div>
+              <div v-if="downloadErrors[d.deploymentId]" role="alert" data-download-error class="sm" style="color: var(--err); max-width: 220px; margin-left: auto; overflow-wrap: anywhere">{{ downloadErrors[d.deploymentId] }}</div>
             </td>
           </tr>
           <tr v-if="d.buildId" :data-build-logs-for="d.deploymentId" class="build-logs-row">
