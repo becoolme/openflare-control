@@ -903,7 +903,9 @@ Metrics and logs:
   enqueue-to-terminal for a build that was never claimed.
 - Failure counts by error code (`image_build_failures_total`); strategy and
   error-code labels are allowlisted and fold unknown values into `other`, so
-  label cardinality stays bounded.
+  label cardinality stays bounded. A build that ends before the runner
+  resolves `auto` (superseded or cancelled while queued) keeps
+  `strategy="auto"`.
 - Upload bytes (`image_build_upload_bytes`, counted once per stored upload)
   and expired-upload cleanup (`image_build_uploads_expired_total`).
 - Registry push/pull failures.

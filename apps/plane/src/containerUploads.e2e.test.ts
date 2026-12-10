@@ -834,7 +834,8 @@ maybe('container upload intake e2e', () => {
     expect(
       metricSum('image_build_terminal_total', {
         cell,
-        strategy: 'dockerfile',
+        // Superseded while queued, so the runner never resolved the strategy.
+        strategy: 'auto',
         state: 'SUPERSEDED',
       })
     ).toBeGreaterThanOrEqual(1)
