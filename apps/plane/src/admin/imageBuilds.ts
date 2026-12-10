@@ -22,6 +22,7 @@ import {
   transitionImageBuildState,
 } from '../imageBuilds.js'
 import { jsonbTextByteLength } from '../jsonbText.js'
+import { completeImageBuild } from '../imageBuildCompletion.js'
 import { Redactor, sanitizeJson } from '../redaction.js'
 import { type AdminDeps, parse, readJson } from './context.js'
 
@@ -60,6 +61,12 @@ const logBody = attemptBody
     stdout: z.string(),
     stderr: z.string(),
     truncated: z.boolean(),
+  })
+  .strict()
+const completeBody = attemptBody
+  .extend({
+    digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    imageRef: z.string().min(1).max(512),
   })
   .strict()
 const failBody = attemptBody
@@ -150,14 +157,15 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
   // Redaction material is re-derived from durable state on every report, not
   // kept in this process after the claim: a restarted plane or another
   // replica serves later stage logs and state reports for the same attempt.
+  const attemptSecretValues = async (build: string, attemptNumber: number) => [
+    deps.buildRunnerToken,
+    ...(await loadImageBuildRedactionValues(deps.pool, build, attemptNumber, {
+      pushCredentialProvider: deps.imageBuilds?.pushCredentialProvider,
+      secrets: deps.secrets,
+    })),
+  ]
   const redactorFor = async (build: string, attemptNumber: number): Promise<Redactor> =>
-    new Redactor([
-      deps.buildRunnerToken,
-      ...(await loadImageBuildRedactionValues(deps.pool, build, attemptNumber, {
-        pushCredentialProvider: deps.imageBuilds?.pushCredentialProvider,
-        secrets: deps.secrets,
-      })),
-    ])
+    new Redactor(await attemptSecretValues(build, attemptNumber))
 
   app.use('/api/internal/image-builds/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
@@ -304,6 +312,29 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     return c.json({ data: written })
   })
 
+  app.post('/api/internal/image-builds/jobs/:buildId/complete', async (c) => {
+    const id = parse(buildId, c.req.param('buildId'))
+    const body = parse(completeBody, await readJson(c, 64 * 1024))
+    const result = await completeImageBuild(deps, c, {
+      buildId: id,
+      runnerId: body.runnerId,
+      attempt: body.attempt,
+      digest: body.digest,
+      imageRef: body.imageRef,
+    })
+    if (result.replayed) c.set('auditHandled', true)
+    return c.json({
+      data: {
+        job: result.job,
+        deploymentId: result.deploymentId,
+        digest: result.digest,
+        imageRef: result.imageRef,
+        revision: result.revision,
+        replayed: result.replayed,
+      },
+    })
+  })
+
   app.post('/api/internal/image-builds/jobs/:buildId/release', async (c) => {
     const id = parse(buildId, c.req.param('buildId'))
     const body = parse(attemptBody, await readJson(c, 16 * 1024))
@@ -314,7 +345,8 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
   app.post('/api/internal/image-builds/jobs/:buildId/fail', async (c) => {
     const id = parse(buildId, c.req.param('buildId'))
     const body = parse(failBody, await readJson(c, 64 * 1024))
-    const redactor = await redactorFor(id, body.attempt)
+    const secretValues = await attemptSecretValues(id, body.attempt)
+    const redactor = new Redactor(secretValues)
     const errorMessage =
       body.errorMessage == null ? null : redactor.redact(body.errorMessage).slice(0, 2048)
     const job = await failImageBuild(
@@ -327,7 +359,7 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
         message: body.message == null ? errorMessage : redactor.redact(body.message).slice(0, 2048),
         metadata: boundedRedactedMetadata(body.metadata, redactor),
       },
-      { metrics: deps.metrics }
+      { metrics: deps.metrics, notificationSecrets: secretValues }
     )
     return c.json({ data: { job } })
   })

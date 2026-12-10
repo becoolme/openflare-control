@@ -5,10 +5,6 @@ import {
   type GitBuildVariable,
 } from '~/composables/useConsoleApi'
 import { STEP_UP_CANCELLED_CODE, STEP_UP_REQUIRED_CODE } from '~/composables/useStepUp'
-import {
-  BUILD_ARG_SECRET_COLLISION_CODE,
-  buildArgCollisionEntry,
-} from '~/utils/containerBuildEnvironment'
 /**
  * Sealed per-app build variables and secrets (App settings). Reads go to
  * `GET <apiPath>/build-environment`; secret values are never returned by the
@@ -32,7 +28,6 @@ const pending = ref(false)
 const error = ref('')
 const conflict = ref('')
 const saved = ref(false)
-const entryErrors = ref<Record<string, string>>({})
 const forbidden = ref(false)
 const memberRole = ref<string | null>(null)
 const effectiveReadonly = computed(
@@ -52,7 +47,6 @@ async function load() {
   error.value = ''
   conflict.value = ''
   saved.value = false
-  entryErrors.value = {}
   try {
     const result = await consoleApi<ContainerBuildEnvironmentInfo>(path.value)
     if (seq !== generation) return
@@ -113,7 +107,6 @@ async function save() {
   error.value = ''
   conflict.value = ''
   saved.value = false
-  entryErrors.value = {}
   try {
     const result = await consoleApi<ContainerBuildEnvironmentInfo>(path.value, {
       method: 'PUT',
@@ -138,19 +131,6 @@ async function save() {
     }
     if (
       e instanceof ConsoleApiError &&
-      e.status === 400 &&
-      e.code === BUILD_ARG_SECRET_COLLISION_CODE
-    ) {
-      const name = buildArgCollisionEntry(
-        message,
-        variables.value.map((v) => v.name)
-      )
-      if (name) entryErrors.value = { [name]: message }
-      else error.value = message
-      return
-    }
-    if (
-      e instanceof ConsoleApiError &&
       e.status === 403 &&
       e.code !== STEP_UP_CANCELLED_CODE &&
       e.code !== STEP_UP_REQUIRED_CODE
@@ -165,18 +145,20 @@ async function save() {
 
 function edited() {
   saved.value = false
-  entryErrors.value = {}
 }
 </script>
 <template>
   <section class="card cbs" data-build-environment>
     <div class="cbs-head">
       <span class="sec-t">Build variables and secrets</span>
-      <span class="muted" style="font-size: 12px">Injected into new builds only</span>
+      <span class="muted" style="font-size: 12px">Used by builds claimed after saving</span>
     </div>
     <p class="muted cbs-note">
-      Build arguments and secrets for image builds of this app. Secret values are write-only: they
-      are never shown again, and leaving a stored secret's value blank keeps it.
+      Build variables and secrets for image builds of this app. The plane decrypts them only into
+      the runner claim; the runner supplies them to BuildKit as secret-mounted files, not build
+      arguments. Secret values are write-only: they are never shown again, and leaving a stored
+      secret's value blank keeps it. A public build argument that uses a secret's name is rejected
+      when the build is enqueued (OF_BUILD_ARG_SECRET_COLLISION), not when these entries are saved.
     </p>
     <p v-if="forbidden" class="pnl-note" role="note">
       You do not have permission to change build variables.
@@ -192,7 +174,6 @@ function edited() {
         ><GitBuildVariables
           v-model="variables"
           :readonly="effectiveReadonly"
-          :entry-errors="entryErrors"
           @update:model-value="edited"
       /></fieldset>
       <div class="cbs-foot">

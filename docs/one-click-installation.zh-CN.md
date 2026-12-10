@@ -926,7 +926,7 @@ preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
 
 1. release workflow 上传自包含的 `ofctl` 和兼容 shim `install.sh`；
 2. 同时上传两者的 `.sha256` 与 `.sigstore.json`；
-3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
+3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256，并用内嵌 pin 校验的 cosign 验证 `ofctl.sigstore.json`（exact release-workflow identity，失败即终止）、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
 
 推荐的一行安装：
 
@@ -945,7 +945,7 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
 - installer/updater 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 可以先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导）；一行 bootstrap 也会对 `ofctl` 执行同样的 sigstore 验证（内嵌 sha256 pin 的 cosign、exact tag identity、失败即终止，逃生舱口为 `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1`）；此后 installer/updater 用同一 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
@@ -1615,7 +1615,7 @@ install.sh.sha256
 install.sh.sigstore.json
 ```
 
-`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
+`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；同一 tag 的 installer 与 release workflow 要求完整的十三镜像 train（含 build-only 的 `openflare-build-runner`），updater 在 release discovery 时确认 exact-tag asset 存在、可解析且覆盖其部署的十二个运行时镜像，额外条目（如 build-runner）被接受；不满足时该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 

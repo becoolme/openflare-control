@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "domain-connect",
+  "version": 1,
+  "owner": "domains-tls",
+  "responseCoverage": [
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
+      "fields": ["applyUrl", "providerName", "reason", "supported"],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres with an attached pending hostname and asserts the signed URL parameters"
+    }
+  ]
+}

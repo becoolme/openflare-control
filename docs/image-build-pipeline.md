@@ -328,12 +328,24 @@ the only client.**
 - On hosts with `runsc`, the BuildKit container uses `runsc`; otherwise it uses
   the host runtime with rootless user namespaces. A build that cannot run
   rootless fails closed instead of falling back to a root daemon.
+- All capabilities are dropped except `SETUID`/`SETGID`. Those two are part of
+  the container engine's default capability set and are required by the
+  sandbox mechanism itself: without them the setuid `newuidmap`/`newgidmap`
+  helpers cannot execute, so rootlesskit cannot establish the subordinate
+  uid/gid map that keeps every build step unprivileged on the host. No other
+  capability is granted, and `no-new-privileges` is deliberately not set for
+  the same reason.
 - Build steps never see the host Docker socket, the runner token, the plane
-  token or the registry push credential. The runner talks to BuildKit over a
-  private Unix socket or a loopback-only gRPC endpoint created for the job.
-- The context directory is mounted read-only into BuildKit. The output is
-  pushed directly from BuildKit; the runner does not write an image tarball to
-  the host filesystem.
+  token or the registry push credential. The runner talks to BuildKit through
+  the container engine's stdio connection helper (`docker exec` into the
+  per-build container), so the daemon exposes neither a host socket nor a
+  network listener.
+- The daemon container has no host mounts at all. The context, the Dockerfile
+  and the secret files are streamed through the BuildKit session from the
+  trusted runner side instead of mounting the context directory read-only,
+  so even a daemon-level compromise has no host path to escape through. The
+  output is pushed directly from BuildKit; the runner does not write an image
+  tarball to the host filesystem.
 
 A future image can swap BuildKit for another OCI builder as long as the same
 job boundary and result shape are preserved.
@@ -955,9 +967,15 @@ Metrics and logs:
 - Stage logs are the primary user-facing diagnostic; the plane records the
   terminal error code and a bounded message.
 
-Notifications can reuse the existing deploy-failure channel once the event
-source exists; a separate `container.build.failed` event is a follow-up so this
-phase does not widen the notification contract.
+Notifications use the team-scoped `container.build.failed` event. The plane
+emits it inside the same transaction as a terminal build failure when the
+runner reports `/fail`, when the final lease expires, or when claim-time
+validation refuses a queued build. Its dedupe key is
+`container.build.failed:<build-id>`; superseded and canceled builds do not
+emit it. The payload contract is documented in
+[notifications.md](notifications.md#payload): app, deployment id, build id,
+cell id, attempt, error code and bounded terminal error message only — no log
+content, build metadata, credentials or secret values.
 
 ## 16. Contracts and generated artifacts
 

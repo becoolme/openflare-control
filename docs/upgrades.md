@@ -148,6 +148,7 @@ does not understand.
     { "key": "POSTGRES_PASSWORD", "secret": true },
     { "key": "OPENFLARE_UPDATER_TOKEN", "secret": true, "profiles": ["update"] }
   ],
+  "generatedSecrets": [{ "key": "OF_EXAMPLE_FEATURE_TOKEN", "length": 64 }],
   "requiredFiles": [
     { "path": "${OPENFLARE_TRAEFIK_STATIC_CONFIG}", "profiles": ["tls"] },
     { "path": "${OPENFLARE_TRAEFIK_DYNAMIC_DIR}", "type": "directory", "profiles": ["tls"] },
@@ -181,6 +182,30 @@ Semantics:
   (and may not be the conditional key itself), because an absent or optional
   condition could silently disable the check. `in` must be a non-empty array
   of distinct non-empty strings.
+- `generatedSecrets` (schema v1 additive extension) declares shared secret
+  keys that the updater may backfill itself. `length` is the exact number of
+  lowercase hexadecimal characters to generate and must be an even integer
+  from 32 through 512; `profiles` has the same meaning as on `requiredEnv`.
+  Generation is strictly add-only: if the key (or, for a required key with
+  aliases, any alias in its group) already has an active assignment, including
+  an explicit empty assignment, the updater never overwrites it. An explicit
+  empty required value therefore still fails preflight instead of being
+  silently repaired. A generated key may be a required primary key or an
+  optional non-required feature secret, but it may not be another key's
+  legacy alias.
+- When a generated secret is absent, preflight treats the declared addition as
+  planned so a newly required key does not block the upgrade. After the backup
+  and checkout, the updater appends fresh random values and changes
+  `OPENFLARE_IMAGE_TAG` in the same atomic env-file replacement, before
+  reconcile, pull, or any container recreate. The update log records only the
+  key names and declared lengths, never the values; post-reconcile validation
+  checks the real env file again. Rollback uses the same add-only backfill
+  when restoring a release whose manifest declares generated secrets.
+- Because unknown manifest fields fail closed, an updater older than this
+  schema extension refuses a release that declares `generatedSecrets`. A
+  release should introduce its first declaration only after the preceding
+  release train carries updater support for the field; otherwise the operator
+  must first repair/refresh the updater with the release installer.
 - `requiredFiles` entries are regular files or directories. Relative paths are
   below `OPENFLARE_CONFIG_ROOT`. A `${KEY}` placeholder is expanded only from
   the authoritative env file, which keeps custom generated-config locations

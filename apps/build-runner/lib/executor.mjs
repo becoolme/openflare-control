@@ -21,11 +21,12 @@ import { RunnerError } from 'openflare-runner-core'
  * @property {'succeeded'} outcome
  * @property {string} digest
  * @property {string} image
+ * @property {string} effectiveDockerfile
  */
 
 /**
- * Executor contract implemented by the fake and, in a later change, by the
- * rootless BuildKit executor. The runner owns leases, state reports, logs and
+ * Executor contract implemented by the fake test double and by the rootless
+ * BuildKit executor in `buildkit.mjs`. The runner owns leases, state reports, logs and
  * cleanup; the executor only turns the claimed context and limits into an
  * image and honours cancellation.
  *
@@ -34,11 +35,12 @@ import { RunnerError } from 'openflare-runner-core'
  */
 
 /**
- * Deterministic stand-in used by the service skeleton. It exercises the full
+ * Deterministic test double for the runner service. It exercises the full
  * runner path (stage logs, BUILDING→PUSHING, cancellation and terminal
  * reporting) without a builder or registry client. The default outcome is a
- * clear terminal failure so a deployment of this skeleton never claims work it
- * cannot actually build.
+ * clear terminal failure so accidental use outside tests never claims work it
+ * cannot actually build. Production wiring uses the rootless BuildKit executor
+ * in `buildkit.mjs`.
  *
  * @implements {BuildExecutor}
  */
@@ -53,6 +55,7 @@ export class FakeBuildExecutor {
    *   buildOutput?: string,
    *   pushOutput?: string,
    *   digest?: string,
+   *   effectiveDockerfile?: string,
    * }} [options]
    */
   constructor(options = {}) {
@@ -70,6 +73,7 @@ export class FakeBuildExecutor {
     this.buildOutput = options.buildOutput ?? 'fake executor: build stage simulated'
     this.pushOutput = options.pushOutput ?? 'fake executor: push stage simulated'
     this.digest = options.digest ?? `sha256:${'0'.repeat(64)}`
+    this.effectiveDockerfile = options.effectiveDockerfile ?? 'FROM scratch\n'
   }
 
   /**
@@ -107,6 +111,7 @@ export class FakeBuildExecutor {
       outcome: 'succeeded',
       digest: this.digest,
       image: `${push.registry}/${push.repository}:${push.tag}`,
+      effectiveDockerfile: this.effectiveDockerfile,
     }
   }
 }

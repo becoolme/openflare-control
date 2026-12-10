@@ -459,6 +459,7 @@ const remoteArgs = () => {
           'git-runner',
           'cell-router',
           'backup-runner',
+          'build-runner',
         ]
           .map((name) => `ghcr.io/fixture/openflare-${name}@sha256:${'a'.repeat(64)}`)
           .join('\n') +
@@ -477,7 +478,7 @@ test('verifyReleaseInstallerAssets passes a complete fixture release', async () 
     expectedBundle: bundle,
   })
   assert.equal(report.ok, true, report.errors.join('; '))
-  assert.equal(report.digestCount, 12)
+  assert.equal(report.digestCount, 13)
 })
 
 test('verifyReleaseInstallerAssets fails when any installer asset pair is missing', async () => {
@@ -642,7 +643,7 @@ test('release-images.yml publishes the installer asset contract after the images
   const assets = doc.jobs['release-assets']
   assert.ok(assets, 'release-assets job missing')
   // matrix structure: images build in parallel legs, the digests job assembles
-  // the twelve-image record, and assets publish strictly after both.
+  // the thirteen-image record, and assets publish strictly after both.
   assert.deepEqual(
     [...assets.needs].sort(),
     ['digests', 'prepare'],
@@ -749,7 +750,7 @@ test('release-images.yml publishes the installer asset contract after the images
   // image verification behavior is preserved: the build still refuses
   // mutable-tag digest re-resolution. In the matrix layout each parallel leg
   // records its own digest evidence as an artifact, and the digests job
-  // assembles the twelve-image record in canonical order.
+  // assembles the thirteen-image record in canonical order.
   const imageSteps = doc.jobs.images.steps.map((step) => step.run ?? '').join('\n')
   assert.match(imageSteps, /metadata-file/, 'buildx metadata capture regressed')
   assert.match(imageSteps, /release-digests\//, 'per-leg digest recording missing')
@@ -776,6 +777,7 @@ test('release-images.yml publishes the installer asset contract after the images
     'git-runner',
     'cell-router',
     'backup-runner',
+    'build-runner',
   ]) {
     assert.ok(legs.includes(required), `matrix leg ${required} missing`)
   }
@@ -805,8 +807,8 @@ test('release-images.yml publishes the installer asset contract after the images
   const digestSteps = doc.jobs.digests.steps.map((step) => step.run ?? '').join('\n')
   assert.match(
     digestSteps,
-    /expected 12 recorded image digests/,
-    'digest count must cover the twelve-image train'
+    /expected 13 recorded image digests/,
+    'digest count must cover the thirteen-image train'
   )
   // image signing is defense-in-depth per pushed digest
   assert.match(imageSteps, /cosign sign --yes/, 'per-image keyless signing missing')
