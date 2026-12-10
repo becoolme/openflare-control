@@ -17,8 +17,8 @@ checkout. It contains:
 - `requirements`: the release's `apps/updater/release-requirements.json` and
   its sha256;
 - `imageDigests`: the release-published digest record and its sha256;
-- `envTemplate`: a deterministic env template with every required and
-  interpolated key. Secret and deployment-specific values are explicit
+- `envTemplate`: a deterministic env template with every required,
+  updater-generated and interpolated key. Secret and deployment-specific values are explicit
   placeholders (`__SECRET__`, `__CONFIG_ROOT__`, `__BASE_DOMAIN__`, ...), never
   real secrets.
 
