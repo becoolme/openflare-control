@@ -568,12 +568,13 @@ maybe('api keys e2e', () => {
       expect(serialized).not.toContain(`other key ${suffix}`)
     })
 
-    it('reports lastUsedAt honestly across uses', async () => {
+    it('reports lastUsedAt honestly across uses and throttles repeated touches', async () => {
       const auth = await mintKey('last used probe', ['*'])
       // The very first introspection predates any completed use.
       const first = await call('GET', '/api/v1/identity', undefined, auth)
       expect(first.status).toBe(200)
       expect(first.body.data.key.lastUsedAt).toBeNull()
+      const keyId = first.body.data.key.id
       // Bookkeeping is fire-and-forget; a later introspection reflects the
       // earlier requests once the write has landed.
       await expect
@@ -583,6 +584,34 @@ maybe('api keys e2e', () => {
           { interval: 50, timeout: 5000 }
         )
         .not.toBeNull()
+
+      const read = async () =>
+        (await pool.query('select last_used_at from plane_api_keys where id=$1', [keyId])).rows[0]
+          ?.last_used_at as Date | null
+      const firstUsed = await read()
+      if (!firstUsed) throw new Error('first API key use did not land')
+      await call('GET', '/api/v1/identity', undefined, auth)
+      // The fire-and-forget write is normally fast. Give a regression enough
+      // time to land, then prove a request inside the same minute did not
+      // rewrite the hot row.
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect((await read())?.getTime()).toBe(firstUsed.getTime())
+
+      await pool.query(
+        `update plane_api_keys set last_used_at=now() - interval '2 minutes' where id=$1`,
+        [keyId]
+      )
+      const stale = (await read())?.getTime()
+      await call('GET', '/api/v1/identity', undefined, auth)
+      await expect
+        .poll(
+          async () => {
+            const current = await read()
+            return current != null && current.getTime() !== stale
+          },
+          { interval: 25, timeout: 5000 }
+        )
+        .toBe(true)
     })
 
     it('keeps member surface and non-GET methods refused for keys', async () => {
