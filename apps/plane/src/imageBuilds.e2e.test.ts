@@ -52,6 +52,10 @@ maybe('internal image-build runner queue e2e', () => {
   const suffix = `${Date.now()}-${Math.floor(Math.random() * 1e6)}`
   const cell = `bld-${suffix}`
   const team = `bld-a-${suffix}`
+  const otherTeam = `bld-b-${suffix}`
+  const teamNotifyChannel = `bldn-${suffix}-team`
+  const otherTeamNotifyChannel = `bldn-${suffix}-other`
+  const globalNotifyChannel = `bldn-${suffix}-global`
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
   const createdContainers: string[] = []
 
@@ -258,6 +262,38 @@ maybe('internal image-build runner queue e2e', () => {
     }
   }
 
+  async function buildFailureNotifications(buildId: string): Promise<any[]> {
+    const result = await pool.query(
+      `select channel_id, team_id, event_type, dedupe_key, payload
+         from plane_notification_deliveries
+        where event_type='container.build.failed'
+          and payload->'data'->>'buildId'=$1
+        order by channel_id`,
+      [buildId]
+    )
+    return result.rows
+  }
+
+  function expectBuildFailureFanout(rows: any[]) {
+    // Global subscriptions are installation-wide, so a shared test database may
+    // legitimately contain more than one of them. The exact-once invariant is
+    // per subscribed channel; cross-team fanout must still be zero.
+    expect(rows.filter((row) => row.channel_id === teamNotifyChannel)).toHaveLength(1)
+    expect(rows.filter((row) => row.channel_id === globalNotifyChannel)).toHaveLength(1)
+    expect(rows.filter((row) => row.channel_id === otherTeamNotifyChannel)).toHaveLength(0)
+    expect(new Set(rows.map((row) => row.channel_id)).size).toBe(rows.length)
+    for (const row of rows) {
+      expect(row.event_type).toBe('container.build.failed')
+      expect(row.team_id).toBe(team)
+      expect(row.dedupe_key).toMatch(/^container\.build\.failed:bld_[0-9a-f]{24}$/)
+      expect(row.payload).toMatchObject({
+        type: 'container.build.failed',
+        severity: 'error',
+        teamId: team,
+      })
+    }
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -276,6 +312,25 @@ maybe('internal image-build runner queue e2e', () => {
     expect(
       (await call(app, 'POST', '/api/v1/teams', { teamId: team, name: 'builds-a' })).status
     ).toBe(201)
+    expect(
+      (await call(app, 'POST', '/api/v1/teams', { teamId: otherTeam, name: 'builds-b' })).status
+    ).toBe(201)
+    for (const [channelId, channelTeam] of [
+      [teamNotifyChannel, team],
+      [otherTeamNotifyChannel, otherTeam],
+      [globalNotifyChannel, null],
+    ] as const) {
+      await pool.query(
+        `insert into plane_notification_channels (channel_id, team_id, kind, name, url_sealed, secret_sealed)
+         values ($1,$2,'webhook','build failures','enc:v1:x','enc:v1:x')`,
+        [channelId, channelTeam]
+      )
+      await pool.query(
+        `insert into plane_notification_subscriptions (channel_id, event_type)
+         values ($1,'container.build.failed')`,
+        [channelId]
+      )
+    }
   })
 
   afterEach(async () => {
@@ -404,7 +459,10 @@ maybe('internal image-build runner queue e2e', () => {
       status: 'PREPARING',
       deploymentId: fixture.deployment.deploymentId,
       teamId: team,
+      projectId: expect.any(String),
+      environmentId: expect.any(String),
       cellId: cell,
+      containerId: fixture.created.container.containerId,
       containerName: 'runner-flow',
       strategy: 'dockerfile',
       strategyVersion: 'dockerfile-v1',
@@ -420,6 +478,8 @@ maybe('internal image-build runner queue e2e', () => {
         username: PUSH_USER,
         password: PUSH_PASSWORD,
       },
+      cachePolicy: { mode: 'off' },
+      protectedOwners: expect.any(Array),
       attempt: 1,
     })
     expect(new Date(job.context.expiresAt).getTime()).toBeGreaterThan(Date.now())
@@ -583,6 +643,33 @@ maybe('internal image-build runner queue e2e', () => {
     expect(rows.rows[0].stdout).toContain('[redacted]')
     expect(JSON.stringify(rows.rows[0])).not.toContain(PUSH_PASSWORD)
 
+    const duplicateFailure = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/fail`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        errorCode: 'REGISTRY_PUSH_FAILED',
+        errorMessage: 'duplicate terminal report',
+      }
+    )
+    expect(duplicateFailure.status).toBe(409)
+    const notified = await buildFailureNotifications(job.buildId)
+    expectBuildFailureFanout(notified)
+    expect(notified[0].payload.data).toMatchObject({
+      app: { id: fixture.created.container.containerId, name: 'runner-flow' },
+      deploymentId: fixture.deployment.deploymentId,
+      buildId: job.buildId,
+      cellId: cell,
+      attempt: job.attempt,
+      errorCode: 'REGISTRY_PUSH_FAILED',
+    })
+    expect(notified[0].payload.data.errorMessage).toContain('[redacted]')
+    expect(notified[0].payload.data).not.toHaveProperty('stdout')
+    expect(notified[0].payload.data).not.toHaveProperty('stderr')
+    expect(notified[0].payload.data).not.toHaveProperty('stageLog')
+    expect(JSON.stringify(notified)).not.toContain(PUSH_PASSWORD)
+
     const stale = await runnerCall(
       'POST',
       `/api/internal/image-builds/jobs/${job.buildId}/heartbeat`,
@@ -620,6 +707,19 @@ maybe('internal image-build runner queue e2e', () => {
       replayed: false,
     })
     expect(completed.body.data.job.status).toBe('SUCCEEDED')
+    // The committed activation counts as one SUCCEEDED terminal build.
+    const succeededTotal = testMetricsStore()
+      .query('cell', {
+        metric: 'image_build_terminal_total',
+        match: { cell, state: 'SUCCEEDED' },
+        from: Date.now() - 5 * 60_000,
+        to: Date.now() + 60_000,
+        step: 60_000,
+        agg: 'sum',
+      })
+      .flatMap((s) => s.points)
+      .reduce((total, p) => total + (p.v ?? 0), 0)
+    expect(succeededTotal).toBeGreaterThanOrEqual(1)
     const revision = completed.body.data.revision
     expect(typeof revision).toBe('number')
     expect(revision).toBeGreaterThan(before.max_revision)
@@ -1491,9 +1591,168 @@ maybe('internal image-build runner queue e2e', () => {
       container_status: 'ERROR',
       active_deployment_id: activeBefore,
     })
+    const leaseNotified = await buildFailureNotifications(job.buildId)
+    expectBuildFailureFanout(leaseNotified)
+    expect(leaseNotified[0].payload.data).toMatchObject({
+      app: { id: fixture.created.container.containerId, name: 'lease-expiry' },
+      deploymentId: fixture.deployment.deploymentId,
+      buildId: job.buildId,
+      cellId: cell,
+      attempt: 2,
+      errorCode: 'BUILD_LEASE_EXPIRED',
+    })
     const thirdExpiry = await expireImageBuildLeases(pool)
     expect(thirdExpiry.requeuedBuildIds).toEqual([])
     expect(thirdExpiry.failedBuildIds).toEqual([])
+    expect(await buildFailureNotifications(job.buildId)).toHaveLength(leaseNotified.length)
+  })
+
+  it('emits exactly one notification when a claim-time refusal fails a build', async () => {
+    const broken = await uploadAndEnqueue('claim-refused')
+    const healthy = await uploadAndEnqueue('claim-refused-healthy')
+    // A ciphertext sealed under a different key is well-formed enough to be
+    // treated as sealed state, but can never decrypt for this plane.
+    await pool.query('update plane_containers set build_environment=$2 where container_id=$1', [
+      broken.created.container.containerId,
+      'enc:v1:AAAA:BBBB:CCCC',
+    ])
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    expect(claimed.body.data.job?.buildId).toBe(healthy.build.buildId)
+
+    const stored = await pool.query(
+      'select status, error_code, attempt_count from plane_image_builds where build_id=$1',
+      [broken.build.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      status: 'FAILED',
+      error_code: 'OF_BUILD_ENV_UNREADABLE',
+      attempt_count: 0,
+    })
+    const notified = await buildFailureNotifications(broken.build.buildId)
+    expectBuildFailureFanout(notified)
+    expect(notified[0].payload.data).toMatchObject({
+      app: { id: broken.created.container.containerId, name: 'claim-refused' },
+      deploymentId: broken.deployment.deploymentId,
+      buildId: broken.build.buildId,
+      cellId: cell,
+      attempt: 0,
+      errorCode: 'OF_BUILD_ENV_UNREADABLE',
+    })
+  })
+
+  it('does not emit failure notifications for superseded or canceled builds', async () => {
+    const superseded = await uploadAndEnqueue('notify-superseded')
+    const replacementBytes = contextBytes('replacement')
+    const replacementUploadResponse = await app.request(`${base}/notify-superseded/uploads`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}`, 'content-type': 'application/gzip' },
+      body: replacementBytes as unknown as BodyInit,
+    })
+    expect(replacementUploadResponse.status).toBe(201)
+    const replacementUpload = (await replacementUploadResponse.json()).data
+    const replacement = await call(app, 'POST', `${base}/notify-superseded/deployments`, {
+      source: { upload: replacementUpload.uploadId },
+    })
+    expect(replacement.status).toBe(202)
+    const supersededRow = await pool.query(
+      'select status from plane_image_builds where build_id=$1',
+      [superseded.build.buildId]
+    )
+    expect(supersededRow.rows[0].status).toBe('SUPERSEDED')
+    expect(await buildFailureNotifications(superseded.build.buildId)).toEqual([])
+
+    const canceled = await uploadAndEnqueue('notify-canceled')
+    await pool.query(
+      `update plane_image_builds
+          set status='CANCELED', finished_at=now(), updated_at=now()
+        where build_id=$1`,
+      [canceled.build.buildId]
+    )
+    await pool.query(
+      `update plane_container_deployments
+          set status='CANCELED',
+              spec=coalesce(spec, (
+                select spec from plane_container_deployments where deployment_id=$2
+              )),
+              finished_at=coalesce(finished_at, now())
+        where deployment_id=$1`,
+      [canceled.deployment.deploymentId, canceled.created.container.activeDeploymentId]
+    )
+    expect(await buildFailureNotifications(canceled.build.buildId)).toEqual([])
+  })
+
+  it('releases a claimed build on shutdown for requeue, and fails the final attempt', async () => {
+    const fixture = await uploadAndEnqueue('shutdown-release')
+    const activeBefore = fixture.created.container.activeDeploymentId
+    const first = await claim(app, 'runner-one')
+    const firstJob = first.body.data.job
+    expect(firstJob.buildId).toBe(fixture.build.buildId)
+    expect(firstJob.attempt).toBe(1)
+
+    const released = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${firstJob.buildId}/release`,
+      { runnerId: 'runner-one', attempt: firstJob.attempt }
+    )
+    expect(released.status).toBe(200)
+    expect(released.body.data.job).toMatchObject({
+      buildId: firstJob.buildId,
+      status: 'QUEUED',
+      runnerId: null,
+      leaseExpiresAt: null,
+      attempt: 1,
+    })
+
+    // The releasing runner is fenced from the requeued build.
+    const stale = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${firstJob.buildId}/heartbeat`,
+      { runnerId: 'runner-one', attempt: firstJob.attempt }
+    )
+    expect(stale.status).toBe(409)
+    expect(stale.body.error.code).toBe('OF_BUILD_ATTEMPT_FENCED')
+
+    const events = await pool.query(
+      "select state, step, message from plane_image_build_events where build_id=$1 and step='runner-release'",
+      [firstJob.buildId]
+    )
+    expect(events.rows).toEqual([
+      {
+        state: 'QUEUED',
+        step: 'runner-release',
+        message: 'build runner released the lease on shutdown; attempt requeued',
+      },
+    ])
+
+    const second = await claim(app, 'runner-two')
+    expect(second.body.data.job.buildId).toBe(firstJob.buildId)
+    expect(second.body.data.job.attempt).toBe(2)
+    const finalRelease = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${firstJob.buildId}/release`,
+      { runnerId: 'runner-two', attempt: 2 }
+    )
+    expect(finalRelease.status).toBe(200)
+    expect(finalRelease.body.data.job.status).toBe('FAILED')
+
+    const stored = await pool.query(
+      `select b.status, b.error_code, b.attempt_count, d.status as deployment_status,
+              c.active_deployment_id
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [firstJob.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      status: 'FAILED',
+      error_code: 'BUILD_LEASE_EXPIRED',
+      attempt_count: 2,
+      deployment_status: 'FAILED',
+      active_deployment_id: activeBefore,
+    })
   })
 
   it('verifies the pinned context digest before streaming', async () => {
@@ -1805,6 +2064,89 @@ maybe('internal image-build runner queue e2e', () => {
       strategy_preference: 'auto',
       effective_dockerfile: 'FROM scratch\n',
     })
+  })
+
+  it('sends cache owner fields, the recorded cache policy and a bounded protected-owner snapshot', async () => {
+    const ownerOf = async (containerId: string) => {
+      const rows = await pool.query(
+        `select c.environment_id, e.project_id
+           from plane_containers c
+           join plane_project_environments e on e.environment_id=c.environment_id
+          where c.container_id=$1`,
+        [containerId]
+      )
+      expect(rows.rows).toHaveLength(1)
+      return {
+        teamId: team,
+        projectId: rows.rows[0].project_id,
+        environmentId: rows.rows[0].environment_id,
+        containerId,
+      }
+    }
+
+    const first = await uploadAndEnqueue('cache-owner-a')
+    const second = await uploadAndEnqueue('cache-owner-b')
+    const firstOwner = await ownerOf(first.created.container.containerId)
+    const secondOwner = await ownerOf(second.created.container.containerId)
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(first.build.buildId)
+    expect(job).toMatchObject({
+      teamId: team,
+      projectId: firstOwner.projectId,
+      environmentId: firstOwner.environmentId,
+      containerId: firstOwner.containerId,
+      cachePolicy: { mode: 'off' },
+    })
+
+    // The cache policy is recorded on the job row, not invented at claim time.
+    const stored = await pool.query(
+      'select cache_policy from plane_image_builds where build_id=$1',
+      [job.buildId]
+    )
+    expect(stored.rows[0].cache_policy).toEqual({ mode: 'off' })
+
+    // Both the claimed owner and the still-queued second owner are protected.
+    // Entries are identifier tuples only: no build-arg values, no push
+    // credential fields and no secret-derived values.
+    const owners = job.protectedOwners
+    expect(owners).toContainEqual(firstOwner)
+    expect(owners).toContainEqual(secondOwner)
+    expect(owners.length).toBeLessThanOrEqual(256)
+    const tuples = owners.map((owner: any) =>
+      JSON.stringify([owner.teamId, owner.projectId, owner.environmentId, owner.containerId])
+    )
+    expect(new Set(tuples).size).toBe(tuples.length)
+    for (const owner of owners) {
+      expect(Object.keys(owner).sort()).toEqual([
+        'containerId',
+        'environmentId',
+        'projectId',
+        'teamId',
+      ])
+    }
+    const snapshotJson = JSON.stringify(owners)
+    expect(snapshotJson).not.toContain(PUSH_PASSWORD)
+    expect(snapshotJson).not.toContain(PUSH_USER)
+    expect(snapshotJson).not.toContain('production')
+    expect(snapshotJson).not.toContain(REGISTRY)
+
+    // Once the first build is terminal its owner leaves the snapshot; the
+    // queued second build stays protected until it is claimed and finished.
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'cache snapshot fixture',
+    })
+    expect(failed.status).toBe(200)
+    const next = await claim(app, 'runner-two')
+    expect(next.status).toBe(200)
+    expect(next.body.data.job.buildId).toBe(second.build.buildId)
+    expect(next.body.data.job.protectedOwners).toContainEqual(secondOwner)
+    expect(next.body.data.job.protectedOwners).not.toContainEqual(firstOwner)
   })
 
   it('samples per-cell queue gauges from the queued builds', async () => {

@@ -405,6 +405,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/appGitSources.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because binding ownership, uniqueness constraints, audit rows and sealed build-environment preservation are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/appPreviews.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

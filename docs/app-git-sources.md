@@ -164,14 +164,15 @@ Existing Worker routes under
 `/api/v1/cells/{cell}/teams/{team}/workers/{name}/git-deploy` remain the
 Worker surface. The app surface uses the existing containers resource path:
 
-| Method | Path                                                                                 | Purpose                             |
-| ------ | ------------------------------------------------------------------------------------ | ----------------------------------- |
-| `PUT`  | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/binding`             | Create or replace the app binding.  |
-| `GET`  | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/binding`             | Read the app binding.               |
-| `GET`  | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/jobs`                | List source jobs for the app.       |
-| `GET`  | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/jobs/{jobId}`        | Read one source job and its events. |
-| `POST` | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/redeploy`            | Redeploy the newest known commit.   |
-| `POST` | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/jobs/{jobId}/cancel` | Cancel a non-terminal source job.   |
+| Method   | Path                                                                                 | Purpose                               |
+| -------- | ------------------------------------------------------------------------------------ | ------------------------------------- |
+| `PUT`    | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/binding`             | Create or replace the app binding.    |
+| `GET`    | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/binding`             | Read the app binding.                 |
+| `DELETE` | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/binding`             | Disconnect (set `status='DISABLED'`). |
+| `GET`    | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/jobs`                | List source jobs for the app.         |
+| `GET`    | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/jobs/{jobId}`        | Read one source job and its events.   |
+| `POST`   | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/redeploy`            | Redeploy the newest known commit.     |
+| `POST`   | `/api/v1/cells/{cell}/teams/{team}/containers/{name}/git-deploy/jobs/{jobId}/cancel` | Cancel a non-terminal source job.     |
 
 Authorization follows the containers authorization inventory, not Worker token
 scopes: API keys need the containers write scope for mutations and the
@@ -206,6 +207,12 @@ metadata. Secret values are never build arguments: they are delivered through
 the image build pipeline's BuildKit secret mounts. A build argument whose name
 collides with a secret name is rejected before enqueueing, matching the upload
 source rule.
+
+On the wire, the Dockerfile stage is named `buildTarget` on the app binding
+because `target` is already the normalized binding target object
+(`{type, id, name}`). The sealed build environment is not part of this draft:
+app build variables and secrets stay on the container build-environment route
+and are reused by every image build.
 
 Binding edits never mutate queued work. The enqueue transaction copies the
 repository coordinates, commit, root, watch decision, Dockerfile path, target,

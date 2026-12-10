@@ -47,6 +47,7 @@ import {
   evaluateReleaseRequirements,
   formatRequirementProblems,
   pathsEqual,
+  provisionGeneratedSecrets,
   readCheckedOutReleaseRequirements,
   readTargetReleaseRequirements,
 } from './releaseRequirements.mjs'
@@ -635,12 +636,21 @@ async function restoreRelease({
 
   await log(`rollback: restoring ${previousVersion}`)
   await git(['checkout', '--detach', `refs/tags/${previousVersion}`])
+  const rollbackRequirements = await readCheckedOutReleaseRequirements(hostRepo)
   const rollbackEnvText = await readFile(envFile, 'utf8')
+  const generated = provisionGeneratedSecrets(rollbackEnvText, rollbackRequirements, {
+    activeProfiles,
+  })
   await writeEnvAtomic(
     envFile,
-    upsertEnvValue(rollbackEnvText, 'OPENFLARE_IMAGE_TAG', previousVersion)
+    upsertEnvValue(generated.text, 'OPENFLARE_IMAGE_TAG', previousVersion)
   )
-  const rollbackRequirements = await readCheckedOutReleaseRequirements(hostRepo)
+  if (generated.added.length) {
+    const detail = generated.added.map((entry) => `${entry.key} (${entry.length} hex chars)`)
+    await log(
+      `rollback: generated missing shared secret(s) in ${envFile}: ${detail.join(', ')}; existing values were not overwritten`
+    )
+  }
   await runReconcileHook({
     repo: hostRepo,
     manifest: rollbackRequirements,
@@ -1166,8 +1176,19 @@ export async function performUpdate(job, store, config) {
     } catch (error) {
       throw new UpdateFailed(step, error instanceof Error ? error.message : String(error), error)
     }
+    // Generated secrets are applied later, in the atomic env-file mutation
+    // after backup and checkout. Preflight evaluates against a deterministic
+    // non-secret stand-in for those additions so a release can make a newly
+    // generated key required without the old env file blocking the upgrade;
+    // post-reconcile validation still checks the real random values. Existing
+    // active assignments — including explicit empty ones — are not considered
+    // generated and therefore still fail closed here when invalid.
+    const generatedPreview = provisionGeneratedSecrets(envText, targetRequirements, {
+      activeProfiles: profiles,
+      randomBytesImpl: (size) => Buffer.alloc(size),
+    })
     const requirementProblems = await evaluateReleaseRequirements(targetRequirements, {
-      envText,
+      envText: generatedPreview.text,
       envFile,
       configRoot,
       activeProfiles: profiles,
@@ -1175,7 +1196,11 @@ export async function performUpdate(job, store, config) {
     if (requirementProblems.length) {
       throw new UpdateFailed(step, formatRequirementProblems(requirementProblems))
     }
-    await log('preflight: target release required configuration is present')
+    await log(
+      generatedPreview.added.length
+        ? 'preflight: target release required configuration is present or declared for generation'
+        : 'preflight: target release required configuration is present'
+    )
 
     // Download release-published build digest evidence before any mutation.
     // The record is small, exact and channel-aligned (stable and rc releases);
@@ -1312,7 +1337,20 @@ export async function performUpdate(job, store, config) {
     step = 'env'
     await store.transition(job, 'RUNNING', step)
     const currentEnvText = await readFile(envFile, 'utf8')
-    await writeEnvAtomic(envFile, upsertEnvValue(currentEnvText, 'OPENFLARE_IMAGE_TAG', target))
+    // One atomic replacement carries both the release pin and any generated
+    // shared secrets. Generation is add-only and valueless in the log: an
+    // existing assignment is never overwritten, and only key names/lengths are
+    // recorded after the write succeeds.
+    const generated = provisionGeneratedSecrets(currentEnvText, targetRequirements, {
+      activeProfiles: profiles,
+    })
+    await writeEnvAtomic(envFile, upsertEnvValue(generated.text, 'OPENFLARE_IMAGE_TAG', target))
+    if (generated.added.length) {
+      const detail = generated.added.map((entry) => `${entry.key} (${entry.length} hex chars)`)
+      await log(
+        `env: generated missing shared secret(s) in ${envFile}: ${detail.join(', ')}; existing values were not overwritten`
+      )
+    }
     await log(`env: pinned OPENFLARE_IMAGE_TAG=${target} in ${envFile}`)
 
     step = 'reconcile'

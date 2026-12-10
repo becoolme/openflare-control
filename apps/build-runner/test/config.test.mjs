@@ -19,6 +19,7 @@ test('configuration has safe defaults and reads the scoped token file first', as
     assert.equal(config.heartbeatIntervalMs, 10_000)
     assert.equal(config.leaseMarginMs, 5000)
     assert.equal(config.planeTimeoutMs, 10_000)
+    assert.equal(config.shutdownGraceMs, 30_000)
     assert.match(config.runnerId, /^build-runner-/)
     assert.equal(config.workspaceRoot.includes('openflare-build-runner-'), true)
   } finally {
@@ -47,5 +48,9 @@ test('configuration rejects credential-bearing plane URLs and unsafe workspace r
   assert.throws(
     () => loadConfig({ ...base, BUILD_RUNNER_ID: 'bad id' }),
     /BUILD_RUNNER_ID has an invalid shape/
+  )
+  assert.throws(
+    () => loadConfig({ ...base, BUILD_RUNNER_SHUTDOWN_GRACE_MS: 'soon' }),
+    /BUILD_RUNNER_SHUTDOWN_GRACE_MS must be an integer/
   )
 })

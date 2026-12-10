@@ -58,6 +58,51 @@ export type ApiKey = {
   lastUsedAt: string | null
 }
 
+export type AppGitBinding = {
+  bindingId: string
+  provider: 'github'
+  installationId: string | null
+  connectionId: string | null
+  teamId: string
+  cellId: string
+  targetType: 'app'
+  target: {
+    type: 'app'
+    id: string
+    name: string
+  }
+  workerId: null
+  workerName: null
+  containerId: string
+  containerName: string
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  rootDirectory: string
+  watchPaths: Array<string>
+  strategy: 'auto' | 'dockerfile' | 'generated' | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: {
+    framework?: string | null
+    install?: string | null
+    build?: string | null
+    start?: string | null
+    outputDir?: string | null
+    port?: number | null
+    runtimeVersion?: string | null
+  }
+  installCommand: null
+  buildCommand: null
+  status: 'ACTIVE' | 'DISABLED'
+  createdAt: string | null
+  updatedAt: string | null
+}
+
 export type AppPreviewSettings = {
   enabled: boolean
   ttlSeconds: number

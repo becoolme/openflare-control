@@ -179,7 +179,10 @@ The claim response contains only what the runner needs for one attempt:
   "buildId": "bld_...",
   "deploymentId": "dep_...",
   "teamId": "team-...",
+  "projectId": "prj_...",
+  "environmentId": "env_...",
   "cellId": "cell-...",
+  "containerId": "ctr_...",
   "containerName": "api",
   "strategy": "dockerfile",
   "strategyVersion": "dockerfile-v1",
@@ -207,7 +210,16 @@ The claim response contains only what the runner needs for one attempt:
     "timeoutMs": 1200000,
     "outputLimitBytes": 2097152,
     "maxImageBytes": 5368709120
-  }
+  },
+  "cachePolicy": { "mode": "off" },
+  "protectedOwners": [
+    {
+      "teamId": "team-...",
+      "projectId": "prj_...",
+      "environmentId": "env_...",
+      "containerId": "ctr_..."
+    }
+  ]
 }
 ```
 
@@ -223,6 +235,21 @@ Rules:
 - The push repository must equal `<teamId>/<containerName>` and the tag must
   equal `build-<buildId>`. The plane rejects a completion that names another
   repository, even if the registry accepted the push.
+- `projectId`, `environmentId` and `containerId` are the build-cache owner
+  fields (build-cache design §4.1): identifiers only, never display names or
+  secrets. `projectId` and `environmentId` are `null` for a legacy container
+  without an environment; a claim with any null owner id is a cache-off build
+  and the runner must never invent an owner (§12).
+- `cachePolicy` is the policy recorded on the job row at enqueue. It is `off`
+  until the per-owner worker exists (§15 step 2); a missing or malformed
+  recorded policy also reads as `off` at claim time.
+- `protectedOwners` is the bounded queued-owner snapshot (§8.4): the distinct
+  cache owners with a `QUEUED`, `PREPARING`, `BUILDING` or `PUSHING` build on
+  the claimed build's cell, including the claimed owner, sorted by owner
+  tuple and capped at 256 entries. Entries carry identifier fields only —
+  never build arguments, build-environment values, push credentials or any
+  secret-derived value. The snapshot rides on a successful claim; when no job
+  is claimed there is no snapshot and eviction falls back to active leases.
 
 ### 4.3 Runner endpoints
 
@@ -238,17 +265,23 @@ the same way the git runner token is checked.
 | `POST` | `/jobs/:buildId/state`       | Record `PREPARING`, `BUILDING` or `PUSHING` with bounded metadata. |
 | `GET`  | `/jobs/:buildId/context`     | Stream the compressed context; verify the digest.                  |
 | `PUT`  | `/jobs/:buildId/logs/:stage` | Store one redacted stage capture.                                  |
+| `POST` | `/jobs/:buildId/release`     | Release the lease on shutdown; requeue without failing the build.  |
 | `POST` | `/jobs/:buildId/complete`    | Report the digest and image reference.                             |
 | `POST` | `/jobs/:buildId/fail`        | Report a terminal error code and message.                          |
 
 Claim, heartbeat, complete and fail use the same fencing rules as
 `git-runner`: a runner that no longer owns the current attempt gets a typed
 `409` and cannot mutate the job. A lease that expires is requeued once, then
-failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded. The
-terminal report endpoint accepts `CANCELED` only when `cancel_requested_at` is
-set and `SUPERSEDED` only when a newer build exists for the same app; an
-unrequested cancellation or supersede report is a typed `409`, not a terminal
-state the runner can invent.
+failed with `BUILD_LEASE_EXPIRED`. The maximum attempt count is bounded. A
+runner that shuts down mid-build stops claiming, gives the attempt a bounded
+grace period to finish, and otherwise calls `release`: the attempt returns
+to `QUEUED` under the same budget (releasing the final attempt fails it with
+`BUILD_LEASE_EXPIRED`), so a routine restart never fails a user's build. If
+the release cannot reach the plane, the lease expires and requeues from
+there instead. The terminal report endpoint accepts `CANCELED` only when
+`cancel_requested_at` is set and `SUPERSEDED` only when a newer build exists
+for the same app; an unrequested cancellation or supersede report is a typed
+`409`, not a terminal state the runner can invent.
 
 ### 4.4 Completion and activation
 
@@ -929,9 +962,15 @@ Metrics and logs:
 - Stage logs are the primary user-facing diagnostic; the plane records the
   terminal error code and a bounded message.
 
-Notifications can reuse the existing deploy-failure channel once the event
-source exists; a separate `container.build.failed` event is a follow-up so this
-phase does not widen the notification contract.
+Notifications use the team-scoped `container.build.failed` event. The plane
+emits it inside the same transaction as a terminal build failure when the
+runner reports `/fail`, when the final lease expires, or when claim-time
+validation refuses a queued build. Its dedupe key is
+`container.build.failed:<build-id>`; superseded and canceled builds do not
+emit it. The payload contract is documented in
+[notifications.md](notifications.md#payload): app, deployment id, build id,
+cell id, attempt, error code and bounded terminal error message only — no log
+content, build metadata, credentials or secret values.
 
 ## 16. Contracts and generated artifacts
 

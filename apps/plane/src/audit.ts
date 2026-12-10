@@ -325,6 +325,10 @@ const ACTION_OVERRIDES: Record<string, string> = {
     'container.build.cancel',
   'POST /api/internal/image-builds/jobs/:buildId/complete': 'container.build.complete',
   'POST /api/internal/image-builds/jobs/:buildId/fail': 'container.build.fail',
+  'PUT /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding':
+    'container.git.bind',
+  'DELETE /api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding':
+    'container.git.disable',
 }
 
 /** Mutating routes that are data-plane traffic or read-only POSTs. They are
