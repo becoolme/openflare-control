@@ -85,6 +85,7 @@ import {
   estimateBuildMinutes,
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
+import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
@@ -242,7 +243,7 @@ export const composeDeployInput = z
   .strict()
 export type ComposeDeployInput = z.infer<typeof composeDeployInput>
 
-const dockerfilePath = z
+export const containerDockerfilePath = z
   .string()
   .min(1)
   .max(256)
@@ -260,7 +261,7 @@ const buildArgValue = z
   .string()
   .refine((value) => Buffer.byteLength(value) <= 4096, 'build argument value too large')
   .refine((value) => !value.includes('\u0000'), 'NUL in build argument value')
-const buildArgs = z
+export const containerBuildArgs = z
   .record(buildArgName, buildArgValue)
   .refine((value) => Object.keys(value).length <= 32, 'too many build arguments')
   .refine(
@@ -271,12 +272,12 @@ const buildArgs = z
 export const containerUploadBuildSourceInput = z
   .object({
     upload: z.string().min(1).max(128),
-    dockerfile: dockerfilePath.default('Dockerfile'),
+    dockerfile: containerDockerfilePath.default('Dockerfile'),
     target: z
       .string()
       .regex(/^[A-Za-z0-9_.-]{1,128}$/)
       .optional(),
-    buildArgs: buildArgs.default({}),
+    buildArgs: containerBuildArgs.default({}),
     // Requested build strategy (image build pipeline §10). Omitted means
     // `auto`: the runner resolves `dockerfile` vs `generated` and reports the
     // resolution, detection and rendered Dockerfile back on the state endpoint.
@@ -1216,8 +1217,8 @@ export async function enqueueContainerBuild(
          (build_id, team_id, cell_id, container_id, deployment_id,
           strategy, strategy_version, strategy_preference, framework, build_overrides,
           dockerfile_path, target, build_args,
-          source_kind, source_ref, source_commit, source_bytes, status)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'QUEUED')
+          source_kind, source_ref, source_commit, source_bytes, cache_policy, status)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED')
        returning *`,
       [
         buildId,
@@ -1237,6 +1238,7 @@ export async function enqueueContainerBuild(
         s(upload.sha256),
         input.sourceCommit,
         Number(upload.bytes),
+        JSON.stringify(DEFAULT_IMAGE_BUILD_CACHE_POLICY),
       ]
     )
     const deploymentRows = await client.query(

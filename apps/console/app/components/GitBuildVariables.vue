@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
+const props = withDefaults(
+  defineProps<{ readonly?: boolean; entryErrors?: Record<string, string> }>(),
+  { readonly: false }
+)
 const entries = defineModel<GitBuildVariable[]>({ required: true })
+function entryError(name: string) {
+  return props.entryErrors?.[name]
+}
 function set(index: number, patch: Partial<GitBuildVariable>) {
   entries.value = entries.value.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
 }
@@ -14,6 +21,7 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
         aria-label="Build variable name"
         placeholder="NAME"
         required
+        :disabled="readonly"
         :readonly="v.secret && v.value === undefined"
         @input="set(i, { name: ($event.target as HTMLInputElement).value })"
       />
@@ -22,6 +30,7 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
         aria-label="Build variable value"
         :placeholder="v.value === undefined ? 'Stored secret' : 'Value'"
         :class="{ masked: v.secret }"
+        :disabled="readonly"
         rows="1"
         autocomplete="off"
         spellcheck="false"
@@ -32,7 +41,7 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
           type="checkbox"
           :checked="v.secret"
           aria-label="Build secret"
-          :disabled="v.value === undefined"
+          :disabled="readonly || v.value === undefined"
           @change="set(i, { secret: ($event.target as HTMLInputElement).checked })"
         />
         Secret</label
@@ -40,14 +49,18 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
       <UiButton
         size="sm"
         class="danger"
+        :disabled="readonly"
         @click="entries = entries.filter((_, index) => index !== i)"
         >Remove</UiButton
       >
+      <p v-if="entryError(v.name)" class="bv-error" role="alert" :data-entry-error="v.name">{{
+        entryError(v.name)
+      }}</p>
     </div>
     <p v-if="!entries.length" class="pnl-empty bv-empty">No build variables.</p>
     <UiButton
       size="sm"
-      :disabled="entries.length >= 64"
+      :disabled="readonly || entries.length >= 64"
       @click="entries = [...entries, { name: '', value: '', secret: false }]"
       ><UiIcon name="plus" :size="12" />Add build variable</UiButton
     >
@@ -84,6 +97,13 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
 }
 .bv-empty {
   padding: 4px 0;
+}
+.bv-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--err);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
 }
 .masked {
   -webkit-text-security: disc;

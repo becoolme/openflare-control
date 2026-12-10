@@ -194,6 +194,7 @@ describe('generated Console/OpenAPI contract types', () => {
 
   it('covers resource schemas beyond Queue and Worker', () => {
     expect(Object.keys(consoleOpenApiContract).sort()).toEqual([
+      'ContainerBuildEnvironment',
       'D1Database',
       'GitConnection',
       'KvNamespace',
