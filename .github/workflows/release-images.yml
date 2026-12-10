@@ -68,7 +68,7 @@ jobs:
       cli_commit: ${{ steps.cli.outputs.commit }}
       cli_repository: ${{ steps.cli.outputs.repository }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Resolve release coordinates
         id: coords
         env:
@@ -149,8 +149,8 @@ jobs:
       CONTRACT_REV: ${{ needs.prepare.outputs.contract_rev }}
       CACHE_REF: ${{ needs.prepare.outputs.registry }}/openflare-buildcache
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         if: matrix.leg == 'cells'
         with:
           repository: becoolme/openflare
@@ -339,7 +339,7 @@ jobs:
     # clobber it.
     if: github.ref_type == 'tag' && needs.prepare.outputs.tag == github.ref_name && needs.prepare.outputs.platform == 'linux/amd64' && needs.prepare.outputs.registry == 'ghcr.io/becoolme'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - name: Gate on the release asset channel contract
         id: gate
         env:

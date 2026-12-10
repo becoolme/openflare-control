@@ -51,6 +51,43 @@ export function buildKitContainerName(buildId) {
   return `ofbk-${buildId.slice(4)}`
 }
 
+/**
+ * Parse the startup daemon listing. The Docker filter already restricts the
+ * result to this runner; the build label is retained only so an explicitly
+ * supplied active attempt can be spared.
+ *
+ * @param {string} stdout
+ * @returns {{ containerId: string, buildId: string }[]}
+ */
+export function parseBuildKitDaemonList(stdout) {
+  /** @type {{ containerId: string, buildId: string }[]} */
+  const daemons = []
+  for (const line of stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)) {
+    const separator = line.indexOf('\t')
+    const containerId = separator === -1 ? line : line.slice(0, separator)
+    const buildId = separator === -1 ? '' : line.slice(separator + 1).trim()
+    if (!/^[0-9a-f]{12,64}$/.test(containerId)) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'Docker returned an invalid BuildKit container id during startup reconciliation',
+        { step: 'build' }
+      )
+    }
+    if (buildId !== '' && !/^bld_[0-9a-f]{24}$/.test(buildId)) {
+      throw new RunnerError(
+        'BUILD_INFRASTRUCTURE_FAILED',
+        'Docker returned an invalid BuildKit build label during startup reconciliation',
+        { step: 'build' }
+      )
+    }
+    daemons.push({ containerId, buildId })
+  }
+  return daemons
+}
+
 /** @param {string} image */
 export function validateBuildKitImage(image) {
   if (!SAFE_IMAGE.test(image) || !image.includes('@sha256:')) {
@@ -472,15 +509,15 @@ export function parseBuildMetadataDigest(metadataText, expectedImageName) {
  * inherited.
  *
  * @param {Record<string, string | undefined>} env
- * @param {string} dockerConfigDir
+ * @param {string | null} dockerConfigDir
  * @returns {Record<string, string>}
  */
 export function buildkitClientEnvironment(env, dockerConfigDir) {
   /** @type {Record<string, string>} */
   const clean = {
     PATH: env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-    DOCKER_CONFIG: dockerConfigDir,
   }
+  if (dockerConfigDir !== null) clean.DOCKER_CONFIG = dockerConfigDir
   for (const key of [
     'HOME',
     'DOCKER_HOST',
@@ -541,7 +578,7 @@ export class BuildKitExecutor {
   /**
    * @param {readonly string[]} args
    * @param {number} timeoutMs
-   * @param {string} envDir
+   * @param {string | null} envDir
    * @param {AbortSignal} signal
    * @returns {Promise<ProcessResult>}
    */
@@ -717,7 +754,7 @@ export class BuildKitExecutor {
 
   /**
    * @param {string} containerName
-   * @param {string} envDir
+   * @param {string | null} envDir
    * @returns {Promise<boolean>}
    */
   async cleanupContainer(containerName, envDir) {
@@ -733,6 +770,56 @@ export class BuildKitExecutor {
     } catch {
       return false
     }
+  }
+
+  /**
+   * Remove one-build daemon containers owned by this runner that no active
+   * attempt owns. Startup passes an empty active set: a freshly started runner
+   * process cannot legitimately own any pre-existing daemon. Docker label
+   * filters confine the sweep to this runner id, so another runner sharing the
+   * Docker host is never touched.
+   *
+   * @param {{ runnerId: string, activeBuildIds?: readonly string[], signal?: AbortSignal }} input
+   * @returns {Promise<{ listed: number, removed: string[], skipped: number, failed: string[] }>}
+   */
+  async sweepOrphanedDaemons(input) {
+    const signal = input.signal ?? new AbortController().signal
+    const list = await this.runDocker(
+      [
+        'ps',
+        '--all',
+        '--no-trunc',
+        '--format',
+        '{{.ID}}\t{{.Label "openflare.build"}}',
+        '--filter',
+        'label=openflare.component=image-buildkit',
+        '--filter',
+        `label=openflare.runner=${input.runnerId}`,
+      ],
+      15_000,
+      null,
+      signal
+    )
+    this.assertInfrastructureOutcome(list, 'orphaned BuildKit daemon listing')
+    const active = new Set(input.activeBuildIds ?? [])
+    const daemons = parseBuildKitDaemonList(list.stdout)
+    /** @type {string[]} */
+    const removed = []
+    /** @type {string[]} */
+    const failed = []
+    let skipped = 0
+    for (const daemon of daemons) {
+      if (active.has(daemon.buildId)) {
+        skipped += 1
+        continue
+      }
+      if (await this.cleanupContainer(daemon.containerId, null)) {
+        removed.push(daemon.containerId)
+      } else {
+        failed.push(daemon.containerId)
+      }
+    }
+    return { listed: daemons.length, removed, skipped, failed }
   }
 
   /** @param {readonly string[]} args @param {Record<string, string>} env */
