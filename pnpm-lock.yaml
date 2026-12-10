@@ -64,6 +64,9 @@ importers:
 
   apps/build-runner:
     dependencies:
+      openflare-app-build:
+        specifier: workspace:*
+        version: link:../../packages/app-build
       openflare-runner-core:
         specifier: workspace:*
         version: link:../../packages/runner-core

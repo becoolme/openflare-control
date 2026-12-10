@@ -1,13 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { IMAGE_BUILD_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
 import { BuildContextExtractor } from '../lib/context.mjs'
 import { FakeBuildExecutor } from '../lib/executor.mjs'
 import { BuildRunnerService } from '../lib/runner.mjs'
 import {
+  BUILD_ID,
   BUILD_SECRET,
   buildClaim,
   config,
@@ -31,6 +32,7 @@ function sha256(data) {
  *   executor?: import('../lib/executor.mjs').BuildExecutor,
  *   context?: import('../lib/context.mjs').ContextDownload,
  *   contextExtractor?: import('../lib/context.mjs').BuildContextExtractor,
+ *   workspaceFiles?: Record<string, string>,
  * }} [options]
  */
 function service(options = {}) {
@@ -41,7 +43,7 @@ function service(options = {}) {
     claim: 'claim' in options ? options.claim : buildClaim(),
     context: options.context,
   })
-  const workspaces = new FakeWorkspaceManager()
+  const workspaces = new FakeWorkspaceManager({ files: options.workspaceFiles })
   const runner = new BuildRunnerService({
     config: config(options.config),
     planeClient: plane,
@@ -65,7 +67,7 @@ test('a claimed build records stages, reports a terminal failure and cleans up',
   assert.equal(result.failureReported, true)
   assert.deepEqual(
     plane.transitions.map((entry) => entry.state),
-    ['BUILDING', 'PUSHING']
+    ['PREPARING', 'BUILDING', 'PUSHING']
   )
   assert.deepEqual(
     plane.stageLogs.map((entry) => entry.stage),
@@ -133,10 +135,9 @@ test('a claim with missing limits is refused before any workspace or executor wo
   assert.equal(plane.failures.length, 1)
 })
 
-test('a successful build reports the digest and effective Dockerfile to the plane', async () => {
-  const effectiveDockerfile = 'FROM scratch\nCOPY . /\n'
+test('a successful build reports the digest and the resolved Dockerfile to the plane', async () => {
   const { plane, runner, workspaces } = service({
-    executor: new FakeBuildExecutor({ mode: 'succeed', effectiveDockerfile }),
+    executor: new FakeBuildExecutor({ mode: 'succeed' }),
   })
 
   const result = await runner.runOnce()
@@ -148,12 +149,12 @@ test('a successful build reports the digest and effective Dockerfile to the plan
     attempt: 1,
     digest: `sha256:${'0'.repeat(64)}`,
     image: `registry.example.test/team-a/api:build-${buildClaim().buildId}`,
-    effectiveDockerfile,
   })
   assert.deepEqual(
     plane.transitions.map((entry) => entry.state),
-    ['BUILDING', 'PUSHING']
+    ['PREPARING', 'BUILDING', 'PUSHING']
   )
+  assert.equal(plane.transitions[0].patch.effectiveDockerfile, 'FROM scratch\n')
   assert.deepEqual(
     plane.stageLogs.map((entry) => entry.stage),
     ['prepare', 'build', 'push']
@@ -287,9 +288,183 @@ test('a verified context is extracted into the workspace before BUILDING', async
   assert.equal(seen, 'FROM scratch\n')
   assert.deepEqual(
     plane.transitions.map((entry) => entry.state),
-    ['BUILDING']
+    ['PREPARING', 'BUILDING']
   )
   assert.equal(plane.stageLogs[0].stage, 'prepare')
   assert.match(String(plane.stageLogs[0].data.stdout), /extracted 13 bytes in 1 entries/)
   assert.deepEqual(workspaces.cleaned, [claim.deploymentId])
+})
+
+const NUXT_CONTEXT = {
+  'package.json': JSON.stringify({
+    name: 'fixture',
+    packageManager: 'pnpm@9.15.3',
+    dependencies: { nuxt: '^3.14.0' },
+  }),
+  'nuxt.config.ts': 'export default {}\n',
+  'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+}
+
+test('auto uses a repository Dockerfile and reports the resolution before BUILDING', async () => {
+  /** @type {{ input: import('../lib/executor.mjs').BuildExecutorInput | null }} */
+  const observed = { input: null }
+  const executor = {
+    /**
+     * @param {import('../lib/executor.mjs').BuildExecutorInput} input
+     * @returns {Promise<import('../lib/executor.mjs').BuildSuccess>}
+     */
+    async execute(input) {
+      observed.input = input
+      await input.enterPhase('PUSHING', { step: 'push', message: 'image push started' })
+      return {
+        outcome: 'succeeded',
+        digest: `sha256:${'1'.repeat(64)}`,
+        image: `registry.example.test/team-a/api:build-${BUILD_ID}`,
+        effectiveDockerfile: 'FROM scratch\n',
+      }
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({ strategy: 'auto', strategyVersion: 'auto-v1', strategyPreference: 'auto' }),
+    workspaceFiles: { ...NUXT_CONTEXT, Dockerfile: 'FROM scratch\n' },
+    executor,
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'succeeded')
+  assert.deepEqual(
+    plane.transitions.map((entry) => entry.state),
+    ['PREPARING', 'BUILDING', 'PUSHING']
+  )
+  const resolution = plane.transitions[0].patch
+  assert.equal(resolution.step, 'plan')
+  assert.equal(resolution.resolvedStrategy, 'dockerfile')
+  assert.equal(resolution.framework, null)
+  assert.equal(resolution.templateId, null)
+  assert.equal(resolution.detection, null)
+  assert.equal(resolution.effectiveDockerfile, 'FROM scratch\n')
+  assert.ok(observed.input)
+  assert.equal(observed.input.dockerfile?.directory, observed.input.workspace.repoDir)
+  assert.equal(observed.input.dockerfile?.filename, 'Dockerfile')
+})
+
+test('generated builds write a private Dockerfile and report template evidence', async () => {
+  /** @type {{ input: import('../lib/executor.mjs').BuildExecutorInput | null, generated: { dockerfile: string, dockerignore: string } | null }} */
+  const observed = { input: null, generated: null }
+  const executor = {
+    /**
+     * @param {import('../lib/executor.mjs').BuildExecutorInput} input
+     * @returns {Promise<import('../lib/executor.mjs').BuildSuccess>}
+     */
+    async execute(input) {
+      observed.input = input
+      const directory = input.dockerfile?.directory ?? ''
+      const dockerfile = await readFile(join(directory, 'Dockerfile'), 'utf8')
+      const dockerignore = await readFile(join(directory, 'Dockerfile.dockerignore'), 'utf8')
+      observed.generated = { dockerfile, dockerignore }
+      // Neither artifact may be visible to the untrusted build context.
+      await assert.rejects(() => stat(join(input.workspace.repoDir, 'Dockerfile')))
+      await assert.rejects(() => stat(join(input.workspace.repoDir, '.dockerignore')))
+      await input.enterPhase('PUSHING', { step: 'push', message: 'image push started' })
+      return {
+        outcome: 'succeeded',
+        digest: `sha256:${'2'.repeat(64)}`,
+        image: `registry.example.test/team-a/api:build-${BUILD_ID}`,
+        effectiveDockerfile: dockerfile,
+      }
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({
+      strategy: 'auto',
+      strategyVersion: 'auto-v1',
+      strategyPreference: 'generated',
+    }),
+    workspaceFiles: NUXT_CONTEXT,
+    executor,
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'succeeded')
+  assert.ok(observed.input)
+  assert.equal(
+    observed.input.dockerfile?.directory,
+    join(observed.input.workspace.rootDir, 'app-build')
+  )
+  assert.equal(observed.input.dockerfile?.filename, 'Dockerfile')
+  assert.ok(observed.generated)
+  assert.match(observed.generated.dockerfile, /# syntax=docker\/dockerfile:1/)
+  assert.match(observed.generated.dockerfile, /FROM node:22-bookworm-slim AS deps/)
+  assert.match(observed.generated.dockerignore, /node_modules/)
+
+  const resolution = plane.transitions[0].patch
+  assert.equal(resolution.resolvedStrategy, 'generated')
+  assert.equal(resolution.framework, 'nuxt')
+  assert.equal(resolution.templateId, 'nuxt@1')
+  assert.ok(
+    /** @type {{ evidence: string[] }} */ (resolution.detection).evidence.includes(
+      'package.json depends on nuxt@^3.14.0'
+    )
+  )
+  assert.equal(resolution.effectiveDockerfile, observed.generated.dockerfile)
+  assert.equal(plane.completions[0].completion.digest, `sha256:${'2'.repeat(64)}`)
+  assert.match(String(plane.stageLogs[0].data.stdout), /strategy generated nuxt@1/)
+})
+
+test('a context without a Dockerfile or supported framework fails before BUILDING', async () => {
+  let executed = false
+  const executor = {
+    async execute() {
+      executed = true
+      throw new Error('must not run')
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({ strategy: 'auto', strategyVersion: 'auto-v1', strategyPreference: 'auto' }),
+    workspaceFiles: { 'README.md': '# empty\n' },
+    executor,
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'NO_FRAMEWORK_DETECTED')
+  assert.equal(executed, false)
+  assert.deepEqual(plane.transitions, [])
+  assert.equal(plane.failures.length, 1)
+  const failure = plane.failures[0].failure
+  assert.match(String(failure.errorMessage), /No Dockerfile exists at \.\/Dockerfile/)
+  assert.match(String(failure.errorMessage), /Checked: Dockerfile at the configured path/)
+  assert.ok(/** @type {{ checked: string[] }} */ (failure.metadata).checked.includes('go.mod'))
+})
+
+test('a pinned dockerfile that is missing fails without falling back to generated', async () => {
+  let executed = false
+  const executor = {
+    async execute() {
+      executed = true
+      throw new Error('must not run')
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      strategyPreference: 'dockerfile',
+    }),
+    workspaceFiles: NUXT_CONTEXT,
+    executor,
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'DOCKERFILE_MISSING')
+  assert.equal(executed, false)
+  assert.deepEqual(plane.transitions, [])
+  const failure = plane.failures[0].failure
+  assert.match(String(failure.errorMessage), /\.\/Dockerfile does not exist/)
+  assert.match(String(failure.errorMessage), /Checked: Dockerfile at \.\/Dockerfile/)
 })

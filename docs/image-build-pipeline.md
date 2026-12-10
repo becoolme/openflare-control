@@ -767,9 +767,24 @@ Dockerfile:
 - `detection`: for generated strategies, the detected framework and version
   metadata, stored as bounded JSON (16 KiB).
 
-A `generated` job later supplies the generated Dockerfile through the same
-claim payload. The runner does not read a hidden file or assume the context has
-a Dockerfile. This keeps #393 additive.
+The runner is the authoritative detector: after extracting the context it runs
+`planAppBuild` from `openflare-app-build` with the requested
+`strategyPreference`, `dockerfilePath`, the validated `overrides` and the public
+`buildArgs`. A repository Dockerfile wins under `auto`; pinning `dockerfile`
+never falls back to generation, and pinning `generated` never reads a
+repository Dockerfile. A missing pinned Dockerfile or an app that matches no
+framework fails in `PREPARING`, before `BUILDING`, with the package's message
+and the list of inputs it checked.
+
+For `generated`, the rendered Dockerfile and the default ignore file (written
+as the BuildKit `<filename>.dockerignore`, the generated equivalent of the
+repository's `.dockerignore`) go into a runner-private directory outside the
+extracted context. The runner reports `resolvedStrategy`, `framework`,
+`templateId`, `detection` (evidence included) and the exact
+`effectiveDockerfile` in a `PREPARING` `plan` state report before it enters
+`BUILDING`. A build step can therefore never read or copy its generated
+Dockerfile or default ignore file, and the plane records the resolution before
+BuildKit starts.
 
 ## 11. Cache
 

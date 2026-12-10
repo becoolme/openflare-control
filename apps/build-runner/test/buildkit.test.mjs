@@ -124,6 +124,7 @@ async function fixture() {
  *   executorOptions?: Record<string, unknown>,
  *   signal?: AbortSignal,
  *   events?: string[],
+ *   dockerfile?: { directory: string, filename: string },
  * }} input
  */
 function executeInput(input) {
@@ -131,6 +132,7 @@ function executeInput(input) {
   return {
     claim: input.claim ?? buildClaim(),
     workspace: input.workspace,
+    ...(input.dockerfile ? { dockerfile: input.dockerfile } : {}),
     signal: input.signal ?? controller.signal,
     /** @param {'prepare' | 'build' | 'push'} stage */
     recordOutput: async (stage) => {
@@ -848,4 +850,47 @@ test('an oversized effective Dockerfile fails before any docker or buildctl proc
 test('the container name derives only from the hex build id', () => {
   assert.equal(buildKitContainerName(BUILD_ID), CONTAINER)
   assert.match(buildKitContainerName(BUILD_ID), /^ofbk-[0-9a-f]{24}$/)
+})
+
+test('a generated Dockerfile is read from the private directory, not the context', () => {
+  const repoDir = '/tmp/ofbk-workspace/repo'
+  const dockerfileDir = '/tmp/ofbk-workspace/app-build'
+  const args = buildctlBuildArguments({
+    claim: buildClaim(),
+    repoDir,
+    dockerfileDir,
+    dockerfilePath: 'Dockerfile',
+    containerName: CONTAINER,
+    secretFiles: [],
+    metadataFile: null,
+    output: 'cacheonly',
+  })
+  assert.equal(args[args.indexOf(`context=${repoDir}`) - 1], '--local')
+  assert.equal(args[args.indexOf(`dockerfile=${dockerfileDir}`) - 1], '--local')
+  assert.equal(args[args.indexOf('filename=Dockerfile') - 1], '--opt')
+})
+
+test('the executor reads the effective Dockerfile from the private directory', async () => {
+  const { rootDir, workspace, cleanup } = await fixture()
+  const privateDir = join(rootDir, 'app-build')
+  await mkdir(privateDir)
+  await writeFile(join(privateDir, 'Dockerfile'), 'FROM scratch\nRUN echo generated\n')
+  try {
+    const processes = fakeProcesses()
+    const result = await executor(processes).execute(
+      executeInput({
+        processes,
+        workspace,
+        dockerfile: { directory: privateDir, filename: 'Dockerfile' },
+      })
+    )
+    assert.equal(result.effectiveDockerfile, 'FROM scratch\nRUN echo generated\n')
+    const build = processes.calls.find(
+      (call) => call.command === 'buildctl' && !call.args.includes('--output')
+    )
+    assert.ok(build)
+    assert.equal(build.args[build.args.indexOf(`dockerfile=${privateDir}`) - 1], '--local')
+  } finally {
+    await cleanup()
+  }
 })

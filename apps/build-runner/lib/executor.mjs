@@ -14,6 +14,7 @@ import { RunnerError } from 'openflare-runner-core'
  * @property {(stage: 'prepare' | 'build' | 'push', output: StageOutput) => Promise<void>} recordOutput
  * @property {(state: 'PUSHING', patch?: { step?: string, message?: string | null }) => Promise<void>} enterPhase
  * @property {(step: string) => void} assertActive
+ * @property {{ directory: string, filename: string }} [dockerfile] local directory and relative filename the builder reads
  */
 
 /**

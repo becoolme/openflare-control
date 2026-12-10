@@ -374,6 +374,8 @@ export async function readEffectiveDockerfile(repoDir, dockerfile) {
  * @param {{
  *   claim: BuildClaim,
  *   repoDir: string,
+ *   dockerfileDir?: string,
+ *   dockerfilePath?: string,
  *   containerName: string,
  *   secretFiles: { id: string, path: string }[],
  *   metadataFile: string | null,
@@ -383,6 +385,8 @@ export async function readEffectiveDockerfile(repoDir, dockerfile) {
  */
 export function buildctlBuildArguments(input) {
   const { claim } = input
+  const dockerfileDir = input.dockerfileDir ?? input.repoDir
+  const dockerfilePath = input.dockerfilePath ?? claim.dockerfile
   const imageName = `${claim.push.registry}/${claim.push.repository}:${claim.push.tag}`
   // The image name is embedded in a CSV exporter attribute; a comma, quote or
   // `=` would add or rewrite exporter options.
@@ -405,9 +409,9 @@ export function buildctlBuildArguments(input) {
     '--local',
     `context=${input.repoDir}`,
     '--local',
-    `dockerfile=${input.repoDir}`,
+    `dockerfile=${dockerfileDir}`,
     '--opt',
-    `filename=${claim.dockerfile}`,
+    `filename=${dockerfilePath}`,
   ]
   if (claim.target !== null) args.push('--opt', `target=${claim.target}`)
   for (const [name, value] of Object.entries(claim.buildArgs).sort(([a], [b]) =>
@@ -766,6 +770,9 @@ export class BuildKitExecutor {
     ]) {
       validateWorkspacePath(path, name)
     }
+    const dockerfileDir = input.dockerfile?.directory ?? workspace.repoDir
+    const dockerfilePath = input.dockerfile?.filename ?? claim.dockerfile
+    validateWorkspacePath(dockerfileDir, 'dockerfile directory')
 
     const deadline = this.clock() + claim.limits.timeoutMs
     const secretDir = join(workspace.rootDir, 'build-secrets')
@@ -784,7 +791,7 @@ export class BuildKitExecutor {
     try {
       input.assertActive('build')
       this.remainingMs(deadline)
-      const effectiveDockerfile = await readEffectiveDockerfile(workspace.repoDir, claim.dockerfile)
+      const effectiveDockerfile = await readEffectiveDockerfile(dockerfileDir, dockerfilePath)
       const secretFiles = await writeBuildSecretFiles(secretDir, claim.buildEnvironment)
       await mkdir(authDir, { recursive: true, mode: 0o700 })
       await chmod(authDir, 0o700)
@@ -843,6 +850,8 @@ export class BuildKitExecutor {
       const shared = {
         claim,
         repoDir: workspace.repoDir,
+        dockerfileDir,
+        dockerfilePath,
         containerName: runtimeSpec.containerName,
         secretFiles,
       }

@@ -10,6 +10,9 @@ test('a complete claim validates and preserves the wire limits', () => {
   assert.equal(claim.limits.cpus, '2')
   assert.equal(claim.buildEnvironment[0].secret, true)
   assert.equal(claim.target, null)
+  // Older payloads carry the preference in `strategy`; it is preserved.
+  assert.equal(claim.strategyPreference, 'dockerfile')
+  assert.deepEqual(claim.overrides, {})
 })
 
 test('limits are mandatory and cannot exceed the platform hard bounds', () => {
@@ -86,6 +89,42 @@ test('unsafe Dockerfile paths and malformed environment entries are rejected', (
         { name: 'DUP', secret: true, value: 'b' },
       ],
     }),
+  ]) {
+    assert.throws(
+      () => validateBuildClaim(claim, RUNNER_ID),
+      (error) => error instanceof Error && 'code' in error && error.code === 'PLANE_JOB_INVALID'
+    )
+  }
+})
+
+test('the requested strategy and validated overrides travel with the claim', () => {
+  const claim = validateBuildClaim(
+    buildClaim({
+      strategy: 'auto',
+      strategyVersion: 'auto-v1',
+      strategyPreference: 'auto',
+      overrides: { framework: 'nuxt', install: 'pnpm install', port: 3000, outputDir: '.output' },
+    }),
+    RUNNER_ID
+  )
+  assert.equal(claim.strategyPreference, 'auto')
+  assert.deepEqual(claim.overrides, {
+    framework: 'nuxt',
+    install: 'pnpm install',
+    port: 3000,
+    outputDir: '.output',
+  })
+})
+
+test('an unknown strategy preference or malformed override is refused before work starts', () => {
+  for (const claim of [
+    buildClaim({ strategyPreference: 'buildpacks' }),
+    buildClaim({ overrides: [] }),
+    buildClaim({ overrides: { framework: 3 } }),
+    buildClaim({ overrides: { install: 'one\ntwo' } }),
+    buildClaim({ overrides: { port: 0 } }),
+    buildClaim({ overrides: { port: '3000' } }),
+    buildClaim({ overrides: { outputDir: 'x'.repeat(257) } }),
   ]) {
     assert.throws(
       () => validateBuildClaim(claim, RUNNER_ID),
