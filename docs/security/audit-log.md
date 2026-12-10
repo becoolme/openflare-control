@@ -1,7 +1,7 @@
 # Audit log
 
 The plane keeps one append-only table, `plane_audit_events`, recording every
-security-relevant event on the management API: who acted, what they did, to
+security-relevant event on the management and trusted-runner APIs: who acted, what they did, to
 which resource, from where, and whether it worked. Operators read it from the
 console (**Audit log** in the side navigation) or through
 `GET /api/v1/audit-events`.
@@ -92,7 +92,8 @@ console (**Audit log** in the side navigation) or through
   `otpauth://` URIs, WebAuthn challenges, credential IDs and public keys are
   never recorded.
 - **Git runner** callbacks `git_deploy.deploy` / `complete` / `fail` as
-  `git_runner`.
+  `git_runner`, and terminal image-build failure as `container.build.fail` with
+  the internal system actor `image-build-runner`.
 - **Audit exports** as `audit.export`, with the filters used.
 
 Handlers that already run in a transaction call `recordAudit(c, event, client)`

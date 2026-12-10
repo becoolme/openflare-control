@@ -19,6 +19,7 @@ import {
 } from './githubWebhook.js'
 import { listGitProviders } from './gitProviders/index.js'
 import { resolveGitRunnerToken } from './gitRunnerAuth.js'
+import { resolveBuildRunnerToken } from './buildRunnerAuth.js'
 import {
   errorIdentityMiddleware,
   reportError,
@@ -47,6 +48,8 @@ export interface AppDeps {
   consolePublicOrigin?: string
   /** Scoped trusted git-runner credential. Undefined uses the explicit admin-token transition fallback. */
   gitRunnerToken?: string
+  /** Dedicated credential for /api/internal/image-builds; no admin or git-runner fallback. */
+  buildRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
   /** GitHub API overrides for the clone-free detection preview. */
@@ -97,7 +100,12 @@ export interface AppDeps {
     uploadMaxBytes?: number
     uploadTtlMs?: number
     uploadStorageBytes?: number
+    /** Runner lease in milliseconds (default 15 minutes, bounded). */
+    leaseMs?: number
+    /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('./buildLimits.js').BuildLimits
+    /** Registry push credential issuer. Absent: claims fail closed with no job. */
+    pushCredentialProvider?: import('./imageBuilds.js').ImageBuildPushCredentialProvider
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number
@@ -176,7 +184,8 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
 
 export function createApp(deps: AppDeps): Hono {
   const gitRunnerToken = resolveGitRunnerToken(deps.gitRunnerToken)
-  const adminApp = createAdminApp({ ...deps, gitRunnerToken })
+  const buildRunnerToken = resolveBuildRunnerToken(deps.buildRunnerToken)
+  const adminApp = createAdminApp({ ...deps, gitRunnerToken, buildRunnerToken })
   const respondError = (c: Context, error: unknown): Response =>
     errorResponse(c, error, deps.errorExporter)
   // The public application has the typed-error boundary. MCP execute gets its

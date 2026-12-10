@@ -31,6 +31,8 @@ export interface AdminDeps {
   consolePublicOrigin?: string
   /** Scoped credential for /api/internal/git-deploy; admin fallback applies only when absent. */
   gitRunnerToken?: string
+  /** Dedicated credential for /api/internal/image-builds; no admin or git-runner fallback. */
+  buildRunnerToken?: string
   /** Private URL of the trusted runner's read-only GitHub catalog. */
   gitCatalogUrl?: string
   /** GitHub API overrides for the clone-free detection preview. */
@@ -74,8 +76,12 @@ export interface AdminDeps {
     uploadTtlMs?: number
     /** Platform default for team `uploadStorageBytes`; null in the quota row uses this. */
     uploadStorageBytes?: number
+    /** Runner lease in milliseconds (default 15 minutes, bounded). */
+    leaseMs?: number
     /** Validated per-build sandbox limits sent to the runner in a claim. */
     limits?: import('../buildLimits.js').BuildLimits
+    /** Registry push credential issuer. Absent: claims fail closed with no job. */
+    pushCredentialProvider?: import('../imageBuilds.js').ImageBuildPushCredentialProvider
   }
   /** Decoded-byte cap for one browser-run artifact. */
   browserRunArtifactMaxBytes?: number

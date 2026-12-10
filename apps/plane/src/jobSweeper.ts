@@ -1,6 +1,7 @@
 import type { Pool } from 'pg'
 import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.js'
 import { expireGitDeploymentLeases } from './gitDeployments.js'
+import { expireImageBuildLeases } from './imageBuilds.js'
 import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitCommitStatuses.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
@@ -73,6 +74,7 @@ export async function expireUnacknowledgedPublications(
 
 export interface SweepResult {
   git: Awaited<ReturnType<typeof expireGitDeploymentLeases>>
+  imageBuilds: Awaited<ReturnType<typeof expireImageBuildLeases>>
   backups: BackupExpiryResult
   publications: PublicationExpiryResult
   notifications: OutboxSweepResult
@@ -81,11 +83,12 @@ export interface SweepResult {
 
 export async function sweepStuckJobs(pool: Pool): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
+  const imageBuilds = await expireImageBuildLeases(pool)
   const backups = await expireStaleBackupJobs(pool)
   const publications = await expireUnacknowledgedPublications(pool)
   const notifications = await sweepNotificationOutbox(pool)
   const commitStatuses = await sweepGitCommitStatusOutbox(pool)
-  return { git, backups, publications, notifications, commitStatuses }
+  return { git, imageBuilds, backups, publications, notifications, commitStatuses }
 }
 
 export const DEFAULT_JOB_SWEEP_MS = 60_000
@@ -122,6 +125,8 @@ export function startJobSweeper(opts: {
           r.git.requeuedDeploymentIds.length +
           r.git.failedDeploymentIds.length +
           r.git.canceledDeploymentIds.length +
+          r.imageBuilds.requeuedBuildIds.length +
+          r.imageBuilds.failedBuildIds.length +
           r.backups.failedJobIds.length +
           r.publications.expired +
           r.publications.superseded +
@@ -133,6 +138,7 @@ export function startJobSweeper(opts: {
           opts.log(
             `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
               `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
+              `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length}; ` +
               `backups failed=${r.backups.failedJobIds.length}; ` +
               `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
               `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +
