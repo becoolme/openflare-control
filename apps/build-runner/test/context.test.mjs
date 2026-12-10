@@ -248,3 +248,15 @@ test('the extractor checks the advertised digest and size before writing', async
   assert.equal(claim.buildId, BUILD_ID)
   assert.equal(claim.runnerId, RUNNER_ID)
 })
+
+test('rejects a highly compressible decompression bomb', async () => {
+  const bomb = gzipContext(tar([tarEntry({ name: 'bomb' }, Buffer.alloc(4 * 1024 * 1024))]))
+  assert.ok(bomb.byteLength < 64 * 1024)
+  await withDestination(async (destination) => {
+    await assert.rejects(
+      () => extract(destination, bomb, { maxExtractedBytes: 64 * 1024 }),
+      (error) => isRunnerError(error, 'BUILD_LIMIT_EXCEEDED')
+    )
+    await assert.rejects(() => stat(destination))
+  })
+})
