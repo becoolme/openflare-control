@@ -652,6 +652,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/limits"
     },
     {
@@ -11573,6 +11577,64 @@
         {
           "path": "preview.workerName",
           "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "applyUrl",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "providerName",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "reason",
+          "type": "enum",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "values": [
+              "not_configured",
+              "no_domain_connect",
+              "no_synchronous_flow",
+              "template_not_supported",
+              "apex_not_supported",
+              "no_cname_target",
+              "verification_expired",
+              "unavailable"
+            ]
+          },
+          "values": [
+            "not_configured",
+            "no_domain_connect",
+            "no_synchronous_flow",
+            "template_not_supported",
+            "apex_not_supported",
+            "no_cname_target",
+            "verification_expired",
+            "unavailable"
+          ]
+        },
+        {
+          "path": "supported",
+          "type": "boolean",
           "optional": false,
           "nullable": false,
           "defaulted": false

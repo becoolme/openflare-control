@@ -5,7 +5,6 @@ import ContainerBuildSettings from '~/components/ContainerBuildSettings.vue'
 import GitBuildVariables from '~/components/GitBuildVariables.vue'
 import UiButton from '~/components/ui/Button.vue'
 import { ConsoleApiError, type GitBuildVariable } from '~/composables/useConsoleApi'
-import { buildArgCollisionEntry, buildArgCollisionName } from '~/utils/containerBuildEnvironment'
 
 const apiPath = '/api/v1/cells/cell-1/teams/team-1/containers/api'
 const envPath = apiPath + '/build-environment'
@@ -101,31 +100,21 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
-describe('build-arg collision helpers', () => {
-  it('parses the colliding name from the plane message', () => {
-    expect(
-      buildArgCollisionName('Build argument NPM_TOKEN collides with a sealed build secret')
-    ).toBe('NPM_TOKEN')
-    expect(buildArgCollisionName('A value is required for each new build variable')).toBeNull()
-  })
-
-  it('matches a current entry and falls back to a named entry', () => {
-    expect(
-      buildArgCollisionEntry('Build argument NPM_TOKEN collides with a sealed build secret', [
-        'CHANNEL',
-        'NPM_TOKEN',
-      ])
-    ).toBe('NPM_TOKEN')
-    expect(buildArgCollisionEntry('Build argument OTHER collides', ['CHANNEL'])).toBeNull()
-    expect(buildArgCollisionEntry('refused: CHANNEL is a secret name', ['CHANNEL'])).toBe('CHANNEL')
-  })
-})
-
 describe('ContainerBuildSettings', () => {
   const stored: GitBuildVariable[] = [
     { name: 'NPM_TOKEN', secret: true },
     { name: 'RELEASE_CHANNEL', secret: false, value: 'stable' },
   ]
+
+  it('explains that a build-argument/secret name collision is enforced at enqueue', async () => {
+    servePlane(stored)
+    const wrapper = mountSettings()
+    await flushPromises()
+    const text = wrapper.text().replace(/\s+/g, ' ')
+    expect(text).toContain('rejected when the build is enqueued')
+    expect(text).toContain('OF_BUILD_ARG_SECRET_COLLISION')
+    expect(text).toContain('not when these entries are saved')
+  })
 
   it('lists entries and never renders or prefills a stored secret value', async () => {
     servePlane(stored)
@@ -276,31 +265,6 @@ describe('ContainerBuildSettings', () => {
     await flushPromises()
     expect(putAttempts).toBe(2)
     expect(wrapper.text()).toContain('Saved for new builds')
-  })
-
-  it('shows a build-arg/secret collision next to the offending entry', async () => {
-    servePlane(stored, {
-      onPut: () => {
-        throw new ConsoleApiError(
-          400,
-          'Build argument NPM_TOKEN collides with a sealed build secret',
-          'OF_BUILD_ARG_SECRET_COLLISION'
-        )
-      },
-    })
-    const wrapper = mountSettings()
-    await flushPromises()
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
-
-    const inline = wrapper.get('[data-entry-error="NPM_TOKEN"]')
-    expect(inline.text()).toContain('Build argument NPM_TOKEN collides')
-    expect(wrapper.findAll('[data-entry-error]')).toHaveLength(1)
-    // It sits in the NPM_TOKEN row, not in a shared banner.
-    expect(inline.element.closest('.build-var')?.textContent).toContain('NPM_TOKEN')
-    // Editing clears the stale inline refusal.
-    await wrapper.findAll('textarea[aria-label="Build variable value"]')[0]!.setValue('new')
-    expect(wrapper.find('[data-entry-error="NPM_TOKEN"]').exists()).toBe(false)
   })
 
   it('is read-only for a viewer member and sends no write', async () => {

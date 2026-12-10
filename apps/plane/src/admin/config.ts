@@ -25,6 +25,7 @@ import {
 import { runPlaneCellClientTransaction } from '../store.js'
 import { assertHostnameWritesSafe } from '../hostnames.js'
 import { runManualTlsCheck } from '../tlsVerification.js'
+import { domainConnectOffer } from '../domainConnect.js'
 import {
   lockWorkerEnvBeforeCell,
   mutateCellAndPublish,
@@ -257,6 +258,56 @@ export function registerConfig(app: Hono, deps: AdminDeps): void {
     )
     return c.json({ data: { deleted: true, revision: mutation.revision } })
   })
+
+  /**
+   * One-click DNS setup for a pending custom hostname. Discovers the domain's
+   * Domain Connect provider, checks that our template is onboarded there, and
+   * returns a signed apply URL. Every non-actionable outcome is a normal
+   * `supported: false` answer: the manual TXT/CNAME instructions remain the
+   * universal fallback, so this must never block attaching or verifying.
+   */
+  app.get(
+    '/api/v1/cells/:cellId/teams/:teamId/workers/:name/hostnames/:hostname/domain-connect',
+    async (c) => {
+      await assertWorkerOnCell(c)
+      const id = worker(c)
+      const host = normalizeHostname(c.req.param('hostname'))
+      const [row] = await rows(
+        deps,
+        `select verification_token, verification_expires_at from plane_hostnames
+           where worker_id=$1 and hostname=$2 and kind='CUSTOM'`,
+        [id, host]
+      )
+      if (!row) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
+      if (!deps.domainConnect) {
+        return c.json({ data: { supported: false, reason: 'not_configured' } })
+      }
+      const cnameTarget = defaultHostnameFor(deps, c.req.param('name'))
+      if (!cnameTarget) {
+        return c.json({ data: { supported: false, reason: 'no_cname_target' } })
+      }
+      const token = typeof row.verification_token === 'string' ? row.verification_token : null
+      const expiresAt = row.verification_expires_at
+      const expiresMs =
+        expiresAt instanceof Date
+          ? expiresAt.getTime()
+          : typeof expiresAt === 'string'
+            ? Date.parse(expiresAt)
+            : Number.NaN
+      if (!token || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+        return c.json({ data: { supported: false, reason: 'verification_expired' } })
+      }
+      const offer = await domainConnectOffer({
+        hostname: host,
+        verificationToken: token,
+        cnameTarget,
+        config: deps.domainConnect.config,
+        ...(deps.resolveHostnameTxt ? { resolveTxt: deps.resolveHostnameTxt } : {}),
+        ...(deps.domainConnect.http ? { http: deps.domainConnect.http } : {}),
+      })
+      return c.json({ data: offer })
+    }
+  )
 
   /**
    * Cell-wide view of custom hostnames needing their own certificate: verified,
