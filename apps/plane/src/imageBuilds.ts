@@ -501,6 +501,8 @@ export async function claimNextImageBuild(
         try {
           buildEnvironment = readBuildEnvironment(options.secrets!, sealedEnvironment)
         } catch {
+          // ignore: the build is failed below with a generic code; decryption
+          // detail is deliberately not surfaced.
           // An undecryptable or invalid sealed environment (for example after a
           // key rotation) can never become claimable. Fail this build so it
           // does not sit at the head of the queue and starve every other team.
