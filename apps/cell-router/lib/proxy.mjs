@@ -209,7 +209,21 @@ export function previewAccess(req, tokenSha256) {
   return null
 }
 
-const upstreamAgent = new http.Agent({ keepAlive: true, maxSockets: 1024, maxFreeSockets: 256 })
+// Pooled upstream connections. No maxSockets cap: a request queued inside
+// the agent waiting for a socket gets no idle timeout, so a per-endpoint cap
+// would let one tenant's long-lived streams silently stall every other tenant
+// sharing that endpoint. Idle pooled sockets are closed after
+// FREE_SOCKET_TIMEOUT_MS so they rarely outlive the upstream's own keep-alive
+// window (Node also honors an upstream `Keep-Alive: timeout=` hint).
+const FREE_SOCKET_TIMEOUT_MS = 4000
+const upstreamAgent = new http.Agent({
+  keepAlive: true,
+  maxFreeSockets: 256,
+  timeout: FREE_SOCKET_TIMEOUT_MS,
+})
+
+/** Errors a pooled socket reports when the upstream closed it while idle. */
+const STALE_SOCKET_CODES = new Set(['ECONNRESET', 'EPIPE'])
 
 const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS', 'TRACE'])
 
@@ -245,7 +259,16 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
     const hasRequestBody =
       req.headers['content-length'] !== undefined || req.headers['transfer-encoding'] !== undefined
     const retryable = IDEMPOTENT_METHODS.has(req.method ?? '') && !hasRequestBody
-    const attempt = (index) => {
+    /** @type {import('node:http').ClientRequest | null} */
+    let current = null
+    res.on('error', () => current?.destroy())
+    req.on('error', () => current?.destroy())
+    /**
+     * @param {number} index endpoint to try
+     * @param {boolean} staleRetried whether this endpoint was already retried
+     *   after a stale pooled socket
+     */
+    const attempt = (index, staleRetried = false) => {
       const { host, port } = endpoints[index]
       const upstream = http.request(
         {
@@ -255,7 +278,9 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
           path: req.url,
           headers: forwardHeaders(req.headers, req.socket.remoteAddress),
           timeout: idleTimeoutMs,
-          agent: upstreamAgent,
+          // The stale-socket retry must not draw another idle socket from
+          // the same pool, which may have been closed the same way.
+          agent: staleRetried ? false : upstreamAgent,
         },
         (upRes) => {
           res.writeHead(upRes.statusCode ?? 502, forwardHeaders(upRes.headers, null))
@@ -263,9 +288,25 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
           upRes.on('error', () => res.destroy())
         }
       )
+      current = upstream
       upstream.on('timeout', () => upstream.destroy(new Error('upstream idle timeout')))
       upstream.on('error', (error) => {
         const timeout = error instanceof Error && error.message === 'upstream idle timeout'
+        // A pooled socket the upstream closed while idle fails the next
+        // request with a reset before any response. Retry once on a fresh
+        // connection to the same endpoint; only bodyless idempotent requests
+        // are safe to replay.
+        if (
+          !timeout &&
+          retryable &&
+          !staleRetried &&
+          upstream.reusedSocket &&
+          !res.headersSent &&
+          STALE_SOCKET_CODES.has(/** @type {NodeJS.ErrnoException} */ (error).code ?? '')
+        ) {
+          attempt(index, true)
+          return
+        }
         if (!timeout && retryable && index + 1 < endpoints.length && !res.headersSent) {
           attempt(index + 1)
           return
@@ -276,8 +317,6 @@ export function createHttpHandler({ resolve, idleTimeoutMs }) {
           `cell-router: upstream ${host}:${port} ${timeout ? 'idle timeout' : 'unreachable'}\n`
         )
       })
-      res.on('error', () => upstream.destroy())
-      req.on('error', () => upstream.destroy())
       if (retryable) upstream.end()
       else req.pipe(upstream)
     }
