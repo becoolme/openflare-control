@@ -7,6 +7,7 @@ import type { Context } from 'hono'
 import { createHash, timingSafeEqual } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { z } from 'zod'
+import { DEFAULT_ADVISORY_LOCK_TIMEOUT_MS } from '../dbPool.js'
 import {
   OfControlError,
   type BundleStore,
@@ -16,6 +17,10 @@ import {
 
 export interface AdminDeps {
   pool: Pool
+  /** Bound on contended `withAdvisoryLocks` waits in milliseconds
+      (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). Defaults to 30 seconds; 0 waits
+      without a bound. */
+  advisoryLockTimeoutMs?: number
   store: OfControlStore
   metrics: import('../metrics/store.js').MetricsStore
   bundleStore: BundleStore
@@ -322,6 +327,10 @@ export type Row = Record<string, unknown>
  * deadlock-free. The same client is passed to the callback: critical-section
  * queries and transactions must never ask the pool for a second connection
  * while every pool connection may already be held by a lock waiter.
+ *
+ * A waiter holds a pooled connection, so contended waits are bounded by
+ * `deps.advisoryLockTimeoutMs`: past it the call fails with a retryable 503
+ * (`OF_RESOURCE_BUSY`) instead of queueing forever and starving the pool.
  */
 export async function withAdvisoryLocks<T>(
   deps: AdminDeps,
@@ -329,28 +338,86 @@ export async function withAdvisoryLocks<T>(
   fn: (client: PoolClient) => Promise<T>
 ): Promise<T> {
   const unique = [...new Set(keys)].sort()
-  if (unique.length === 0) {
-    const client = await deps.pool.connect()
-    try {
-      return await fn(client)
-    } finally {
-      client.release()
-    }
-  }
   const client = await deps.pool.connect()
+  const held: string[] = []
+  let broken: Error | undefined
   try {
+    const timeoutMs = deps.advisoryLockTimeoutMs ?? DEFAULT_ADVISORY_LOCK_TIMEOUT_MS
+    const deadline = Date.now() + timeoutMs
     for (const value of unique) {
-      await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [value])
+      try {
+        await acquireAdvisoryLock(client, value, timeoutMs > 0 ? deadline : undefined)
+      } catch (error) {
+        if (!(error instanceof OfControlError)) broken = error as Error
+        throw error
+      }
+      held.push(value)
     }
     return await fn(client)
   } finally {
-    for (const value of [...unique].reverse()) {
-      await client
-        .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
-        .catch(() => undefined)
+    if (!broken) {
+      for (const value of [...held].reverse()) {
+        await client
+          .query('select pg_advisory_unlock(hashtextextended($1, 0))', [value])
+          .catch(() => undefined)
+      }
     }
-    client.release()
+    // An unexpected acquisition failure leaves the session's lock state
+    // unknown; discarding the connection releases whatever it holds.
+    client.release(broken)
   }
+}
+
+const advisoryLockBusy = () =>
+  new OfControlError(
+    503,
+    'Another request is changing this resource; retry shortly',
+    'OF_RESOURCE_BUSY'
+  )
+
+/**
+ * Take one session-level advisory lock. The uncontended case is a single
+ * `pg_try_advisory_lock`; a contended lock waits in a short transaction whose
+ * `SET LOCAL lock_timeout` caps the wait at the deadline. A session lock taken
+ * inside a transaction stays held after it ends, and the timeout setting does
+ * not leak into the callback or back into the pool.
+ */
+async function acquireAdvisoryLock(
+  client: PoolClient,
+  key: string,
+  deadline: number | undefined
+): Promise<void> {
+  const tried = await client.query<{ locked: boolean }>(
+    'select pg_try_advisory_lock(hashtextextended($1, 0)) as locked',
+    [key]
+  )
+  if (tried.rows[0]?.locked === true) return
+  if (deadline === undefined) {
+    // Unbounded here, but a pool-wide PLANE_DB_LOCK_TIMEOUT_MS still applies.
+    await client
+      .query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+      .catch((error: unknown) => {
+        throw lockWaitError(error)
+      })
+    return
+  }
+  const remainingMs = Math.ceil(deadline - Date.now())
+  if (remainingMs <= 0) throw advisoryLockBusy()
+  await client.query('begin')
+  try {
+    await client.query("select set_config('lock_timeout', $1, true)", [`${remainingMs}ms`])
+    await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+    await client.query('commit')
+  } catch (error) {
+    await client.query('rollback')
+    throw lockWaitError(error)
+  }
+}
+
+function lockWaitError(error: unknown): unknown {
+  // 55P03 lock_not_available: the wait hit lock_timeout; nothing was acquired.
+  if ((error as { code?: unknown } | null)?.code === '55P03') return advisoryLockBusy()
+  return error
 }
 
 /** Resource creates must not accept a team that doesn't exist — orphan rows

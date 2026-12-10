@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { OfControlError } from 'openflare-control'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { errorResponse } from './routes.js'
 
@@ -46,5 +47,45 @@ describe('errorResponse', () => {
       error: { code: 'INTERNAL_ERROR', message: 'internal error' },
       errorId: expect.stringMatching(/^err_/),
     })
+  })
+  it.each([
+    ['pool wait', new Error('timeout exceeded when trying to connect')],
+    [
+      'lock_timeout',
+      Object.assign(new Error('canceling statement due to lock timeout'), { code: '55P03' }),
+    ],
+    [
+      'statement_timeout',
+      Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }),
+    ],
+  ])('maps a %s overrun to a retryable 503', async (_name, thrown) => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.get('/busy', () => {
+      throw thrown
+    })
+
+    const res = await app.request('/busy')
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('1')
+    await expect(res.json()).resolves.toEqual({
+      data: null,
+      error: { code: 'OF_DATABASE_BUSY', message: 'Database is busy; retry shortly' },
+      errorId: expect.stringMatching(/^err_/),
+    })
+  })
+
+  it('adds Retry-After to a busy advisory lock', async () => {
+    const app = new Hono()
+    app.onError((error, c) => errorResponse(c, error))
+    app.get('/locked', () => {
+      throw new OfControlError(503, 'busy', 'OF_RESOURCE_BUSY')
+    })
+
+    const res = await app.request('/locked')
+    expect(res.status).toBe(503)
+    expect(res.headers.get('Retry-After')).toBe('1')
+    expect((await res.json()).error.code).toBe('OF_RESOURCE_BUSY')
   })
 })
