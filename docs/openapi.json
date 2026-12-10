@@ -13921,6 +13921,377 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/binding": {
+      "delete": {
+        "operationId": "delete_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_binding",
+        "summary": "Disconnect a standalone app from its GitHub repository",
+        "description": "Sets the binding to DISABLED. The binding row, app name, domains, variables, volumes and sealed build environment are kept; repeating the call is idempotent.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_binding",
+        "summary": "Get the GitHub source settings of a standalone app",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:read",
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:read",
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      },
+      "put": {
+        "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_binding",
+        "summary": "Connect a standalone app to a GitHub repository",
+        "description": "Creates or replaces the app target binding. Repository, branch, root directory, build strategy, Dockerfile path, Dockerfile stage, public build arguments, app-build overrides and watch paths are stored. Build secrets stay on the container build environment. An installation already owned by another team, or a repository outside the installation account, is refused. Returns 201 on create and 200 on replace.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "installationId": {
+                    "type": "string",
+                    "pattern": "^[0-9]{1,39}$"
+                  },
+                  "repository": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 140
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "rootDirectory": {
+                    "default": ".",
+                    "type": "string"
+                  },
+                  "watchPaths": {
+                    "default": [],
+                    "maxItems": 20,
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "strategy": {
+                    "default": "auto",
+                    "type": "string",
+                    "enum": [
+                      "auto",
+                      "dockerfile",
+                      "generated"
+                    ]
+                  },
+                  "dockerfilePath": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "buildTarget": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,128}$"
+                  },
+                  "buildArgs": {
+                    "default": {},
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "overrides": {
+                    "type": "object",
+                    "properties": {
+                      "framework": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "install": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "build": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "start": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "outputDir": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "port": {
+                        "type": [
+                          "number",
+                          "null"
+                        ]
+                      },
+                      "runtimeVersion": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "installationId",
+                  "repository",
+                  "branch"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "binding": {
+                          "$ref": "#/components/schemas/AppGitBinding"
+                        }
+                      },
+                      "required": [
+                        "binding"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_git_deploy_preview_settings",
@@ -26263,7 +26634,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26299,7 +26670,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26335,7 +26706,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26371,7 +26742,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26407,7 +26778,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26443,7 +26814,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26479,7 +26850,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26515,7 +26886,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26551,7 +26922,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26592,7 +26963,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -26909,7 +27280,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 18,
+                    "maxItems": 19,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -28329,7 +28700,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28365,7 +28736,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28401,7 +28772,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28437,7 +28808,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28473,7 +28844,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28509,7 +28880,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28545,7 +28916,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28581,7 +28952,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28617,7 +28988,7 @@
                         "maxLength": 2048
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28658,7 +29029,7 @@
                         }
                       },
                       "events": {
-                        "maxItems": 18,
+                        "maxItems": 19,
                         "type": "array",
                         "items": {
                           "type": "string",
@@ -28999,7 +29370,7 @@
                     "type": "boolean"
                   },
                   "events": {
-                    "maxItems": 18,
+                    "maxItems": 19,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -30861,6 +31232,232 @@
           "lastUsedAt"
         ],
         "description": "Operator API key metadata. The token hash is never returned."
+      },
+      "AppGitBinding": {
+        "type": "object",
+        "properties": {
+          "bindingId": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "const": "github"
+          },
+          "installationId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connectionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": "string"
+          },
+          "cellId": {
+            "type": "string"
+          },
+          "targetType": {
+            "type": "string",
+            "const": "app"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "app"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name"
+            ]
+          },
+          "workerId": {
+            "type": "null"
+          },
+          "workerName": {
+            "type": "null"
+          },
+          "containerId": {
+            "type": "string"
+          },
+          "containerName": {
+            "type": "string"
+          },
+          "repositoryOwner": {
+            "type": "string"
+          },
+          "repositoryName": {
+            "type": "string"
+          },
+          "repository": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "rootDirectory": {
+            "type": "string"
+          },
+          "watchPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "dockerfile",
+                  "generated"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dockerfilePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildTarget": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "buildArgs": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "overrides": {
+            "type": "object",
+            "properties": {
+              "framework": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "install": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "build": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outputDir": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "port": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "runtimeVersion": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          "installCommand": {
+            "type": "null"
+          },
+          "buildCommand": {
+            "type": "null"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "DISABLED"
+            ]
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "bindingId",
+          "provider",
+          "installationId",
+          "connectionId",
+          "teamId",
+          "cellId",
+          "targetType",
+          "target",
+          "workerId",
+          "workerName",
+          "containerId",
+          "containerName",
+          "repositoryOwner",
+          "repositoryName",
+          "repository",
+          "branch",
+          "rootDirectory",
+          "watchPaths",
+          "strategy",
+          "dockerfilePath",
+          "buildTarget",
+          "buildArgs",
+          "overrides",
+          "installCommand",
+          "buildCommand",
+          "status",
+          "createdAt",
+          "updatedAt"
+        ],
+        "description": "GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here."
       },
       "AppPreviewSettings": {
         "type": "object",

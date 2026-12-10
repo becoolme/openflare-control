@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { Redactor } from 'openflare-runner-core'
+import { IMAGE_BUILD_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
 import { BuildContextExtractor } from '../lib/context.mjs'
 import { FakeBuildExecutor } from '../lib/executor.mjs'
 import { BuildRunnerService } from '../lib/runner.mjs'
@@ -145,6 +145,30 @@ test('a successful fake build fails closed until the complete endpoint exists', 
   assert.equal(plane.failures.length, 1)
   assert.equal(plane.failures[0].failure.metadata?.digest, `sha256:${'0'.repeat(64)}`)
   assert.deepEqual(workspaces.cleaned, [buildClaim().deploymentId])
+})
+
+test('a stage log over the plane limit is truncated with a marker and accepted', async () => {
+  const executor = new FakeBuildExecutor({
+    mode: 'fail',
+    buildOutput: 'x'.repeat(IMAGE_BUILD_STAGE_LOG_BYTES + 1024 * 1024),
+    pushOutput: 'push output',
+  })
+  const { plane, runner } = service({ executor })
+
+  await runner.runOnce()
+
+  // The fake plane rejects captures over the shared limit, so a recorded
+  // build entry proves the runner truncated before upload.
+  const buildLog = plane.stageLogs.find((entry) => entry.stage === 'build')
+  assert.ok(buildLog)
+  const stored =
+    Buffer.byteLength(String(buildLog.data.stdout)) +
+    Buffer.byteLength(String(buildLog.data.stderr))
+  assert.ok(stored <= IMAGE_BUILD_STAGE_LOG_BYTES)
+  assert.equal(buildLog.data.truncated, true)
+  assert.match(String(buildLog.data.stdout), /\[truncated/)
+  // The capture is a prefix of the output plus the marker, not empty filler.
+  assert.equal(String(buildLog.data.stdout).startsWith('xxxx'), true)
 })
 
 test('runOnce stays idle when the plane has no claim', async () => {
