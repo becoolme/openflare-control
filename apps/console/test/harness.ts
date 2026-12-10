@@ -24,6 +24,8 @@ import { testMetricsStore } from '../../plane/src/metrics/testing.js'
 import { ingestCellReport } from '../../plane/src/metrics/ingest.js'
 // @ts-expect-error -- same
 import { MemoryContainerUploadStore } from '../../plane/src/containerUploadStore.js'
+// @ts-expect-error -- same
+import { createGitHubBindingTestDeps } from '../../plane/src/gitProviders/githubBindingTesting.js'
 
 export const TOKEN = 'console-e2e-admin-token-000000000001'
 /** The console admin password (`CONSOLE_AUTH_PASSWORD`). The plane checks it
@@ -108,6 +110,8 @@ export async function bootHarness(
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
     metrics: testMetricsStore(),
+    // Bind-time repository checks hit GitHub; answer them in-process.
+    gitBinding: createGitHubBindingTestDeps().deps,
     // Mirror the one-click deployment: worker creation auto-attaches
     // `<name>.<domain>` as the MANAGED hostname the console renders.
     defaultWorkerDomain: 'workers.example.com',

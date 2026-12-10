@@ -5,13 +5,14 @@
  */
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
 import { bundleKeyFor, type BundleStore } from 'openflare-control'
 import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -69,6 +70,7 @@ maybe('GitHub git-deploy plane foundation', () => {
   let legacyRunnerAuthApp: ReturnType<typeof createApp>
   let noWebhookSecretApp: ReturnType<typeof createApp>
   let noCompareApp: ReturnType<typeof createApp>
+  const githubBinding = createGitHubBindingTestDeps()
   const auth = { authorization: `Bearer ${TOKEN}` }
   const json = { ...auth, 'content-type': 'application/json' }
   const runnerJson = {
@@ -86,6 +88,7 @@ maybe('GitHub git-deploy plane foundation', () => {
       bundleStore: new MemoryBundles(),
       adminToken: TOKEN,
       secrets: TEST_SECRETS_CIPHER,
+      gitBinding: githubBinding.deps,
     }
     app = createApp({
       ...deps,
@@ -115,6 +118,10 @@ maybe('GitHub git-deploy plane foundation', () => {
 
   afterAll(async () => {
     await pool.end()
+  })
+
+  afterEach(() => {
+    githubBinding.setHandler()
   })
 
   beforeEach(async () => {
@@ -873,6 +880,99 @@ maybe('GitHub git-deploy plane foundation', () => {
       'file:/run/secrets/github_app_private_key'
     )
     expect(installationRows.rows[0]?.webhook_secret_ref).not.toContain('secret-value')
+  })
+
+  it('refuses bindings GitHub does not expose or that name a missing branch', async () => {
+    const suffix = randomUUID().replaceAll('-', '').slice(0, 12)
+    const cell = `gd${suffix}`
+    const team = `gt${suffix}`
+    const worker = `w${suffix}`
+    const workerId = `${team}:${worker}`
+    const installationId = String(installationCounter++)
+    await pool.query('insert into plane_cells (cell_id, cluster_id) values ($1,$1)', [cell])
+    await pool.query('insert into plane_teams (team_id, name) values ($1,$2)', [team, 'Git Deploy'])
+    await insertWorker(cell, team, worker)
+    expect(
+      (
+        await api('PUT', `/api/v1/git-deploy/installations/${installationId}`, {
+          appId: '123456',
+          accountLogin: 'openflare-test',
+          accountType: 'Organization',
+          privateKeySecretRef: 'env-file:GITHUB_APP_PRIVATE_KEY_FILE',
+          webhookSecretRef: 'env-file:GITHUB_WEBHOOK_SECRET_FILE',
+        })
+      ).status
+    ).toBe(201)
+    const scoped = `/api/v1/cells/${cell}/teams/${team}/workers/${worker}/git-deploy`
+    const json = (body: unknown, status = 200) =>
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    const token = () => json({ token: 'installation-token' })
+    const storedBindings = async () =>
+      (await pool.query('select 1 from plane_git_repositories where worker_id=$1', [workerId]))
+        .rowCount
+
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      if (call.url.endsWith('/repos/OpenFlare-Test/missing-repo')) return json({}, 404)
+      return json({})
+    })
+    const missingRepository = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/missing-repo',
+      branch: 'main',
+    })
+    expect(missingRepository.status).toBe(404)
+    expect(missingRepository.body.error.code).toBe('OF_GIT_REPOSITORY_NOT_FOUND')
+    expect(await storedBindings()).toBe(0)
+
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      if (call.url.endsWith('/branches/missing')) return json({}, 404)
+      return json({})
+    })
+    const missingBranch = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'missing',
+    })
+    expect(missingBranch.status).toBe(404)
+    expect(missingBranch.body.error.code).toBe('OF_GIT_BRANCH_NOT_FOUND')
+    expect(await storedBindings()).toBe(0)
+
+    githubBinding.setHandler()
+    const bound = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'main',
+    })
+    expect(bound.status).toBe(201)
+    const callsBeforeDisconnect = githubBinding.calls.length
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      throw new TypeError('fetch failed')
+    })
+    const disconnected = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'main',
+      status: 'DISABLED',
+    })
+    expect(disconnected.status).toBe(200)
+    expect(disconnected.body.data.binding.status).toBe('DISABLED')
+    expect(githubBinding.calls.length).toBe(callsBeforeDisconnect)
+
+    const unavailable = await api('PUT', `${scoped}/binding`, {
+      installationId,
+      repository: 'OpenFlare-Test/repo-one',
+      branch: 'main',
+      rootDirectory: 'apps/worker',
+    })
+    expect(unavailable.status).toBe(502)
+    expect(unavailable.body.error.code).toBe('OF_GITHUB_API_UNAVAILABLE')
+    expect((await api('GET', `${scoped}/binding`)).body.data.binding.status).toBe('DISABLED')
   })
 
   // The v1 runtime authenticates every installation with the single mounted

@@ -37,6 +37,8 @@ export interface AdminDeps {
   gitCatalogUrl?: string
   /** GitHub API overrides for the clone-free detection preview. */
   gitDetection?: import('../gitDetectionPreview.js').GitDetectionPreviewDeps
+  /** GitHub API overrides and credential hook for bind-time repository checks. */
+  gitBinding?: import('../gitProviders/githubBinding.js').GitHubBindingDeps
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   signing?: SnapshotSigningContext

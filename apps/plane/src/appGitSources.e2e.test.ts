@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { resolvePlaneSigningKey } from './signing.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -51,6 +52,7 @@ maybe('app GitHub source settings', () => {
   let app: ReturnType<typeof createApp>
   let disabledApp: ReturnType<typeof createApp>
   let fixture: Fixture
+  const githubBinding = createGitHubBindingTestDeps()
   const json = { authorization: `Bearer ${ADMIN}`, 'content-type': 'application/json' }
 
   function makeApp(enabled: boolean) {
@@ -63,6 +65,7 @@ maybe('app GitHub source settings', () => {
       bundleStore: new NoBundles(),
       metrics: testMetricsStore(),
       imageBuilds: { enabled },
+      gitBinding: githubBinding.deps,
     })
   }
 
@@ -237,6 +240,7 @@ maybe('app GitHub source settings', () => {
   })
 
   beforeEach(async () => {
+    githubBinding.setHandler()
     await clearBinding()
     await pool.query(
       `update plane_containers
@@ -430,6 +434,66 @@ maybe('app GitHub source settings', () => {
       ])
       await pool.query('delete from plane_containers where container_id=$1', [conflictContainerId])
     }
+  })
+
+  it('refuses bindings GitHub does not expose or that name a missing branch', async () => {
+    const json = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { 'content-type': 'application/json' },
+      })
+    const token = () => json({ token: 'installation-token' })
+    const storedBindings = async () =>
+      (
+        await pool.query('select 1 from plane_git_repositories where container_id=$1', [
+          fixture.containerId,
+        ])
+      ).rowCount
+
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      if (call.url.endsWith('/repos/OpenFlare-Test/missing-repo')) return json({}, 404)
+      return json({})
+    })
+    const missingRepository = await connect(body({ repository: 'OpenFlare-Test/missing-repo' }))
+    expect(missingRepository.status).toBe(404)
+    expect(missingRepository.body.error.code).toBe('OF_GIT_REPOSITORY_NOT_FOUND')
+    expect(await storedBindings()).toBe(0)
+
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      if (call.url.endsWith('/branches/missing')) return json({}, 404)
+      return json({})
+    })
+    const missingBranch = await connect(body({ branch: 'missing' }))
+    expect(missingBranch.status).toBe(404)
+    expect(missingBranch.body.error.code).toBe('OF_GIT_BRANCH_NOT_FOUND')
+    expect(await storedBindings()).toBe(0)
+
+    // Local refusals never reach GitHub.
+    const callsBeforeForeign = githubBinding.calls.length
+    const foreign = await connect(body({ installationId: fixture.otherInstallationId }))
+    expect(foreign.body.error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
+    const outside = await connect(body({ repository: 'another-owner/app-source' }))
+    expect(outside.body.error.code).toBe('OF_GIT_REPOSITORY_NOT_OWNED')
+    expect(githubBinding.calls.length).toBe(callsBeforeForeign)
+
+    githubBinding.setHandler()
+    expect((await connect(body())).status).toBe(201)
+    const callsBeforeDisconnect = githubBinding.calls.length
+    githubBinding.setHandler((call) => {
+      if (call.url.endsWith('/access_tokens')) return token()
+      throw new TypeError('fetch failed')
+    })
+    const disconnected = await disconnect()
+    expect(disconnected.status).toBe(200)
+    expect(disconnected.body.data.binding.status).toBe('DISABLED')
+    expect(githubBinding.calls.length).toBe(callsBeforeDisconnect)
+
+    const unavailable = await connect(body())
+    expect(unavailable.status).toBe(502)
+    expect(unavailable.body.error.code).toBe('OF_GITHUB_API_UNAVAILABLE')
+    expect((await read()).body.data.binding.status).toBe('DISABLED')
   })
 
   it('keeps the binding row and the app configuration when disconnecting', async () => {
