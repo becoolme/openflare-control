@@ -77,6 +77,20 @@ The env file must be exposed through a **directory** bind mount. Bind-mounting
 the file itself is incorrect: atomic rename creates a new inode and a file
 bind mount would continue to show the old inode.
 
+### Upgrade backup timeout
+
+Before changing the release checkout, the updater streams a whole-database
+`pg_dump` into the updater state volume (age-encrypted when
+`OPENFLARE_BACKUP_AGE_RECIPIENTS` is configured). The dump remains bounded so
+a wedged child cannot block every future update, but the bound is no longer a
+short healthy-operation target: it defaults to one hour
+(`3600000` milliseconds). Large installations can set
+`OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS` in the authoritative env file to a
+positive integer between 1000 and 86400000 milliseconds. Invalid values fail
+preflight before any mutating step. The job log records the dump duration and
+the timeout actually used, which shows whether the installation is approaching
+its configured bound.
+
 ## Terminal upgrades with ofctl
 
 `ofctl upgrade` is the terminal path to the same updater job the console uses.
