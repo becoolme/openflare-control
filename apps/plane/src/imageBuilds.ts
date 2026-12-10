@@ -7,6 +7,20 @@
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import {
+  APP_BUILD_STRATEGY_VERSION,
+  DOCKERFILE_STRATEGY_VERSION,
+  SUPPORTED_FRAMEWORKS,
+  SUPPORTED_PACKAGE_MANAGERS,
+  type AppBuildDetection,
+  type AppBuildOverrides,
+  type AppBuildStrategy,
+  type AppBuildStrategyPreference,
+  type AppConfidence,
+  type AppFramework,
+  type AppOutputMode,
+  type AppPackageManager,
+} from 'openflare-app-build'
+import {
   buildClaimLimits,
   DEFAULT_BUILD_LIMITS,
   type BuildClaimLimits,
@@ -31,6 +45,191 @@ export const IMAGE_BUILD_MAX_ATTEMPTS = 2
 export const DEFAULT_IMAGE_BUILD_LEASE_MS = 15 * 60_000
 export const IMAGE_BUILD_STAGE_LOG_BYTES = 2 * 1024 * 1024
 export const IMAGE_BUILD_METADATA_BYTES = 16 * 1024
+/** Byte cap for the runner-reported rendered Dockerfile (mirrors the column check). */
+export const IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES = 262144
+/** Byte cap for the stored detection JSON (evidence included). */
+export const IMAGE_BUILD_DETECTION_BYTES = 16 * 1024
+export const IMAGE_BUILD_MAX_EVIDENCE_ENTRIES = 32
+export const IMAGE_BUILD_MAX_EVIDENCE_BYTES = 512
+
+export const IMAGE_BUILD_STRATEGY_PREFERENCES = ['auto', 'dockerfile', 'generated'] as const
+export type ImageBuildStrategyPreference = AppBuildStrategyPreference
+export type ImageBuildResolvedStrategy = AppBuildStrategy
+
+/** Strategy version recorded while an `auto` build still awaits resolution. */
+export const AUTO_IMAGE_BUILD_STRATEGY_VERSION = 'auto-v1'
+
+export function imageBuildStrategyVersionForPreference(
+  preference: ImageBuildStrategyPreference
+): string {
+  if (preference === 'dockerfile') return DOCKERFILE_STRATEGY_VERSION
+  if (preference === 'generated') return APP_BUILD_STRATEGY_VERSION
+  return AUTO_IMAGE_BUILD_STRATEGY_VERSION
+}
+
+export function imageBuildStrategyVersionForResolved(strategy: ImageBuildResolvedStrategy): string {
+  return strategy === 'dockerfile' ? DOCKERFILE_STRATEGY_VERSION : APP_BUILD_STRATEGY_VERSION
+}
+
+function buildOverridesInvalid(message: string): OfControlError {
+  return new OfControlError(400, message, 'OF_BUILD_OVERRIDES_INVALID')
+}
+
+/** Validate one runner-reported effective Dockerfile against the storage cap. */
+export function normalizeEffectiveDockerfile(value: string): string {
+  if (value.includes('\0')) {
+    throw buildOverridesInvalid('effectiveDockerfile must not contain NUL bytes')
+  }
+  if (Buffer.byteLength(value, 'utf8') > IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES) {
+    throw new OfControlError(
+      413,
+      `effectiveDockerfile exceeds the ${IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES}-byte limit`,
+      'OF_BUILD_EFFECTIVE_DOCKERFILE_TOO_LARGE'
+    )
+  }
+  return value
+}
+
+function detectionInvalid(message: string): OfControlError {
+  return new OfControlError(400, message, 'OF_BUILD_DETECTION_INVALID')
+}
+
+const nullableDetectionString = (
+  value: unknown,
+  field: string,
+  maxBytes: number
+): string | null => {
+  if (value === null || value === undefined) return null
+  if (
+    typeof value !== 'string' ||
+    Buffer.byteLength(value, 'utf8') > maxBytes ||
+    value.includes('\0')
+  ) {
+    throw detectionInvalid(`detection.${field} is invalid`)
+  }
+  return value
+}
+
+/**
+ * Canonicalize one runner-reported detection result into the bounded shape the
+ * build row stores: known fields only, supported framework / package manager,
+ * bounded evidence and manifest lists, and a serialized size under the column
+ * cap. Anything else is a typed `400 OF_BUILD_DETECTION_INVALID`; an oversized
+ * payload is `413 OF_BUILD_DETECTION_TOO_LARGE`.
+ */
+export function normalizeImageBuildDetection(value: unknown): AppBuildDetection {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw detectionInvalid('detection must be an object')
+  }
+  const raw = value as Record<string, unknown>
+
+  let framework: AppFramework | null = null
+  if (raw.framework !== null && raw.framework !== undefined) {
+    if (
+      typeof raw.framework !== 'string' ||
+      !(SUPPORTED_FRAMEWORKS as readonly string[]).includes(raw.framework)
+    ) {
+      throw detectionInvalid(`Unsupported detected framework: ${String(raw.framework)}`)
+    }
+    framework = raw.framework as AppFramework
+  }
+
+  let confidence: AppConfidence = 'high'
+  if (raw.confidence !== undefined) {
+    if (raw.confidence !== 'high' && raw.confidence !== 'low') {
+      throw detectionInvalid('detection.confidence must be high or low')
+    }
+    confidence = raw.confidence
+  }
+
+  if (!Array.isArray(raw.evidence) || raw.evidence.length > IMAGE_BUILD_MAX_EVIDENCE_ENTRIES) {
+    throw detectionInvalid(
+      `detection.evidence must be an array of at most ${IMAGE_BUILD_MAX_EVIDENCE_ENTRIES} strings`
+    )
+  }
+  const evidence = raw.evidence.map((entry) => {
+    if (
+      typeof entry !== 'string' ||
+      Buffer.byteLength(entry, 'utf8') > IMAGE_BUILD_MAX_EVIDENCE_BYTES ||
+      entry.includes('\0')
+    ) {
+      throw detectionInvalid('detection.evidence entries are invalid')
+    }
+    return entry
+  })
+
+  let packageManager: AppPackageManager | null = null
+  if (raw.packageManager !== null && raw.packageManager !== undefined) {
+    if (
+      typeof raw.packageManager !== 'string' ||
+      !(SUPPORTED_PACKAGE_MANAGERS as readonly string[]).includes(raw.packageManager)
+    ) {
+      throw detectionInvalid(`Unsupported detected package manager: ${String(raw.packageManager)}`)
+    }
+    packageManager = raw.packageManager as AppPackageManager
+  }
+
+  let outputMode: AppOutputMode | null = null
+  if (raw.outputMode !== null && raw.outputMode !== undefined) {
+    if (!['standalone', 'server', 'node', 'static'].includes(String(raw.outputMode))) {
+      throw detectionInvalid(`Unsupported detected output mode: ${String(raw.outputMode)}`)
+    }
+    outputMode = raw.outputMode as AppOutputMode
+  }
+
+  let port: number | null = null
+  if (raw.port !== null && raw.port !== undefined) {
+    if (!Number.isInteger(raw.port) || (raw.port as number) < 1 || (raw.port as number) > 65535) {
+      throw detectionInvalid('detection.port must be an integer between 1 and 65535')
+    }
+    port = raw.port as number
+  }
+
+  if (!Array.isArray(raw.manifestFiles) || raw.manifestFiles.length > 32) {
+    throw detectionInvalid('detection.manifestFiles must be an array of at most 32 strings')
+  }
+  const manifestFiles = raw.manifestFiles.map((entry) => {
+    if (
+      typeof entry !== 'string' ||
+      Buffer.byteLength(entry, 'utf8') > 256 ||
+      entry.includes('\0')
+    ) {
+      throw detectionInvalid('detection.manifestFiles entries are invalid')
+    }
+    return entry
+  })
+
+  const detection: AppBuildDetection = {
+    framework,
+    confidence,
+    evidence,
+    packageManager,
+    packageManagerVersion: nullableDetectionString(
+      raw.packageManagerVersion,
+      'packageManagerVersion',
+      128
+    ),
+    runtimeVersion: nullableDetectionString(raw.runtimeVersion, 'runtimeVersion', 128),
+    install: nullableDetectionString(raw.install, 'install', 512),
+    build: nullableDetectionString(raw.build, 'build', 512),
+    start: nullableDetectionString(raw.start, 'start', 512),
+    outputDir: nullableDetectionString(raw.outputDir, 'outputDir', 256),
+    port,
+    templateId: nullableDetectionString(raw.templateId, 'templateId', 128),
+    outputMode,
+    lockfile: nullableDetectionString(raw.lockfile, 'lockfile', 256),
+    manifestFiles,
+    hasPublicDir: raw.hasPublicDir === true,
+  }
+  if (Buffer.byteLength(JSON.stringify(detection), 'utf8') > IMAGE_BUILD_DETECTION_BYTES) {
+    throw new OfControlError(
+      413,
+      `detection exceeds the ${IMAGE_BUILD_DETECTION_BYTES}-byte limit`,
+      'OF_BUILD_DETECTION_TOO_LARGE'
+    )
+  }
+  return detection
+}
 export const BUILD_LEASE_EXPIRED_MESSAGE =
   'build runner lease expired before the attempt finished; the attempt was fenced'
 
@@ -103,6 +302,12 @@ export interface ImageBuildClaim {
   containerName: string
   strategy: string
   strategyVersion: string
+  strategyPreference: string
+  framework: string | null
+  templateId: string | null
+  detection: AppBuildDetection | null
+  effectiveDockerfile: string | null
+  overrides: AppBuildOverrides
   context: {
     sha256: string
     bytes: number
@@ -131,6 +336,12 @@ export interface ImageBuildAttemptView {
   leaseExpiresAt: string | null
   cancelRequested: boolean
   supersedeRequested: boolean
+  strategy: string
+  strategyVersion: string
+  strategyPreference: string
+  framework: string | null
+  templateId: string | null
+  detection: AppBuildDetection | null
 }
 
 function validCredentialText(value: unknown, maxBytes: number): value is string {
@@ -376,6 +587,13 @@ async function attemptView(client: PoolClient, row: SqlRow): Promise<ImageBuildA
     leaseExpiresAt: timestamp(row.lease_expires_at),
     cancelRequested: row.cancel_requested_at != null,
     supersedeRequested: await supersedeRequested(client, row),
+    strategy: text(row.strategy),
+    strategyVersion: text(row.strategy_version),
+    // Rows predating the preference column backfill to their pinned strategy.
+    strategyPreference: nullableText(row.strategy_preference) ?? text(row.strategy),
+    framework: nullableText(row.framework),
+    templateId: nullableText(row.template_id),
+    detection: (row.detection as AppBuildDetection | null) ?? null,
   }
 }
 
@@ -512,6 +730,12 @@ export async function claimNextImageBuild(
         containerName,
         strategy: text(claimed.strategy),
         strategyVersion: text(claimed.strategy_version),
+        strategyPreference: nullableText(claimed.strategy_preference) ?? text(claimed.strategy),
+        framework: nullableText(claimed.framework),
+        templateId: nullableText(claimed.template_id),
+        detection: (claimed.detection as AppBuildDetection | null) ?? null,
+        effectiveDockerfile: nullableText(claimed.effective_dockerfile),
+        overrides: (claimed.build_overrides as AppBuildOverrides | null) ?? {},
         context: {
           sha256: text(claimed.source_ref),
           bytes: Number(claimed.source_bytes),
@@ -581,6 +805,16 @@ export interface ImageBuildStateInput extends ImageBuildMutationInput {
   step?: string
   message?: string | null
   metadata?: JsonObject
+  /** The strategy the runner resolved for this attempt (`auto` builds). */
+  resolvedStrategy?: ImageBuildResolvedStrategy | null
+  /** Detected framework, when the runner did not send a full detection. */
+  framework?: string | null
+  /** Rendered template id, when the runner did not send a full detection. */
+  templateId?: string | null
+  /** Bounded detection evidence (image build pipeline §10). */
+  detection?: AppBuildDetection | null
+  /** The exact Dockerfile bytes the builder used, capped at 256 KiB. */
+  effectiveDockerfile?: string | null
 }
 
 export async function transitionImageBuildState(
@@ -606,16 +840,83 @@ export async function transitionImageBuildState(
         'OF_BUILD_STATE_INVALID'
       )
     }
+    // Runner-reported resolution (image build pipeline §10): every field is
+    // optional, and an omitted field keeps the stored value. Detection wins
+    // over the standalone framework/template fields when both are sent.
+    let resolvedStrategy: ImageBuildResolvedStrategy | null = null
+    if (input.resolvedStrategy != null) {
+      if (input.resolvedStrategy !== 'dockerfile' && input.resolvedStrategy !== 'generated') {
+        throw buildOverridesInvalid(
+          `Unsupported resolved build strategy: ${String(input.resolvedStrategy)}`
+        )
+      }
+      resolvedStrategy = input.resolvedStrategy
+    }
+    let framework: string | null = null
+    if (input.framework != null) {
+      if (!(SUPPORTED_FRAMEWORKS as readonly string[]).includes(input.framework)) {
+        throw detectionInvalid(`Unsupported detected framework: ${input.framework}`)
+      }
+      framework = input.framework
+    }
+    let templateId: string | null = null
+    if (input.templateId != null) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$/.test(input.templateId)) {
+        throw detectionInvalid('templateId is invalid')
+      }
+      templateId = input.templateId
+    }
+    let detectionJson: string | null = null
+    if (input.detection != null) {
+      const detection = normalizeImageBuildDetection(input.detection)
+      detectionJson = JSON.stringify(detection)
+      framework = detection.framework ?? framework
+      templateId = detection.templateId ?? templateId
+    }
+    const effectiveDockerfile =
+      input.effectiveDockerfile == null
+        ? null
+        : normalizeEffectiveDockerfile(input.effectiveDockerfile)
+    const resolvedVersion = resolvedStrategy
+      ? imageBuildStrategyVersionForResolved(resolvedStrategy)
+      : null
     const updated = await client.query(
       `update plane_image_builds
           set status=$2, heartbeat_at=now(),
               lease_expires_at=now() + ($3::int * interval '1 millisecond'),
+              strategy=coalesce($4::text, strategy),
+              strategy_version=coalesce($5::text, strategy_version),
+              framework=coalesce($6::text, framework),
+              template_id=coalesce($7::text, template_id),
+              detection=coalesce($8::jsonb, detection),
+              effective_dockerfile=coalesce($9::text, effective_dockerfile),
               updated_at=now()
         where build_id=$1
         returning *`,
-      [buildId, input.state, leaseMs]
+      [
+        buildId,
+        input.state,
+        leaseMs,
+        resolvedStrategy,
+        resolvedVersion,
+        framework,
+        templateId,
+        detectionJson,
+        effectiveDockerfile,
+      ]
     )
-    const metadata = { ...(input.metadata ?? {}), attempt: input.attempt }
+    const metadata = {
+      ...(input.metadata ?? {}),
+      attempt: input.attempt,
+      // Resolution summary only: the full detection and Dockerfile live on the
+      // build row, never in the bounded transition event.
+      ...(resolvedStrategy ? { resolvedStrategy } : {}),
+      ...(framework ? { framework } : {}),
+      ...(templateId ? { templateId } : {}),
+      ...(effectiveDockerfile != null
+        ? { effectiveDockerfileBytes: Buffer.byteLength(effectiveDockerfile, 'utf8') }
+        : {}),
+    }
     assertEventMetadataSize(metadata)
     await insertBuildEvent(client, buildId, {
       state: input.state,

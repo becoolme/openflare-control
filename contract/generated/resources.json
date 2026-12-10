@@ -980,6 +980,11 @@
           "typed": true
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile",
+          "schema": null,
+          "typed": false
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
           "schema": null,
           "typed": false
@@ -1244,6 +1249,11 @@
           "repo": "control",
           "id": "container-build-quotas",
           "source": "contract/definitions/container-build-quotas.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-build-strategy",
+          "source": "contract/definitions/container-build-strategy.v1.json"
         },
         {
           "repo": "control",
@@ -1771,6 +1781,31 @@
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.dockerfile.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.dockerfile.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.dockerfile.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.build.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.build.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.build.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.framework.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.framework.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.framework.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.install.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.install.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.install.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.outputDir.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.outputDir.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.outputDir.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.port.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.port.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.port.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.runtimeVersion.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.runtimeVersion.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.runtimeVersion.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.start.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.start.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.overrides.start.wrong-type",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.invalid-choice",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.null",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.omit",
+        "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.strategy.wrong-type",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.target.null",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.target.omit",
         "derived.operation.POST_api_v1_cells_cellId_teams_teamId_containers_name_deployments.body.union-branch-1.source.target.pattern-negative",

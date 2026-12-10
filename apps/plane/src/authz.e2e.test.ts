@@ -478,6 +478,35 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('effective Dockerfile download: containers read boundary', () => {
+    const path = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/deployments/` +
+      `dep_${'a'.repeat(20)}/dockerfile`
+
+    it('admits container readers and refuses other teams and non-container keys', async () => {
+      // A viewer of the owning team reads container build metadata, like the
+      // deployment list; the unknown deployment is a handler 404.
+      const viewer = await call('GET', path('authz-a'), viewerA)
+      expect(viewer.status).toBe(404)
+      // The container does not exist yet in this suite; reaching the handler
+      // (rather than a 403) is what admission means here.
+      expect(viewer.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+
+      const readKey = await key(['containers:read'])
+      const read = await call('GET', path('authz-a'), readKey)
+      expect(read.status).toBe(404)
+      expect(read.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('GET', path('authz-a'), auth)
+        expect(res.status, who).toBe(403)
+      }
+    })
+  })
+
   describe('container migrations: containers authorization boundary', () => {
     const base = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/containers/migapp/migrations`
