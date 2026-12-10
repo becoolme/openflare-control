@@ -592,6 +592,16 @@ maybe('standalone containers e2e', () => {
     // names only and the exact confirmation is required before rollback.
     expect((await call('PUT', `${base}/shop/vars/MODE`, { value: 'blue' })).status).toBe(200)
     expect((await call('DELETE', `${base}/shop/secrets/DB_PASSWORD`)).status).toBe(200)
+    // Runtime evidence is cell-scoped after migration introduced target
+    // shadows. A same-deployment row reported by another cell must not make
+    // this source-cell rollback plan claim an in-place local restart.
+    const shopContainerId = (await call('GET', `${base}/shop`)).body.data.container.containerId
+    await pool.query(
+      `insert into plane_container_runtime
+         (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, observed_at)
+       values ($1,'other-cell',$2,1,1,now())`,
+      [shopContainerId, first]
+    )
     const planned = await call('GET', `${base}/shop/rollback/${first}/plan`)
     expect(planned.status).toBe(200)
     expect(planned.body.data.plan).toMatchObject({ rollbackable: true, mode: 're-pull-digest' })

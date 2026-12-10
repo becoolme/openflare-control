@@ -2172,6 +2172,10 @@ create table if not exists plane_container_migrations (
   image_digest text not null check (image_digest ~ '^[0-9a-f]{64}$'),
   spec_sha256 text not null check (spec_sha256 ~ '^[0-9a-f]{64}$'),
   env_snapshot_id text,
+  -- Non-secret key/file metadata copied from the sealed env snapshot. The
+  -- desired-state projection must not decrypt ciphertext; render-inputs still
+  -- decrypts the snapshot itself before distributing values to the target.
+  env_secret_meta jsonb,
   source_commit text check (source_commit is null or length(source_commit) <= 512),
   caller_key text not null check (length(caller_key) between 1 and 255),
   public_tcp_plan jsonb not null default '{}'::jsonb check (jsonb_typeof(public_tcp_plan) = 'object'),
@@ -2197,7 +2201,9 @@ create table if not exists plane_container_migrations (
   check (
     (state in ('done','rolled-back') and terminal_at is not null)
     or (state not in ('done','rolled-back') and terminal_at is null)
-  )
+  ),
+  constraint plane_container_migrations_env_meta_object
+    check (env_secret_meta is null or jsonb_typeof(env_secret_meta) = 'object')
 );
 create unique index if not exists plane_container_migrations_one_active
   on plane_container_migrations(container_id)
@@ -2208,6 +2214,18 @@ create index if not exists plane_container_migrations_team_created
   on plane_container_migrations(team_id, created_at desc);
 create index if not exists plane_container_migrations_cells
   on plane_container_migrations(source_cell_id, target_cell_id, state);
+alter table plane_container_migrations add column if not exists env_secret_meta jsonb;
+do $$ begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_container_migrations_env_meta_object'
+       and conrelid = 'plane_container_migrations'::regclass
+  ) then
+    alter table plane_container_migrations
+      add constraint plane_container_migrations_env_meta_object
+      check (env_secret_meta is null or jsonb_typeof(env_secret_meta) = 'object');
+  end if;
+end $$;
 
 create or replace function plane_container_migrations_state_guard() returns trigger
 language plpgsql as $$
@@ -2547,15 +2565,30 @@ create table if not exists plane_cell_container_status (
   received_at timestamptz not null default now()
 );
 create table if not exists plane_container_runtime (
-  container_id text primary key references plane_containers(container_id) on delete cascade,
+  container_id text not null references plane_containers(container_id) on delete cascade,
   cluster_id text not null,
   deployment_id text not null,
   desired_replicas integer not null,
   ready_replicas integer not null,
   error text,
-  observed_at timestamptz not null
+  observed_at timestamptz not null,
+  constraint plane_container_runtime_cell_pkey primary key (container_id, cluster_id)
 );
 create index if not exists plane_container_runtime_cell on plane_container_runtime(cluster_id);
+-- Migration intentionally lets a stopped source shadow and a runnable target
+-- shadow report the same container_id from different cells. Upgrade pre-keyed
+-- tables once, then keep the cell-scoped key stable/idempotent.
+alter table plane_container_runtime drop constraint if exists plane_container_runtime_pkey;
+do $$ begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_container_runtime_cell_pkey'
+       and conrelid = 'plane_container_runtime'::regclass
+  ) then
+    alter table plane_container_runtime
+      add constraint plane_container_runtime_cell_pkey primary key (container_id, cluster_id);
+  end if;
+end $$;
 create table if not exists plane_container_instances (
   container_id text not null references plane_containers(container_id) on delete cascade,
   instance_id text not null,
@@ -2566,9 +2599,20 @@ create table if not exists plane_container_instances (
   started_at timestamptz,
   last_exit integer,
   observed_at timestamptz not null,
-  primary key (container_id, instance_id)
+  constraint plane_container_instances_cell_pkey primary key (container_id, cluster_id, instance_id)
 );
 create index if not exists plane_container_instances_cell on plane_container_instances(cluster_id);
+alter table plane_container_instances drop constraint if exists plane_container_instances_pkey;
+do $$ begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_container_instances_cell_pkey'
+       and conrelid = 'plane_container_instances'::regclass
+  ) then
+    alter table plane_container_instances
+      add constraint plane_container_instances_cell_pkey primary key (container_id, cluster_id, instance_id);
+  end if;
+end $$;
 -- Runner-reported public TCP exposure states (`listening` / `bind_failed` …),
 -- replaced on every status push like the rest of the runtime row.
 alter table plane_container_runtime add column if not exists public_tcp jsonb;

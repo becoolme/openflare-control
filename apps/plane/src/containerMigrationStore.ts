@@ -352,6 +352,7 @@ export interface CreateContainerMigrationInput {
   imageDigest: string
   specSha256: string
   envSnapshotId?: string | null
+  envSecretMeta?: ContainerMigrationJsonObject | null
   sourceCommit?: string | null
   callerKey: string
   publicTcpPlan?: ContainerMigrationJsonObject
@@ -371,9 +372,9 @@ export async function createContainerMigration(
       const inserted = await client.query(
         `insert into plane_container_migrations
            (migration_id, container_id, team_id, environment_id, source_cell_id, target_cell_id,
-            state, deployment_id, image_digest, spec_sha256, env_snapshot_id, source_commit,
+            state, deployment_id, image_digest, spec_sha256, env_snapshot_id, env_secret_meta, source_commit,
             caller_key, public_tcp_plan, confirmation_digest, actor_kind, actor_id)
-         values ($1,$2,$3,$4,$5,$6,'planned',$7,$8,$9,$10,$11,$12,$13::jsonb,$14,$15,$16)
+         values ($1,$2,$3,$4,$5,$6,'planned',$7,$8,$9,$10,$11::jsonb,$12,$13,$14::jsonb,$15,$16,$17)
          returning *`,
         [
           migrationId,
@@ -386,6 +387,7 @@ export async function createContainerMigration(
           input.imageDigest,
           input.specSha256,
           input.envSnapshotId ?? null,
+          input.envSecretMeta == null ? null : JSON.stringify(input.envSecretMeta),
           input.sourceCommit ?? null,
           input.callerKey,
           JSON.stringify(input.publicTcpPlan ?? {}),

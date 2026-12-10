@@ -2618,7 +2618,8 @@ export const contracts: Record<string, OperationContract> = {
       'Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or ' +
       'incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the ' +
       '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
-      'when the container exposes ports), hold a registered edge endpoint when verified hostnames exist, ' +
+      'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
+      'registered edge endpoint when verified hostnames exist, ' +
       'and have no same-name container or source service-binding consumer. The same `callerKey` with the ' +
       'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
       'workload; step executors drive the persisted state machine separately.',
