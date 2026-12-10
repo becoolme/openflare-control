@@ -141,6 +141,12 @@ export interface GitRepositoryBindingDto {
   branch: string
   rootDirectory: string
   watchPaths: string[]
+  /** App-target Dockerfile settings. Worker rows keep these NULL/empty. */
+  strategy: string | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: Record<string, string>
+  overrides: Record<string, unknown>
   installCommand: string | null
   buildCommand: string | null
   status: string
@@ -272,6 +278,11 @@ export function mapGitRepositoryBinding(row: SqlRow): GitRepositoryBindingDto {
     branch: text(row.branch),
     rootDirectory: text(row.root_directory),
     watchPaths: Array.isArray(row.watch_paths) ? row.watch_paths.map(String) : [],
+    strategy: nullableText(row.strategy_preference),
+    dockerfilePath: nullableText(row.dockerfile_path),
+    buildTarget: nullableText(row.build_target),
+    buildArgs: (row.build_args as Record<string, string> | null) ?? {},
+    overrides: (row.build_overrides as Record<string, unknown> | null) ?? {},
     installCommand: nullableText(row.install_command),
     buildCommand: nullableText(row.build_command),
     status: text(row.status),

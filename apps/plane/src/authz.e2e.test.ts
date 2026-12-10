@@ -478,6 +478,35 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('effective Dockerfile download: containers read boundary', () => {
+    const path = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/deployments/` +
+      `dep_${'a'.repeat(20)}/dockerfile`
+
+    it('admits container readers and refuses other teams and non-container keys', async () => {
+      // A viewer of the owning team reads container build metadata, like the
+      // deployment list; the unknown deployment is a handler 404.
+      const viewer = await call('GET', path('authz-a'), viewerA)
+      expect(viewer.status).toBe(404)
+      // The container does not exist yet in this suite; reaching the handler
+      // (rather than a 403) is what admission means here.
+      expect(viewer.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+
+      const readKey = await key(['containers:read'])
+      const read = await call('GET', path('authz-a'), readKey)
+      expect(read.status).toBe(404)
+      expect(read.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('GET', path('authz-a'), auth)
+        expect(res.status, who).toBe(403)
+      }
+    })
+  })
+
   describe('container build logs: containers read boundary', () => {
     const fixtureId = `authzlog${Date.now().toString(36)}`
     const containerName = `logapp-${fixtureId}`
@@ -895,6 +924,66 @@ maybe('authorization negative matrix e2e', () => {
       expect(writerRead.status).toBe(404)
       const writerWrite = await call('PUT', path('authz-a'), writer, { enabled: true })
       expect(writerWrite.status).toBe(404)
+    })
+  })
+
+  describe('standalone app git source settings: containers authorization boundary', () => {
+    const path = (team: string, container = 'buildapp') =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/binding`
+    const body = {
+      installationId: '123456',
+      repository: 'OpenFlare-Test/repo',
+      branch: 'main',
+    }
+
+    it('rejects other-team members, worker tokens and non-container keys', async () => {
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-app-git-source',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      const workerToken = bearer(minted.data.token)
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+        ['workers-write-key', await key(['workers:write'])],
+        ['git-deploy-read-key', await key(['git-deploy:read'])],
+        ['teams-write-key', await key(['teams:write'])],
+      ] as [string, Headers][]) {
+        const read = await call('GET', path('authz-a'), auth)
+        expect(read.status, `${who} GET`).toBe(403)
+        const write = await call('PUT', path('authz-a'), auth, body)
+        expect(write.status, `${who} PUT`).toBe(403)
+        const remove = await call('DELETE', path('authz-a'), auth)
+        expect(remove.status, `${who} DELETE`).toBe(403)
+      }
+    })
+
+    it('lets a same-team viewer read but not write, and requires containers:write', async () => {
+      const read = await call('GET', path('authz-a'), viewerA)
+      // Member read is admitted; the missing container is a handler 404.
+      expect(read.status).toBe(404)
+      expect(read.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      expect((await call('PUT', path('authz-a'), viewerA, body)).status).toBe(403)
+      expect((await call('DELETE', path('authz-a'), viewerA)).status).toBe(403)
+
+      const reader = await key(['containers:read'])
+      const readerRead = await call('GET', path('authz-a'), reader)
+      expect(readerRead.status).toBe(404)
+      expect(readerRead.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      expect((await call('PUT', path('authz-a'), reader, body)).status).toBe(403)
+      expect((await call('DELETE', path('authz-a'), reader)).status).toBe(403)
+
+      const writer = await key(['containers:write'])
+      const writerRead = await call('GET', path('authz-a'), writer)
+      expect(writerRead.status).toBe(404)
+      expect(writerRead.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      const writerWrite = await call('PUT', path('authz-a'), writer, body)
+      expect(writerWrite.status).toBe(404)
+      expect(writerWrite.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+      const writerDelete = await call('DELETE', path('authz-a'), writer)
+      expect(writerDelete.status).toBe(404)
+      expect(writerDelete.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
     })
   })
 

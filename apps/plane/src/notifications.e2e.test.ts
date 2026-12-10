@@ -139,6 +139,7 @@ maybe('notifications e2e', () => {
     const types = await api('GET', '/api/v1/notifications/event-types')
     expect(types.body.data.smtpConfigured).toBe(true)
     expect(types.body.data.eventTypes.map((e: any) => e.type)).toContain('upgrade.failed')
+    expect(types.body.data.eventTypes.map((e: any) => e.type)).toContain('container.build.failed')
 
     const created = await api('POST', teamChannels(TEAM_A), {
       kind: 'webhook',

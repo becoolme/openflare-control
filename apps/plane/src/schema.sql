@@ -1912,6 +1912,99 @@ begin
 end
 $$;
 
+-- App-target build settings (docs/app-git-sources.md §4.3). Worker rows keep
+-- these columns NULL; the strict API sentence rejects Worker-only fields on an
+-- app binding. The sealed build environment is not duplicated here: app build
+-- secrets live on the container row (containerBuildEnvironment.ts) and the
+-- enqueue path reuses them.
+alter table plane_git_repositories add column if not exists strategy_preference text;
+alter table plane_git_repositories add column if not exists dockerfile_path text;
+alter table plane_git_repositories add column if not exists build_target text;
+alter table plane_git_repositories add column if not exists build_args jsonb;
+alter table plane_git_repositories add column if not exists build_overrides jsonb;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_strategy_preference_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_strategy_preference_check
+      check (strategy_preference is null or strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_dockerfile_path_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_dockerfile_path_check
+      check (
+        dockerfile_path is null
+        or (
+          length(dockerfile_path) between 1 and 256
+          and dockerfile_path !~ '^/'
+          and dockerfile_path !~ '(^|/)\.\.(/|$)'
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_target_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_target_check
+      check (build_target is null or build_target ~ '^[A-Za-z0-9_.-]{1,128}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_args_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_args_check
+      check (
+        build_args is null
+        or (jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_build_overrides_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_build_overrides_check
+      check (
+        build_overrides is null
+        or (jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384)
+      );
+  end if;
+  -- Worker bindings cannot carry app-only build settings. Existing worker and
+  -- app rows backfill to NULL and remain valid.
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_repositories_target_fields_check'
+       and conrelid = 'plane_git_repositories'::regclass
+  ) then
+    alter table plane_git_repositories
+      add constraint plane_git_repositories_target_fields_check
+      check (
+        target_type = 'app'
+        or (
+          strategy_preference is null
+          and dockerfile_path is null
+          and build_target is null
+          and build_args is null
+          and build_overrides is null
+        )
+      );
+  end if;
+end
+$$;
+
 -- Pre-deploy backups that gated this deployment (issue #363): a list of
 -- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
 -- had no pre-deploy policy (or whose image-major condition did not match).
@@ -2015,6 +2108,15 @@ create table if not exists plane_image_builds (
   deployment_id text not null references plane_container_deployments(deployment_id) on delete cascade,
   strategy text not null check (strategy ~ '^[a-z][a-z0-9-]{0,63}$'),
   strategy_version text not null check (length(strategy_version) between 1 and 128),
+  -- Requested strategy preference (`auto` until the runner resolves it) and
+  -- the validated app-build overrides the claim payload carries. The resolved
+  -- strategy/framework/template/detection are reported back by the runner
+  -- through the state endpoint and stored below (image build pipeline §10).
+  strategy_preference text not null default 'dockerfile',
+  framework text,
+  template_id text,
+  detection jsonb,
+  build_overrides jsonb not null default '{}'::jsonb,
   dockerfile_path text not null check (
     length(dockerfile_path) between 1 and 256
     and dockerfile_path !~ '^/'
@@ -2024,6 +2126,7 @@ create table if not exists plane_image_builds (
   build_args jsonb not null default '{}'::jsonb check (
     jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536
   ),
+  cache_policy jsonb not null default '{"mode":"off"}'::jsonb,
   effective_dockerfile text check (
     effective_dockerfile is null or octet_length(effective_dockerfile) <= 262144
   ),
@@ -2056,10 +2159,75 @@ create table if not exists plane_image_builds (
 -- github build's `source_ref` is the packed context SHA-256 and its
 -- `source_commit` is the exact commit the context was packed from.
 alter table plane_image_builds add column if not exists source_commit text;
+alter table plane_image_builds add column if not exists strategy_preference text not null default 'dockerfile';
+alter table plane_image_builds add column if not exists framework text;
+alter table plane_image_builds add column if not exists template_id text;
+alter table plane_image_builds add column if not exists detection jsonb;
+alter table plane_image_builds add column if not exists build_overrides jsonb not null default '{}'::jsonb;
+-- Cache policy recorded on the job at enqueue (build-cache design §12/§15
+-- step 2). Kept `off` until the per-owner worker exists; the claim sends the
+-- recorded mode and treats an incomplete owner as `off`.
+alter table plane_image_builds add column if not exists cache_policy jsonb
+  not null default '{"mode":"off"}'::jsonb;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_cache_policy_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_cache_policy_check
+      check (
+        jsonb_typeof(cache_policy)='object'
+        and cache_policy->>'mode' in ('off','per-project')
+        and octet_length(cache_policy::text) <= 256
+      );
+  end if;
+end
+$$;
 -- Each step is guarded so a boot that already applied it does not re-take an
 -- ACCESS EXCLUSIVE lock and re-validate every row.
 do $$
 begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_strategy_preference_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_strategy_preference_check
+      check (strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_framework_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_framework_check
+      check (
+        framework is null
+        or framework in ('nuxt','next','sveltekit','astro','vite-spa','cra','angular','node','python','go','static')
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_template_id_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_template_id_check
+      check (
+        template_id is null
+        or template_id ~ '^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$'
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_detection_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_detection_check
+      check (
+        detection is null
+        or (jsonb_typeof(detection)='object' and octet_length(detection::text) <= 16384)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_build_overrides_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_build_overrides_check
+      check (
+        jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384
+      );
+  end if;
   if not exists (
     select 1 from pg_constraint
      where conname = 'plane_image_builds_source_kind_check'

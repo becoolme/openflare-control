@@ -47,6 +47,26 @@ test('claim and heartbeat use the internal image-build routes and attempt fencin
   assert.deepEqual(JSON.parse(String(calls[1].init.body)), { runnerId: RUNNER_ID, attempt: 2 })
 })
 
+test('release uses the internal release route with attempt fencing', async () => {
+  /** @type {{ url: string, init: RequestInit }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test/',
+    token: TOKEN,
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      return jsonResponse({ data: { job: leaseView({ status: 'QUEUED', runnerId: null }) } })
+    },
+  })
+
+  const view = await client.releaseBuild(BUILD_ID, RUNNER_ID, 1)
+
+  assert.equal(view.status, 'QUEUED')
+  assert.equal(calls[0].url, `http://plane.test/api/internal/image-builds/jobs/${BUILD_ID}/release`)
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { runnerId: RUNNER_ID, attempt: 1 })
+})
+
 test('stage logs retry once on a transient plane failure with the same bytes', async () => {
   /** @type {{ url: string, init: RequestInit }[]} */
   const calls = []

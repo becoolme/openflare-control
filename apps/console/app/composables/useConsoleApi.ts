@@ -1078,6 +1078,14 @@ export interface GitBuildVariable {
   secret: boolean
   value?: string
 }
+/** Sealed per-app (container) build environment as the plane serves it:
+ *  secret entries carry only `{name, secret: true}` — their values are
+ *  write-only and never returned — and `revision` is the `If-Match` value
+ *  the next write must send. */
+export interface ContainerBuildEnvironmentInfo {
+  revision: string
+  variables: GitBuildVariable[]
+}
 export type GitPreviewStatus =
   | 'AWAITING_APPROVAL'
   | 'QUOTA_BLOCKED'
