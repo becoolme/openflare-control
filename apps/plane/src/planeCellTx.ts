@@ -12,10 +12,7 @@ import {
   OfControlError,
   type OfBindingRecord,
   type OfCellCapabilities,
-  type OfContainerView,
-  containerCapabilityNeeds,
   type OfCellTx,
-  type OfQuotasRecord,
   type OfCellWorkerView,
   type OfDoMigrationInput,
   type OfStoreHostname,
@@ -23,7 +20,6 @@ import {
   type OfStorePublicationDetail,
   type OfStandaloneState,
 } from 'openflare-control'
-import { quotaNeeds } from './workerLimits.js'
 import { dependentCounts, mapPublication, type Row } from './storeRows.js'
 import {
   createPlaneCellPublication,
@@ -41,6 +37,13 @@ import {
   planeCellInsertHostname,
   planeCellPromoteHostnameToManaged,
 } from './planeCellHostnames.js'
+import {
+  planeCellActivateVersion,
+  planeCellApplyVersionVars,
+  planeCellAssertVersionReferences,
+  planeCellWorkerSecretCount,
+  type PlaneCellVersionReferenceInput,
+} from './planeCellVersions.js'
 import {
   migrationLedgerNames,
   planeCellAckD1Op,
@@ -114,34 +117,7 @@ class PlaneCellTx {
   }
 
   async activateVersion(workerId: string, versionId: string): Promise<void> {
-    const worker = await this.client.query(
-      'update plane_workers set active_version_id=$2 where id=$1 returning id',
-      [workerId, versionId]
-    )
-    if ((worker.rowCount ?? 0) === 0) {
-      throw new OfControlError(404, 'Worker not found', 'OF_WORKER_NOT_FOUND')
-    }
-    if ((worker.rowCount ?? 0) !== 1) {
-      throw new OfControlError(
-        500,
-        'worker activation did not update exactly one row',
-        'OF_ACTIVATION_ROW_COUNT_INVALID'
-      )
-    }
-    const version = await this.client.query(
-      `update plane_versions set status='ACTIVE' where worker_id=$1 and version_id=$2 returning version_id`,
-      [workerId, versionId]
-    )
-    if ((version.rowCount ?? 0) === 0) {
-      throw new OfControlError(404, 'Version not found', 'OF_VERSION_NOT_FOUND')
-    }
-    if ((version.rowCount ?? 0) !== 1) {
-      throw new OfControlError(
-        500,
-        'version activation did not update exactly one row',
-        'OF_ACTIVATION_ROW_COUNT_INVALID'
-      )
-    }
+    return planeCellActivateVersion(this.client, workerId, versionId)
   }
 
   /** Reference-plane-only: revalidate queue/tail references against the
@@ -150,205 +126,26 @@ class PlaneCellTx {
   async assertVersionReferences(
     teamId: string,
     workerIdToActivate: string,
-    version: {
-      readonly versionId: string
-      readonly quotas?: OfQuotasRecord | null
-      readonly bindings?: readonly {
-        readonly name?: string
-        readonly type?: string
-        readonly resourceId?: string
-      }[]
-      readonly varValues?: Readonly<Record<string, string>>
-      readonly jsonVars?: Readonly<Record<string, unknown>> | null
-      readonly versionMetadata?: string | null
-      readonly queueConsumers?:
-        | readonly {
-            readonly queueId: string
-            readonly queueName: string
-            readonly deadLetterQueueId: string | null
-          }[]
-        | null
-      readonly tailConsumers?: readonly string[] | null
-      readonly streamingTailConsumers?: readonly string[] | null
-      readonly containers?: readonly OfContainerView[] | null
-    }
+    version: PlaneCellVersionReferenceInput
   ): Promise<void> {
-    if (version.bindings?.some((b) => b.type === 'KV')) {
-      const [missing] = await this.rows(
-        `select r.key from plane_versions v
-        cross join lateral jsonb_each_text(v.kv_binding_routes) r
-        where v.worker_id=$1 and v.version_id=$2 and not exists (
-          select 1 from plane_kv_namespaces n where n.team_id=$3 and n.cluster_id=$4
-          and n.namespace_id=r.key and n.physical_id=r.value) limit 1`,
-        [workerIdToActivate, version.versionId, teamId, this.clusterId]
-      )
-      if (missing) throw new OfControlError(409, 'KV namespace for this version no longer exists')
-    }
-    if (version.bindings?.some((b) => b.type === 'R2')) {
-      const [missing] = await this.rows(
-        `select r.key from plane_versions v cross join lateral jsonb_each_text(v.r2_binding_routes) r
-         where v.worker_id=$1 and v.version_id=$2 and not exists (select 1 from plane_r2_buckets n
-         where n.team_id=$3 and n.cluster_id=$4 and n.bucket_id=r.value and not exists (select 1 from plane_r2_mounts m where m.bucket_id=n.bucket_id and (not m.initialized or m.detach_op is not null))) limit 1`,
-        [workerIdToActivate, version.versionId, teamId, this.clusterId]
-      )
-      if (missing)
-        throw new OfControlError(409, 'R2 bucket for this version no longer exists or is not ready')
-    }
-    const needs = quotaNeeds(version.quotas)
-    const hasJson = Object.keys(version.jsonVars ?? {}).length > 0
-    const containerNeeds = containerCapabilityNeeds(version.containers)
-    if (
-      hasJson ||
-      containerNeeds.containersDeclared ||
-      version.versionMetadata ||
-      needs.quotaDeviation ||
-      needs.quotaOutboundDeviation
-    ) {
-      const [cell] = await this.rows(
-        'select capabilities from plane_cells where cluster_id=$1 for share',
-        [this.clusterId]
-      )
-      const caps = cell?.capabilities as OfCellCapabilities | null
-      if (hasJson && caps?.jsonBindings !== true)
-        throw new OfControlError(
-          409,
-          'Cell lacks capability: jsonBindings',
-          'OF_CELL_CAPABILITY_MISSING'
-        )
-      if (caps) {
-        const missing = []
-        if (version.versionMetadata && !caps.versionMetadata) missing.push('versionMetadata')
-        if (containerNeeds.containersDeclared && !caps.containers) missing.push('containers')
-        if (containerNeeds.containerInstanceTypesDeclared && !caps.containerInstanceTypes)
-          missing.push('containerInstanceTypes')
-        if (containerNeeds.containerMaxInstancesDeclared && !caps.containerMaxInstances)
-          missing.push('containerMaxInstances')
-        if (
-          containerNeeds.containerRegistryCredentialsDeclared &&
-          !caps.containerRegistryCredentials
-        )
-          missing.push('containerRegistryCredentials')
-        if (needs.quotaDeviation && !caps.quotas) missing.push('quotas')
-        if (needs.quotaOutboundDeviation && !caps.quotasOutboundConnections)
-          missing.push('quotasOutboundConnections')
-        if (missing.length)
-          throw new OfControlError(
-            409,
-            `Cell lacks capabilities: ${missing.join(', ')}`,
-            'OF_CELL_CAPABILITY_MISSING'
-          )
-      }
-    }
-    for (const consumer of version.queueConsumers ?? []) {
-      const [queue] = await this.rows(
-        `select name,http_pull from plane_queues
-          where queue_id=$1 and team_id=$2 and cluster_id=$3 for share`,
-        [consumer.queueId, teamId, this.clusterId]
-      )
-      if (!queue) throw new OfControlError(409, 'Queue consumer target not found')
-      if (queue.http_pull) throw new OfControlError(409, 'Queue has an HTTP pull consumer')
-      if (String(queue.name) !== consumer.queueName) {
-        throw new OfControlError(409, 'Queue consumer name does not match the target queue')
-      }
-      if (consumer.deadLetterQueueId !== null) {
-        const [dlq] = await this.rows(
-          `select 1 from plane_queues
-            where queue_id=$1 and team_id=$2 and cluster_id=$3 for share`,
-          [consumer.deadLetterQueueId, teamId, this.clusterId]
-        )
-        if (!dlq) throw new OfControlError(409, 'Dead-letter queue not found')
-      }
-    }
-    const versionNames = new Set<string>()
-    for (const binding of version.bindings ?? []) {
-      if (typeof binding.name === 'string') versionNames.add(binding.name)
-    }
-    for (const name of Object.keys(version.jsonVars ?? {})) versionNames.add(name)
-    for (const name of Object.keys(version.varValues ?? {})) versionNames.add(name)
-    if (version.versionMetadata) versionNames.add(version.versionMetadata)
-    const workflows = await this.rows(
-      `select binding from plane_workflows where worker_id=$1 and binding is not null`,
-      [workerIdToActivate]
+    return planeCellAssertVersionReferences(
+      this.client,
+      this.clusterId,
+      teamId,
+      workerIdToActivate,
+      version
     )
-    for (const workflow of workflows) {
-      if (versionNames.has(String(workflow.binding))) {
-        throw new OfControlError(
-          409,
-          `Workflow binding "${String(workflow.binding)}" collides with the activated version`
-        )
-      }
-    }
-
-    for (const binding of version.bindings ?? []) {
-      if (binding.type === 'FLAGSHIP' && typeof binding.resourceId === 'string') {
-        const [app] = await this.rows(
-          `select 1 from plane_flagship_apps
-            where team_id=$1 and app_id=$2 for share`,
-          [teamId, binding.resourceId]
-        )
-        if (!app) throw new OfControlError(409, 'Flagship app is no longer declared')
-        continue
-      }
-      if (binding.type !== 'DO' || typeof binding.resourceId !== 'string') continue
-      const sep = binding.resourceId.lastIndexOf(':')
-      const declaringId = sep === -1 ? '' : binding.resourceId.slice(0, sep)
-      const className = sep === -1 ? '' : binding.resourceId.slice(sep + 1)
-      const [declaringWorker] = await this.rows(
-        `select id from plane_workers
-          where id=$1 and team_id=$2 and cluster_id=$3 for share`,
-        [declaringId, teamId, this.clusterId]
-      )
-      if (!declaringWorker) {
-        throw new OfControlError(409, 'DO binding declaring worker is not in this team/cell')
-      }
-      const [declared] = await this.rows(
-        `select 1 from plane_do_classes
-          where worker_id=$1 and class_name=$2 for share`,
-        [declaringId, className]
-      )
-      if (!declared) {
-        throw new OfControlError(409, `Durable Object class is not declared: ${className}`)
-      }
-    }
-
-    const tailIds = [...(version.tailConsumers ?? []), ...(version.streamingTailConsumers ?? [])]
-    if (tailIds.length === 0) return
-    const found = await this.rows(
-      `select id from plane_workers
-        where id = any($1::text[]) and team_id=$2 and cluster_id=$3
-          and runtime='OF' and status='ACTIVE' and active_version_id is not null
-        for share`,
-      [tailIds, teamId, this.clusterId]
-    )
-    if (found.length !== tailIds.length) {
-      throw new OfControlError(409, 'Tail consumer target is not an active worker')
-    }
   }
 
-  /** Reference-plane-only helper used to validate the complete env namespace
-   * at activation time. Secrets are persistent worker state and can change
-   * after a version was created, so creation-time validation alone is not
-   * sufficient for rollback/staged activation. */
   async workerSecretCount(workerId: string): Promise<number> {
-    const [row] = await this.rows(
-      'select count(*) as count from plane_secrets where worker_id=$1',
-      [workerId]
-    )
-    return Number(row?.count ?? 0)
+    return planeCellWorkerSecretCount(this.client, workerId)
   }
 
   /** Reference-plane-only: replace the worker's render-input vars with the
    * activated version's values inside the same cell transaction. Kept off
    * OfCellTx so other store implementations are not forced to grow it. */
   async applyVersionVars(workerId: string, vars: Readonly<Record<string, string>>): Promise<void> {
-    await this.client.query('delete from plane_vars where worker_id=$1', [workerId])
-    for (const [key, value] of Object.entries(vars)) {
-      await this.client.query(
-        `insert into plane_vars (worker_id, key, value) values ($1,$2,$3)
-         on conflict (worker_id, key) do update set value=excluded.value`,
-        [workerId, key, value]
-      )
-    }
+    return planeCellApplyVersionVars(this.client, workerId, vars)
   }
 
   private async assertDoNotReferenced(workerId: string, className: string): Promise<void> {
