@@ -2988,6 +2988,38 @@
             "kind": "status-quo"
           },
           "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres with an attached pending hostname and asserts the signed URL parameters"
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
+          "fields": [
+            "applyUrl",
+            "providerName",
+            "reason",
+            "supported"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/standaloneContainers.e2e.test.ts drives the authenticated container route against Postgres with an attached pending hostname, asserts the signed URL parameters, the hostnames alias, the no-provider fallback and the 404 for a missing hostname"
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
+          "fields": [
+            "applyUrl",
+            "providerName",
+            "reason",
+            "supported"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts drives the hostnames alias of the container route against Postgres and asserts it returns the same signed offer as the domains route"
         }
       ],
       "file": "domain-connect.v1.json"
@@ -281803,6 +281835,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "ce5b75fb10d66d00f6a2793342fda0195bded4c624cd3e0444e6e6556f32723e",
-  "planDigest": "1081936e2899462056e639aaef89691b632b77bb4ac3b3377b2cda39531f2582"
+  "definitionsDigest": "4f1526a414b6bc9cd76503c9867e77d2b1d9ab70aa6d799e55a5a750a7923b7c",
+  "planDigest": "594367ae949def293198de6f7e0365332132dce0caff775c63cad56386f233d4"
 }
