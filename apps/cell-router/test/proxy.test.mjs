@@ -335,6 +335,65 @@ test('unroutable websocket upgrade receives the 503 response bytes, not a bare r
   await router.close()
 })
 
+test('resolveUpstream rotates multiple endpoints and exposes the failover order', () => {
+  const table = tableWith({
+    cells: { rr: ['10.0.0.1:80', '10.0.0.2:80'], local: ['127.0.0.1:1'] },
+    routes: { 'rr.example.com': 'rr' },
+  })
+  const first = resolveUpstream(table, 'rr.example.com', 'local')
+  const second = resolveUpstream(table, 'rr.example.com', 'local')
+  assert.deepEqual(
+    first.endpoints.map((e) => e.host),
+    ['10.0.0.1', '10.0.0.2']
+  )
+  assert.deepEqual(
+    second.endpoints.map((e) => e.host),
+    ['10.0.0.2', '10.0.0.1']
+  )
+})
+
+test('idempotent HTTP requests fail over to the next endpoint on connect errors', async () => {
+  const upstream = await startUpstream()
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({
+      cells: { fo: ['127.0.0.1:1', `127.0.0.1:${upstream.port}`] },
+      routes: { 'failover.example.com': 'fo' },
+    })
+  )
+  const res = await rawGet(router.port, '/', 'failover.example.com')
+  assert.equal(res.status, 200)
+  await router.close()
+})
+
+test('upstream HTTP connections are reused through the shared keep-alive agent', async () => {
+  const remotePorts = []
+  const upstreamServer = http.createServer((req, res) => {
+    remotePorts.push(req.socket.remotePort)
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('ok')
+  })
+  await new Promise((r) => upstreamServer.listen(0, '127.0.0.1', r))
+  upstreamServer.unref()
+  upstreams.push({
+    close: () =>
+      new Promise((r) => {
+        upstreamServer.closeAllConnections?.()
+        upstreamServer.close(() => r())
+      }),
+  })
+  const table = tableWith({
+    cells: { ka: [`127.0.0.1:${upstreamServer.address().port}`] },
+    routes: { 'ka.example.com': 'ka' },
+  })
+  const router = await startRouter(table)
+  assert.equal((await rawGet(router.port, '/', 'ka.example.com')).status, 200)
+  assert.equal((await rawGet(router.port, '/', 'ka.example.com')).status, 200)
+  assert.equal(remotePorts.length, 2)
+  assert.equal(remotePorts[0], remotePorts[1])
+  await router.close()
+})
+
 const PREVIEW_TOKEN = 'preview-token-abc'
 const PREVIEW_SHA = createHash('sha256').update(PREVIEW_TOKEN).digest('hex')
 
