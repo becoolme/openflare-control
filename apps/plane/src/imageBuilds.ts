@@ -6,6 +6,7 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import { IMAGE_BUILD_STAGE_LOG_BYTES } from 'openflare-runner-core'
 import {
   APP_BUILD_STRATEGY_VERSION,
   DOCKERFILE_STRATEGY_VERSION,
@@ -56,7 +57,8 @@ export type ImageBuildStage = (typeof IMAGE_BUILD_STAGES)[number]
 /** The first expired lease is retried once; the second expired lease is terminal. */
 export const IMAGE_BUILD_MAX_ATTEMPTS = 2
 export const DEFAULT_IMAGE_BUILD_LEASE_MS = 15 * 60_000
-export const IMAGE_BUILD_STAGE_LOG_BYTES = 2 * 1024 * 1024
+/** Shared with the runners: the same constant bounds runner-side truncation. */
+export { IMAGE_BUILD_STAGE_LOG_BYTES }
 export const IMAGE_BUILD_METADATA_BYTES = 16 * 1024
 /** Byte cap for the runner-reported rendered Dockerfile (mirrors the column check). */
 export const IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES = 262144
@@ -1220,6 +1222,95 @@ export async function failImageBuild(
       terminal
     )
     if (!failed) throw buildAttemptFenceError()
+    const updated = await client.query('select * from plane_image_builds where build_id=$1', [
+      buildId,
+    ])
+    return attemptView(client, updated.rows[0] as SqlRow)
+  })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
+}
+
+/**
+ * Release a claimed attempt without a terminal runner-reported failure, so
+ * a runner that shuts down mid-build requeues the build instead of failing
+ * the user's deployment. Semantics mirror lease expiry: an attempt below
+ * the budget returns to QUEUED (the linked deployment stays BUILDING), and
+ * releasing the final attempt fails it with BUILD_LEASE_EXPIRED. A release
+ * that races an operator cancellation or a superseding build acknowledges
+ * that terminal intent instead of requeueing the build.
+ */
+export async function releaseImageBuild(
+  pool: Pool,
+  buildId: string,
+  input: ImageBuildMutationInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
+): Promise<ImageBuildAttemptView> {
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
+    const attempt = Number(row.attempt_count)
+    if (row.cancel_requested_at != null) {
+      const failed = await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'CANCELED',
+          errorMessage: 'canceled by operator',
+          step: 'runner-release',
+          message: 'build runner released a canceled attempt',
+          metadata: { attempt, releasedAttempt: attempt },
+        },
+        terminal
+      )
+      if (!failed) throw buildAttemptFenceError()
+    } else if (await supersedeRequested(client, row)) {
+      const failed = await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'SUPERSEDED',
+          errorMessage: 'build superseded by a newer build',
+          step: 'runner-release',
+          message: 'build runner released a superseded attempt',
+          metadata: { attempt, releasedAttempt: attempt },
+        },
+        terminal
+      )
+      if (!failed) throw buildAttemptFenceError()
+    } else if (attempt < IMAGE_BUILD_MAX_ATTEMPTS) {
+      const released = await client.query(
+        `update plane_image_builds
+            set status='QUEUED', runner_id=null, claimed_at=null, lease_expires_at=null,
+                heartbeat_at=null, updated_at=now()
+          where build_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
+          returning *`,
+        [buildId]
+      )
+      const releasedRow = released.rows[0] as SqlRow | undefined
+      if (!releasedRow) throw buildAttemptFenceError()
+      await insertBuildEvent(client, buildId, {
+        state: 'QUEUED',
+        step: 'runner-release',
+        message: 'build runner released the lease on shutdown; attempt requeued',
+        metadata: { releasedAttempt: attempt },
+      })
+      return attemptView(client, releasedRow)
+    } else {
+      const failed = await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'BUILD_LEASE_EXPIRED',
+          errorMessage: BUILD_LEASE_EXPIRED_MESSAGE,
+          step: 'runner-release',
+          message: 'build runner released its final attempt; attempt budget exhausted',
+          metadata: { releasedAttempt: attempt },
+        },
+        terminal
+      )
+      if (!failed) throw buildAttemptFenceError()
+    }
     const updated = await client.query('select * from plane_image_builds where build_id=$1', [
       buildId,
     ])
