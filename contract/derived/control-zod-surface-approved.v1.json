@@ -80,6 +80,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}"
+    },
+    {
+      "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}"
     },
     {
@@ -477,6 +481,10 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment"
     },
     {
       "method": "GET",
@@ -1421,6 +1429,10 @@
     {
       "method": "PUT",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/assets/objects/{digest}"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment"
     },
     {
       "method": "PUT",
@@ -3382,6 +3394,56 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "DELETE /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "deleted",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
@@ -6999,6 +7061,42 @@
           "type": "string",
           "optional": false,
           "nullable": true,
+          "defaulted": false
+        }
+      ]
+    },
+    {
+      "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "typed": true,
+      "bodyFields": [],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
           "defaulted": false
         }
       ]
@@ -28718,6 +28816,73 @@
             "numberFormat": "safeint",
             "integer": true
           }
+        }
+      ]
+    },
+    {
+      "key": "PUT /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "typed": true,
+      "bodyFields": [
+        {
+          "path": "variables[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "check:custom": true
+          }
+        },
+        {
+          "path": "variables[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "maxLength": 8192,
+            "check:custom": true
+          }
+        }
+      ],
+      "queryFields": [],
+      "responseFields": [
+        {
+          "path": "revision",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].name",
+          "type": "string",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].secret",
+          "type": "boolean",
+          "optional": false,
+          "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "variables[].value",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false
         }
       ]
     },
