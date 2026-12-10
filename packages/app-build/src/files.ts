@@ -7,7 +7,12 @@
  * dependency or build-output directories.
  */
 
-const IGNORED_SEGMENTS = new Set([
+/**
+ * Directory names that never carry app-build inputs. Callers that walk a real
+ * checkout use this list to skip dependency, VCS and build-output trees before
+ * reading entries, so a large `node_modules` cannot exhaust the file cap.
+ */
+export const APP_BUILD_IGNORED_SEGMENTS = [
   '.git',
   'node_modules',
   '.pnpm-store',
@@ -22,7 +27,9 @@ const IGNORED_SEGMENTS = new Set([
   'dist',
   'build',
   'out',
-])
+] as const
+
+const IGNORED_SEGMENTS = new Set<string>(APP_BUILD_IGNORED_SEGMENTS)
 
 export const APP_BUILD_MAX_FILES = 20_000
 export const APP_BUILD_MAX_PATH_BYTES = 512

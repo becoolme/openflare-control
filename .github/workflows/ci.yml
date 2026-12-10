@@ -710,6 +710,8 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      # The build-runner image-layout test copies app-build's compiled output.
+      - run: pnpm --filter openflare-app-build build
       - name: Overlay templates and the render gate behave
         env:
           OPENFLARE_DIR: openflare
