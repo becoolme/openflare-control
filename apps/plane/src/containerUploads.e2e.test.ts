@@ -646,6 +646,28 @@ maybe('container upload intake e2e', () => {
       [created.container.containerId]
     )
     expect(containerRow.rows[0].active_deployment_id).toBe(activeBefore)
+
+    // The superseded queued build and the stored upload emitted metrics.
+    const metricSum = (metric: string, match: Record<string, string>): number =>
+      testMetricsStore()
+        .query('cell', {
+          metric,
+          match,
+          from: Date.now() - 5 * 60_000,
+          to: Date.now() + 60_000,
+          step: 60_000,
+          agg: 'sum',
+        })
+        .flatMap((s) => s.points)
+        .reduce((total, p) => total + (p.v ?? 0), 0)
+    expect(
+      metricSum('image_build_terminal_total', {
+        cell,
+        strategy: 'dockerfile',
+        state: 'SUPERSEDED',
+      })
+    ).toBeGreaterThanOrEqual(1)
+    expect(metricSum('image_build_upload_bytes', { cell })).toBeGreaterThanOrEqual(body.byteLength)
   })
 
   it('serializes concurrent enqueues at the team concurrency boundary', async () => {
