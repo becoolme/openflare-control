@@ -50,6 +50,7 @@ import {
   workerId,
 } from './context.js'
 import { mutateCellAndPublish } from '../publish.js'
+import { domainConnectOffer } from '../domainConnect.js'
 import { mapTlsWireFields, runManualTlsCheck } from '../tlsVerification.js'
 import { scheduleContainerTlsAudit } from '../containerTlsAudit.js'
 import { takePreDeployBackups, type PreDeployBackupResult } from '../preDeployBackups.js'
@@ -2627,6 +2628,65 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     })
     return c.json({ data: { hostname: host, status: 'VERIFIED', revision: mutation.revision } })
   })
+
+  /**
+   * One-click DNS setup for a pending custom hostname on a standalone
+   * container. This is the same discovery, template check and signed apply
+   * URL as the worker route: every non-actionable outcome is a normal
+   * `supported: false` answer and the manual TXT/CNAME instructions remain
+   * the fallback. Registered under both container hostname paths — `domains`
+   * follows the existing container verify/tls-check routes, while
+   * `hostnames` mirrors the worker route naming.
+   */
+  const domainConnectForContainer = async (c: Context) => {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+      hostname: rawHostname,
+    } = c.req.param() as { cellId: string; teamId: string; name: string; hostname: string }
+    const host = normalizeHostname(rawHostname)
+    // loadContainer pins the container to this team and cell, so a hostname
+    // on another cell or in another team answers 404 before any lookup runs.
+    const container = await loadContainer(deps, team, cell, name)
+    const [hostnameRow] = await rows(
+      deps,
+      `select verification_token, verification_expires_at from plane_hostnames
+         where container_id=$1 and hostname=$2 and kind='CUSTOM'`,
+      [container.container_id, host]
+    )
+    if (!hostnameRow) throw new OfControlError(404, 'Hostname not found', 'OF_HOSTNAME_NOT_FOUND')
+    if (!deps.domainConnect) {
+      return c.json({ data: { supported: false, reason: 'not_configured' } })
+    }
+    const cnameTarget = defaultHostnameFor(deps, name)
+    if (!cnameTarget) {
+      return c.json({ data: { supported: false, reason: 'no_cname_target' } })
+    }
+    const token =
+      typeof hostnameRow.verification_token === 'string' ? hostnameRow.verification_token : null
+    const expiresAt = hostnameRow.verification_expires_at
+    const expiresMs =
+      expiresAt instanceof Date
+        ? expiresAt.getTime()
+        : typeof expiresAt === 'string'
+          ? Date.parse(expiresAt)
+          : Number.NaN
+    if (!token || !Number.isFinite(expiresMs) || expiresMs <= Date.now()) {
+      return c.json({ data: { supported: false, reason: 'verification_expired' } })
+    }
+    const offer = await domainConnectOffer({
+      hostname: host,
+      verificationToken: token,
+      cnameTarget,
+      config: deps.domainConnect.config,
+      ...(deps.resolveHostnameTxt ? { resolveTxt: deps.resolveHostnameTxt } : {}),
+      ...(deps.domainConnect.http ? { http: deps.domainConnect.http } : {}),
+    })
+    return c.json({ data: offer })
+  }
+  app.get(`${base}/:name/domains/:hostname/domain-connect`, domainConnectForContainer)
+  app.get(`${base}/:name/hostnames/:hostname/domain-connect`, domainConnectForContainer)
 
   /** Manual retry for a container custom hostname. This is the same
    * probe+persist pipeline as the worker endpoint and the sweep, including the

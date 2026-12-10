@@ -14,6 +14,28 @@
         "kind": "status-quo"
       },
       "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres with an attached pending hostname and asserts the signed URL parameters"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
+      "fields": ["applyUrl", "providerName", "reason", "supported"],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/standaloneContainers.e2e.test.ts drives the authenticated container route against Postgres with an attached pending hostname, asserts the signed URL parameters, the hostnames alias, the no-provider fallback and the 404 for a missing hostname"
+    },
+    {
+      "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
+      "fields": ["applyUrl", "providerName", "reason", "supported"],
+      "owner": "domains-tls",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "apps/plane/src/standaloneContainers.e2e.test.ts drives the hostnames alias of the container route against Postgres and asserts it returns the same signed offer as the domains route"
     }
   ]
 }
