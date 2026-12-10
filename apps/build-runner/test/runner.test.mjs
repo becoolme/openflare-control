@@ -296,91 +296,6 @@ test('a verified context is extracted into the workspace before BUILDING', async
   assert.deepEqual(workspaces.cleaned, [claim.deploymentId])
 })
 
-test('a successful heartbeat renews the registered cache protection lease', async () => {
-  const gate = deferred()
-  let renewals = 0
-  const executor = {
-    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
-    async execute(input) {
-      input.registerCacheLeaseRenewal?.(async () => {
-        renewals += 1
-        return true
-      })
-      await gate.promise
-      await input.recordOutput('build', { stdout: 'built', stderr: '', outputTruncated: false })
-      await input.enterPhase('PUSHING', { step: 'push', message: 'image push started' })
-      await input.recordOutput('push', { stdout: 'pushed', stderr: '', outputTruncated: false })
-      input.registerCacheLeaseRenewal?.(null)
-      return {
-        outcome: /** @type {const} */ ('succeeded'),
-        digest: `sha256:${'0'.repeat(64)}`,
-        image: 'registry.example.test/team-a/api:build',
-        effectiveDockerfile: 'FROM scratch\n',
-      }
-    },
-  }
-  const { plane, runner } = service({
-    claim: buildClaim({ heartbeatIntervalMs: 100 }),
-    executor,
-  })
-
-  const run = runner.runOnce()
-  // Heartbeats fire every 100ms (the claim cadence wins over the runner
-  // ceiling); wait until at least two renewals rode on successful beats.
-  const deadline = Date.now() + 5_000
-  while (renewals < 2 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
-  assert.ok(renewals >= 2, `expected heartbeat renewals, got ${renewals}`)
-  assert.ok(plane.heartbeats >= 2)
-
-  gate.resolve(undefined)
-  const result = await run
-  assert.equal(result.outcome, 'succeeded')
-  // Registration was cleared by the executor (and again by the runner), so
-  // no renewal can fire after the build ends.
-  const renewalsAtEnd = renewals
-  await new Promise((resolve) => setTimeout(resolve, 250))
-  assert.equal(renewals, renewalsAtEnd)
-})
-
-test('a failing cache lease renewal never fails the heartbeat or the build', async () => {
-  const gate = deferred()
-  let attempts = 0
-  const executor = {
-    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
-    async execute(input) {
-      input.registerCacheLeaseRenewal?.(async () => {
-        attempts += 1
-        throw new Error('metadata disk busy')
-      })
-      await gate.promise
-      input.registerCacheLeaseRenewal?.(null)
-      return {
-        outcome: /** @type {const} */ ('succeeded'),
-        digest: `sha256:${'0'.repeat(64)}`,
-        image: 'registry.example.test/team-a/api:build',
-        effectiveDockerfile: 'FROM scratch\n',
-      }
-    },
-  }
-  const { plane, runner } = service({
-    claim: buildClaim({ heartbeatIntervalMs: 100 }),
-    executor,
-  })
-
-  const run = runner.runOnce()
-  const deadline = Date.now() + 5_000
-  while (attempts < 1 && Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 10))
-  }
-  assert.ok(attempts >= 1, 'expected at least one renewal attempt on heartbeat')
-  gate.resolve(undefined)
-  const result = await run
-  assert.equal(result.outcome, 'succeeded')
-  assert.ok(plane.heartbeats >= 1)
-})
-
 const NUXT_CONTEXT = {
   'package.json': JSON.stringify({
     name: 'fixture',
@@ -553,4 +468,89 @@ test('a pinned dockerfile that is missing fails without falling back to generate
   const failure = plane.failures[0].failure
   assert.match(String(failure.errorMessage), /\.\/Dockerfile does not exist/)
   assert.match(String(failure.errorMessage), /Checked: Dockerfile at \.\/Dockerfile/)
+})
+
+test('a successful heartbeat renews the registered cache protection lease', async () => {
+  const gate = deferred()
+  let renewals = 0
+  const executor = {
+    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
+    async execute(input) {
+      input.registerCacheLeaseRenewal?.(async () => {
+        renewals += 1
+        return true
+      })
+      await gate.promise
+      await input.recordOutput('build', { stdout: 'built', stderr: '', outputTruncated: false })
+      await input.enterPhase('PUSHING', { step: 'push', message: 'image push started' })
+      await input.recordOutput('push', { stdout: 'pushed', stderr: '', outputTruncated: false })
+      input.registerCacheLeaseRenewal?.(null)
+      return {
+        outcome: /** @type {const} */ ('succeeded'),
+        digest: `sha256:${'0'.repeat(64)}`,
+        image: 'registry.example.test/team-a/api:build',
+        effectiveDockerfile: 'FROM scratch\n',
+      }
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({ heartbeatIntervalMs: 100 }),
+    executor,
+  })
+
+  const run = runner.runOnce()
+  // Heartbeats fire every 100ms (the claim cadence wins over the runner
+  // ceiling); wait until at least two renewals rode on successful beats.
+  const deadline = Date.now() + 5_000
+  while (renewals < 2 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(renewals >= 2, `expected heartbeat renewals, got ${renewals}`)
+  assert.ok(plane.heartbeats >= 2)
+
+  gate.resolve(undefined)
+  const result = await run
+  assert.equal(result.outcome, 'succeeded')
+  // Registration was cleared by the executor (and again by the runner), so
+  // no renewal can fire after the build ends.
+  const renewalsAtEnd = renewals
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  assert.equal(renewals, renewalsAtEnd)
+})
+
+test('a failing cache lease renewal never fails the heartbeat or the build', async () => {
+  const gate = deferred()
+  let attempts = 0
+  const executor = {
+    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
+    async execute(input) {
+      input.registerCacheLeaseRenewal?.(async () => {
+        attempts += 1
+        throw new Error('metadata disk busy')
+      })
+      await gate.promise
+      input.registerCacheLeaseRenewal?.(null)
+      return {
+        outcome: /** @type {const} */ ('succeeded'),
+        digest: `sha256:${'0'.repeat(64)}`,
+        image: 'registry.example.test/team-a/api:build',
+        effectiveDockerfile: 'FROM scratch\n',
+      }
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({ heartbeatIntervalMs: 100 }),
+    executor,
+  })
+
+  const run = runner.runOnce()
+  const deadline = Date.now() + 5_000
+  while (attempts < 1 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(attempts >= 1, 'expected at least one renewal attempt on heartbeat')
+  gate.resolve(undefined)
+  const result = await run
+  assert.equal(result.outcome, 'succeeded')
+  assert.ok(plane.heartbeats >= 1)
 })

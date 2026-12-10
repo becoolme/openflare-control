@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { RunnerError } from 'openflare-runner-core'
 import {
   BuildCacheSlotManager,
   buildCacheSlotContainerName,
@@ -239,6 +240,58 @@ test('the same owner reuses the slot and builds are serialized per owner', async
     await second.release()
     await slots.close()
     assert.equal(worker.stops.length, 1)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('a queued acquire rejects promptly when its build is aborted', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'of-cache-abort-'))
+  try {
+    const cacheRoot = join(root, 'cache')
+    const slots = manager({ cacheRoot })
+    const worker = fakeWorker()
+
+    const first = await slots.acquire(acquireInput(worker, { n: 1 }))
+
+    // Two builds queue behind the first holder: one waiting on its
+    // release, one waiting for its place in the owner's chain.
+    const waitingController = new AbortController()
+    const chainedController = new AbortController()
+    const waiting = slots.acquire({
+      ...acquireInput(worker, { n: 2 }),
+      signal: waitingController.signal,
+    })
+    const chained = slots.acquire({
+      ...acquireInput(worker, { n: 3 }),
+      signal: chainedController.signal,
+    })
+    waiting.catch(() => {})
+    chained.catch(() => {})
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    // Both reject without the first holder releasing.
+    chainedController.abort()
+    await assert.rejects(
+      chained,
+      (error) => error instanceof RunnerError && error.code === 'BUILD_ABORTED'
+    )
+    waitingController.abort()
+    await assert.rejects(
+      waiting,
+      (error) => error instanceof RunnerError && error.code === 'BUILD_ABORTED'
+    )
+
+    // The aborted acquires took no lease: the first build still holds it,
+    // and the next build gets the slot once the first releases.
+    const metadataPath = first.metadataPath
+    assert.equal(leaseOf(await readBuildCacheMetadataFile(metadataPath))?.buildId, buildId(1))
+    await first.release()
+    const next = await slots.acquire(acquireInput(worker, { n: 4 }))
+    assert.equal(leaseOf(await readBuildCacheMetadataFile(metadataPath))?.buildId, buildId(4))
+    assert.equal(worker.starts.length, 1)
+    await next.release()
+    await slots.close()
   } finally {
     await rm(root, { recursive: true, force: true })
   }

@@ -25,16 +25,16 @@ WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/runner-core/package.json packages/runner-core/
-COPY packages/app-build/package.json packages/app-build/
 COPY packages/build-cache/package.json packages/build-cache/
+COPY packages/app-build/package.json packages/app-build/
 COPY apps/build-runner/package.json apps/build-runner/
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY packages/runner-core packages/runner-core
-COPY packages/app-build packages/app-build
 COPY packages/build-cache packages/build-cache
+COPY packages/app-build packages/app-build
 COPY apps/build-runner apps/build-runner
-# app-build and build-cache ship compiled JavaScript; build them before the portable deploy copy.
-RUN pnpm --filter openflare-app-build build && pnpm --filter openflare-build-cache build
+# build-cache and app-build ship compiled JavaScript; build them before the portable deploy copy.
+RUN pnpm --filter openflare-build-cache build && pnpm --filter openflare-app-build build
 RUN pnpm --filter openflare-build-runner deploy --prod /deploy
 
 FROM ${NODE_IMAGE}

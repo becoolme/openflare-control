@@ -51,11 +51,11 @@ try {
 
   const executor = new BuildKitExecutor({
     redactor,
+    cacheSlots,
+    runnerCacheKey,
     networkImage: config.networkImage,
     dnsServers: config.dnsServers,
     denyCidrs: config.denyCidrs,
-    cacheSlots,
-    runnerCacheKey,
   })
   try {
     const sweep = await executor.sweepOrphanedDaemons({ runnerId: config.runnerId })

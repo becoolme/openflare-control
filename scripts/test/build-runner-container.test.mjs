@@ -32,9 +32,9 @@ test('build-runner image has node, the shared core and the pinned builder client
     'FROM ${DOCKER_IMAGE} AS dockercli',
     'FROM ${BUILDKIT_IMAGE} AS buildkit',
     'COPY packages/runner-core/package.json packages/runner-core/',
-    'COPY packages/app-build/package.json packages/app-build/',
     'COPY packages/build-cache/package.json packages/build-cache/',
-    'RUN pnpm --filter openflare-app-build build && pnpm --filter openflare-build-cache build',
+    'COPY packages/app-build/package.json packages/app-build/',
+    'RUN pnpm --filter openflare-build-cache build && pnpm --filter openflare-app-build build',
     'RUN pnpm --filter openflare-build-runner deploy --prod /deploy',
     'COPY --from=runner-deps /deploy/node_modules ./node_modules',
     'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
@@ -113,15 +113,6 @@ test('build-runner runtime import graph resolves every workspace module', () => 
       join(layout, 'node_modules/openflare-runner-core/src'),
       { recursive: true }
     )
-    cpSync(
-      join(root, '../packages/app-build/package.json'),
-      join(layout, 'node_modules/openflare-app-build/package.json')
-    )
-    cpSync(
-      join(root, '../packages/app-build/dist'),
-      join(layout, 'node_modules/openflare-app-build/dist'),
-      { recursive: true }
-    )
     // The build-cache policy package ships compiled output; build it once
     // when a previous typecheck has not left a dist directory behind.
     const buildCacheDist = join(root, '../packages/build-cache/dist')
@@ -139,6 +130,15 @@ test('build-runner runtime import graph resolves every workspace module', () => 
     cpSync(buildCacheDist, join(layout, 'node_modules/openflare-build-cache/dist'), {
       recursive: true,
     })
+    cpSync(
+      join(root, '../packages/app-build/package.json'),
+      join(layout, 'node_modules/openflare-app-build/package.json')
+    )
+    cpSync(
+      join(root, '../packages/app-build/dist'),
+      join(layout, 'node_modules/openflare-app-build/dist'),
+      { recursive: true }
+    )
 
     const realLayout = realpathSync(layout)
     const missing = []

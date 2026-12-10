@@ -1,5 +1,5 @@
-import { mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
-import { hostname } from 'node:os'
+import { mkdir, mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { conciseText, RunnerError, SpawnProcessRunner } from 'openflare-runner-core'
 import { claimCacheEnabled, deriveCacheIdentityForClaim } from './cacheIdentity.mjs'
@@ -83,21 +83,20 @@ export function buildKitContainerName(buildId) {
 }
 
 /**
- * Bridge and egress-holder names for a per-owner cache worker. They reuse the
- * worker container's digest suffix so a restarted runner reconciles the same
- * three fixed names before starting the worker again.
+ * Network scope of a per-owner cache worker. Its build network and holder
+ * live as long as the worker, so they are named after the slot container
+ * (`ofbk-<hex>`) rather than any one build.
  *
- * @param {string} workerName `ofbk-<24 hex>` from `buildCacheSlotContainerName`
- * @returns {{ networkName: string, holderName: string }}
+ * @param {string} workerName
+ * @returns {string} a build-id shaped scope accepted by the network helpers
  */
-export function cacheWorkerNetworkNames(workerName) {
-  const match = /^ofbk-([0-9a-f]{24})$/.exec(workerName)
-  if (!match) {
-    throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', 'cache worker name is invalid', {
+export function cacheSlotNetworkScope(workerName) {
+  if (!/^ofbk-[0-9a-f]{24}$/.test(workerName)) {
+    throw new RunnerError('BUILD_SANDBOX_INVALID', 'cache worker name is invalid', {
       step: 'build',
     })
   }
-  return { networkName: `ofbn-${match[1]}`, holderName: `ofnh-${match[1]}` }
+  return `bld_${workerName.slice(5)}`
 }
 
 /**
@@ -677,17 +676,17 @@ export class BuildKitExecutor {
     this.hostEnv = options.hostEnv
     this.redactor = options.redactor
     this.clock = options.clock ?? (() => Date.now())
+    this.cacheSlots = options.cacheSlots ?? null
+    this.runnerCacheKey = options.runnerCacheKey ?? null
+    if (this.cacheSlots !== null && this.runnerCacheKey === null) {
+      throw new Error('BuildKitExecutor cache slots require the runner cache key')
+    }
     this.networkImage =
       options.networkImage === undefined || options.networkImage === null
         ? null
         : validateNetworkImage(options.networkImage)
     this.dnsServers = parseDnsServers(options.dnsServers)
     this.denyCidrs = options.denyCidrs ?? []
-    this.cacheSlots = options.cacheSlots ?? null
-    this.runnerCacheKey = options.runnerCacheKey ?? null
-    if (this.cacheSlots !== null && this.runnerCacheKey === null) {
-      throw new Error('BuildKitExecutor cache slots require the runner cache key')
-    }
   }
 
   /**
@@ -809,7 +808,7 @@ export class BuildKitExecutor {
 
   /**
    * @param {string} networkName
-   * @param {string} envDir
+   * @param {string | null} envDir
    * @returns {Promise<boolean>}
    */
   async cleanupNetwork(networkName, envDir) {
@@ -831,19 +830,23 @@ export class BuildKitExecutor {
    * Create the per-build bridge and read back its gateway before the daemon
    * starts. A failed create or inspect leaves no daemon behind.
    *
+   * `scopeId` names the network and holder; it defaults to the build id. A
+   * per-owner cache worker passes its own slot scope instead, because its
+   * network lives as long as the worker, not one build.
+   *
    * @param {{
    *   claim: BuildClaim,
+   *   scopeId?: string,
    *   envDir: string,
    *   signal: AbortSignal,
    *   deadline: number,
-   *   networkName?: string,
-   *   holderName?: string,
    * }} input
    * @returns {Promise<{ networkName: string, gatewayAddresses: string[] }>}
    */
   async prepareBuildNetwork(input) {
-    const networkName = input.networkName ?? buildNetworkName(input.claim.buildId)
-    const holderName = input.holderName ?? buildNetworkHolderName(input.claim.buildId)
+    const scopeId = input.scopeId ?? input.claim.buildId
+    const networkName = buildNetworkName(scopeId)
+    const holderName = buildNetworkHolderName(scopeId)
 
     // Fixed names reconcile a runner crash between network creation and the
     // cleanup path. Remove the holder before its network.
@@ -895,17 +898,17 @@ export class BuildKitExecutor {
    *
    * @param {{
    *   claim: BuildClaim,
+   *   scopeId?: string,
    *   envDir: string,
    *   signal: AbortSignal,
    *   deadline: number,
    *   daemonName: string,
    *   gatewayAddresses: string[],
-   *   holderName?: string,
    * }} input
    * @returns {Promise<string>} holder container name
    */
   async installBuildNetworkPolicy(input) {
-    const holderName = input.holderName ?? buildNetworkHolderName(input.claim.buildId)
+    const holderName = buildNetworkHolderName(input.scopeId ?? input.claim.buildId)
     const image = await this.resolveNetworkImage(input.deadline, input.envDir, input.signal)
     if (!(await this.cleanupContainer(holderName, input.envDir))) {
       throw new RunnerError(
@@ -1147,6 +1150,28 @@ export class BuildKitExecutor {
   }
 
   /**
+   * Remove a daemon and the build-network resources it runs behind, daemon
+   * first so a stale container cannot keep the network attached.
+   *
+   * @param {string} daemonName
+   * @param {{ networkName: string | null, holderName: string | null }} network
+   * @param {string | null} envDir
+   * @returns {Promise<string[]>} labels of the resources that could not be removed
+   */
+  async removeDaemonResources(daemonName, network, envDir) {
+    /** @type {string[]} */
+    const failures = []
+    if (!(await this.cleanupContainer(daemonName, envDir))) failures.push('buildkit-container')
+    if (network.holderName !== null && !(await this.cleanupContainer(network.holderName, envDir))) {
+      failures.push('build-network-holder')
+    }
+    if (network.networkName !== null && !(await this.cleanupNetwork(network.networkName, envDir))) {
+      failures.push('build-network')
+    }
+    return failures
+  }
+
+  /**
    * Remove one-build daemon containers owned by this runner that no active
    * attempt owns. Startup passes an empty active set: a freshly started runner
    * process cannot legitimately own any pre-existing daemon. Docker label
@@ -1255,11 +1280,8 @@ export class BuildKitExecutor {
     let success = null
     /** @type {unknown} */
     let primaryError = null
-    // Assigned from the daemon start callback; the cast keeps the declared
-    // type so control-flow narrowing does not pin it to `null`.
-    let buildNetwork = /** @type {{ networkName: string, holderName: string | null } | null} */ (
-      null
-    )
+    /** @type {{ networkName: string | null, holderName: string | null } | null} */
+    let buildNetwork = null
     /** @type {string[]} */
     const cleanupFailures = []
     /** @type {import('./cacheSlots.mjs').BuildCacheSlotHandle | null} */
@@ -1294,55 +1316,60 @@ export class BuildKitExecutor {
       let daemonContainerName = containerName
 
       /**
-       * Start one hardened daemon on its own egress-filtered bridge. Shared by
-       * the per-build and per-owner worker paths, so a reused worker skips the
-       * image check. Fixed-name reconciliation
-       * covers a runner crash between daemon creation and cleanup; the daemon
-       * is removed before its holder and network so a stale container cannot
-       * keep the network attached. `onNetwork` sees the network and holder
-       * names as soon as each exists so the caller owns their cleanup.
+       * Start one daemon behind its own policed build network: verify the
+       * rootless image, reconcile a stale daemon under the fixed name (a
+       * runner crash between creation and cleanup), create the network,
+       * `docker run` the exact hardened argv, then install and verify the
+       * egress policy. Each resource is recorded in `created` as soon as it
+       * exists so the caller can remove it. Shared by the per-build and
+       * per-owner worker paths.
        *
-       * @param {{
-       *   daemonName: string,
-       *   networkName?: string,
-       *   holderName?: string,
-       *   envDir: string,
-       *   spec: (networkName: string) => BuildKitDaemonSpec,
-       *   onNetwork: (state: { networkName: string, holderName: string | null }) => void,
-       * }} options
-       * @returns {Promise<BuildKitDaemonSpec>}
+       * @param {{ containerName: string, scopeId: string, cacheStateDir?: string | null, cacheRoot?: string | null }} target
+       * @param {{ networkName: string | null, holderName: string | null }} created
+       * @returns {Promise<void>}
        */
-      const startDaemonOnBuildNetwork = async (options) => {
+      const startDaemon = async (target, created) => {
         await this.ensureRootlessImage(deadline, authDir, signal)
-        if (!(await this.cleanupContainer(options.daemonName, options.envDir))) {
+
+        // Remove the daemon before its holder and network so a stale
+        // container cannot keep the network attached.
+        if (!(await this.cleanupContainer(target.containerName, authDir))) {
           throw new RunnerError(
             'BUILD_INFRASTRUCTURE_FAILED',
             'stale BuildKit container could not be removed before the build',
             { step: 'build' }
           )
         }
+
         const prepared = await this.prepareBuildNetwork({
           claim,
-          envDir: options.envDir,
+          scopeId: target.scopeId,
+          envDir: authDir,
           signal,
           deadline,
-          networkName: options.networkName,
-          holderName: options.holderName,
         })
-        /** @type {{ networkName: string, holderName: string | null }} */
-        const network = { networkName: prepared.networkName, holderName: null }
-        options.onNetwork(network)
+        created.networkName = prepared.networkName
 
-        const spec = options.spec(prepared.networkName)
+        const spec = createBuildKitDaemonSpec({
+          claim,
+          image: this.image,
+          runtime,
+          networkName: prepared.networkName,
+          dnsServers: this.dnsServers,
+          cacheStateDir: target.cacheStateDir ?? null,
+          cacheRoot: target.cacheRoot ?? null,
+          containerName: target.containerName,
+        })
         const runArgs = buildKitDaemonRunArguments(spec)
         this.assertNoRegisteredSecretInProcessInterface(runArgs, clientEnv)
+
         input.assertActive('build')
         let started
         try {
           started = await this.runDocker(
             runArgs,
             Math.min(15_000, this.remainingMs(deadline)),
-            options.envDir,
+            authDir,
             signal
           )
         } catch (cause) {
@@ -1353,39 +1380,15 @@ export class BuildKitExecutor {
         }
         this.assertInfrastructureOutcome(started, 'BuildKit container start')
 
-        network.holderName = await this.installBuildNetworkPolicy({
+        created.holderName = await this.installBuildNetworkPolicy({
           claim,
-          envDir: options.envDir,
+          scopeId: target.scopeId,
+          envDir: authDir,
           signal,
           deadline,
           daemonName: spec.containerName,
           gatewayAddresses: prepared.gatewayAddresses,
-          holderName: options.holderName,
         })
-        options.onNetwork(network)
-        return spec
-      }
-
-      /**
-       * Remove a daemon, then its egress holder and bridge. Returns the labels
-       * of the resources that could not be removed.
-       *
-       * @param {string} daemonName
-       * @param {{ networkName: string, holderName: string | null }} network
-       * @param {string} envDir
-       * @returns {Promise<string[]>}
-       */
-      const teardownWorker = async (daemonName, network, envDir) => {
-        const failures = []
-        if (!(await this.cleanupContainer(daemonName, envDir))) failures.push('buildkit-container')
-        const holderName = network.holderName ?? null
-        if (holderName !== null && !(await this.cleanupContainer(holderName, envDir))) {
-          failures.push('build-network-holder')
-        }
-        if (!(await this.cleanupNetwork(network.networkName, envDir))) {
-          failures.push('build-network')
-        }
-        return failures
       }
 
       if (cacheIdentity !== null && this.cacheSlots !== null) {
@@ -1410,49 +1413,47 @@ export class BuildKitExecutor {
           metadata: cacheIdentity.metadata,
           workerKey,
           signal,
-          // The reusable worker owns its bridge and egress holder for its whole
-          // lifetime, so the egress policy holds for every build it serves and
-          // all three are removed together when the worker stops.
           startWorker: async (context) => {
             const workerName = buildCacheSlotContainerName(context.owner, context.storageId)
-            const names = cacheWorkerNetworkNames(workerName)
-            /** @type {{ networkName: string, holderName: string | null } | null} */
-            let network = null
+            /** @type {{ networkName: string | null, holderName: string | null }} */
+            const created = { networkName: null, holderName: null }
             try {
-              const spec = await startDaemonOnBuildNetwork({
-                daemonName: workerName,
-                networkName: names.networkName,
-                holderName: names.holderName,
-                envDir: authDir,
-                onNetwork: (state) => {
-                  network = state
+              await startDaemon(
+                {
+                  containerName: workerName,
+                  scopeId: cacheSlotNetworkScope(workerName),
+                  cacheStateDir: context.stateDir,
+                  cacheRoot: context.cacheRoot,
                 },
-                spec: (networkName) =>
-                  createBuildKitDaemonSpec({
-                    claim,
-                    image: this.image,
-                    runtime,
-                    networkName,
-                    dnsServers: this.dnsServers,
-                    cacheStateDir: context.stateDir,
-                    cacheRoot: context.cacheRoot,
-                    containerName: workerName,
-                  }),
-              })
-              return { containerName: spec.containerName }
-            } catch (error) {
-              await teardownWorker(
-                workerName,
-                network ?? { networkName: names.networkName, holderName: names.holderName },
-                authDir
+                created
               )
+            } catch (error) {
+              // The slot never records a worker whose start failed, so this
+              // build owns the half-started resources and removes them.
+              await this.removeDaemonResources(workerName, created, authDir)
               throw error
             }
+            return { containerName: workerName }
           },
           stopWorker: async (context) => {
             const workerName = buildCacheSlotContainerName(context.owner, context.storageId)
-            const names = cacheWorkerNetworkNames(workerName)
-            const failures = await teardownWorker(workerName, names, context.cacheRoot)
+            const scopeId = cacheSlotNetworkScope(workerName)
+            // Removal needs no registry credentials; a throwaway Docker
+            // config directory keeps the host's config out of the call.
+            const envDir = await mkdtemp(join(tmpdir(), 'openflare-buildkit-stop-'))
+            let failures
+            try {
+              failures = await this.removeDaemonResources(
+                workerName,
+                {
+                  networkName: buildNetworkName(scopeId),
+                  holderName: buildNetworkHolderName(scopeId),
+                },
+                envDir
+              )
+            } finally {
+              await rm(envDir, { recursive: true, force: true }).catch(() => {})
+            }
             if (failures.length > 0) {
               throw new RunnerError(
                 'BUILD_INFRASTRUCTURE_FAILED',
@@ -1466,22 +1467,12 @@ export class BuildKitExecutor {
         daemonContainerName = containerName
         input.registerCacheLeaseRenewal?.(() => acquiredHandle.renewLease())
       } else {
-        const runtimeSpec = await startDaemonOnBuildNetwork({
-          daemonName: buildKitContainerName(claim.buildId),
-          envDir: authDir,
-          onNetwork: (state) => {
-            buildNetwork = state
-          },
-          spec: (networkName) =>
-            createBuildKitDaemonSpec({
-              claim,
-              image: this.image,
-              runtime,
-              networkName,
-              dnsServers: this.dnsServers,
-            }),
-        })
-        daemonContainerName = runtimeSpec.containerName
+        buildNetwork = { networkName: null, holderName: null }
+        await startDaemon(
+          { containerName, scopeId: claim.buildId, cacheStateDir: null, cacheRoot: null },
+          buildNetwork
+        )
+        daemonContainerName = containerName
       }
 
       const shared = {
@@ -1582,23 +1573,21 @@ export class BuildKitExecutor {
       } catch {
         cleanupFailures.push('cache-slot')
       }
-    } else if (!(await this.cleanupContainer(containerName, authDir))) {
-      // Cache-off builds remove their per-build container here. A cache
-      // build whose slot acquisition failed also lands here, removing any
-      // half-started slot container under its deterministic name.
-      cleanupFailures.push('buildkit-container')
+    } else if (cacheIdentity === null) {
+      // Cache-off builds remove their per-build daemon and build network
+      // unconditionally, including a failure before the daemon started.
+      cleanupFailures.push(
+        ...(await this.removeDaemonResources(
+          containerName,
+          buildNetwork ?? { networkName: null, holderName: null },
+          authDir
+        ))
+      )
     }
-    if (buildNetwork !== null) {
-      if (
-        buildNetwork.holderName !== null &&
-        !(await this.cleanupContainer(buildNetwork.holderName, authDir))
-      ) {
-        cleanupFailures.push('build-network-holder')
-      }
-      if (!(await this.cleanupNetwork(buildNetwork.networkName, authDir))) {
-        cleanupFailures.push('build-network')
-      }
-    }
+    // A cache build that failed before its slot was acquired removes
+    // nothing here: `containerName` is the owner's shared slot worker, which
+    // may be live and still referenced by the slot for the next build. A
+    // worker that failed mid-start was already removed by `startWorker`.
     for (const [directory, label] of [
       [secretDir, 'secret-files'],
       [authDir, 'registry-auth'],

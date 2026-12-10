@@ -113,6 +113,40 @@ function cacheError(code, message, cause) {
 }
 
 /**
+ * Settle with `promise`, or reject with BUILD_ABORTED as soon as `signal`
+ * aborts. The underlying promise keeps running; callers that can be left
+ * holding a result after an abort must clean it up themselves.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {AbortSignal | undefined} signal
+ * @returns {Promise<T>}
+ */
+function untilAborted(promise, signal) {
+  if (!signal) return promise
+  if (signal.aborted) {
+    promise.catch(() => {})
+    return Promise.reject(cacheError('BUILD_ABORTED', 'cache slot acquisition was aborted'))
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      reject(cacheError('BUILD_ABORTED', 'cache slot acquisition was aborted'))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(error)
+      }
+    )
+  })
+}
+
+/**
  * Validate and copy one cache owner tuple. Only the four identifier fields
  * survive, so no other claim value can ride into a path or metadata file.
  *
@@ -717,7 +751,7 @@ export class BuildCacheSlotManager {
 
     /** @type {{ handle: BuildCacheSlotHandle | null }} */
     const acquired = { handle: null }
-    await this.enqueue(slot, async () => {
+    const queued = this.enqueue(slot, async () => {
       if (input.signal?.aborted) {
         throw cacheError('BUILD_ABORTED', 'cache slot acquisition was aborted')
       }
@@ -732,8 +766,28 @@ export class BuildCacheSlotManager {
         workerKey: input.workerKey ?? null,
         startWorker: input.startWorker,
         stopWorker: input.stopWorker,
+        signal: input.signal,
       })
     })
+    try {
+      // A queued acquire rejects as soon as its build is aborted, rather
+      // than after every earlier holder of this owner's slot has finished.
+      await untilAborted(queued, input.signal)
+    } catch (error) {
+      // If the abort raced a lease that was still being taken, hand it
+      // back once taking it finishes so the slot is not left held.
+      queued
+        .then(
+          () => acquired.handle?.release(),
+          () => undefined
+        )
+        .catch((releaseError) => {
+          this.logger.warn(
+            `cache slot for owner ${ownerKey} could not be released after abort: ${this.describe(releaseError)}`
+          )
+        })
+      throw error
+    }
     if (acquired.handle === null) {
       throw cacheError('BUILD_CACHE_INTERNAL', 'cache slot acquisition produced no handle')
     }
@@ -753,6 +807,7 @@ export class BuildCacheSlotManager {
    *   workerKey: string | null,
    *   startWorker?: (context: BuildCacheSlotContext) => Promise<unknown>,
    *   stopWorker?: (context: BuildCacheSlotContext) => Promise<void>,
+   *   signal?: AbortSignal,
    * }} input
    * @returns {Promise<BuildCacheSlotHandle>}
    */
@@ -762,7 +817,10 @@ export class BuildCacheSlotManager {
     // Release cleanup runs outside the chain, so waiting here cannot
     // deadlock against it.
     if (slot.activeHandle !== null && slot.activeDone !== null) {
-      await slot.activeDone
+      await untilAborted(slot.activeDone, input.signal)
+    }
+    if (input.signal?.aborted) {
+      throw cacheError('BUILD_ABORTED', 'cache slot acquisition was aborted')
     }
     this.cancelIdleTimer(slot)
     const layout = await this.layout()
