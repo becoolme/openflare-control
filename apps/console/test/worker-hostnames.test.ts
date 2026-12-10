@@ -8,6 +8,8 @@ import Icon from '~/components/ui/Icon.vue'
 import IconButton from '~/components/ui/IconButton.vue'
 import {
   canonicalHostname,
+  domainConnectApplyUrl,
+  domainConnectFallback,
   hasObviousHostnameInputError,
   hostnameTone,
   relativeAge,
@@ -195,6 +197,85 @@ describe('custom hostname DNS table', () => {
       ],
     })
     expect(wrapper.find('.dns-box').exists()).toBe(false)
+  })
+
+  it('offers a one-click Domain Connect link when the provider supports it', () => {
+    const wrapper = setup({
+      hostnames: [pending],
+      defaultHostname: 'demo.example.com',
+      domainConnect: {
+        'api.example.com': {
+          supported: true,
+          providerName: 'Example DNS',
+          applyUrl: 'https://connect.example/v2/domainTemplates/providers/p/services/s/apply?sig=x',
+        },
+      },
+    })
+    const link = wrapper.get('a.dc-link')
+    expect(link.attributes('href')).toBe(
+      'https://connect.example/v2/domainTemplates/providers/p/services/s/apply?sig=x'
+    )
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener')
+    expect(link.text()).toContain('Set up DNS automatically')
+    expect(link.text()).toContain('at Example DNS')
+    // The manual records remain the fallback in the same panel.
+    expect(wrapper.find('.dns-tbl').exists()).toBe(true)
+  })
+
+  it('keeps the manual instructions with a fallback note when the provider cannot offer one-click', () => {
+    const wrapper = setup({
+      hostnames: [pending],
+      defaultHostname: 'demo.example.com',
+      domainConnect: {
+        'api.example.com': { supported: false, reason: 'template_not_supported' },
+      },
+    })
+    expect(wrapper.find('a.dc-link').exists()).toBe(false)
+    expect(wrapper.get('.dc-fallback').text()).toContain('Add the records below manually')
+    expect(wrapper.find('.dns-tbl').exists()).toBe(true)
+  })
+
+  it('shows the detection state without hiding the manual instructions', () => {
+    const wrapper = setup({
+      hostnames: [pending],
+      defaultHostname: 'demo.example.com',
+      domainConnect: { 'api.example.com': 'loading' },
+    })
+    expect(wrapper.get('.dc-state').text()).toContain('Checking for one-click DNS setup')
+    expect(wrapper.find('.dns-tbl').exists()).toBe(true)
+  })
+})
+
+describe('domainConnect helpers', () => {
+  it('renders a link only for a supported answer with an apply URL', () => {
+    expect(
+      domainConnectApplyUrl({ supported: true, applyUrl: 'https://connect.example/apply' })
+    ).toBe('https://connect.example/apply')
+    expect(domainConnectApplyUrl({ supported: true })).toBeNull()
+    expect(
+      domainConnectApplyUrl({ supported: false, applyUrl: 'https://connect.example' })
+    ).toBeNull()
+    expect(domainConnectApplyUrl('loading')).toBeNull()
+    expect(domainConnectApplyUrl(undefined)).toBeNull()
+  })
+
+  it('explains definitive fallbacks but stays quiet for transient or disabled states', () => {
+    expect(domainConnectFallback({ supported: false, reason: 'no_domain_connect' })).toContain(
+      'does not offer one-click setup'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'template_not_supported' })).toContain(
+      'has not enabled automatic setup'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'apex_not_supported' })).toContain(
+      'needs a subdomain'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'unavailable' })).toContain(
+      'could not be reached'
+    )
+    expect(domainConnectFallback({ supported: false, reason: 'not_configured' })).toBeNull()
+    expect(domainConnectFallback({ supported: false, reason: 'verification_expired' })).toBeNull()
+    expect(domainConnectFallback({ supported: true })).toBeNull()
   })
 })
 

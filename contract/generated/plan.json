@@ -2661,6 +2661,31 @@
     },
     {
       "schemaVersion": 1,
+      "id": "domain-connect",
+      "version": 1,
+      "owner": "domains-tls",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect",
+          "fields": [
+            "applyUrl",
+            "providerName",
+            "reason",
+            "supported"
+          ],
+          "owner": "domains-tls",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/domainConnect.test.ts covers provider discovery, template support, zone walking, signature construction and every fallback reason; apps/plane/src/hostnames.e2e.test.ts drives the authenticated route against Postgres with an attached pending hostname and asserts the signed URL parameters"
+        }
+      ],
+      "file": "domain-connect.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "domains-tls-typed",
       "version": 1,
       "owner": "domains-tls",
@@ -249631,6 +249656,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "3224703c1b597467a969cee27833f605c81425349cff32e1d313328a8a2f4952",
-  "planDigest": "42084712b1695edb034689a3ac17020b1aa2ea3dc7f2ec120242fcd3b7b404f2"
+  "definitionsDigest": "38018cb23fa204051e79150cc73368286379a9baf23af16e997b96d5491fab62",
+  "planDigest": "f38f1e7d0648976829f49f73e614da3d19c9e7eb6383fdd4e48970e935b34576"
 }
