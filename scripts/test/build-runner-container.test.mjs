@@ -32,13 +32,17 @@ test('build-runner image has node, the shared core and the pinned builder client
     'FROM ${DOCKER_IMAGE} AS dockercli',
     'FROM ${BUILDKIT_IMAGE} AS buildkit',
     'COPY packages/runner-core/package.json packages/runner-core/',
+    'COPY packages/app-build/package.json packages/app-build/',
     'COPY packages/build-cache/package.json packages/build-cache/',
-    'RUN pnpm --filter openflare-build-cache build && pnpm --filter openflare-build-runner deploy --prod /deploy',
+    'RUN pnpm --filter openflare-app-build build && pnpm --filter openflare-build-cache build',
+    'RUN pnpm --filter openflare-build-runner deploy --prod /deploy',
     'COPY --from=runner-deps /deploy/node_modules ./node_modules',
     'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
     'COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl',
     'test -x /usr/local/bin/docker',
     'test -x /usr/local/bin/buildctl',
+    'nftables',
+    'test -x /usr/sbin/nft',
     'BUILD_RUNNER_WORKSPACE_ROOT=/workspace',
     'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
     'COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl',
@@ -96,6 +100,7 @@ test('build-runner runtime import graph resolves every workspace module', () => 
   const layout = mkdtempSync(join(tmpdir(), 'build-runner-image-layout-'))
   try {
     mkdirSync(join(layout, 'node_modules/openflare-runner-core'), { recursive: true })
+    mkdirSync(join(layout, 'node_modules/openflare-app-build'), { recursive: true })
     cpSync(join(root, '../apps/build-runner/package.json'), join(layout, 'package.json'))
     cpSync(join(root, '../apps/build-runner/server.mjs'), join(layout, 'server.mjs'))
     cpSync(join(root, '../apps/build-runner/lib'), join(layout, 'lib'), { recursive: true })
@@ -106,6 +111,15 @@ test('build-runner runtime import graph resolves every workspace module', () => 
     cpSync(
       join(root, '../packages/runner-core/src'),
       join(layout, 'node_modules/openflare-runner-core/src'),
+      { recursive: true }
+    )
+    cpSync(
+      join(root, '../packages/app-build/package.json'),
+      join(layout, 'node_modules/openflare-app-build/package.json')
+    )
+    cpSync(
+      join(root, '../packages/app-build/dist'),
+      join(layout, 'node_modules/openflare-app-build/dist'),
       { recursive: true }
     )
     // The build-cache policy package ships compiled output; build it once

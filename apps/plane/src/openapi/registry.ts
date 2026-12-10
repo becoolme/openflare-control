@@ -21,6 +21,7 @@ import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  createContainerFromUploadInput,
   exposePublicPortInput,
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
@@ -119,6 +120,7 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 // Large request fragments shared by several operations.
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
+named('ContainerSourceInput', createContainerFromUploadInput)
 named('ContainerPatch', patchContainerInput)
 named('ContainerExecInput', containerExecInput)
 
@@ -682,6 +684,24 @@ const TlsCheckResult = z.looseObject({
   tlsStale: z.boolean().optional(),
 })
 
+const DomainConnectOffer = z.looseObject({
+  supported: z.boolean(),
+  applyUrl: z.string().optional(),
+  providerName: z.string().optional(),
+  reason: z
+    .enum([
+      'not_configured',
+      'no_domain_connect',
+      'no_synchronous_flow',
+      'template_not_supported',
+      'apex_not_supported',
+      'no_cname_target',
+      'verification_expired',
+      'unavailable',
+    ])
+    .optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -1030,6 +1050,36 @@ export const ContainerDeployment = named(
       })
     ),
   })
+)
+
+export const ContainerBuildCancellation = named(
+  'ContainerBuildCancellation',
+  z.looseObject({
+    outcome: z
+      .enum(['CANCELED', 'CANCEL_REQUESTED'])
+      .describe(
+        'CANCELED when a queued build became terminal atomically; CANCEL_REQUESTED when a running build was signaled for runner acknowledgment.'
+      ),
+    deployment: ContainerDeployment,
+    build: z.looseObject({
+      buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
+      deploymentId: z.string(),
+      status: z.enum([
+        'QUEUED',
+        'PREPARING',
+        'BUILDING',
+        'PUSHING',
+        'SUCCEEDED',
+        'FAILED',
+        'CANCELED',
+        'SUPERSEDED',
+      ]),
+      attempt: z.number().int().nonnegative(),
+      cancelRequested: z.boolean(),
+      supersedeRequested: z.boolean(),
+    }),
+  }),
+  'Result of a user cancellation request for a build-backed container deployment.'
 )
 
 /** Deployment view used by the deployment list and upload-deploy responses:
@@ -2704,12 +2754,18 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`POST ${C}`]: {
-    summary: 'Create a standalone container (from an image or a template)',
-    body: z.union([createContainerInput, createFromTemplateInput]),
+    summary: 'Create a standalone container (from an image, an upload or a template)',
+    description:
+      'Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. ' +
+      'An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ' +
+      'ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. ' +
+      'A failed first build leaves the container `ERROR` and deletable, and a later deployment can retry the build.',
+    body: z.union([createContainerInput, createFromTemplateInput, createContainerFromUploadInput]),
     status: 201,
     response: z.looseObject({
       container: Container,
       deployment: ContainerDeployment,
+      build: ContainerBuild.optional(),
       revision,
       generatedSecrets: z
         .array(z.looseObject({ name: z.string(), value: z.string() }))
@@ -2778,11 +2834,30 @@ export const contracts: Record<string, OperationContract> = {
       'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
     response: TlsCheckResult,
   },
+  [`GET ${C}/:name/domains/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
+  },
+  [`GET ${C}/:name/hostnames/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Alias of the container domains Domain Connect route, mirroring the worker hostnames route naming. Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
+  },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
     description:
       'Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.',
     response: z.looseObject({ deployments: z.array(ContainerDeploymentWithBuild) }),
+  },
+  [`POST ${C}/:name/deployments/:deploymentId/cancel`]: {
+    summary: 'Cancel a build-backed container deployment',
+    description:
+      'Returns 202 after recording cancellation. A queued build becomes CANCELED atomically; a running build keeps its state with `cancelRequested: true` until the owning runner reports the CANCELED terminal state. Once activation committed the route returns 409 OF_BUILD_TERMINAL and rollback is the recovery path. The route remains available while the plane image-build flag is off so an operator can explicitly cancel a running build.',
+    status: 202,
+    response: ContainerBuildCancellation,
   },
   [`GET ${C}/:name/build-environment`]: {
     summary: 'Get the sealed container build environment',

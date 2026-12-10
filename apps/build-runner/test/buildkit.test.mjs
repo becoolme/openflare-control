@@ -10,7 +10,9 @@ import {
   buildctlBuildArguments,
   buildKitContainerName,
   buildKitDaemonRunArguments,
+  cacheWorkerNetworkNames,
   createBuildKitDaemonSpec,
+  parseBuildKitDaemonList,
   DEFAULT_BUILDKIT_IMAGE,
   EFFECTIVE_DOCKERFILE_BYTES,
   hasRunscRuntime,
@@ -22,6 +24,7 @@ import {
 } from '../lib/buildkit.mjs'
 import { deriveCacheIdentityForClaim } from '../lib/cacheIdentity.mjs'
 import { BuildCacheSlotManager, buildCacheSlotContainerName } from '../lib/cacheSlots.mjs'
+import { buildNetworkHolderName, buildNetworkName } from '../lib/networkPolicy.mjs'
 import { BUILD_ID, BUILD_SECRET, buildClaim, PUSH_PASSWORD } from './helpers.mjs'
 
 /**
@@ -34,6 +37,8 @@ function isRunnerError(error, code) {
 }
 
 const CONTAINER = 'ofbk-0123456789abcdef01234567'
+const HOLDER = buildNetworkHolderName(BUILD_ID)
+const NETWORK = buildNetworkName(BUILD_ID)
 const IMAGE_NAME = `registry.example.test/team-a/api:build-${BUILD_ID}`
 const DIGEST = `sha256:${'f'.repeat(64)}`
 const ROOTLESS_CONFIG = JSON.stringify({
@@ -59,15 +64,15 @@ function processResult(overrides = {}) {
  * Fake docker/buildctl process boundary. Records every invocation and answers
  * with the happy-path contract unless a test overrides one operation.
  *
- * @param {(command: string, args: readonly string[], options: { env?: Record<string, string> }, count: number) => Promise<import('openflare-runner-core').ProcessResult | undefined> | import('openflare-runner-core').ProcessResult | undefined} [override]
+ * @param {(command: string, args: readonly string[], options: { env?: Record<string, string>, stdin?: string }, count: number) => Promise<import('openflare-runner-core').ProcessResult | undefined> | import('openflare-runner-core').ProcessResult | undefined} [override]
  */
 function fakeProcesses(override) {
-  /** @type {{ command: string, args: string[], options: { env?: Record<string, string> } }[]} */
+  /** @type {{ command: string, args: string[], options: { env?: Record<string, string>, stdin?: string } }[]} */
   const calls = []
   /**
    * @param {string} command
    * @param {readonly string[]} args
-   * @param {{ env?: Record<string, string> }} [options]
+   * @param {{ env?: Record<string, string>, stdin?: string }} [options]
    * @returns {Promise<import('openflare-runner-core').ProcessResult>}
    */
   const handler = async (command, args, options = {}) => {
@@ -80,9 +85,30 @@ function fakeProcesses(override) {
     if (command === 'docker') {
       if (args[0] === 'image') return processResult({ stdout: `${ROOTLESS_CONFIG}\n` })
       if (args[0] === 'info') return processResult({ stdout: '{}\n' })
+      if (args[0] === 'inspect') return processResult({ stdout: `sha256:${'a'.repeat(64)}\n` })
+      if (args[0] === 'ps') return processResult()
       if (args[0] === 'rm') return processResult()
       if (args[0] === 'run') return processResult({ stdout: 'container-id\n' })
       if (args[0] === 'pull') return processResult()
+      if (args[0] === 'cp') return processResult()
+      if (args[0] === 'exec') {
+        if (args.includes('list')) {
+          return processResult({
+            stdout:
+              'table inet openflare_build {\n  chain output {\n    type filter hook output priority 0; policy drop;\n    ip daddr @deny_v4 drop\n    ip6 daddr @deny_v6 drop\n  }\n}\n',
+          })
+        }
+        return processResult()
+      }
+      if (args[0] === 'network') {
+        if (args[1] === 'create') return processResult({ stdout: 'network-id\n' })
+        if (args[1] === 'inspect') {
+          return processResult({
+            stdout: JSON.stringify([{ Subnet: '198.51.100.0/24', Gateway: '198.51.100.1' }]),
+          })
+        }
+        return processResult()
+      }
     }
     if (command === 'buildctl') {
       const metadataIndex = args.indexOf('--metadata-file')
@@ -131,6 +157,7 @@ async function fixture() {
  *   signal?: AbortSignal,
  *   events?: string[],
  *   renewals?: (((() => Promise<boolean>) | null)[]) ,
+ *   dockerfile?: { directory: string, filename: string },
  * }} input
  */
 function executeInput(input) {
@@ -138,6 +165,7 @@ function executeInput(input) {
   return {
     claim: input.claim ?? buildClaim(),
     workspace: input.workspace,
+    ...(input.dockerfile ? { dockerfile: input.dockerfile } : {}),
     signal: input.signal ?? controller.signal,
     /** @param {(() => Promise<boolean>) | null} renewal */
     registerCacheLeaseRenewal: (renewal) => {
@@ -169,6 +197,7 @@ function executor(processes, options = {}) {
     processRunner: processes,
     runtime: null,
     hostEnv: { PATH: '/usr/bin:/bin', HOME: '/home/tester' },
+    networkImage: 'openflare-build-runner:test',
     redactor,
     ...options,
   })
@@ -179,6 +208,8 @@ test('the daemon argv is the exact hardened rootless boundary', () => {
     claim: buildClaim(),
     image: DEFAULT_BUILDKIT_IMAGE,
     runtime: null,
+    networkName: NETWORK,
+    dnsServers: ['1.1.1.1', '8.8.8.8'],
   })
   const args = buildKitDaemonRunArguments(spec)
   assert.deepEqual(args, [
@@ -191,7 +222,9 @@ test('the daemon argv is the exact hardened rootless boundary', () => {
     `openflare.build=${BUILD_ID}`,
     '--label',
     'openflare.runner=build-runner-test',
-    '--network=bridge',
+    `--network=${NETWORK}`,
+    '--dns=1.1.1.1',
+    '--dns=8.8.8.8',
     '--user=1000:1000',
     '--read-only',
     '--cap-drop=ALL',
@@ -230,6 +263,8 @@ test('runsc replaces the runc security relaxations but keeps the rest of the bou
     claim: buildClaim(),
     image: DEFAULT_BUILDKIT_IMAGE,
     runtime: 'runsc',
+    networkName: NETWORK,
+    dnsServers: ['1.1.1.1'],
   })
   const args = buildKitDaemonRunArguments(spec)
   assert.ok(args.includes('--runtime=runsc'))
@@ -250,7 +285,17 @@ test('the sandbox invariant check fails closed on root users, mounts and credent
     claim: buildClaim(),
     image: DEFAULT_BUILDKIT_IMAGE,
     runtime: null,
+    networkName: NETWORK,
+    dnsServers: ['1.1.1.1'],
   })
+  assert.throws(
+    () => assertBuildKitDaemonSpecIsolated({ ...base, networkName: 'bridge' }),
+    /runner-owned build network/
+  )
+  assert.throws(
+    () => assertBuildKitDaemonSpecIsolated({ ...base, networkName: `${NETWORK}`, dnsServers: [] }),
+    /public resolvers/
+  )
   assert.throws(
     () => assertBuildKitDaemonSpecIsolated({ ...base, user: '0:0' }),
     /numeric non-root/
@@ -510,36 +555,59 @@ test('a successful build uses the exact process sequence and cleans every secret
       effectiveDockerfile: 'FROM scratch\nCOPY . /\n',
     })
 
-    const sequence = processes.calls.map((call) =>
-      call.command === 'buildctl' ? 'buildctl build' : `${call.command} ${call.args[0]}`
-    )
+    const sequence = processes.calls.map((call) => {
+      if (call.command === 'buildctl') return 'buildctl build'
+      if (call.command === 'docker' && call.args[0] === 'network') {
+        return `docker network ${call.args[1]}`
+      }
+      return `${call.command} ${call.args[0]}`
+    })
     assert.deepEqual(sequence, [
       'docker image',
       'docker rm',
+      'docker rm',
+      'docker network rm',
+      'docker network create',
+      'docker network inspect',
       'docker run',
+      'docker rm',
+      'docker run',
+      'docker exec',
+      'docker exec',
       'buildctl build',
       'buildctl build',
       'docker rm',
+      'docker rm',
+      'docker network rm',
     ])
 
-    // The pre-clean and final cleanup both target the fixed per-build name.
+    // The daemon pre-clean and final cleanup target the fixed per-build name.
     assert.deepEqual(processes.calls[1].args, ['rm', '--force', CONTAINER])
-    assert.deepEqual(processes.calls[5].args, ['rm', '--force', CONTAINER])
+    assert.deepEqual(processes.calls[13].args, ['rm', '--force', CONTAINER])
+    assert.deepEqual(processes.calls[14].args, ['rm', '--force', HOLDER])
+    assert.deepEqual(processes.calls[15].args, ['network', 'rm', NETWORK])
 
-    // The daemon argv is the hardened boundary.
-    const runArgs = processes.calls[2].args
+    // The daemon argv is the hardened boundary on the runner-owned bridge.
+    const runArgs = processes.calls[6].args
     assert.ok(runArgs.includes('--read-only'))
     assert.ok(runArgs.includes('--user=1000:1000'))
+    assert.ok(runArgs.includes(`--network=${NETWORK}`))
+    assert.ok(runArgs.includes('--dns=1.1.1.1'))
     assert.equal(runArgs[runArgs.length - 1], DEFAULT_BUILDKIT_IMAGE)
 
+    // The holder joins the daemon namespace before the policy is installed.
+    const holderArgs = processes.calls[8].args
+    assert.ok(holderArgs.includes(`--network=container:${CONTAINER}`))
+    assert.ok(holderArgs.includes('--cap-add=NET_ADMIN'))
+
     // Both buildctl passes connect through the per-build container helper.
-    for (const index of [3, 4]) {
+    for (const index of [11, 12]) {
       const args = processes.calls[index].args
       assert.equal(args[0], '--addr')
       assert.equal(args[1], `docker-container://${CONTAINER}`)
     }
-    assert.equal(processes.calls[3].args.includes('--output'), false)
-    assert.ok(processes.calls[4].args.includes('--output'))
+    assert.equal(processes.calls[11].args.includes('--output'), false)
+    assert.ok(processes.calls[12].args.includes('--output'))
 
     // PUSHING is entered exactly at the boundary between the two passes.
     assert.deepEqual(events, ['record:build', 'phase:PUSHING', 'record:push'])
@@ -582,6 +650,174 @@ test('a successful build uses the exact process sequence and cleans every secret
   }
 })
 
+test('the build network installs and verifies the egress ruleset before any build', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    await executor(processes).execute(executeInput({ processes, workspace }))
+    const install = processes.calls.find(
+      (call) => call.command === 'docker' && call.args[0] === 'exec' && call.args.includes('-i')
+    )
+    assert.ok(install, 'nftables install command missing')
+    assert.deepEqual(install.args, ['exec', '-i', HOLDER, 'nft', '-f', '-'])
+    assert.ok(install.options.stdin)
+    assert.match(install.options.stdin, /table inet openflare_build/)
+    assert.match(install.options.stdin, /policy drop/)
+    assert.match(install.options.stdin, /ip daddr 127\.0\.0\.11 accept/)
+    assert.match(install.options.stdin, /169\.254\.169\.254/)
+    assert.match(install.options.stdin, /fd00:ec2::254/)
+    assert.match(install.options.stdin, /198\.51\.100\.1\/32/)
+    const verify = processes.calls.find(
+      (call) => call.command === 'docker' && call.args[0] === 'exec' && call.args.includes('list')
+    )
+    assert.ok(verify, 'nftables readback command missing')
+    assert.deepEqual(verify.args, [
+      'exec',
+      HOLDER,
+      'nft',
+      'list',
+      'table',
+      'inet',
+      'openflare_build',
+    ])
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a failed rule installation fails the build closed before buildctl', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'exec' && args.includes('-i')) {
+      return processResult({ code: 1, stderr: 'nft: permission denied' })
+    }
+    return undefined
+  })
+  try {
+    await assert.rejects(
+      () => executor(processes).execute(executeInput({ processes, workspace })),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+    )
+    assert.equal(
+      processes.calls.some((call) => call.command === 'buildctl'),
+      false
+    )
+    assert.equal(
+      processes.calls.some(
+        (call) =>
+          call.command === 'docker' &&
+          call.args[0] === 'run' &&
+          call.args.includes(`--name=${HOLDER}`)
+      ),
+      true
+    )
+    // Rollback removes the holder, the daemon and the network.
+    assert.ok(processes.calls.some((call) => call.args.includes(HOLDER) && call.args[0] === 'rm'))
+    assert.ok(
+      processes.calls.some((call) => call.args.includes(CONTAINER) && call.args[0] === 'rm')
+    )
+    assert.ok(
+      processes.calls.some(
+        (call) => call.args[0] === 'network' && call.args[1] === 'rm' && call.args.includes(NETWORK)
+      )
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('an empty ruleset readback fails the build closed', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'exec' && args.includes('list')) {
+      return processResult({ stdout: 'table inet other { }\n' })
+    }
+    return undefined
+  })
+  try {
+    await assert.rejects(
+      () => executor(processes).execute(executeInput({ processes, workspace })),
+      (error) =>
+        isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED') && /did not match/.test(error.message)
+    )
+    assert.equal(
+      processes.calls.some((call) => call.command === 'buildctl'),
+      false
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('the daemon receives only the configured public resolvers', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    await executor(processes, {
+      dnsServers: ['1.1.1.1', '2606:4700:4700::1111'],
+    }).execute(executeInput({ processes, workspace }))
+    const daemon = processes.calls.find(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes(`--name=${CONTAINER}`)
+    )
+    assert.ok(daemon)
+    assert.ok(daemon.args.includes('--dns=1.1.1.1'))
+    assert.ok(daemon.args.includes('--dns=2606:4700:4700::1111'))
+    assert.equal(
+      daemon.args.some((arg) => arg.startsWith('--dns=127.') || arg.startsWith('--dns=10.')),
+      false
+    )
+  } finally {
+    await cleanup()
+  }
+})
+
+test('the holder image falls back to the running runner image and fails closed', async () => {
+  const { workspace, cleanup } = await fixture()
+  const processes = fakeProcesses()
+  try {
+    await executor(processes, { networkImage: null }).execute(
+      executeInput({ processes, workspace })
+    )
+    const inspect = processes.calls.find(
+      (call) => call.command === 'docker' && call.args[0] === 'inspect'
+    )
+    assert.ok(inspect)
+    const holder = processes.calls.find(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes(`--name=${HOLDER}`)
+    )
+    assert.ok(holder)
+    assert.equal(holder.args[holder.args.length - 1], 'infinity')
+    assert.equal(holder.args[holder.args.length - 2], `sha256:${'a'.repeat(64)}`)
+  } finally {
+    await cleanup()
+  }
+
+  const failing = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'inspect') {
+      return processResult({ code: 1, stderr: 'no such object' })
+    }
+    return undefined
+  })
+  const second = await fixture()
+  try {
+    await assert.rejects(
+      () =>
+        executor(failing, { networkImage: null }).execute(
+          executeInput({ processes: failing, workspace: second.workspace })
+        ),
+      (error) => isRunnerError(error, 'BUILD_NETWORK_POLICY_FAILED')
+    )
+  } finally {
+    await second.cleanup()
+  }
+})
+
 test('runsc is detected and applied when the host offers it', async () => {
   const { workspace, cleanup } = await fixture()
   const processes = fakeProcesses(async (command, args) => {
@@ -599,7 +835,12 @@ test('runsc is detected and applied when the host offers it', async () => {
       (call) => call.command === 'docker' && call.args[0] === 'info'
     )
     assert.notEqual(infoIndex, -1)
-    const run = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'run')
+    const run = processes.calls.find(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.includes(`--name=${CONTAINER}`)
+    )
     assert.ok(run)
     assert.ok(run.args.includes('--runtime=runsc'))
     assert.equal(run.args.join('\n').includes('seccomp=unconfined'), false)
@@ -677,8 +918,8 @@ test('cancellation kills the build and still removes the container and secret fi
       (error) => isRunnerError(error, 'BUILD_ABORTED')
     )
     const kinds = processes.calls.map((call) => `${call.command} ${call.args[0]}`)
-    // The forced removal runs after the aborted build even though the signal is set.
-    assert.equal(kinds[kinds.length - 1], 'docker rm')
+    // The forced removals run after the aborted build even though the signal is set.
+    assert.deepEqual(kinds.slice(-3), ['docker rm', 'docker rm', 'docker network'])
     await assert.rejects(() => stat(join(rootDir, 'build-secrets')))
     await assert.rejects(() => stat(join(rootDir, 'registry-auth')))
   } finally {
@@ -698,7 +939,7 @@ test('a wall-clock timeout is BUILD_TIMEOUT and cleans up the same way', async (
       (error) => isRunnerError(error, 'BUILD_TIMEOUT')
     )
     const kinds = processes.calls.map((call) => `${call.command} ${call.args[0]}`)
-    assert.equal(kinds[kinds.length - 1], 'docker rm')
+    assert.deepEqual(kinds.slice(-3), ['docker rm', 'docker rm', 'docker network'])
     await assert.rejects(() => stat(join(rootDir, 'build-secrets')))
     await assert.rejects(() => stat(join(rootDir, 'registry-auth')))
   } finally {
@@ -794,8 +1035,9 @@ test('an uncleanable container fails even a successful build', async () => {
   const { workspace, cleanup } = await fixture()
   let removals = 0
   const processes = fakeProcesses(async (command, args) => {
-    if (command === 'docker' && args[0] === 'rm') {
+    if (command === 'docker' && args[0] === 'rm' && args.includes(CONTAINER)) {
       removals += 1
+      // The first daemon removal is the pre-clean; the second is cleanup.
       if (removals === 2) return processResult({ code: 1, stderr: 'driver error' })
     }
     return undefined
@@ -814,7 +1056,7 @@ test('an uncleanable container fails even a successful build', async () => {
 test('a stale container that cannot be removed blocks the build before it starts', async () => {
   const { workspace, cleanup } = await fixture()
   const processes = fakeProcesses(async (command, args) => {
-    if (command === 'docker' && args[0] === 'rm') {
+    if (command === 'docker' && args[0] === 'rm' && args.includes(CONTAINER)) {
       return processResult({ code: 1, stderr: 'removal failed' })
     }
     return undefined
@@ -826,7 +1068,12 @@ test('a stale container that cannot be removed blocks the build before it starts
         isRunnerError(error, 'BUILD_INFRASTRUCTURE_FAILED') && /stale BuildKit/.test(error.message)
     )
     assert.equal(
-      processes.calls.some((call) => call.command === 'docker' && call.args[0] === 'run'),
+      processes.calls.some(
+        (call) =>
+          call.command === 'docker' &&
+          call.args[0] === 'run' &&
+          call.args.includes(`--name=${CONTAINER}`)
+      ),
       false
     )
   } finally {
@@ -873,16 +1120,20 @@ test('a cache-mode daemon binds only its owner state directory, nowhere else', (
   const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
   const cacheRoot = '/tmp/of-cache-spec-cache'
   const stateDir = join(cacheRoot, 'state', identity.storageId)
+  const workerName = buildCacheSlotContainerName(identity.owner, identity.storageId)
   const spec = createBuildKitDaemonSpec({
     claim,
     image: DEFAULT_BUILDKIT_IMAGE,
     runtime: null,
+    networkName: cacheWorkerNetworkNames(workerName).networkName,
+    dnsServers: ['1.1.1.1'],
     cacheStateDir: stateDir,
     cacheRoot,
-    containerName: buildCacheSlotContainerName(identity.owner, identity.storageId),
+    containerName: workerName,
   })
   assertBuildKitDaemonSpecIsolated(spec)
   const args = buildKitDaemonRunArguments(spec)
+  assert.ok(args.includes(`--network=${cacheWorkerNetworkNames(workerName).networkName}`))
   assert.ok(args.includes(`--mount=type=bind,src=${stateDir},dst=/home/user/.local/share/buildkit`))
   assert.equal(
     args.some(
@@ -901,6 +1152,8 @@ test('a cache-mode daemon binds only its owner state directory, nowhere else', (
     claim,
     image: DEFAULT_BUILDKIT_IMAGE,
     runtime: null,
+    networkName: spec.networkName,
+    dnsServers: ['1.1.1.1'],
     cacheStateDir: join('/tmp', 'elsewhere', identity.storageId),
     cacheRoot,
     containerName: spec.containerName,
@@ -921,23 +1174,43 @@ test('two builds for the same owner reuse the slot worker and keep its state', a
   const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
   const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
   const slotName = buildCacheSlotContainerName(identity.owner, identity.storageId)
+  const slotNetwork = cacheWorkerNetworkNames(slotName)
   /** @type {((( ) => Promise<boolean>) | null)[]} */
   const renewals = []
   const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
   try {
     await exec.execute(executeInput({ processes, workspace, claim, renewals }))
-    const firstSequence = processes.calls.map((call) =>
-      call.command === 'buildctl' ? 'buildctl build' : `${call.command} ${call.args[0]}`
-    )
+    const firstSequence = processes.calls.map((call) => {
+      if (call.command === 'buildctl') return 'buildctl build'
+      if (call.command === 'docker' && call.args[0] === 'network') {
+        return `docker network ${call.args[1]}`
+      }
+      return `${call.command} ${call.args[0]}`
+    })
+    // The worker starts on its own egress-filtered bridge exactly like a
+    // per-build daemon, and nothing is torn down when the build ends.
     assert.deepEqual(firstSequence, [
       'docker image',
       'docker rm',
+      'docker rm',
+      'docker network rm',
+      'docker network create',
+      'docker network inspect',
       'docker run',
+      'docker rm',
+      'docker run',
+      'docker exec',
+      'docker exec',
       'buildctl build',
       'buildctl build',
     ])
-    const runArgs = processes.calls[2].args
+    const runArgs = processes.calls[6].args
     assert.ok(runArgs.includes(`--name=${slotName}`))
+    assert.ok(runArgs.includes(`--network=${slotNetwork.networkName}`))
+    assert.ok(runArgs.includes('--dns=1.1.1.1'))
+    const holderArgs = processes.calls[8].args
+    assert.ok(holderArgs.includes(`--name=${slotNetwork.holderName}`))
+    assert.ok(holderArgs.includes(`--network=container:${slotName}`))
     assert.ok(
       runArgs.includes(
         `--mount=type=bind,src=${join(cacheRoot, 'state', identity.storageId)},dst=/home/user/.local/share/buildkit`
@@ -977,16 +1250,23 @@ test('two builds for the same owner reuse the slot worker and keep its state', a
     for (const call of secondCalls) {
       assert.equal(call.args[1], `docker-container://${slotName}`)
     }
-    assert.equal(processes.calls.filter((call) => call.args[0] === 'run').length, 1)
-
-    await slots.close()
-    const removals = processes.calls.filter(
-      (call) => call.command === 'docker' && call.args[0] === 'rm'
+    assert.equal(
+      processes.calls.filter(
+        (call) => call.args[0] === 'run' && call.args.includes(`--name=${slotName}`)
+      ).length,
+      1
     )
-    // One pre-clean before the single start, one stop at shutdown.
+
+    const callsBeforeClose = processes.calls.length
+    await slots.close()
+    // Stopping the worker removes the daemon, then its holder and bridge.
     assert.deepEqual(
-      removals.map((call) => call.args[2]),
-      [slotName, slotName]
+      processes.calls.slice(callsBeforeClose).map((call) => call.args),
+      [
+        ['rm', '--force', slotName],
+        ['rm', '--force', slotNetwork.holderName],
+        ['network', 'rm', slotNetwork.networkName],
+      ]
     )
   } finally {
     await slots.close().catch(() => {})
@@ -1024,7 +1304,10 @@ test('two owners get separate slot workers and state directories', async () => {
     await exec.execute(executeInput({ processes, workspace, claim: claimB }))
 
     const runs = processes.calls.filter(
-      (call) => call.command === 'docker' && call.args[0] === 'run'
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.some((arg) => arg.startsWith('--name=ofbk-'))
     )
     assert.equal(runs.length, 2)
     const nameA = buildCacheSlotContainerName(identityA.owner, identityA.storageId)
@@ -1032,6 +1315,8 @@ test('two owners get separate slot workers and state directories', async () => {
     assert.notEqual(nameA, nameB)
     assert.ok(runs[0].args.includes(`--name=${nameA}`))
     assert.ok(runs[1].args.includes(`--name=${nameB}`))
+    assert.ok(runs[0].args.includes(`--network=${cacheWorkerNetworkNames(nameA).networkName}`))
+    assert.ok(runs[1].args.includes(`--network=${cacheWorkerNetworkNames(nameB).networkName}`))
     assert.ok(
       runs[0].args.includes(
         `--mount=type=bind,src=${join(cacheRoot, 'state', identityA.storageId)},dst=/home/user/.local/share/buildkit`
@@ -1044,18 +1329,16 @@ test('two owners get separate slot workers and state directories', async () => {
     )
     // Neither build removed the other's worker: only the two pre-cleans
     // before each start removed a container name.
-    const removalsBeforeClose = processes.calls.filter(
-      (call) => call.command === 'docker' && call.args[0] === 'rm'
-    )
+    /** @param {{ command: string, args: string[] }} call */
+    const removesWorker = (call) =>
+      call.command === 'docker' && call.args[0] === 'rm' && call.args[2].startsWith('ofbk-')
+    const removalsBeforeClose = processes.calls.filter(removesWorker)
     assert.deepEqual(
       removalsBeforeClose.map((call) => call.args[2]),
       [nameA, nameB]
     )
     await slots.close()
-    assert.equal(
-      processes.calls.filter((call) => call.command === 'docker' && call.args[0] === 'rm').length,
-      4
-    )
+    assert.equal(processes.calls.filter(removesWorker).length, 4)
   } finally {
     await slots.close().catch(() => {})
     await cleanup()
@@ -1081,12 +1364,126 @@ test('a cache-off claim stays on the per-build daemon even when slots exist', as
       run.args.some((arg) => arg.startsWith('--mount=')),
       false
     )
-    const last = processes.calls[processes.calls.length - 1]
-    assert.deepEqual(last.args, ['rm', '--force', CONTAINER])
+    assert.deepEqual(
+      processes.calls.slice(-3).map((call) => call.args),
+      [
+        ['rm', '--force', CONTAINER],
+        ['rm', '--force', HOLDER],
+        ['network', 'rm', NETWORK],
+      ]
+    )
     assert.equal(slots.runningWorkerCount(), 0)
   } finally {
     await slots.close().catch(() => {})
     await cleanup()
     await rm(cacheRoot, { recursive: true, force: true })
   }
+})
+
+test('a generated Dockerfile is read from the private directory, not the context', () => {
+  const repoDir = '/tmp/ofbk-workspace/repo'
+  const dockerfileDir = '/tmp/ofbk-workspace/app-build'
+  const args = buildctlBuildArguments({
+    claim: buildClaim(),
+    repoDir,
+    dockerfileDir,
+    dockerfilePath: 'Dockerfile',
+    containerName: CONTAINER,
+    secretFiles: [],
+    metadataFile: null,
+    output: 'cacheonly',
+  })
+  assert.equal(args[args.indexOf(`context=${repoDir}`) - 1], '--local')
+  assert.equal(args[args.indexOf(`dockerfile=${dockerfileDir}`) - 1], '--local')
+  assert.equal(args[args.indexOf('filename=Dockerfile') - 1], '--opt')
+})
+
+test('the executor reads the effective Dockerfile from the private directory', async () => {
+  const { rootDir, workspace, cleanup } = await fixture()
+  const privateDir = join(rootDir, 'app-build')
+  await mkdir(privateDir)
+  await writeFile(join(privateDir, 'Dockerfile'), 'FROM scratch\nRUN echo generated\n')
+  try {
+    const processes = fakeProcesses()
+    const result = await executor(processes).execute(
+      executeInput({
+        processes,
+        workspace,
+        dockerfile: { directory: privateDir, filename: 'Dockerfile' },
+      })
+    )
+    assert.equal(result.effectiveDockerfile, 'FROM scratch\nRUN echo generated\n')
+    const build = processes.calls.find(
+      (call) => call.command === 'buildctl' && !call.args.includes('--output')
+    )
+    assert.ok(build)
+    assert.equal(build.args[build.args.indexOf(`dockerfile=${privateDir}`) - 1], '--local')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('startup reconciliation removes a crashed runner leftover and spares active builds', async () => {
+  const orphanId = 'a'.repeat(64)
+  const activeId = 'b'.repeat(64)
+  const activeBuildId = 'bld_abcdef0123456789abcdef01'
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'ps') {
+      return processResult({
+        stdout: `${orphanId}\t${BUILD_ID}\n${activeId}\t${activeBuildId}\n`,
+      })
+    }
+    return undefined
+  })
+
+  const result = await executor(processes).sweepOrphanedDaemons({
+    runnerId: 'build-runner-test',
+    activeBuildIds: [activeBuildId],
+  })
+
+  assert.deepEqual(result, {
+    listed: 2,
+    removed: [orphanId],
+    skipped: 1,
+    failed: [],
+  })
+  const ps = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'ps')
+  assert.ok(ps)
+  assert.ok(ps.args.includes('label=openflare.component=image-buildkit'))
+  assert.ok(ps.args.includes('label=openflare.runner=build-runner-test'))
+  const removals = processes.calls.filter(
+    (call) => call.command === 'docker' && call.args[0] === 'rm'
+  )
+  assert.deepEqual(
+    removals.map((call) => call.args.at(-1)),
+    [orphanId]
+  )
+  assert.equal(
+    removals.some((call) => call.args.at(-1) === activeId),
+    false
+  )
+})
+
+test('startup reconciliation is scoped by runner label and never removes another runner directly', async () => {
+  const otherRunnerId = 'build-runner-other'
+  const processes = fakeProcesses()
+  const result = await executor(processes).sweepOrphanedDaemons({ runnerId: otherRunnerId })
+  assert.deepEqual(result, { listed: 0, removed: [], skipped: 0, failed: [] })
+  const ps = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'ps')
+  assert.ok(ps)
+  assert.ok(ps.args.includes(`label=openflare.runner=${otherRunnerId}`))
+  assert.equal(
+    processes.calls.some((call) => call.command === 'docker' && call.args[0] === 'rm'),
+    false
+  )
+})
+
+test('the startup daemon listing parser rejects malformed docker output', () => {
+  assert.deepEqual(parseBuildKitDaemonList(`${'c'.repeat(64)}\t${BUILD_ID}\n`), [
+    { containerId: 'c'.repeat(64), buildId: BUILD_ID },
+  ])
+  assert.throws(
+    () => parseBuildKitDaemonList('not-a-container-id\n'),
+    (error) => isRunnerError(error, 'BUILD_INFRASTRUCTURE_FAILED')
+  )
 })

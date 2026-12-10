@@ -7,11 +7,12 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "pnpm --filter openflare-build-cache run build && node --test test/*.test.mjs",
-    "typecheck": "pnpm --filter openflare-build-cache run build && tsc --noEmit -p tsconfig.json",
+    "test": "pnpm --filter openflare-build-cache run build && pnpm --filter openflare-app-build build && node --test test/*.test.mjs",
+    "typecheck": "pnpm --filter openflare-build-cache run build && pnpm --filter openflare-app-build build && tsc --noEmit -p tsconfig.json",
     "lint": "eslint ."
   },
   "dependencies": {
+    "openflare-app-build": "workspace:*",
     "openflare-build-cache": "workspace:*",
     "openflare-runner-core": "workspace:*"
   },

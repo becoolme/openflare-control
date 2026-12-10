@@ -49,10 +49,35 @@ try {
     )
   }
 
+  const executor = new BuildKitExecutor({
+    redactor,
+    networkImage: config.networkImage,
+    dnsServers: config.dnsServers,
+    denyCidrs: config.denyCidrs,
+    cacheSlots,
+    runnerCacheKey,
+  })
+  try {
+    const sweep = await executor.sweepOrphanedDaemons({ runnerId: config.runnerId })
+    logger.info(
+      `orphaned BuildKit daemon sweep removed ${sweep.removed.length} of ${sweep.listed} container(s); ` +
+        `skipped ${sweep.skipped} active and failed ${sweep.failed.length}`
+    )
+    if (sweep.failed.length > 0) {
+      logger.warn(
+        `${sweep.failed.length} orphaned BuildKit daemon container(s) could not be removed`
+      )
+    }
+  } catch (error) {
+    logger.warn(
+      `orphaned BuildKit daemon sweep failed (non-fatal): ${conciseText(error instanceof Error ? error.message : error, 300)}`
+    )
+  }
+
   const service = new BuildRunnerService({
     config,
     planeClient,
-    executor: new BuildKitExecutor({ redactor, cacheSlots, runnerCacheKey }),
+    executor,
     contextExtractor: new BuildContextExtractor(),
     workspaceManager,
     redactor,

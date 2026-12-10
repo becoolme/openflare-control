@@ -110,9 +110,10 @@ records within a ten-second budget. A wildcard `_domainconnect` record therefore
 cannot turn one console request into a long chain of outbound calls.
 
 Signing an apply URL does not prove ownership of the hostname. Anyone who can
-attach a hostname to a worker can obtain a signed URL for it, but nothing
-changes until the domain owner signs in at their DNS provider and approves the
-records. This is the same trade-off other Domain Connect service providers make.
+attach a hostname to a worker or a standalone container can obtain a signed URL
+for it, but nothing changes until the domain owner signs in at their DNS
+provider and approves the records. This is the same trade-off other Domain
+Connect service providers make.
 
 Apex domains are not offered: the routing record is a CNAME, which the manual
 guidance also restricts to subdomains. Use a subdomain such as `www`, or the
@@ -121,6 +122,13 @@ manual ALIAS/ANAME flow.
 ## API
 
 `GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect`
+
+The same offer is available for a custom hostname attached to a standalone
+container, scoped to the container's cell and team:
+
+`GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect`
+
+`GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect` (alias mirroring the worker route naming)
 
 Returns:
 
@@ -139,8 +147,8 @@ or a normal 200 with `supported: false` and one of `not_configured`,
 
 ## Current scope
 
-- Workers only. Custom hostnames attached to standalone containers still use the
-  manual flow.
+- Workers and standalone containers. Both share the TXT verification and
+  routing CNAME steps, so the same signed offer applies to either.
 - Discovery results are not cached; each page view with a pending hostname
   performs the lookup again.
 - The template must be merged upstream and onboarded by the provider before any

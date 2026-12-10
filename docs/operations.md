@@ -386,9 +386,11 @@ removed before deletion) so the action is observable.
 
 ### Container build uploads
 
-Image-build upload intake, upload-backed deployment enqueue and the internal
-runner queue are disabled unless `PLANE_IMAGE_BUILDS=1`. While disabled, those
-requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`.
+Image-build upload intake, upload-backed deployment enqueue and runner claims
+are disabled unless `PLANE_IMAGE_BUILDS=1`. While disabled, those requests fail
+closed with `409 OF_IMAGE_BUILDS_DISABLED`; already claimed builds retain
+attempt-fenced access to heartbeat, state, context, logs, completion and
+terminal reports so they can finish or be canceled explicitly.
 `GET /api/v1/image-builds/settings` reports the same flag and the configured
 upload limits so the console and the CLI can show the disabled state before
 packing a context.
@@ -412,9 +414,11 @@ path is the attempt-fenced internal runner context endpoint described below.
 
 ### Image-build runner queue
 
-The pull-model runner endpoints live under `/api/internal/image-builds` and are
-also closed unless `PLANE_IMAGE_BUILDS=1`. They require a dedicated bearer
-credential; neither the admin token nor the git-runner token is accepted.
+The pull-model runner endpoints live under `/api/internal/image-builds` and
+require a dedicated bearer credential; neither the admin token nor the
+git-runner token is accepted. `POST /jobs/claim` is closed unless
+`PLANE_IMAGE_BUILDS=1`; the other attempt-fenced endpoints stay available for
+builds already leased when the flag is turned off.
 
 - `PLANE_BUILD_RUNNER_TOKEN` or `PLANE_BUILD_RUNNER_TOKEN_FILE`: scoped runner
   credential. When set it must be at least 32 characters and distinct from both
@@ -467,6 +471,22 @@ Monthly usage is derived from terminal build rows on every request, so it
 survives a plane restart and a lost replica. An over-quota enqueue returns
 `429 OF_BUILD_QUOTA_EXCEEDED` and names the limiting dimension.
 
+Cancellation and supersede are plane-side fences as well as runner signals.
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`
+returns `202`: a queued build becomes terminal `CANCELED` atomically, while a
+claimed build gets `cancel_requested_at` and the runner reports `CANCELED`
+after its next heartbeat. Enqueueing a newer build terminally supersedes older
+queued rows and makes an older claimed attempt's heartbeat return
+`supersedeRequested: true`; the runner reports `SUPERSEDED`. Completion
+re-checks both intents inside the activation transaction, so a canceled or
+superseded build cannot change `active_deployment_id` even if its runner
+reports success late. Cancellation after activation returns
+`409 OF_BUILD_TERMINAL`; rollback is the recovery path. If a signaled runner
+disappears, lease expiry terminates the attempt as `CANCELED` or `SUPERSEDED`.
+When the plane starts with `PLANE_IMAGE_BUILDS` off, and on later job sweeps,
+queued builds are terminally canceled and audited with system actor
+`image-builds-disabled`.
+
 Per-build sandbox limits are validated at startup. Each value may be lowered
 from the documented default but never raised:
 
@@ -513,6 +533,14 @@ the first-party registry lands.
 - `BUILD_RUNNER_WORKSPACE_ROOT` (default a private temporary directory):
   per-attempt workspace root. It must be a dedicated directory, never
   `/opt/openflare`, `/var/lib/openflare` or the Docker socket path.
+- `BUILD_RUNNER_DNS_SERVERS` (default a public IPv4/IPv6 resolver set):
+  comma-separated resolvers used as the build network's only DNS upstreams.
+  Loopback, private, CGNAT, ULA and metadata addresses are refused at startup.
+- `BUILD_RUNNER_DENY_CIDRS`: extra comma-separated CIDRs for plane, cell,
+  registry or host networks that the build network must also deny.
+- `BUILD_RUNNER_NETWORK_IMAGE`: explicit image for the idle network-policy
+  holder. It defaults to the running runner image, which carries the pinned
+  nftables userspace.
 - `BUILD_RUNNER_HEARTBEAT_INTERVAL_MS` (default `10000`): runner ceiling for
   the heartbeat cadence. The plane's claim value wins when it is shorter.
 - `BUILD_RUNNER_POLL_INTERVAL_MS` (default `2000`), and

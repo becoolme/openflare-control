@@ -18,6 +18,7 @@ import { RunnerError } from 'openflare-runner-core'
  *   Registers the function the runner calls after every successful plane
  *   heartbeat to renew a cache protection lease (§8.4), or null to clear
  *   it. Optional: executors without a cache never register anything.
+ * @property {{ directory: string, filename: string }} [dockerfile] local directory and relative filename the builder reads
  */
 
 /**

@@ -680,6 +680,12 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Deploy a container service',
       [`POST ${CONTAINER}/deployments`],
     ],
+    [
+      'containers.build.cancel',
+      'low',
+      'Cancel a container image build',
+      [`POST ${CONTAINER}/deployments/:deploymentId/cancel`],
+    ],
     ['containers.restart', 'low', 'Restart a container service', [`POST ${CONTAINER}/restart`]],
     [
       'containers.rollback',

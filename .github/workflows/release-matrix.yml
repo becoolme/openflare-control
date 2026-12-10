@@ -11,6 +11,24 @@ permissions:
   contents: read
 
 jobs:
+  # Real build-network egress matrix: Docker bridges, a NET_ADMIN holder and
+  # nftables, with fake metadata, plane-internal and public endpoints. This
+  # needs a privileged Linux Docker daemon, so it stays out of daily CI.
+  e2e-build-network:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+        with: { version: 9.15.3 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Real build-network egress matrix
+        env:
+          OF_BUILD_NETWORK_INTEGRATION: '1'
+        run: pnpm --filter openflare-build-runner exec node --test test/networkPolicy.integration.test.mjs
+
   # All-in-one compose e2e: the whole stack (control plane + cell) really
   # comes up via docker compose — cell-init bootstrap, cell pull, deploy,
   # and an ingress invoke through the real workerd image.
@@ -40,15 +58,15 @@ jobs:
       CONTRACT_MATRIX_COMPOSE_PROJECT: openflare-matrix-${{ github.run_id }}
       ACTIONS_CACHE_SERVICE_V2: 'true'
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - id: contract
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: becoolme/openflare
           path: openflare
           ref: ${{ steps.contract.outputs.sha }}
-      - uses: pnpm/action-setup@v5
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile

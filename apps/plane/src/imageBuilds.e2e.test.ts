@@ -16,6 +16,8 @@ import { testMetricsStore } from './metrics/testing.js'
 import { sampleImageBuildQueue } from './metrics/imageBuilds.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
+import { sweepStuckJobs } from './jobSweeper.js'
+import { jsonbTextByteLength } from './jsonbText.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -159,9 +161,8 @@ maybe('internal image-build runner queue e2e', () => {
     return res.body.data
   }
 
-  async function uploadAndEnqueue(name: string, source: Record<string, unknown> = {}) {
-    const created = await createContainer(name)
-    const bytes = contextBytes(name)
+  async function uploadContext(name: string, label = name) {
+    const bytes = contextBytes(label)
     const sha256 = createHash('sha256').update(bytes).digest('hex')
     const uploadResponse = await app.request(`${base}/${name}/uploads`, {
       method: 'POST',
@@ -169,10 +170,37 @@ maybe('internal image-build runner queue e2e', () => {
       body: bytes as unknown as BodyInit,
     })
     expect(uploadResponse.status).toBe(201)
-    const upload = (await uploadResponse.json()).data
+    return { bytes, sha256, upload: (await uploadResponse.json()).data as { uploadId: string } }
+  }
+
+  async function createFromUpload(
+    name: string,
+    source: Record<string, unknown> = {},
+    body: Record<string, unknown> = {}
+  ) {
+    const context = await uploadContext(name)
+    const created = await call(app, 'POST', `${base}`, {
+      name,
+      source: {
+        upload: context.upload.uploadId,
+        dockerfile: 'Dockerfile',
+        strategy: 'dockerfile',
+        ...source,
+      },
+      ports: [{ name: 'http', containerPort: 8080 }],
+      instance: 'basic',
+      ...body,
+    })
+    expect(created.status).toBe(201)
+    if (created.body.data.container) createdContainers.push(created.body.data.container.containerId)
+    return { ...context, created }
+  }
+
+  async function enqueueBuildForContainer(name: string, source: Record<string, unknown> = {}) {
+    const context = await uploadContext(name, `${name}-${randomBytes(4).toString('hex')}`)
     const deployed = await call(app, 'POST', `${base}/${name}/deployments`, {
       source: {
-        upload: upload.uploadId,
+        upload: context.upload.uploadId,
         dockerfile: 'docker/Dockerfile.web',
         target: 'production',
         buildArgs: { NODE_ENV: 'production' },
@@ -182,13 +210,25 @@ maybe('internal image-build runner queue e2e', () => {
     })
     expect(deployed.status).toBe(202)
     return {
-      created,
-      bytes,
-      sha256,
-      upload,
+      bytes: context.bytes,
+      sha256: context.sha256,
+      upload: context.upload,
       deployment: deployed.body.data.deployment,
       build: deployed.body.data.build,
     }
+  }
+
+  async function uploadAndEnqueue(name: string, source: Record<string, unknown> = {}) {
+    const created = await createContainer(name)
+    return { created, ...(await enqueueBuildForContainer(name, source)) }
+  }
+
+  async function cancelDeployment(
+    name: string,
+    deploymentId: string,
+    target: ReturnType<typeof createApp> = app
+  ) {
+    return call(target, 'POST', `${base}/${name}/deployments/${deploymentId}/cancel`)
   }
 
   function attemptHeaders(job: { attempt: number }, runnerId = 'runner-one') {
@@ -376,8 +416,8 @@ maybe('internal image-build runner queue e2e', () => {
       },
       disabledApp
     )
-    expect(disabledComplete.status).toBe(409)
-    expect(disabledComplete.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
+    expect(disabledComplete.status).toBe(404)
+    expect(disabledComplete.body.error.code).toBe('OF_BUILD_NOT_FOUND')
 
     // Existing digest image deployments do not depend on the build flag.
     const imageOnly = await createContainer(`image-only-${suffix}`.slice(0, 63), disabledApp)
@@ -406,6 +446,33 @@ maybe('internal image-build runner queue e2e', () => {
       runner_id: null,
       lease_expires_at: null,
     })
+  })
+
+  it('allows an already claimed build to finish while the feature flag is off', async () => {
+    const fixture = await uploadAndEnqueue('disabled-finish')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    for (const state of ['BUILDING', 'PUSHING']) {
+      const transition = await runnerCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${job.buildId}/state`,
+        { runnerId: 'runner-one', attempt: job.attempt, state },
+        disabledApp
+      )
+      expect(transition.status).toBe(200)
+    }
+    const completed = await complete(job, 'disabled-finish', {}, disabledApp)
+    expect(completed.status).toBe(200)
+    expect(completed.body.data).toMatchObject({
+      job: { buildId: job.buildId, status: 'SUCCEEDED' },
+      deploymentId: fixture.deployment.deploymentId,
+    })
+    const activated = await pool.query(
+      'select active_deployment_id from plane_containers where container_id=$1',
+      [fixture.created.container.containerId]
+    )
+    expect(activated.rows[0].active_deployment_id).toBe(fixture.deployment.deploymentId)
   })
 
   it('claims, prepares, builds, pushes, streams verified context, redacts logs and fails without replacing the active deployment', async () => {
@@ -775,6 +842,225 @@ maybe('internal image-build runner queue e2e', () => {
     expect(await publicationStats()).toEqual({ count: before.count + 1, max_revision: revision })
   })
 
+  it('creates a container from an upload and activates it after the first fake-runner completion', async () => {
+    const name = 'create-from-upload'
+    const before = await publicationStats()
+    const { sha256, created } = await createFromUpload(
+      name,
+      {},
+      {
+        env: [{ name: 'MODE', value: 'production' }],
+        domains: [{ hostname: `${name}.example.test`, portName: 'http' }],
+      }
+    )
+
+    const container = created.body.data.container
+    expect(container).toMatchObject({
+      name,
+      status: 'BUILDING',
+      activeDeploymentId: null,
+      spec: null,
+    })
+    expect(container.hostnames.map((host: any) => host.hostname)).toEqual([`${name}.example.test`])
+    expect(created.body.data.deployment).toMatchObject({
+      active: false,
+      status: 'BUILDING',
+      source: 'upload',
+      sourceRef: sha256,
+      buildId: created.body.data.build.buildId,
+      spec: null,
+    })
+    expect(created.body.data.build).toMatchObject({
+      status: 'QUEUED',
+      strategy: 'dockerfile',
+      sourceKind: 'upload',
+      sourceRef: sha256,
+      dockerfilePath: 'Dockerfile',
+    })
+    expect(created.body.data.revision).toBeNull()
+    // The cell never receives a container before its first build succeeds.
+    expect(await publicationStats()).toEqual(before)
+
+    const storedBefore = await pool.query(
+      `select c.status as container_status, c.active_deployment_id,
+              d.status as deployment_status, d.spec, b.status as build_status
+         from plane_containers c
+         join plane_container_deployments d on d.container_id=c.container_id
+         join plane_image_builds b on b.deployment_id=d.deployment_id
+        where c.container_id=$1`,
+      [container.containerId]
+    )
+    expect(storedBefore.rows[0]).toMatchObject({
+      container_status: 'BUILDING',
+      active_deployment_id: null,
+      deployment_status: 'BUILDING',
+      build_status: 'QUEUED',
+    })
+    expect(storedBefore.rows[0].spec).toMatchObject({
+      env: [{ name: 'MODE', value: 'production' }],
+      ports: [{ name: 'http', containerPort: 8080, protocol: 'http' }],
+    })
+
+    const createAudit = await pool.query(
+      `select details from plane_audit_events
+        where action='container.create' and resource_id=$1`,
+      [container.containerId]
+    )
+    expect(createAudit.rowCount).toBe(1)
+    expect(createAudit.rows[0].details).toMatchObject({
+      name,
+      source: 'upload',
+      sourceRef: sha256,
+      deploymentId: created.body.data.deployment.deploymentId,
+      buildId: created.body.data.build.buildId,
+    })
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(created.body.data.build.buildId)
+    expect(job.containerName).toBe(name)
+
+    const completed = await complete(job, name)
+    expect(completed.status).toBe(200)
+    const digestRef = `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`
+    expect(completed.body.data).toMatchObject({
+      deploymentId: created.body.data.deployment.deploymentId,
+      digest: IMAGE_DIGEST,
+      replayed: false,
+    })
+
+    const view = await call(app, 'GET', `${base}/${name}`)
+    expect(view.status).toBe(200)
+    expect(view.body.data.container).toMatchObject({
+      name,
+      status: 'ACTIVE',
+      activeDeploymentId: created.body.data.deployment.deploymentId,
+      spec: {
+        image: `${REGISTRY}/${team}/${name}:build-${job.buildId}`,
+        imageDigest: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+        env: [{ name: 'MODE', value: 'production' }],
+      },
+    })
+    const published = await latestStandaloneContainer(name)
+    expect(published.container).toMatchObject({ name, image: digestRef })
+    expect(published.revision).toBeGreaterThan(before.max_revision)
+  })
+
+  it('leaves a failed first create-from-upload build ERROR, unrendered and retryable', async () => {
+    const name = 'create-from-upload-retry'
+    const before = await publicationStats()
+    const { created } = await createFromUpload(name)
+    const firstDeploymentId = created.body.data.deployment.deploymentId
+
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    const building = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      { runnerId: 'runner-one', attempt: job.attempt, state: 'BUILDING' }
+    )
+    expect(building.status).toBe(200)
+    const logged = await runnerCall(
+      'PUT',
+      `/api/internal/image-builds/jobs/${job.buildId}/logs/build`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        stdout: 'first build output',
+        stderr: '',
+        truncated: false,
+      }
+    )
+    expect(logged.status).toBe(200)
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'first build failed',
+    })
+    expect(failed.status).toBe(200)
+
+    const failedView = await call(app, 'GET', `${base}/${name}`)
+    expect(failedView.body.data.container).toMatchObject({
+      status: 'ERROR',
+      activeDeploymentId: null,
+      spec: null,
+    })
+    const deployments = await call(app, 'GET', `${base}/${name}/deployments`)
+    expect(deployments.body.data.deployments[0]).toMatchObject({
+      deploymentId: firstDeploymentId,
+      status: 'FAILED',
+      source: 'upload',
+      spec: null,
+      error: { code: 'BUILD_FAILED', message: 'first build failed' },
+    })
+    const logs = await call(app, 'GET', `${base}/${name}/deployments/${firstDeploymentId}/logs`)
+    expect(logs.status).toBe(200)
+    expect(logs.body.data.logs).toMatchObject([{ stage: 'build', attempt: job.attempt }])
+    // Failed first builds are not published, so the cell has no container.
+    expect(await publicationStats()).toEqual(before)
+    expect((await latestStandaloneContainer(name)).container).toBeUndefined()
+
+    // A later deployment retries the build with the reserved create spec.
+    const retryContext = await uploadContext(name, `${name}-retry`)
+    const retried = await call(app, 'POST', `${base}/${name}/deployments`, {
+      source: { upload: retryContext.upload.uploadId, strategy: 'dockerfile' },
+    })
+    expect(retried.status).toBe(202)
+    expect(retried.body.data.container.activeDeploymentId).toBeNull()
+    const retryClaim = await claim()
+    const retryJob = retryClaim.body.data.job
+    expect(retryJob.buildId).toBe(retried.body.data.build.buildId)
+    const retryCompleted = await complete(retryJob, name)
+    expect(retryCompleted.status).toBe(200)
+
+    const active = await call(app, 'GET', `${base}/${name}`)
+    expect(active.body.data.container).toMatchObject({
+      status: 'ACTIVE',
+      activeDeploymentId: retried.body.data.deployment.deploymentId,
+      spec: {
+        imageDigest: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+        env: [],
+      },
+    })
+    const published = await latestStandaloneContainer(name)
+    expect(published.container).toMatchObject({
+      name,
+      image: `${REGISTRY}/${team}/${name}@${IMAGE_DIGEST}`,
+    })
+  })
+
+  it('deletes a container whose first create-from-upload build failed', async () => {
+    const name = 'create-from-upload-delete'
+    const before = await publicationStats()
+    const { created } = await createFromUpload(name)
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'cannot build',
+    })
+    expect(failed.status).toBe(200)
+    expect(await publicationStats()).toEqual(before)
+
+    const deleted = await call(app, 'DELETE', `${base}/${name}`)
+    expect(deleted.status).toBe(200)
+    const stored = await pool.query(
+      'select status, deleted_at, active_deployment_id from plane_containers where container_id=$1',
+      [created.body.data.container.containerId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      status: 'DELETED',
+      active_deployment_id: null,
+    })
+    expect(stored.rows[0].deleted_at).not.toBeNull()
+    const missing = await call(app, 'GET', `${base}/${name}`)
+    expect(missing.status).toBe(404)
+  })
+
   it('uses the injected manifest verifier and does not call it for an exact successful retry', async () => {
     const name = 'complete-verifier-injection'
     let calls = 0
@@ -1001,6 +1287,369 @@ maybe('internal image-build runner queue e2e', () => {
     expect(buildRowsAfter.rows[0].count).toBe(1)
   })
 
+  it('cancels a queued build atomically without changing the active deployment', async () => {
+    const fixture = await uploadAndEnqueue('cancel-queued')
+    const activeBefore = fixture.created.container.activeDeploymentId
+    const canceled = await cancelDeployment('cancel-queued', fixture.deployment.deploymentId)
+    expect(canceled.status).toBe(202)
+    expect(canceled.body.data).toMatchObject({
+      outcome: 'CANCELED',
+      deployment: {
+        deploymentId: fixture.deployment.deploymentId,
+        status: 'CANCELED',
+        active: false,
+      },
+      build: {
+        buildId: fixture.build.buildId,
+        status: 'CANCELED',
+        cancelRequested: true,
+      },
+    })
+
+    const stored = await pool.query(
+      `select b.status as build_status, b.cancel_requested_at,
+              d.status as deployment_status, c.active_deployment_id
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [fixture.build.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      build_status: 'CANCELED',
+      deployment_status: 'CANCELED',
+      active_deployment_id: activeBefore,
+    })
+    expect(stored.rows[0].cancel_requested_at).not.toBeNull()
+
+    const audit = await pool.query(
+      `select actor_kind, actor_id, action, resource_kind, resource_id, outcome, details
+         from plane_audit_events
+        where action='container.build.cancel' and resource_id=$1
+        order by id desc limit 1`,
+      [fixture.build.buildId]
+    )
+    expect(audit.rows[0]).toMatchObject({
+      actor_kind: 'admin',
+      actor_id: 'master',
+      action: 'container.build.cancel',
+      resource_kind: 'container.build',
+      resource_id: fixture.build.buildId,
+      outcome: 'success',
+    })
+    expect(audit.rows[0].details).toMatchObject({
+      deploymentId: fixture.deployment.deploymentId,
+      buildId: fixture.build.buildId,
+      outcome: 'CANCELED',
+      sha256: fixture.sha256,
+    })
+
+    const repeated = await cancelDeployment('cancel-queued', fixture.deployment.deploymentId)
+    expect(repeated.status).toBe(409)
+    expect(repeated.body.error.code).toBe('OF_BUILD_TERMINAL')
+  })
+
+  it('signals cancellation to a running build, blocks activation and accepts the runner cancellation terminal report while disabled', async () => {
+    const fixture = await uploadAndEnqueue('cancel-running')
+    const activeBefore = fixture.created.container.activeDeploymentId
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    const building = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      { runnerId: 'runner-one', attempt: job.attempt, state: 'BUILDING' }
+    )
+    expect(building.status).toBe(200)
+
+    const canceled = await cancelDeployment(
+      'cancel-running',
+      fixture.deployment.deploymentId,
+      disabledApp
+    )
+    expect(canceled.status).toBe(202)
+    expect(canceled.body.data).toMatchObject({
+      outcome: 'CANCEL_REQUESTED',
+      deployment: { status: 'BUILDING' },
+      build: { status: 'BUILDING', cancelRequested: true },
+    })
+
+    const heartbeat = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/heartbeat`,
+      { runnerId: 'runner-one', attempt: job.attempt },
+      disabledApp
+    )
+    expect(heartbeat.status).toBe(200)
+    expect(heartbeat.body.data.job).toMatchObject({
+      cancelRequested: true,
+      supersedeRequested: false,
+    })
+
+    const completed = await complete(job, 'cancel-running', {}, disabledApp)
+    expect(completed.status).toBe(409)
+    expect(completed.body.error.code).toBe('OF_BUILD_CANCEL_REQUESTED')
+    const duringCancel = await pool.query(
+      'select active_deployment_id from plane_containers where container_id=$1',
+      [fixture.created.container.containerId]
+    )
+    expect(duringCancel.rows[0].active_deployment_id).toBe(activeBefore)
+
+    const terminal = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/fail`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        errorCode: 'CANCELED',
+        errorMessage: 'canceled by operator',
+      },
+      disabledApp
+    )
+    expect(terminal.status).toBe(200)
+    expect(terminal.body.data.job.status).toBe('CANCELED')
+    const stored = await pool.query(
+      `select b.status as build_status, d.status as deployment_status, c.active_deployment_id
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [job.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      build_status: 'CANCELED',
+      deployment_status: 'CANCELED',
+      active_deployment_id: activeBefore,
+    })
+  })
+
+  it('rejects cancellation after activation committed', async () => {
+    const fixture = await uploadAndEnqueue('cancel-after-active')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    for (const state of ['BUILDING', 'PUSHING']) {
+      const transition = await runnerCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${job.buildId}/state`,
+        { runnerId: 'runner-one', attempt: job.attempt, state }
+      )
+      expect(transition.status).toBe(200)
+    }
+    const completed = await complete(job, 'cancel-after-active')
+    expect(completed.status).toBe(200)
+
+    const canceled = await cancelDeployment('cancel-after-active', fixture.deployment.deploymentId)
+    expect(canceled.status).toBe(409)
+    expect(canceled.body.error.code).toBe('OF_BUILD_TERMINAL')
+    expect(canceled.body.error.message).toContain('activation already committed')
+  })
+
+  it('orders concurrent replacement enqueues by insertion sequence', async () => {
+    const name = 'supersede-concurrent'
+    const created = await createContainer(name)
+    const [left, right] = await Promise.all([
+      enqueueBuildForContainer(name),
+      enqueueBuildForContainer(name),
+    ])
+    expect(left.build.buildId).not.toBe(right.build.buildId)
+    const rows = await pool.query(
+      `select build_id, status, enqueue_seq
+         from plane_image_builds
+        where container_id=$1
+        order by enqueue_seq`,
+      [created.container.containerId]
+    )
+    expect(rows.rows).toHaveLength(2)
+    expect(rows.rows.map((row) => row.build_id).sort()).toEqual(
+      [left.build.buildId, right.build.buildId].sort()
+    )
+    expect(rows.rows[0].status).toBe('SUPERSEDED')
+    expect(rows.rows[1].status).toBe('QUEUED')
+  })
+
+  it('supersedes a running build, blocks its activation and lets the replacement activate', async () => {
+    const first = await uploadAndEnqueue('supersede-running')
+    const activeBefore = first.created.container.activeDeploymentId
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(first.build.buildId)
+    const building = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      { runnerId: 'runner-one', attempt: job.attempt, state: 'BUILDING' }
+    )
+    expect(building.status).toBe(200)
+
+    const replacement = await enqueueBuildForContainer('supersede-running')
+    expect(replacement.build.buildId).not.toBe(job.buildId)
+    const heartbeat = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/heartbeat`,
+      { runnerId: 'runner-one', attempt: job.attempt }
+    )
+    expect(heartbeat.status).toBe(200)
+    expect(heartbeat.body.data.job).toMatchObject({
+      cancelRequested: false,
+      supersedeRequested: true,
+    })
+
+    const staleComplete = await complete(job, 'supersede-running')
+    expect(staleComplete.status).toBe(409)
+    expect(staleComplete.body.error.code).toBe('OF_BUILD_SUPERSEDED')
+    const beforeTerminal = await pool.query(
+      'select active_deployment_id from plane_containers where container_id=$1',
+      [first.created.container.containerId]
+    )
+    expect(beforeTerminal.rows[0].active_deployment_id).toBe(activeBefore)
+
+    const terminal = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/fail`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        errorCode: 'SUPERSEDED',
+        errorMessage: 'build superseded by a newer build',
+      }
+    )
+    expect(terminal.status).toBe(200)
+    expect(terminal.body.data.job.status).toBe('SUPERSEDED')
+    const oldRows = await pool.query(
+      `select d.status as deployment_status, c.active_deployment_id
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [job.buildId]
+    )
+    expect(oldRows.rows[0]).toMatchObject({
+      deployment_status: 'SUPERSEDED',
+      active_deployment_id: activeBefore,
+    })
+
+    const replacementClaim = await claim()
+    expect(replacementClaim.status).toBe(200)
+    const replacementJob = replacementClaim.body.data.job
+    expect(replacementJob.buildId).toBe(replacement.build.buildId)
+    for (const state of ['BUILDING', 'PUSHING']) {
+      const transition = await runnerCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${replacementJob.buildId}/state`,
+        { runnerId: 'runner-one', attempt: replacementJob.attempt, state }
+      )
+      expect(transition.status).toBe(200)
+    }
+    const replacementComplete = await complete(replacementJob, 'supersede-running')
+    expect(replacementComplete.status).toBe(200)
+    const activated = await pool.query(
+      'select active_deployment_id from plane_containers where container_id=$1',
+      [first.created.container.containerId]
+    )
+    expect(activated.rows[0].active_deployment_id).toBe(replacement.deployment.deploymentId)
+  })
+
+  it('never activates a superseded queued build when a stale runner reports complete', async () => {
+    const first = await uploadAndEnqueue('supersede-queued')
+    const activeBefore = first.created.container.activeDeploymentId
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(first.build.buildId)
+    await pool.query(
+      `update plane_image_builds
+          set lease_expires_at=now()-interval '1 millisecond'
+        where build_id=$1`,
+      [job.buildId]
+    )
+    const expired = await expireImageBuildLeases(pool)
+    expect(expired.requeuedBuildIds).toEqual([job.buildId])
+
+    await enqueueBuildForContainer('supersede-queued')
+    const superseded = await pool.query('select status from plane_image_builds where build_id=$1', [
+      job.buildId,
+    ])
+    expect(superseded.rows[0].status).toBe('SUPERSEDED')
+
+    const staleComplete = await complete(job, 'supersede-queued')
+    expect(staleComplete.status).toBe(409)
+    expect(staleComplete.body.error.code).toBe('OF_BUILD_ATTEMPT_FENCED')
+    const stored = await pool.query(
+      `select c.active_deployment_id, d.status as deployment_status
+         from plane_containers c
+         join plane_container_deployments d on d.deployment_id=$2
+        where c.container_id=$1`,
+      [first.created.container.containerId, first.deployment.deploymentId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      active_deployment_id: activeBefore,
+      deployment_status: 'SUPERSEDED',
+    })
+  })
+
+  it('cancels queued builds when the image-build flag is disabled and keeps claims closed', async () => {
+    const fixture = await uploadAndEnqueue('disable-cancels-queued')
+    const activeBefore = fixture.created.container.activeDeploymentId
+    const swept = await sweepStuckJobs(pool, { imageBuildsEnabled: false })
+    expect(swept.imageBuilds.canceledBuildIds).toContain(fixture.build.buildId)
+
+    const stored = await pool.query(
+      `select b.status as build_status, d.status as deployment_status, c.active_deployment_id
+         from plane_image_builds b
+         join plane_container_deployments d on d.build_id=b.build_id
+         join plane_containers c on c.container_id=b.container_id
+        where b.build_id=$1`,
+      [fixture.build.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      build_status: 'CANCELED',
+      deployment_status: 'CANCELED',
+      active_deployment_id: activeBefore,
+    })
+    const audit = await pool.query(
+      `select actor_kind, actor_id, action, resource_id, details
+         from plane_audit_events
+        where action='container.build.cancel' and resource_id=$1
+        order by id desc limit 1`,
+      [fixture.build.buildId]
+    )
+    expect(audit.rows[0]).toMatchObject({
+      actor_kind: 'system',
+      actor_id: 'image-builds-disabled',
+      action: 'container.build.cancel',
+      resource_id: fixture.build.buildId,
+    })
+    expect(audit.rows[0].details).toMatchObject({
+      outcome: 'CANCELED',
+      reason: 'image-builds-disabled',
+    })
+
+    const disabled = await claim(disabledApp)
+    expect(disabled.status).toBe(409)
+    expect(disabled.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
+  })
+
+  it('rejects unrequested runner cancellation and supersede terminal reports', async () => {
+    const fixture = await uploadAndEnqueue('unrequested-terminal')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    for (const [errorCode, planeCode] of [
+      ['CANCELED', 'OF_BUILD_CANCEL_NOT_REQUESTED'],
+      ['SUPERSEDED', 'OF_BUILD_SUPERSEDE_NOT_REQUESTED'],
+    ] as const) {
+      const report = await runnerCall(
+        'POST',
+        `/api/internal/image-builds/jobs/${job.buildId}/fail`,
+        {
+          runnerId: 'runner-one',
+          attempt: job.attempt,
+          errorCode,
+        }
+      )
+      expect(report.status).toBe(409)
+      expect(report.body.error.code).toBe(planeCode)
+    }
+  })
+
   it('uses SKIP LOCKED so concurrent runners cannot claim the same attempt', async () => {
     const first = await uploadAndEnqueue('concurrent-claim-a')
     const second = await uploadAndEnqueue('concurrent-claim-b')
@@ -1045,20 +1694,24 @@ maybe('internal image-build runner queue e2e', () => {
       for (const res of claims) expect(res.status).toBe(200)
       const won = claims.map((res) => res.body.data.job).filter(Boolean)
       expect(won).toHaveLength(1)
-      expect(won[0].buildId).toBe(first.build.buildId)
+      // Concurrent scans skip a row another runner is reading, so either build
+      // can take the single slot; the cap, not the order, is what holds here.
+      const ids = [first.build.buildId, second.build.buildId]
+      expect(ids).toContain(won[0].buildId)
+      const queuedId = ids.find((id) => id !== won[0].buildId)
 
-      // The second build stays queued until the running one finishes or the
+      // The other build stays queued until the running one finishes or the
       // team gets another slot; it is not failed or leased.
       const waiting = await pool.query(
         'select status, runner_id, attempt_count from plane_image_builds where build_id=$1',
-        [second.build.buildId]
+        [queuedId]
       )
       expect(waiting.rows[0]).toMatchObject({ status: 'QUEUED', runner_id: null, attempt_count: 0 })
 
       await setConcurrency(2)
       const next = await claim(app, 'runner-d')
       expect(next.status).toBe(200)
-      expect(next.body.data.job?.buildId).toBe(second.build.buildId)
+      expect(next.body.data.job?.buildId).toBe(queuedId)
     } finally {
       await setConcurrency(null)
     }
@@ -1410,6 +2063,87 @@ maybe('internal image-build runner queue e2e', () => {
     expect(stored.rows[0].stdout).not.toContain(PUSH_PASSWORD)
     expect(stored.rows[0].stdout).not.toContain(encoded)
     expect(stored.rows[0].stdout).toContain('[redacted]')
+  })
+
+  it('re-derives attempt redaction material on a plane instance that did not serve the claim', async () => {
+    await uploadAndEnqueue('replica-redaction')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    // A separate app instance shares the database and the configured keys but
+    // none of the first process's memory, like a restarted pod or a second
+    // replica serving the runner's next request.
+    const replica = makeApp(true)
+    const logged = await runnerCall(
+      'PUT',
+      `/api/internal/image-builds/jobs/${job.buildId}/logs/prepare`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        stdout: `registry login ${PUSH_USER} ${PUSH_PASSWORD}`,
+        stderr: 'prepare output',
+        truncated: false,
+      },
+      replica
+    )
+    expect(logged.status).toBe(200)
+    const stored = await pool.query(
+      'select stdout, stderr from plane_build_stage_logs where build_id=$1 and attempt=$2 and stage=$3',
+      [job.buildId, job.attempt, 'prepare']
+    )
+    expect(stored.rows[0].stdout).not.toContain(PUSH_PASSWORD)
+    expect(stored.rows[0].stdout).not.toContain(PUSH_USER)
+    expect(stored.rows[0].stdout).toContain('[redacted]')
+  })
+
+  it('rejects metadata by its jsonb column size before the database constraint', async () => {
+    await uploadAndEnqueue('metadata-limit')
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    // Compact JSON stays under the documented limit, but jsonb's text form
+    // adds a space after each separator and crosses it. The old check let this
+    // reach the column CHECK and answer 500.
+    const metadata = {
+      blobs: Array.from({ length: 50 }, () =>
+        Array.from({ length: 50 }, () => Array.from({ length: 2 }, () => 0))
+      ),
+    }
+    const encoded = JSON.stringify(metadata)
+    const columnBytes = Number(
+      (await pool.query('select octet_length($1::jsonb::text) as n', [encoded])).rows[0].n
+    )
+    expect(Buffer.byteLength(encoded, 'utf8')).toBeLessThan(16 * 1024)
+    expect(columnBytes).toBeGreaterThan(16 * 1024)
+    expect(jsonbTextByteLength(metadata)).toBe(columnBytes)
+
+    const rejectedState = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      { runnerId: 'runner-one', attempt: job.attempt, state: 'PREPARING', metadata }
+    )
+    expect(rejectedState.status).toBe(400)
+    expect(rejectedState.body.error.message).toContain('16 KiB')
+
+    const rejectedFail = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/fail`,
+      { runnerId: 'runner-one', attempt: job.attempt, errorCode: 'BUILD_FAILED', metadata }
+    )
+    expect(rejectedFail.status).toBe(400)
+    const stored = await pool.query('select status from plane_image_builds where build_id=$1', [
+      job.buildId,
+    ])
+    expect(stored.rows[0].status).toBe('PREPARING')
+
+    // A bounded failure report still commits; the rejection was not a 500 that
+    // left the attempt waiting for lease expiry.
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      metadata: { note: 'small enough' },
+    })
+    expect(failed.status).toBe(200)
+    expect(failed.body.data.job.status).toBe('FAILED')
   })
 
   it('rejects a transition that skips the build stage', async () => {

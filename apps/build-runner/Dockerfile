@@ -25,13 +25,17 @@ WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/runner-core/package.json packages/runner-core/
+COPY packages/app-build/package.json packages/app-build/
 COPY packages/build-cache/package.json packages/build-cache/
 COPY apps/build-runner/package.json apps/build-runner/
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY packages/runner-core packages/runner-core
+COPY packages/app-build packages/app-build
 COPY packages/build-cache packages/build-cache
 COPY apps/build-runner apps/build-runner
-RUN pnpm --filter openflare-build-cache build && pnpm --filter openflare-build-runner deploy --prod /deploy
+# app-build and build-cache ship compiled JavaScript; build them before the portable deploy copy.
+RUN pnpm --filter openflare-app-build build && pnpm --filter openflare-build-cache build
+RUN pnpm --filter openflare-build-runner deploy --prod /deploy
 
 FROM ${NODE_IMAGE}
 ARG OPENFLARE_VERSION=dev
@@ -45,13 +49,16 @@ LABEL org.opencontainers.image.title="openflare-build-runner" \
 
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates; \
+    apt-get install -y --no-install-recommends ca-certificates nftables; \
     rm -rf /var/lib/apt/lists/*; \
-    test -s /etc/ssl/certs/ca-certificates.crt
+    test -s /etc/ssl/certs/ca-certificates.crt; \
+    test -x /usr/sbin/nft
 
 # Only the clients are needed here; the daemon itself is the immutable rootless
 # BuildKit image started per build by the executor. buildctl must come from the
 # same digest-pinned image as that daemon so client and server cannot drift.
+# nftables is not a build client: the runner also starts this image as the idle
+# build-network holder and installs the egress policy in its namespace.
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl
 

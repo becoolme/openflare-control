@@ -17,6 +17,7 @@ import { DirBrowserRunArtifactStore } from './browserRunArtifacts.js'
 import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
+import { cancelQueuedImageBuilds } from './imageBuilds.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
@@ -554,6 +555,15 @@ const app = createApp({
   advisories,
 })
 
+if (!imageBuilds.enabled) {
+  const canceled = await cancelQueuedImageBuilds(pool, { metrics })
+  if (canceled.canceledBuildIds.length > 0) {
+    structuredLog('image builds disabled; canceled queued builds', {
+      canceled: canceled.canceledBuildIds.length,
+    })
+  }
+}
+
 console.log(`openflare-plane listening on :${port}`)
 console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`)
 console.log(
@@ -785,6 +795,7 @@ if (containerMigrationReconcileMs > 0) {
 const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS)
 const jobSweeper = startJobSweeper({
   pool,
+  imageBuildsEnabled: imageBuilds.enabled,
   metrics,
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   log: (msg) => logPlaneEvent('info', msg),

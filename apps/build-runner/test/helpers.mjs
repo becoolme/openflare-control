@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { IMAGE_BUILD_STAGE_LOG_BYTES } from 'openflare-runner-core'
 
 export const RUNNER_ID = 'build-runner-test'
@@ -118,7 +121,7 @@ export class FakePlaneClient {
     this.transitions = []
     /** @type {{ buildId: string, stage: string, data: Record<string, unknown> }[]} */
     this.stageLogs = []
-    /** @type {{ buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string, effectiveDockerfile: string } }[]} */
+    /** @type {{ buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string } }[]} */
     this.completions = []
     /** @type {{ buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> } }[]} */
     this.failures = []
@@ -213,7 +216,7 @@ export class FakePlaneClient {
   /**
    * @param {string} buildId
    * @param {string} runnerId
-   * @param {{ attempt: number, digest: string, image: string, effectiveDockerfile: string }} completion
+   * @param {{ attempt: number, digest: string, image: string }} completion
    */
   async completeBuild(buildId, runnerId, completion) {
     this.completions.push({ buildId, runnerId, completion })
@@ -233,23 +236,45 @@ export class FakePlaneClient {
 }
 
 export class FakeWorkspaceManager {
-  constructor() {
+  /**
+   * @param {{ files?: Record<string, string> }} [options] context files written
+   *   into every workspace. Defaults to one readable Dockerfile so the runner's
+   *   build-time strategy resolution succeeds.
+   */
+  constructor(options = {}) {
     /** @type {string[]} */
     this.created = []
     /** @type {string[]} */
     this.cleaned = []
+    this.files = options.files ?? { Dockerfile: 'FROM scratch\n' }
+    /** @type {string[]} */
+    this.roots = []
   }
 
   /** @param {string} id */
   async create(id) {
     this.created.push(id)
+    const rootDir = await mkdtemp(join(tmpdir(), 'ofbr-workspace-'))
+    const repoDir = join(rootDir, 'repo')
+    const artifactDir = join(rootDir, 'artifact')
+    const homeDir = join(rootDir, 'home')
+    for (const directory of [repoDir, artifactDir, homeDir]) {
+      await mkdir(directory, { recursive: true })
+    }
+    for (const [path, content] of Object.entries(this.files)) {
+      const target = join(repoDir, path)
+      await mkdir(dirname(target), { recursive: true })
+      await writeFile(target, content)
+    }
+    this.roots.push(rootDir)
     return {
-      rootDir: `/tmp/fake-build-workspace/${id}`,
-      repoDir: `/tmp/fake-build-workspace/${id}/repo`,
-      artifactDir: `/tmp/fake-build-workspace/${id}/artifact`,
-      homeDir: `/tmp/fake-build-workspace/${id}/home`,
+      rootDir,
+      repoDir,
+      artifactDir,
+      homeDir,
       cleanup: async () => {
         this.cleaned.push(id)
+        await rm(rootDir, { recursive: true, force: true })
       },
     }
   }

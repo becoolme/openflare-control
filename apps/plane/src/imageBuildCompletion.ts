@@ -30,6 +30,7 @@ import {
   insertBuildEvent,
   lockImageBuildRow,
   normalizeImageBuildRegistryCredentials,
+  supersedeRequested,
   type ImageBuildAttemptView,
   type ImageBuildMutationInput,
   type ImageBuildReadCredentialProvider,
@@ -390,6 +391,20 @@ async function activateImageBuild(
       const replay = await completedResult(client, input, reference)
       if (replay) return replay
       assertImageBuildAttemptOwnership(lockedBuild, input.runnerId, input.attempt)
+      if (lockedBuild.cancel_requested_at != null) {
+        throw new OfControlError(
+          409,
+          'Build cancellation was requested before activation',
+          'OF_BUILD_CANCEL_REQUESTED'
+        )
+      }
+      if (await supersedeRequested(client, lockedBuild)) {
+        throw new OfControlError(
+          409,
+          'Build was superseded before activation',
+          'OF_BUILD_SUPERSEDED'
+        )
+      }
       const build = lockedBuild
       const containerRows = await client.query(
         `select c.container_id, c.active_deployment_id, c.deleted_at,

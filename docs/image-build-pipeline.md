@@ -278,7 +278,19 @@ grace period to finish, and otherwise calls `release`: the attempt returns
 to `QUEUED` under the same budget (releasing the final attempt fails it with
 `BUILD_LEASE_EXPIRED`), so a routine restart never fails a user's build. If
 the release cannot reach the plane, the lease expires and requeues from
-there instead.
+there instead. The terminal report endpoint accepts `CANCELED` only when
+`cancel_requested_at` is set and `SUPERSEDED` only when a newer build exists
+for the same app; an unrequested cancellation or supersede report is a typed
+`409`, not a terminal state the runner can invent.
+
+Stage logs, state reports and failures are redacted with the attempt's build
+secrets and registry push credentials. That material is re-derived from
+durable state on each report — the sealed build environment is read from the
+container row and the push credentials are requested with the same claim
+inputs — so a restarted plane or another replica redacts the attempt the same
+way. Once the registry credential issuer exists it must persist a resolvable
+reference per attempt, because a re-issued credential is not necessarily the
+value the claim delivered.
 
 ### 4.4 Completion and activation
 
@@ -289,10 +301,15 @@ there instead.
 2. Resolves the manifest with the team's read credential and requires the
    reported digest to match the manifest digest. A missing manifest, a tag that
    moved, or an authentication failure is a failed build, not a success.
-3. In one transaction, writes the digest spec, marks the deployment `ACTIVE`,
-   points `plane_containers.active_deployment_id` at it, records the audit event
-   and publishes the cell revision.
-4. Leaves the previous active deployment untouched if any step fails. The
+3. Inside the activation transaction, after the idempotent-replay and attempt
+   fencing checks, refuses activation when cancellation was requested or a
+   newer build exists. That check is serialized with the user-cancel and
+   enqueue transactions by the per-container lock, so a concurrent
+   cancel/supersede cannot race the activation commit.
+4. In the same transaction, writes the digest spec, marks the deployment
+   `ACTIVE`, points `plane_containers.active_deployment_id` at it, records the
+   audit event and publishes the cell revision.
+5. Leaves the previous active deployment untouched if any step fails. The
    runner may retry `complete`; a retry after a successful activation returns
    the existing result instead of publishing again.
 
@@ -384,7 +401,20 @@ that could reach the platform or a cloud control plane:
 The policy is implemented with network-namespace rules owned by the runner,
 not by user-supplied Dockerfile instructions. Tests start a fake metadata
 server and a fake plane-internal service and assert that build steps cannot
-reach either.
+reach either. The runner creates a dedicated bridge per build, starts BuildKit
+on that bridge with only the configured public resolvers as DNS upstreams,
+then starts an idle holder container in the daemon's network namespace and
+installs and verifies an nftables output chain there before the first
+`buildctl` call. The only DNS destinations the namespace can reach are the
+operator's public resolvers and Docker's embedded resolver, which forwards
+exclusively to those upstreams; no cell or plane resolver is configured.
+Setup failures are terminal `BUILD_NETWORK_POLICY_FAILED` failures; there is no
+unfiltered fallback.
+
+Operators can tune the policy with `BUILD_RUNNER_DNS_SERVERS` (comma-separated
+public resolvers), `BUILD_RUNNER_DENY_CIDRS` (extra plane/cell/registry ranges)
+and `BUILD_RUNNER_NETWORK_IMAGE` (an explicit holder image; the runner defaults
+to its own image).
 
 ### 5.4 Context extraction
 
@@ -584,14 +614,22 @@ Rollback keeps working without a rebuild:
 
 - Enqueueing a build for an app marks older `QUEUED` builds for the same app
   `SUPERSEDED` in the same transaction.
-- A `BUILDING` build is not silently killed by a new enqueue. The new build is
-  queued; the plane sets a supersede intent on the older build. The runner sees
-  it on the next heartbeat, aborts, and reports `SUPERSEDED`. The older
-  deployment never activates.
-- A user cancel sets `cancel_requested_at`, returns `202`, and keeps the
-  previous deployment running. The runner aborts within one heartbeat interval.
-  A build that has already completed activation cannot be canceled; the caller
-  gets a `409` and can roll back instead.
+- A claimed `PREPARING`, `BUILDING` or `PUSHING` build is not silently killed
+  by a new enqueue. The new build is queued; because a newer build row exists,
+  the older attempt's heartbeat returns `supersedeRequested: true`. The runner
+  aborts and reports `SUPERSEDED`. The older deployment never activates, even
+  if the runner attempts `complete` first or the replacement later fails.
+- `POST .../containers/{name}/deployments/{deploymentId}/cancel` cancels the
+  build linked to a build-backed deployment. A `QUEUED` build becomes terminal
+  `CANCELED` atomically. A claimed build keeps its current state, gets
+  `cancel_requested_at`, and returns `202` with outcome `CANCEL_REQUESTED`; the
+  runner sees `cancelRequested: true` on the next heartbeat, aborts, and
+  reports `CANCELED`. If the runner disappears, lease expiry makes the outcome
+  terminal instead of leaving the deployment running forever.
+- The cancel route stays available while `PLANE_IMAGE_BUILDS` is off so an
+  operator can explicitly cancel a running build. A build that has already
+  completed activation cannot be canceled; the caller gets
+  `409 OF_BUILD_TERMINAL` and can roll back instead.
 - A canceled or failed build leaves the upload context until its TTL so the
   user can inspect logs and retry without re-uploading.
 
@@ -767,9 +805,24 @@ Dockerfile:
 - `detection`: for generated strategies, the detected framework and version
   metadata, stored as bounded JSON (16 KiB).
 
-A `generated` job later supplies the generated Dockerfile through the same
-claim payload. The runner does not read a hidden file or assume the context has
-a Dockerfile. This keeps #393 additive.
+The runner is the authoritative detector: after extracting the context it runs
+`planAppBuild` from `openflare-app-build` with the requested
+`strategyPreference`, `dockerfilePath`, the validated `overrides` and the public
+`buildArgs`. A repository Dockerfile wins under `auto`; pinning `dockerfile`
+never falls back to generation, and pinning `generated` never reads a
+repository Dockerfile. A missing pinned Dockerfile or an app that matches no
+framework fails in `PREPARING`, before `BUILDING`, with the package's message
+and the list of inputs it checked.
+
+For `generated`, the rendered Dockerfile and the default ignore file (written
+as the BuildKit `<filename>.dockerignore`, the generated equivalent of the
+repository's `.dockerignore`) go into a runner-private directory outside the
+extracted context. The runner reports `resolvedStrategy`, `framework`,
+`templateId`, `detection` (evidence included) and the exact
+`effectiveDockerfile` in a `PREPARING` `plan` state report before it enters
+`BUILDING`. A build step can therefore never read or copy its generated
+Dockerfile or default ignore file, and the plane records the resolution before
+BuildKit starts.
 
 ## 11. Cache
 
@@ -999,9 +1052,12 @@ Implementation must update all of the following in the same change as the code:
 - The all-in-one composition adds the registry and build-runner under a
   `builds` profile. Enabling the profile requires the registry hostname, TLS
   material, the builder token and a registry volume.
-- Disabling the flag cancels queued builds and stops claiming new ones. Running
-  builds are allowed to finish or are canceled explicitly; the previous
-  deployment keeps serving.
+- Disabling the flag cancels queued builds at plane startup and in the job
+  sweeper, and stops claiming new ones. The upload, upload-deploy and claim
+  endpoints are closed in that state, while attempt-fenced heartbeat, state,
+  context, log, completion and terminal-report endpoints remain available so a
+  running build can finish or be canceled explicitly; the previous deployment
+  keeps serving.
 - Existing image deployments, rollbacks, domains, volumes, secrets and
   registry credentials are unaffected.
 - An upgrade that enables builds must not reuse the release-image registry

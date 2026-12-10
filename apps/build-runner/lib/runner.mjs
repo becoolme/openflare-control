@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import {
   CANCELED_ERROR_CODE,
   failurePayloadForError,
@@ -8,6 +9,11 @@ import {
   SUPERSEDED_ERROR_CODE,
   systemClock,
 } from 'openflare-runner-core'
+import {
+  APP_BUILD_PRIVATE_DIR_NAME,
+  resolveAppBuild,
+  writeGeneratedBuildFiles,
+} from './appBuild.mjs'
 import { validateBuildClaim } from './claim.mjs'
 
 const BUILD_ID = /^bld_[0-9a-f]{24}$/
@@ -54,9 +60,9 @@ export class BuildRunnerService {
    *     claimBuild(runnerId: string): Promise<Record<string, unknown> | null>,
    *     downloadContext(buildId: string, runnerId: string, attempt: number, signal: AbortSignal): Promise<import('./context.mjs').ContextDownload>,
    *     heartbeatBuild(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
-   *     transitionBuild(buildId: string, runnerId: string, attempt: number, state: 'PREPARING' | 'BUILDING' | 'PUSHING', patch?: { step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
+   *     transitionBuild(buildId: string, runnerId: string, attempt: number, state: 'PREPARING' | 'BUILDING' | 'PUSHING', patch?: { step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null }): Promise<Record<string, unknown>>,
    *     putStageLog(buildId: string, stage: 'prepare' | 'build' | 'push', data: Record<string, unknown>, signal: AbortSignal): Promise<void>,
-   *     completeBuild(buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string, effectiveDockerfile: string }): Promise<Record<string, unknown>>,
+   *     completeBuild(buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string }): Promise<Record<string, unknown>>,
    *     releaseBuild?(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
    *     failBuild(buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
    *   },
@@ -380,8 +386,8 @@ export class BuildRunnerService {
       }
 
       /**
-       * @param {'BUILDING' | 'PUSHING'} state
-       * @param {{ step?: string, message?: string | null }} [patch]
+       * @param {'PREPARING' | 'BUILDING' | 'PUSHING'} state
+       * @param {{ step?: string, message?: string | null, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null }} [patch]
        */
       const transition = async (state, patch = {}) => {
         const view = await this.planeClient.transitionBuild(
@@ -416,10 +422,49 @@ export class BuildRunnerService {
         contextSummary = `${contextSummary} extracted ${extracted.extractedBytes} bytes in ${extracted.entries} entries`
       }
       supervisor.assertActive('prepare')
+
+      // The extracted context is the authoritative input: the same detector
+      // the plane uses for previews runs again here, and a pinned strategy
+      // never falls back to another one.
+      const plan = await resolveAppBuild({
+        repoDir: workspace.repoDir,
+        strategyPreference: claim.strategyPreference,
+        dockerfilePath: claim.dockerfile,
+        overrides: claim.overrides,
+        buildArgs: claim.buildArgs,
+      })
+      supervisor.assertActive('prepare')
+
+      // Generated artifacts live outside the extracted context: a build step
+      // can never copy its own generated Dockerfile or default ignore file.
+      let generatedDir = null
+      if (plan.strategy === 'generated') {
+        generatedDir = join(workspace.rootDir, APP_BUILD_PRIVATE_DIR_NAME)
+        await writeGeneratedBuildFiles(generatedDir, plan)
+      }
+      supervisor.assertActive('prepare')
+
+      const strategySummary =
+        plan.strategy === 'generated'
+          ? ` strategy generated ${plan.templateId}`
+          : ` strategy dockerfile ./${plan.dockerfilePath}`
       await recordOutput('prepare', {
-        stdout: contextSummary,
+        stdout: `${contextSummary}${strategySummary}`,
         stderr: '',
         outputTruncated: false,
+      })
+      supervisor.assertActive('prepare')
+      // Report the build-time resolution while still PREPARING: the plane and
+      // the console see the resolved strategy, template, detection evidence and
+      // exact Dockerfile bytes before BuildKit is given the context.
+      await transition('PREPARING', {
+        step: 'plan',
+        message: `build strategy resolved: ${plan.strategy}`,
+        resolvedStrategy: plan.strategy,
+        framework: plan.detection?.framework ?? null,
+        templateId: plan.templateId,
+        detection: plan.detection,
+        effectiveDockerfile: plan.effectiveDockerfile,
       })
       supervisor.assertActive('build')
       await transition('BUILDING', { step: 'build', message: 'build started' })
@@ -427,6 +472,10 @@ export class BuildRunnerService {
       const result = await this.executor.execute({
         claim,
         workspace,
+        dockerfile: {
+          directory: generatedDir ?? workspace.repoDir,
+          filename: plan.dockerfilePath,
+        },
         signal: abortController.signal,
         recordOutput,
         enterPhase: (state, patch) => transition(state, patch),
@@ -456,7 +505,6 @@ export class BuildRunnerService {
         attempt: claim.attempt,
         digest: result.digest,
         image: result.image,
-        effectiveDockerfile: result.effectiveDockerfile,
       })
       supervisor.observe(completed)
       return {

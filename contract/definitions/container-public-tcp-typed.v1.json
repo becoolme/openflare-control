@@ -317,6 +317,45 @@
           "outcome": "accept"
         },
         {
+          "label": "upload-source",
+          "value": {
+            "name": "contract-container",
+            "source": {
+              "upload": "upl_aaaaaaaaaaaaaaaaaaaaaaaa",
+              "dockerfile": "Dockerfile",
+              "strategy": "dockerfile"
+            },
+            "ports": [
+              {
+                "name": "http",
+                "protocol": "http",
+                "containerPort": 8080
+              }
+            ],
+            "instance": "lite"
+          },
+          "outcome": "accept"
+        },
+        {
+          "label": "image-and-source",
+          "value": {
+            "name": "contract-container",
+            "image": "nginx:alpine",
+            "source": {
+              "upload": "upl_aaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            "ports": [
+              {
+                "name": "http",
+                "protocol": "http",
+                "containerPort": 8080
+              }
+            ],
+            "instance": "lite"
+          },
+          "outcome": "reject"
+        },
+        {
           "label": "postgres-template",
           "value": {
             "name": "contract-db",

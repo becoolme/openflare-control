@@ -42,6 +42,8 @@ import { hasControlCharacters, RunnerError } from 'openflare-runner-core'
  * @property {string | null} templateId
  * @property {{ mode: 'off' | 'per-project' }} cachePolicy
  * @property {{ teamId: string, projectId: string, environmentId: string, containerId: string }[]} protectedOwners
+ * @property {'auto' | 'dockerfile' | 'generated'} strategyPreference
+ * @property {import('openflare-app-build').AppBuildOverrides} overrides
  * @property {{ sha256: string, bytes: number, expiresAt: string }} context
  * @property {string} dockerfile
  * @property {string | null} target
@@ -76,6 +78,7 @@ const PRINTABLE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 const REGISTRY = /^[A-Za-z0-9][A-Za-z0-9.-]{0,251}(?::[0-9]{1,5})?$/
 const STRATEGY = /^[a-z][a-z0-9-]{0,31}$/
+const STRATEGY_PREFERENCES = new Set(['auto', 'dockerfile', 'generated'])
 // Mirrors the plane container-name rule. The name becomes a registry
 // repository component and part of the BuildKit `--output` CSV value, so the
 // runner re-checks it instead of trusting the claim.
@@ -357,6 +360,77 @@ function normalizeProtectedOwners(value) {
 }
 
 /**
+ * The requested strategy. Older plane payloads omit `strategyPreference`; the
+ * stored `strategy` is the preference until a runner resolves it, so fall back
+ * to that while keeping an unknown legacy value on `auto`.
+ *
+ * @param {unknown} value
+ * @param {string} strategy
+ * @returns {'auto' | 'dockerfile' | 'generated'}
+ */
+function validateStrategyPreference(value, strategy) {
+  if (value === undefined) {
+    return STRATEGY_PREFERENCES.has(strategy)
+      ? /** @type {'auto' | 'dockerfile' | 'generated'} */ (strategy)
+      : 'auto'
+  }
+  if (typeof value !== 'string' || !STRATEGY_PREFERENCES.has(value)) {
+    throw new RunnerError('PLANE_JOB_INVALID', 'build strategy preference is invalid', {
+      step: 'claim',
+    })
+  }
+  return /** @type {'auto' | 'dockerfile' | 'generated'} */ (value)
+}
+
+/**
+ * App-build overrides are rendered into the generated Dockerfile, so the
+ * runner re-checks their shape before the package validator sees them. The
+ * package owns the final bounds and messages.
+ *
+ * @param {unknown} value
+ * @returns {import('openflare-app-build').AppBuildOverrides}
+ */
+function validateOverrides(value) {
+  if (value === undefined || value === null) return {}
+  if (!isRecord(value)) {
+    throw new RunnerError('PLANE_JOB_INVALID', 'build overrides have an invalid shape', {
+      step: 'claim',
+    })
+  }
+  /** @type {Record<string, string | number>} */
+  const overrides = {}
+  /** @type {(readonly [string, number])[]} */
+  const textFields = [
+    ['framework', 64],
+    ['install', 512],
+    ['build', 512],
+    ['start', 512],
+    ['outputDir', 256],
+    ['runtimeVersion', 32],
+  ]
+  for (const [field, max] of textFields) {
+    const entry = value[field]
+    if (entry === undefined || entry === null) continue
+    if (!isText(entry, max)) {
+      throw new RunnerError('PLANE_JOB_INVALID', `build override ${field} is invalid`, {
+        step: 'claim',
+      })
+    }
+    overrides[field] = entry
+  }
+  const port = value.port
+  if (port !== undefined && port !== null) {
+    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535) {
+      throw new RunnerError('PLANE_JOB_INVALID', 'build override port is invalid', {
+        step: 'claim',
+      })
+    }
+    overrides.port = port
+  }
+  return /** @type {import('openflare-app-build').AppBuildOverrides} */ (overrides)
+}
+
+/**
  * Validate a claimed image build. Throws typed errors before any workspace or
  * secret is created; the caller reports the failure to the plane when enough
  * identity fields are trustworthy.
@@ -404,6 +478,8 @@ export function validateBuildClaim(input, expectedRunnerId) {
     }
     templateId = input.templateId
   }
+  const strategyPreference = validateStrategyPreference(input.strategyPreference, strategy)
+  const overrides = validateOverrides(input.overrides)
 
   if (!isRecord(input.context)) throw invalid()
   const context = input.context
@@ -468,6 +544,8 @@ export function validateBuildClaim(input, expectedRunnerId) {
     templateId,
     cachePolicy: normalizeCachePolicy(input.cachePolicy),
     protectedOwners: normalizeProtectedOwners(input.protectedOwners),
+    strategyPreference,
+    overrides,
     context: {
       sha256: context.sha256,
       bytes: Number(context.bytes),

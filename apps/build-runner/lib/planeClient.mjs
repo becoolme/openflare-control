@@ -315,7 +315,7 @@ export class PlaneClient {
    * @param {string} runnerId
    * @param {number} attempt
    * @param {'PREPARING' | 'BUILDING' | 'PUSHING'} state
-   * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown> }} [patch]
+   * @param {{ step?: string, message?: string | null, metadata?: Record<string, unknown>, resolvedStrategy?: 'dockerfile' | 'generated', framework?: string | null, templateId?: string | null, detection?: import('openflare-app-build').AppBuildDetection | null, effectiveDockerfile?: string | null }} [patch]
    * @returns {Promise<Record<string, unknown>>}
    */
   async transitionBuild(buildId, runnerId, attempt, state, patch = {}) {
@@ -364,17 +364,18 @@ export class PlaneClient {
   }
 
   /**
-   * Report a successful digest, traceability image reference and the exact
-   * bounded Dockerfile bytes used by the executor. Plane-side verification
-   * and activation are owned by the completion endpoint; this client only
-   * performs the fenced runner report. The plane treats an exact replay as
-   * idempotent, so a network failure or 5xx is retried with the same payload:
-   * the image is already pushed, and a lost response must not turn into a
-   * failure report for a build the plane may have activated. A 4xx is final.
+   * Report a successful digest and traceability image reference. Plane-side
+   * verification and activation are owned by the completion endpoint; this
+   * client only performs the fenced runner report. The exact Dockerfile bytes
+   * were already reported in the PREPARING resolution, matching the state
+   * schema. The plane treats an exact replay as idempotent, so a network
+   * failure or 5xx is retried with the same payload: the image is already
+   * pushed, and a lost response must not turn into a failure report for a
+   * build the plane may have activated. A 4xx is final.
    *
    * @param {string} buildId
    * @param {string} runnerId
-   * @param {{ attempt: number, digest: string, image: string, effectiveDockerfile: string }} completion
+   * @param {{ attempt: number, digest: string, image: string }} completion
    * @returns {Promise<Record<string, unknown>>}
    */
   async completeBuild(buildId, runnerId, completion) {

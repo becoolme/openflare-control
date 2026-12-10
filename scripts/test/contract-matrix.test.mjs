@@ -369,14 +369,14 @@ test('root union branch fields derive their boundaries from the approved schema'
   )
 })
 
-test('container raw/template branches and CIDR pipeline use executable valid fixtures', () => {
+test('container raw/template/upload branches and CIDR pipeline use executable valid fixtures', () => {
   const matrix = generateMatrix(root)
   const operationKey = 'POST /api/v1/cells/{cellId}/teams/{teamId}/containers'
   const branches = matrix.cases.filter(
     (c) => c.operationKey === operationKey && c.unionBranch !== undefined
   )
-  assert.deepEqual([...new Set(branches.map((c) => c.unionBranch))].sort(), [0, 1])
-  assert.ok(branches.length > 100, 'both branches must retain field-level parser cases')
+  assert.deepEqual([...new Set(branches.map((c) => c.unionBranch))].sort(), [0, 1, 2])
+  assert.ok(branches.length > 100, 'every branch must retain field-level parser cases')
   const cidr = matrix.cases.find(
     (c) =>
       c.operationKey?.endsWith('/public-ports') &&

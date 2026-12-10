@@ -64,6 +64,9 @@ importers:
 
   apps/build-runner:
     dependencies:
+      openflare-app-build:
+        specifier: workspace:*
+        version: link:../../packages/app-build
       openflare-build-cache:
         specifier: workspace:*
         version: link:../../packages/build-cache
