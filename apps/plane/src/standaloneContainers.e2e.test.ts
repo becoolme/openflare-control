@@ -5,7 +5,7 @@
  * deployments/rollback, domains, RBAC, cross-environment SERVICE refusal and
  * deletion tombstones.
  */
-import { createHash } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Pool } from 'pg'
@@ -54,6 +54,7 @@ maybe('standalone containers e2e', () => {
   const resolved: string[] = []
   const resolvedCredentials: unknown[] = []
   const tlsProbeResults = new Map<string, TlsProbeResult>()
+  const dnsTxt = new Map<string, string[][]>()
   const base = `/api/v1/cells/${cell}/teams/${team}/containers`
 
   async function call(method: string, path: string, body?: unknown, auth = `Bearer ${TOKEN}`) {
@@ -102,6 +103,7 @@ maybe('standalone containers e2e', () => {
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     store = createPlaneStore(pool)
     signing = resolvePlaneSigningKey('standalone-signing-secret-0123456789abcdef')
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
     app = createApp({
       metrics: testMetricsStore(),
       store,
@@ -111,7 +113,29 @@ maybe('standalone containers e2e', () => {
       secrets: cipher,
       signing,
       defaultWorkerDomain: 'apps.example.test',
-      resolveHostnameTxt: async () => [['txt-ok']],
+      domainConnect: {
+        config: {
+          providerId: 'service.example',
+          serviceId: 'custom-domain',
+          syncPubKeyDomain: 'keys.service.example',
+          keyName: '_dcpubkeyv1',
+          privateKey,
+        },
+        http: async (request) =>
+          request.includes('/settings')
+            ? {
+                status: 200,
+                text: JSON.stringify({
+                  providerId: 'dns.provider.test',
+                  providerName: 'Provider DNS',
+                  urlSyncUX: 'https://connect.provider.test',
+                  urlAPI: 'https://api.provider.test',
+                }),
+              }
+            : { status: 200, text: '' },
+      },
+      resolveHostnameTxt: async (host) =>
+        dnsTxt.get(host) ?? (host.startsWith('_domainconnect.') ? [] : [['txt-ok']]),
       tlsVerification: {
         probe: async (hostname) =>
           tlsProbeResults.get(hostname) ?? {
@@ -412,6 +436,59 @@ maybe('standalone containers e2e', () => {
       portName: 'nope',
     })
     expect(taken.status).toBe(400)
+  })
+
+  it('returns a signed Domain Connect apply URL for a container custom domain', async () => {
+    const name = `dc${suffix.replace(/\D/g, '')}`
+    expect((await call('POST', base, createBody(name, { autoDomain: true }))).status).toBe(201)
+    const host = `shop-${suffix}.customer.test`
+    const attached = await call('POST', `${base}/${name}/domains`, {
+      hostname: host,
+      portName: 'http',
+    })
+    expect(attached.status).toBe(201)
+    const token = attached.body.data.verification.value as string
+    dnsTxt.set('_domainconnect.customer.test', [['connect.provider.test']])
+
+    const offer = await call('GET', `${base}/${name}/domains/${host}/domain-connect`)
+    expect(offer.status).toBe(200)
+    expect(offer.body.data.supported).toBe(true)
+    expect(offer.body.data.providerName).toBe('Provider DNS')
+    const apply = new URL(offer.body.data.applyUrl)
+    expect(apply.origin).toBe('https://connect.provider.test')
+    expect(apply.searchParams.get('domain')).toBe('customer.test')
+    expect(apply.searchParams.get('host')).toBe(`shop-${suffix}`)
+    expect(apply.searchParams.get('verificationToken')).toBe(token)
+    expect(apply.searchParams.get('cnameTarget')).toBe(`${name}.apps.example.test`)
+    expect(apply.searchParams.get('key')).toBe('_dcpubkeyv1')
+    const rawQuery = offer.body.data.applyUrl.slice(offer.body.data.applyUrl.indexOf('?') + 1)
+    expect(rawQuery.slice(rawQuery.indexOf('&key='))).toMatch(/^&key=_dcpubkeyv1&sig=[^&]+$/)
+
+    // The hostnames alias mirrors the worker route naming and offers the same URL.
+    const alias = await call('GET', `${base}/${name}/hostnames/${host}/domain-connect`)
+    expect(alias.status).toBe(200)
+    expect(alias.body.data).toEqual(offer.body.data)
+
+    dnsTxt.delete('_domainconnect.customer.test')
+    expect((await call('GET', `${base}/${name}/domains/${host}/domain-connect`)).body.data).toEqual(
+      {
+        supported: false,
+        reason: 'no_domain_connect',
+      }
+    )
+    expect(
+      (await call('GET', `${base}/${name}/domains/missing-${suffix}.customer.test/domain-connect`))
+        .status
+    ).toBe(404)
+    // Scoped to the container's cell: the same container under another cell is not found.
+    expect(
+      (
+        await call(
+          'GET',
+          `/api/v1/cells/${bareCell}/teams/${team}/containers/${name}/domains/${host}/domain-connect`
+        )
+      ).status
+    ).toBe(404)
   })
 
   it('completes a deploy when the custom domain TLS check fails and records the audit', async () => {

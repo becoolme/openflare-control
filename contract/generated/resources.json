@@ -1025,6 +1025,11 @@
           "typed": false
         },
         {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains/{hostname}/domain-connect",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/exec",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1041,6 +1046,11 @@
         },
         {
           "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/preview-settings",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
+          "key": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/hostnames/{hostname}/domain-connect",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
         },
@@ -1369,6 +1379,11 @@
           "repo": "control",
           "id": "container-upload-intake",
           "source": "contract/definitions/container-upload-intake.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "domain-connect",
+          "source": "contract/definitions/domain-connect.v1.json"
         },
         {
           "repo": "control",
