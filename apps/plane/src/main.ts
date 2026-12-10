@@ -27,6 +27,7 @@ import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
+import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
@@ -594,6 +595,14 @@ const hostSampler =
       })
     : undefined
 
+// Image-build queue gauges (depth and oldest-queued age per cell), sampled
+// from the queue table into the cell metrics bucket.
+const imageBuildQueueSampler = startImageBuildQueueSampler(pool, metrics, {
+  log: (msg, extra) =>
+    logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
+})
+
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
     void runPlaneJob('retention-sweep', () =>
@@ -604,7 +613,8 @@ if (retention.sweepMs > 0) {
         assetStore,
         browserRunArtifactStore,
         d1TransferArtifactStore,
-        containerUploadStore
+        containerUploadStore,
+        { metrics }
       )
     )
   }, retention.sweepMs)
@@ -763,6 +773,7 @@ if (containerMigrationReconcileMs > 0) {
 const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS)
 const jobSweeper = startJobSweeper({
   pool,
+  metrics,
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   log: (msg) => logPlaneEvent('info', msg),
   reportError: (error) => reportError(error, { exporter: errorExporter }),
@@ -827,6 +838,7 @@ const shutdown = async (signal: string): Promise<void> => {
   })
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
+  imageBuildQueueSampler.stop()
   jobSweeper.stop()
   advisories.stop()
   await metricsRunner.stop()

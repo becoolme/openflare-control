@@ -156,6 +156,7 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
       leaseMs: deps.imageBuilds?.leaseMs,
       limits: deps.imageBuilds?.limits,
       pushCredentialProvider: deps.imageBuilds?.pushCredentialProvider,
+      metrics: deps.metrics,
     })
     if (job) rememberAttemptSecrets(job)
     return c.json({ data: { job } })
@@ -166,6 +167,7 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     const body = parse(attemptBody, await readJson(c, 16 * 1024))
     const job = await heartbeatImageBuild(deps.pool, id, body, {
       leaseMs: deps.imageBuilds?.leaseMs,
+      metrics: deps.metrics,
     })
     return c.json({ data: { job } })
   })
@@ -183,7 +185,7 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
         message: body.message == null ? null : redactor.redact(body.message).slice(0, 2048),
         metadata: boundedRedactedMetadata(body.metadata, redactor),
       },
-      { leaseMs: deps.imageBuilds?.leaseMs }
+      { leaseMs: deps.imageBuilds?.leaseMs, metrics: deps.metrics }
     )
     return c.json({ data: { job } })
   })
@@ -204,10 +206,15 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     )
     const parsedRunner = parse(runnerId, runner)
     const parsedAttempt = parse(attempt, attemptValue)
-    const access = await lockImageBuildContext(deps.pool, id, {
-      runnerId: parsedRunner,
-      attempt: parsedAttempt,
-    })
+    const access = await lockImageBuildContext(
+      deps.pool,
+      id,
+      {
+        runnerId: parsedRunner,
+        attempt: parsedAttempt,
+      },
+      { metrics: deps.metrics }
+    )
     const verifyStream = await store.open(access.storageKey)
     if (!verifyStream) {
       throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
@@ -255,12 +262,17 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
         'OF_BUILD_STAGE_LOG_TOO_LARGE'
       )
     }
-    const written = await recordImageBuildStageLog(deps.pool, id, {
-      ...body,
-      stage,
-      stdout,
-      stderr,
-    })
+    const written = await recordImageBuildStageLog(
+      deps.pool,
+      id,
+      {
+        ...body,
+        stage,
+        stdout,
+        stderr,
+      },
+      { metrics: deps.metrics }
+    )
     return c.json({ data: written })
   })
 
@@ -270,13 +282,18 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     const redactor = redactorFor(id, body.attempt)
     const errorMessage =
       body.errorMessage == null ? null : redactor.redact(body.errorMessage).slice(0, 2048)
-    const job = await failImageBuild(deps.pool, id, {
-      ...body,
-      errorMessage,
-      step: body.step == null ? undefined : redactor.redact(body.step).slice(0, 64),
-      message: body.message == null ? errorMessage : redactor.redact(body.message).slice(0, 2048),
-      metadata: boundedRedactedMetadata(body.metadata, redactor),
-    })
+    const job = await failImageBuild(
+      deps.pool,
+      id,
+      {
+        ...body,
+        errorMessage,
+        step: body.step == null ? undefined : redactor.redact(body.step).slice(0, 64),
+        message: body.message == null ? errorMessage : redactor.redact(body.message).slice(0, 2048),
+        metadata: boundedRedactedMetadata(body.metadata, redactor),
+      },
+      { metrics: deps.metrics }
+    )
     attemptSecrets.delete(`${id}:${body.attempt}`)
     return c.json({ data: { job } })
   })

@@ -1,7 +1,7 @@
 import type { Pool } from 'pg'
 import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.js'
 import { expireGitDeploymentLeases } from './gitDeployments.js'
-import { expireImageBuildLeases } from './imageBuilds.js'
+import { expireImageBuildLeases, type ImageBuildMetricsSink } from './imageBuilds.js'
 import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitCommitStatuses.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
@@ -81,9 +81,12 @@ export interface SweepResult {
   commitStatuses: CommitStatusSweepResult
 }
 
-export async function sweepStuckJobs(pool: Pool): Promise<SweepResult> {
+export async function sweepStuckJobs(
+  pool: Pool,
+  options: { metrics?: ImageBuildMetricsSink } = {}
+): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
-  const imageBuilds = await expireImageBuildLeases(pool)
+  const imageBuilds = await expireImageBuildLeases(pool, { metrics: options.metrics })
   const backups = await expireStaleBackupJobs(pool)
   const publications = await expireUnacknowledgedPublications(pool)
   const notifications = await sweepNotificationOutbox(pool)
@@ -106,6 +109,7 @@ export interface JobSweeper {
 export function startJobSweeper(opts: {
   pool: Pool
   intervalMs: number
+  metrics?: ImageBuildMetricsSink
   log: (msg: string) => void
   /** Container volume backups: expiry, scheduling and retention ride the
    * same tick (independently guarded — a failure there never blocks the
@@ -120,7 +124,7 @@ export function startJobSweeper(opts: {
       if (running || stopped) return
       running = true
       try {
-        const r = await sweepStuckJobs(opts.pool)
+        const r = await sweepStuckJobs(opts.pool, { metrics: opts.metrics })
         const touched =
           r.git.requeuedDeploymentIds.length +
           r.git.failedDeploymentIds.length +
