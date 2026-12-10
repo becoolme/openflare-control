@@ -18,6 +18,16 @@ const composeExtensionTags = [
   { tag: '!override', collection: 'map', resolve: (value) => value },
 ]
 
+// Build-only images are not compose services but are still part of the
+// supply-chain boundary: the build-runner publishes both clients and the
+// rootless daemon from these exact references.
+const buildRunnerPins = {
+  DOCKER_IMAGE:
+    'docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c',
+  BUILDKIT_IMAGE:
+    'moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be',
+}
+
 const pins = {
   'postgres:16': 'sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a',
   'alpine/socat:1.8.0.3': 'sha256:beb4a68d9e4fe6b0f21ea774a0fde6c31f580dde6368939ed70100c5385b015e',
@@ -158,6 +168,56 @@ test('every compose third-party image default is digest-pinned', () => {
       `shipped compose inventory lost the exact pin ${reference}@${digest}`
     )
   }
+})
+
+test('build-runner client and daemon images are digest-pinned and release-pinned', () => {
+  const dockerfile = readFileSync(join(root, 'apps', 'build-runner', 'Dockerfile'), 'utf8')
+  for (const [name, reference] of Object.entries(buildRunnerPins)) {
+    const declared = dockerfile.match(new RegExp(`^ARG ${name}=(\\S+)$`, 'm'))?.[1]
+    assert.equal(declared, reference, `build-runner Dockerfile ${name} pin drifted`)
+    assert.match(declared, /@sha256:[0-9a-f]{64}$/, `${name} must carry a full sha256 digest`)
+  }
+
+  const workflow = parseYaml(
+    readFileSync(join(root, '.github', 'workflows', 'release-images.yml'), 'utf8')
+  )
+  const inputs = workflow.on.workflow_dispatch.inputs
+  assert.equal(inputs.docker_image.default, buildRunnerPins.DOCKER_IMAGE)
+  assert.equal(inputs.buildkit_image.default, buildRunnerPins.BUILDKIT_IMAGE)
+
+  const prepare = workflow.jobs.prepare.steps.map((step) => step.run ?? '').join('\n')
+  assert.ok(
+    prepare.includes(buildRunnerPins.DOCKER_IMAGE),
+    'prepare must default the build-runner docker client pin'
+  )
+  assert.ok(
+    prepare.includes(buildRunnerPins.BUILDKIT_IMAGE),
+    'prepare must default the build-runner BuildKit daemon pin'
+  )
+
+  const images = workflow.jobs.images
+  assert.ok(
+    (images.strategy?.matrix?.include ?? []).some((leg) => leg.leg === 'build-runner'),
+    'release matrix lost the build-runner leg'
+  )
+  assert.equal(images.env.OF_DOCKER_IMAGE, '${{ needs.prepare.outputs.docker_image }}')
+  assert.equal(images.env.OF_BUILDKIT_IMAGE, '${{ needs.prepare.outputs.buildkit_image }}')
+  const build = images.steps.map((step) => step.run ?? '').join('\n')
+  assert.ok(
+    build.includes('--build-arg "DOCKER_IMAGE=${OF_DOCKER_IMAGE}"'),
+    'build-runner leg must build from the prepared docker client pin'
+  )
+  assert.ok(
+    build.includes('--build-arg "BUILDKIT_IMAGE=${OF_BUILDKIT_IMAGE}"'),
+    'build-runner leg must build from the prepared BuildKit daemon pin'
+  )
+
+  const digests = workflow.jobs.digests.steps.map((step) => step.run ?? '').join('\n')
+  assert.ok(
+    digests.includes('digest-parts/build-runner.txt'),
+    'build-runner digest is not recorded'
+  )
+  assert.match(digests, /expected 13 recorded image digests/)
 })
 
 test('drill and e2e helper images are digest-pinned too', () => {

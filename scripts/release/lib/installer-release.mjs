@@ -539,9 +539,9 @@ export async function verifyReleaseInstallerAssets({
     digestCount = digests.text.split('\n').filter((line) => line.includes('@sha256:')).length
     if (digestCount === 0) {
       errors.push('image-digests.txt records no image digests')
-    } else if (digestCount !== 12) {
+    } else if (digestCount !== 13) {
       errors.push(
-        `image-digests.txt records ${digestCount} image digests — expected the complete twelve-image release train`
+        `image-digests.txt records ${digestCount} image digests — expected the complete thirteen-image release train`
       )
     }
     // Shape validation: every digest line must carry a full sha256 hex digest.
