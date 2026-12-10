@@ -13,5 +13,7 @@ withDefaults(
 </script>
 
 <template>
-  <div class="bn" :class="tone"><UiIcon :name="icon" :size="iconSize" /><slot /></div>
+  <div class="bn" :class="tone"
+    ><UiIcon :name="icon" :size="iconSize" /><div class="bn-body"><slot /></div
+  ></div>
 </template>

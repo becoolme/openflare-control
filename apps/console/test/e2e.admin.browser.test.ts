@@ -621,7 +621,7 @@ describe.skipIf(!run)('admin surfaces browser e2e', () => {
     expect(downloaded).toBe(false)
 
     // ---- destinations
-    const page2 = await openPage('/backups')
+    const page2 = await openPage('/backups?tab=destinations')
     await expect.poll(() => page2.getByText('No offsite destinations').isVisible()).toBe(true)
     await page2.getByRole('button', { name: 'Add destination' }).click()
     // the built SPA and the current source differ in the form markup (ids vs
