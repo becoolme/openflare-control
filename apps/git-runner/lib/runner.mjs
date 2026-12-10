@@ -1,5 +1,6 @@
 import {
   stageCapture,
+  GIT_STAGE_LOG_BYTES,
   conciseText,
   failurePayloadForError,
   PlaneApiError,
@@ -419,7 +420,7 @@ export class GitRunnerService {
       )
         return
       try {
-        const capture = stageCapture(output, buildEnvironment, this.redactor)
+        const capture = stageCapture(output, buildEnvironment, this.redactor, GIT_STAGE_LOG_BYTES)
         await this.planeClient.putStageLog(
           job.deploymentId,
           stage,

@@ -361,6 +361,26 @@ export class PlaneClient {
   }
 
   /**
+   * Release the lease without a terminal outcome, so the plane requeues
+   * the build for another attempt (or fails it when the attempt budget is
+   * exhausted). Used when this runner shuts down mid-build.
+   *
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {number} attempt
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async releaseBuild(buildId, runnerId, attempt) {
+    const payload = await this.request(
+      'POST',
+      `/api/internal/image-builds/jobs/${encodeURIComponent(buildId)}/release`,
+      { runnerId, attempt },
+      'release'
+    )
+    return /** @type {Record<string, unknown>} */ (this.dataObject(payload, 'release').job)
+  }
+
+  /**
    * @param {string} buildId
    * @param {string} runnerId
    * @param {{ attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> }} failure

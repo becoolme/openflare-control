@@ -10,9 +10,10 @@ COPY packages/app-build/package.json packages/app-build/
 COPY packages/control/tsconfig.json packages/control/tsconfig.build.json packages/control/
 COPY packages/control/src packages/control/src
 COPY apps/plane/package.json apps/plane/
-# The plane's e2e sources import openflare-runner-core (a devDependency) and
-# `tsc` compiles them, so its declarations must exist. Its `prepare` script
-# generates them during install, so the whole package lands before install.
+# The plane imports openflare-runner-core at runtime (shared runner
+# primitives and stage-log limits) and `tsc` compiles e2e sources that use
+# it, so its declarations must exist. Its `prepare` script generates them
+# during install, so the whole package lands before install.
 COPY packages/runner-core packages/runner-core
 RUN pnpm install --frozen-lockfile --prod=false
 COPY packages/control packages/control

@@ -473,8 +473,12 @@ from the documented default but never raised:
 [image-build-pipeline.md](image-build-pipeline.md#31-runner-placement). The
 current service skeleton claims queued builds, supervises the lease, aborts on
 cancel or supersede, stores redacted stage captures and reports terminal
-failures. It ships with a fake executor and is not part of a compose profile
-until the rootless BuildKit executor and the first-party registry land.
+failures. On shutdown (`SIGTERM`/`SIGINT`) it stops claiming, lets the
+in-flight attempt finish within `BUILD_RUNNER_SHUTDOWN_GRACE_MS`, and then
+releases the lease so the plane requeues the build instead of failing it; a
+second signal forces the abort. It ships with a fake executor and is not part
+of a compose profile until the rootless BuildKit executor and the first-party
+registry land.
 
 - `BUILD_RUNNER_TOKEN` or `BUILD_RUNNER_TOKEN_FILE`: the dedicated plane
   credential used for `/api/internal/image-builds`. There is no admin or
@@ -491,6 +495,10 @@ until the rootless BuildKit executor and the first-party registry land.
 - `BUILD_RUNNER_POLL_INTERVAL_MS` (default `2000`), and
   `BUILD_RUNNER_PLANE_TIMEOUT_MS` (default `10000`): claim backoff and plane
   request timeout.
+- `BUILD_RUNNER_SHUTDOWN_GRACE_MS` (default `30000`): how long an in-flight
+  attempt may finish after a shutdown signal before the runner aborts it and
+  releases its lease for requeue. Set the deployment's stop grace above this
+  value so the release can complete.
 
 ## Cutting a release
 
