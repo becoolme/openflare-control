@@ -45,7 +45,15 @@ import {
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
-import { gitDetectionPreviewResponse, uploadDetectionPreviewResponse } from '../appBuildSchemas.js'
+import { appGitBindingInput } from '../admin/appGitSources.js'
+import {
+  appBuildDetectionSchema,
+  appBuildFrameworkSchema,
+  appBuildOverridesSchema,
+  appBuildStrategyPreferenceSchema,
+  gitDetectionPreviewResponse,
+  uploadDetectionPreviewResponse,
+} from '../appBuildSchemas.js'
 import { containerBuildEnvironmentInput } from '../admin/containerBuildEnvironment.js'
 import {
   createNotificationChannelInput,
@@ -882,8 +890,8 @@ export const ContainerBuildEnvironment = named(
   'Per-app sealed build environment. Secret entries carry only their name and `secret: true`; their values are never returned.'
 )
 
-export const ContainerBuild = named(
-  'ContainerBuild',
+export const ContainerBuildSummary = named(
+  'ContainerBuildSummary',
   z.looseObject({
     buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
     status: z.enum([
@@ -896,8 +904,31 @@ export const ContainerBuild = named(
       'CANCELED',
       'SUPERSEDED',
     ]),
-    strategy: z.string(),
+    strategy: appBuildStrategyPreferenceSchema.describe(
+      'Resolved strategy once the runner reports it; `auto` while an auto build is queued or running.'
+    ),
     strategyVersion: z.string(),
+    strategyPreference: appBuildStrategyPreferenceSchema.describe(
+      'Strategy requested at enqueue (`auto`, `dockerfile` or `generated`).'
+    ),
+    framework: appBuildFrameworkSchema
+      .nullable()
+      .describe('Detected or override framework; null until known.'),
+    templateId: z
+      .string()
+      .nullable()
+      .describe(
+        'Generated-Dockerfile template id reported by the runner; null for dockerfile builds.'
+      ),
+    detection: appBuildDetectionSchema
+      .nullable()
+      .describe('Bounded detection evidence reported by the runner; null until reported.'),
+    evidence: z
+      .array(z.string())
+      .describe('Detection evidence strings; empty until the runner reports detection.'),
+    overrides: appBuildOverridesSchema.describe(
+      'Validated app-build overrides stored at enqueue (empty object when none were supplied).'
+    ),
     dockerfilePath: z.string(),
     target: z.string().nullable(),
     buildArgs: z.record(z.string(), z.string()),
@@ -909,6 +940,13 @@ export const ContainerBuild = named(
       .nullable()
       .describe('Exact commit the context was packed from; set only for github builds.'),
     sourceBytes: z.number().int().nonnegative(),
+  }),
+  'An image build with its requested strategy, validated overrides and runner-reported detection. The effective Dockerfile is served by the deployment dockerfile download route, never inline.'
+)
+
+export const ContainerBuild = named(
+  'ContainerBuild',
+  ContainerBuildSummary.extend({
     expiresAt: z.string().describe('Expiry of the referenced build-context upload.'),
   }),
   'A queued or running image build. The response shape is currently returned when the build is enqueued.'
@@ -989,6 +1027,19 @@ export const ContainerDeployment = named(
         bytes: z.number().int().nullable(),
         sha256: z.string().nullable(),
       })
+    ),
+  })
+)
+
+/** Deployment view used by the deployment list and upload-deploy responses:
+ * the same deployment plus its linked image build (strategy, framework,
+ * template id, detection evidence and overrides), or `null` for image
+ * deployments. Other deployment responses keep the plain schema. */
+export const ContainerDeploymentWithBuild = named(
+  'ContainerDeploymentWithBuild',
+  ContainerDeployment.extend({
+    build: ContainerBuildSummary.nullable().describe(
+      'Linked image build with strategy, framework, template id, detection evidence and overrides; null for image deployments.'
     ),
   })
 )
@@ -1264,6 +1315,53 @@ export const AppPreviewSettings = named(
     previewDomain: z.string().nullable(),
   }),
   'Pull request preview settings of a git-bound standalone app. Secret values are never returned.'
+)
+
+export const AppGitBinding = named(
+  'AppGitBinding',
+  z.looseObject({
+    bindingId: z.string(),
+    provider: z.literal('github'),
+    installationId: z.string().nullable(),
+    connectionId: z.string().nullable(),
+    teamId: z.string(),
+    cellId: z.string(),
+    targetType: z.literal('app'),
+    target: z.looseObject({
+      type: z.literal('app'),
+      id: z.string(),
+      name: z.string(),
+    }),
+    workerId: z.null(),
+    workerName: z.null(),
+    containerId: z.string(),
+    containerName: z.string(),
+    repositoryOwner: z.string(),
+    repositoryName: z.string(),
+    repository: z.string(),
+    branch: z.string(),
+    rootDirectory: z.string(),
+    watchPaths: z.array(z.string()),
+    strategy: z.enum(['auto', 'dockerfile', 'generated']).nullable(),
+    dockerfilePath: z.string().nullable(),
+    buildTarget: z.string().nullable(),
+    buildArgs: z.record(z.string(), z.string()),
+    overrides: z.looseObject({
+      framework: z.string().nullable().optional(),
+      install: z.string().nullable().optional(),
+      build: z.string().nullable().optional(),
+      start: z.string().nullable().optional(),
+      outputDir: z.string().nullable().optional(),
+      port: z.number().nullable().optional(),
+      runtimeVersion: z.string().nullable().optional(),
+    }),
+    installCommand: z.null(),
+    buildCommand: z.null(),
+    status: z.enum(['ACTIVE', 'DISABLED']),
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  }),
+  'GitHub source settings of one standalone app. The sealed build environment lives on the container and is never duplicated here.'
 )
 
 export const Preview = named(
@@ -2403,6 +2501,23 @@ export const contracts: Record<string, OperationContract> = {
     body: appPreviewSettingsInput,
     response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
   },
+  [`GET ${C}/:name/git-deploy/binding`]: {
+    summary: 'Get the GitHub source settings of a standalone app',
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`PUT ${C}/:name/git-deploy/binding`]: {
+    summary: 'Connect a standalone app to a GitHub repository',
+    description:
+      'Creates or replaces the app target binding. Repository, branch, root directory, build strategy, Dockerfile path, Dockerfile stage, public build arguments, app-build overrides and watch paths are stored. Build secrets stay on the container build environment. An installation already owned by another team, or a repository outside the installation account, is refused. Returns 201 on create and 200 on replace.',
+    body: appGitBindingInput,
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
+  [`DELETE ${C}/:name/git-deploy/binding`]: {
+    summary: 'Disconnect a standalone app from its GitHub repository',
+    description:
+      'Sets the binding to DISABLED. The binding row, app name, domains, variables, volumes and sealed build environment are kept; repeating the call is idempotent.',
+    response: z.looseObject({ binding: AppGitBinding }),
+  },
   'GET /api/v1/image-builds/settings': {
     summary: 'Read image build availability and upload limits',
     description:
@@ -2593,7 +2708,9 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
-    response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
+    description:
+      'Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.',
+    response: z.looseObject({ deployments: z.array(ContainerDeploymentWithBuild) }),
   },
   [`GET ${C}/:name/build-environment`]: {
     summary: 'Get the sealed container build environment',
@@ -2645,13 +2762,17 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Deploy a container from an image or enqueue an upload-backed build',
     description:
       'Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. ' +
-      'An upload source creates a BUILDING deployment and a QUEUED dockerfile build without changing the active deployment, then returns 202.',
+      'An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. ' +
+      '`source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides ' +
+      '(framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build ' +
+      'validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the ' +
+      'resolved strategy, detection and rendered Dockerfile; all are exposed on the build and on each deployment (`build`).',
     body: containerDeploymentInput,
     status: 201,
     alsoStatus: [202],
     response: z.looseObject({
       container: Container,
-      deployment: ContainerDeployment,
+      deployment: ContainerDeploymentWithBuild,
       build: ContainerBuild.optional(),
       revision,
     }),

@@ -3,6 +3,12 @@
 # dedicated build-runner token and uses the host container engine solely to
 # start one hardened rootless BuildKit daemon per build. No Docker socket,
 # host path, forge credential or admin token is exposed to a build container.
+#
+# The image carries the clients needed by the rootless BuildKit executor: the
+# docker CLI that starts one daemon container per build and the buildctl client
+# from the exact same digest-pinned BuildKit image the executor starts. Both
+# pins are repeated by the release workflow and enforced by
+# scripts/test/image-pinning.test.mjs.
 
 ARG NODE_IMAGE=node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 ARG DOCKER_IMAGE=docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c
@@ -38,8 +44,9 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/*; \
     test -s /etc/ssl/certs/ca-certificates.crt
 
-# Only the Docker CLI and the matching buildctl client are needed. The daemon
-# itself is the immutable rootless BuildKit image started per build.
+# Only the clients are needed here; the daemon itself is the immutable rootless
+# BuildKit image started per build by the executor. buildctl must come from the
+# same digest-pinned image as that daemon so client and server cannot drift.
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl
 
@@ -57,10 +64,11 @@ RUN set -eux; \
     mkdir -p /workspace; \
     chmod 0700 /workspace
 
-# Untrusted BuildKit daemons never run as root. This trusted supervisor runs
-# as root for the same reason git-runner does: access to the Docker socket is
-# already host-root equivalent. That socket is never mounted into a build.
-USER root
+# Untrusted builds and their rootless BuildKit daemons never run as root, and
+# neither does this supervisor. It reaches the host container engine through
+# the socket's group granted at deploy time (as `group_add`), never as root.
+# It does not bake in registry credentials, build secrets or a Docker socket.
+USER node
 VOLUME ["/workspace"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD grep -aq server.mjs /proc/1/cmdline || exit 1

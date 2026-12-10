@@ -1,4 +1,4 @@
-import { stageCapture, Redactor } from 'openflare-runner-core'
+import { stageCapture, GIT_STAGE_LOG_BYTES, Redactor } from 'openflare-runner-core'
 import { randomBytes } from 'node:crypto'
 import { inspect } from 'node:util'
 import test from 'node:test'
@@ -603,13 +603,15 @@ test('bounds archived bytes after masking and preserves complete UTF-8 character
   const archived = stageCapture(
     { stdout: '@'.repeat(40), stderr: value.repeat(1400000), outputTruncated: false },
     env,
-    new Redactor()
+    new Redactor(),
+    GIT_STAGE_LOG_BYTES
   )
   assert.equal(archived.stdout, '[redacted]'.repeat(40))
   assert.equal(archived.stderr.includes('�'), false)
   assert.equal(archived.truncated, true)
+  assert.equal(archived.stderr.includes('[truncated'), true)
   const stored = Buffer.byteLength(archived.stdout) + Buffer.byteLength(archived.stderr)
-  assert.ok(stored <= 4 * 1024 * 1024 && stored > 4 * 1024 * 1024 - 3)
+  assert.ok(stored <= GIT_STAGE_LOG_BYTES && stored > GIT_STAGE_LOG_BYTES - 64)
 })
 
 // Sentinel length 28 (≡ 1 mod 3) so base64(value) is not a prefix of base64(value + '\n').

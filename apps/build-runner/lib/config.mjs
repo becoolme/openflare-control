@@ -12,6 +12,7 @@ import { envSecret } from './secrets.mjs'
  * @property {number} heartbeatIntervalMs
  * @property {number} leaseMarginMs
  * @property {number} planeTimeoutMs
+ * @property {number} shutdownGraceMs
  * @property {string} workspaceRoot
  */
 
@@ -130,6 +131,16 @@ export function loadConfig(env = process.env) {
       10_000,
       500,
       60_000
+    ),
+    // On SIGTERM/SIGINT the runner stops claiming and lets the in-flight
+    // attempt finish for this long; after that it aborts the attempt and
+    // releases the lease for requeue instead of failing the build.
+    shutdownGraceMs: integerInRange(
+      env.BUILD_RUNNER_SHUTDOWN_GRACE_MS,
+      'BUILD_RUNNER_SHUTDOWN_GRACE_MS',
+      30_000,
+      0,
+      300_000
     ),
     workspaceRoot: validateWorkspaceRoot(
       env.BUILD_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-build-runner-${process.pid}`)

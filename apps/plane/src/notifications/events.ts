@@ -20,6 +20,13 @@ export const NOTIFICATION_EVENTS = {
     emitted: true,
     description: 'A git deployment failed (build error, runner error or lease expiry).',
   },
+  'container.build.failed': {
+    scope: 'team',
+    severity: 'error',
+    emitted: true,
+    description:
+      'A container image build reached a terminal failure before its deployment could activate.',
+  },
   'backup.failed': {
     scope: 'global',
     severity: 'error',
