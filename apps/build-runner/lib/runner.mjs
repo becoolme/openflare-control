@@ -46,12 +46,14 @@ export class BuildRunnerService {
    *   config: import('./config.mjs').BuildRunnerConfig,
    *   planeClient: {
    *     claimBuild(runnerId: string): Promise<Record<string, unknown> | null>,
+   *     downloadContext(buildId: string, runnerId: string, attempt: number, signal: AbortSignal): Promise<import('./context.mjs').ContextDownload>,
    *     heartbeatBuild(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
    *     transitionBuild(buildId: string, runnerId: string, attempt: number, state: 'PREPARING' | 'BUILDING' | 'PUSHING', patch?: { step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
    *     putStageLog(buildId: string, stage: 'prepare' | 'build' | 'push', data: Record<string, unknown>, signal: AbortSignal): Promise<void>,
    *     failBuild(buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
    *   },
    *   executor: import('./executor.mjs').BuildExecutor,
+   *   contextExtractor?: { extract(input: { claim: import('./claim.mjs').BuildClaim, destination: string, download: (signal: AbortSignal) => Promise<import('./context.mjs').ContextDownload>, signal: AbortSignal }): Promise<import('./context.mjs').ExtractedContext> },
    *   workspaceManager: { create(id: string): Promise<{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> }> },
    *   redactor: import('openflare-runner-core').Redactor,
    *   logger: { info(message: string): void, warn(message: string): void, error(message: string): void },
@@ -63,6 +65,7 @@ export class BuildRunnerService {
     this.config = options.config
     this.planeClient = options.planeClient
     this.executor = options.executor
+    this.contextExtractor = options.contextExtractor ?? null
     this.workspaceManager = options.workspaceManager
     this.redactor = options.redactor
     this.logger = options.logger
@@ -274,8 +277,28 @@ export class BuildRunnerService {
       }
 
       supervisor.assertActive('prepare')
+      let contextSummary = `context ${claim.context.sha256} (${claim.context.bytes} bytes)`
+      if (this.contextExtractor) {
+        // PREPARING means the context is downloaded, verified and extracted.
+        // A malicious or over-limit archive fails here, before BUILDING is
+        // reported or the executor runs.
+        const extracted = await this.contextExtractor.extract({
+          claim,
+          destination: workspace.repoDir,
+          signal: abortController.signal,
+          download: (signal) =>
+            this.planeClient.downloadContext(
+              claim.buildId,
+              this.config.runnerId,
+              claim.attempt,
+              signal
+            ),
+        })
+        contextSummary = `${contextSummary} extracted ${extracted.extractedBytes} bytes in ${extracted.entries} entries`
+      }
+      supervisor.assertActive('prepare')
       await recordOutput('prepare', {
-        stdout: `context ${claim.context.sha256} (${claim.context.bytes} bytes)`,
+        stdout: contextSummary,
         stderr: '',
         outputTruncated: false,
       })

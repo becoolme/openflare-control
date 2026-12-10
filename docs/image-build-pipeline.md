@@ -726,17 +726,27 @@ the console can use one model for both.
 
 ## 10. Build strategy hook
 
-The job carries a resolved strategy. Phase 1 ships `dockerfile` only, but the
-shape does not assume a user-supplied Dockerfile:
+The job carries a requested strategy preference and, once the runner reports
+back, a resolved strategy. The shape does not assume a user-supplied
+Dockerfile:
 
-- `strategy`: `dockerfile` now; `generated` later.
-- `strategyVersion`: the generator or Dockerfile-contract version.
+- `strategyPreference`: `auto` (default), `dockerfile` or `generated`, as
+  requested on the deployment source. `overrides` carries the validated
+  app-build overrides (framework, install/build/start commands, output
+  directory, port, runtime version) from the `openflare-app-build` validator.
+- `strategy`: the preference while queued (`auto` until resolved), then the
+  runner-reported `dockerfile` or `generated` resolution.
+- `strategyVersion`: the generator or Dockerfile-contract version
+  (`dockerfile-v1`, `generated-v1`, or `auto-v1` while unresolved).
 - `dockerfilePath`: the resolved path, or the synthetic path for a generated
   Dockerfile.
-- `effectiveDockerfile`: the exact bytes the builder used, capped and stored on
-  the build for reproducibility and support.
+- `framework` / `templateId`: the override or detected framework and the
+  generated-Dockerfile template id, once known.
+- `effectiveDockerfile`: the exact bytes the builder used, capped at 256 KiB,
+  stored on the build for reproducibility and support, and downloadable per
+  deployment.
 - `detection`: for generated strategies, the detected framework and version
-  metadata, stored as bounded JSON.
+  metadata, stored as bounded JSON (16 KiB).
 
 A `generated` job later supplies the generated Dockerfile through the same
 claim payload. The runner does not read a hidden file or assume the context has
@@ -920,7 +930,9 @@ Metrics and logs:
   enqueue-to-terminal for a build that was never claimed.
 - Failure counts by error code (`image_build_failures_total`); strategy and
   error-code labels are allowlisted and fold unknown values into `other`, so
-  label cardinality stays bounded.
+  label cardinality stays bounded. A build that ends before the runner
+  resolves `auto` (superseded or cancelled while queued) keeps
+  `strategy="auto"`.
 - Upload bytes (`image_build_upload_bytes`, counted once per stored upload)
   and expired-upload cleanup (`image_build_uploads_expired_total`).
 - Registry push/pull failures.
