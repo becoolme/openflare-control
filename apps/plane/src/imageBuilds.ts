@@ -19,6 +19,13 @@ import {
   type BuildVariable,
 } from './gitBuildEnvironment.js'
 import type { SecretsCipher } from './secretsCipher.js'
+import {
+  emitImageBuildTerminals,
+  type ImageBuildMetricsSink,
+  type ImageBuildTerminalMetricInput,
+} from './metrics/imageBuilds.js'
+
+export type { ImageBuildMetricsSink } from './metrics/imageBuilds.js'
 
 export const IMAGE_BUILD_PROGRESS_STATUSES = ['PREPARING', 'BUILDING', 'PUSHING'] as const
 export type ImageBuildProgressStatus = (typeof IMAGE_BUILD_PROGRESS_STATUSES)[number]
@@ -47,6 +54,18 @@ const text = (value: unknown): string => String(value)
 const nullableText = (value: unknown): string | null => (value == null ? null : String(value))
 const timestamp = (value: unknown): string | null =>
   value == null ? null : new Date(String(value)).toISOString()
+const timestampMs = (value: unknown): number | null => {
+  if (value == null) return null
+  const ms = value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * Terminal transitions a transaction has committed in waiting: filled while
+ * the transaction runs, emitted by the transaction owner only after commit,
+ * so a rollback never counts a transition that did not happen.
+ */
+type TerminalCollector = ImageBuildTerminalMetricInput[]
 
 async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect()
@@ -217,7 +236,8 @@ async function failBuildWithClient(
     metadata?: JsonObject
     /** Statuses the build may be failed from; defaults to the leased states. */
     fromStatuses?: readonly string[]
-  }
+  },
+  terminal?: TerminalCollector
 ): Promise<boolean> {
   const updated = await client.query(
     `update plane_image_builds
@@ -261,6 +281,14 @@ async function failBuildWithClient(
     message: input.message ?? input.errorMessage,
     metadata,
   })
+  terminal?.push({
+    cellId: text(row.cell_id),
+    strategy: text(row.strategy),
+    state: 'FAILED',
+    errorCode: input.errorCode,
+    createdAtMs: timestampMs(row.created_at),
+    claimedAtMs: timestampMs(row.claimed_at),
+  })
   return true
 }
 
@@ -271,10 +299,12 @@ async function failBuildWithClient(
  * the container's active deployment.
  */
 export async function expireImageBuildLeasesWithClient(
-  client: PoolClient
+  client: PoolClient,
+  terminal?: TerminalCollector
 ): Promise<ImageBuildLeaseExpiryResult> {
   const candidates = await client.query(
-    `select build_id, deployment_id, container_id, status, attempt_count
+    `select build_id, deployment_id, container_id, cell_id, strategy, created_at, claimed_at,
+            status, attempt_count
        from plane_image_builds
       where status in ('PREPARING','BUILDING','PUSHING')
         and lease_expires_at is not null
@@ -309,13 +339,18 @@ export async function expireImageBuildLeasesWithClient(
       continue
     }
     if (
-      await failBuildWithClient(client, row, {
-        errorCode: 'BUILD_LEASE_EXPIRED',
-        errorMessage: BUILD_LEASE_EXPIRED_MESSAGE,
-        step: 'lease-expiry',
-        message: 'build runner lease expired; attempt budget exhausted',
-        metadata: { expiredAttempt: attempt },
-      })
+      await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'BUILD_LEASE_EXPIRED',
+          errorMessage: BUILD_LEASE_EXPIRED_MESSAGE,
+          step: 'lease-expiry',
+          message: 'build runner lease expired; attempt budget exhausted',
+          metadata: { expiredAttempt: attempt },
+        },
+        terminal
+      )
     ) {
       result.failedBuildIds.push(buildId)
     }
@@ -323,8 +358,16 @@ export async function expireImageBuildLeasesWithClient(
   return result
 }
 
-export async function expireImageBuildLeases(pool: Pool): Promise<ImageBuildLeaseExpiryResult> {
-  return inTransaction(pool, expireImageBuildLeasesWithClient)
+export async function expireImageBuildLeases(
+  pool: Pool,
+  options: { metrics?: ImageBuildMetricsSink } = {}
+): Promise<ImageBuildLeaseExpiryResult> {
+  const terminal: TerminalCollector = []
+  const result = await inTransaction(pool, (client) =>
+    expireImageBuildLeasesWithClient(client, terminal)
+  )
+  emitImageBuildTerminals(options.metrics, terminal)
+  return result
 }
 
 function buildAttemptFenceError(): OfControlError {
@@ -339,9 +382,10 @@ async function lockBuildAttempt(
   client: PoolClient,
   buildId: string,
   runnerId: string,
-  attempt: number
+  attempt: number,
+  terminal?: TerminalCollector
 ): Promise<SqlRow> {
-  await expireImageBuildLeasesWithClient(client)
+  await expireImageBuildLeasesWithClient(client, terminal)
   const selected = await client.query(
     `select *, (lease_expires_at is not null and lease_expires_at > now()) as lease_active
        from plane_image_builds
@@ -456,14 +500,19 @@ export async function claimNextImageBuild(
      * the claim fails closed (null, row stays QUEUED) rather than handing a
      * runner a job stripped of its build secrets. */
     secrets?: SecretsCipher
+    metrics?: ImageBuildMetricsSink
   } = {}
 ): Promise<ImageBuildClaim | null> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
   const limits = buildClaimLimits(options.limits ?? DEFAULT_BUILD_LIMITS)
   const provider = options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider
-  const execute = (): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> =>
+  // Each attempt is its own transaction, so each gets its own collector:
+  // terminal metrics are emitted only after that transaction commits.
+  const execute = (
+    terminal: TerminalCollector
+  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> =>
     inTransaction(pool, async (client) => {
-      await expireImageBuildLeasesWithClient(client)
+      await expireImageBuildLeasesWithClient(client, terminal)
       // Pick the team first without locking rows, then take that team's build
       // quota lock before locking any build row. Enqueue takes the same lock
       // and then supersedes queued rows, so holding a row lock while waiting
@@ -507,12 +556,17 @@ export async function claimNextImageBuild(
           // key rotation) can never become claimable. Fail this build so it
           // does not sit at the head of the queue and starve every other team.
           // The error is deliberately generic: no ciphertext or parse detail.
-          await failBuildWithClient(client, row, {
-            errorCode: BUILD_ENV_UNREADABLE_CODE,
-            errorMessage: BUILD_ENV_UNREADABLE_MESSAGE,
-            step: 'claim',
-            fromStatuses: ['QUEUED'],
-          })
+          await failBuildWithClient(
+            client,
+            row,
+            {
+              errorCode: BUILD_ENV_UNREADABLE_CODE,
+              errorMessage: BUILD_ENV_UNREADABLE_MESSAGE,
+              step: 'claim',
+              fromStatuses: ['QUEUED'],
+            },
+            terminal
+          )
           return SKIPPED_UNREADABLE
         }
       }
@@ -525,12 +579,17 @@ export async function claimNextImageBuild(
       const queuedBuildArgs = (row.build_args as Record<string, string> | null) ?? {}
       const secretNames = secretBuildVariableNames(buildEnvironment)
       if (Object.keys(queuedBuildArgs).some((argName) => secretNames.has(argName))) {
-        await failBuildWithClient(client, row, {
-          errorCode: BUILD_ARG_SECRET_COLLISION_CODE,
-          errorMessage: BUILD_ARG_SECRET_COLLISION_MESSAGE,
-          step: 'claim',
-          fromStatuses: ['QUEUED'],
-        })
+        await failBuildWithClient(
+          client,
+          row,
+          {
+            errorCode: BUILD_ARG_SECRET_COLLISION_CODE,
+            errorMessage: BUILD_ARG_SECRET_COLLISION_MESSAGE,
+            step: 'claim',
+            fromStatuses: ['QUEUED'],
+          },
+          terminal
+        )
         return SKIPPED_UNREADABLE
       }
 
@@ -612,7 +671,9 @@ export async function claimNextImageBuild(
     // argument colliding with a secret) commits on its own,
     // then the scan continues so the next runnable build is still claimed.
     for (let skipped = 0; skipped < CLAIM_MAX_UNREADABLE_SKIPS; skipped++) {
-      const claim = await execute()
+      const terminal: TerminalCollector = []
+      const claim = await execute(terminal)
+      emitImageBuildTerminals(options.metrics, terminal)
       if (claim !== SKIPPED_UNREADABLE) return claim
     }
     return null
@@ -637,11 +698,12 @@ export async function heartbeatImageBuild(
   pool: Pool,
   buildId: string,
   input: ImageBuildMutationInput,
-  options: { leaseMs?: number } = {}
+  options: { leaseMs?: number; metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildAttemptView> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
-  return inTransaction(pool, async (client) => {
-    await lockBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
     const updated = await client.query(
       `update plane_image_builds
           set heartbeat_at=now(),
@@ -653,6 +715,8 @@ export async function heartbeatImageBuild(
     )
     return attemptView(client, updated.rows[0] as SqlRow)
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
 }
 
 export interface ImageBuildStateInput extends ImageBuildMutationInput {
@@ -666,11 +730,12 @@ export async function transitionImageBuildState(
   pool: Pool,
   buildId: string,
   input: ImageBuildStateInput,
-  options: { leaseMs?: number } = {}
+  options: { leaseMs?: number; metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildAttemptView> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
-  return inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
     const current = text(row.status) as ImageBuildProgressStatus
     const order: Record<ImageBuildProgressStatus, number> = {
       PREPARING: 1,
@@ -704,6 +769,8 @@ export async function transitionImageBuildState(
     })
     return attemptView(client, updated.rows[0] as SqlRow)
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
 }
 
 export interface ImageBuildContextAccess {
@@ -719,10 +786,12 @@ export interface ImageBuildContextAccess {
 export async function lockImageBuildContext(
   pool: Pool,
   buildId: string,
-  input: ImageBuildMutationInput
+  input: ImageBuildMutationInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildContextAccess> {
-  return inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const access = await inTransaction(pool, async (client) => {
+    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
     const uploads = await client.query(
       `select u.storage_key, u.sha256, u.bytes, u.expires_at
          from plane_container_uploads u
@@ -744,6 +813,8 @@ export async function lockImageBuildContext(
       expiresAt: timestamp(upload.expires_at) ?? new Date(0).toISOString(),
     }
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return access
 }
 
 const STAGE_STATUSES: Record<ImageBuildStage, readonly ImageBuildProgressStatus[]> = {
@@ -762,10 +833,12 @@ export interface ImageBuildStageLogInput extends ImageBuildMutationInput {
 export async function recordImageBuildStageLog(
   pool: Pool,
   buildId: string,
-  input: ImageBuildStageLogInput
+  input: ImageBuildStageLogInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<{ stage: ImageBuildStage; attempt: number }> {
-  return inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const written = await inTransaction(pool, async (client) => {
+    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
     if (!STAGE_STATUSES[input.stage].includes(text(row.status) as ImageBuildProgressStatus)) {
       throw new OfControlError(
         409,
@@ -796,6 +869,8 @@ export async function recordImageBuildStageLog(
     }
     return { stage: input.stage, attempt: input.attempt }
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return written
 }
 
 export interface ImageBuildFailInput extends ImageBuildMutationInput {
@@ -812,21 +887,30 @@ export interface ImageBuildFailInput extends ImageBuildMutationInput {
 export async function failImageBuild(
   pool: Pool,
   buildId: string,
-  input: ImageBuildFailInput
+  input: ImageBuildFailInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildAttemptView> {
-  return inTransaction(pool, async (client) => {
-    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt)
-    const failed = await failBuildWithClient(client, row, {
-      errorCode: input.errorCode,
-      errorMessage: input.errorMessage,
-      step: input.step ?? 'runner-report',
-      message: input.message ?? input.errorMessage,
-      metadata: { ...(input.metadata ?? {}), attempt: input.attempt },
-    })
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    const row = await lockBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
+    const failed = await failBuildWithClient(
+      client,
+      row,
+      {
+        errorCode: input.errorCode,
+        errorMessage: input.errorMessage,
+        step: input.step ?? 'runner-report',
+        message: input.message ?? input.errorMessage,
+        metadata: { ...(input.metadata ?? {}), attempt: input.attempt },
+      },
+      terminal
+    )
     if (!failed) throw buildAttemptFenceError()
     const updated = await client.query('select * from plane_image_builds where build_id=$1', [
       buildId,
     ])
     return attemptView(client, updated.rows[0] as SqlRow)
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
 }

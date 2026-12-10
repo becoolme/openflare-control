@@ -4,12 +4,15 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  CANCELED_ERROR_CODE,
   isDefiniteHeartbeatRejection,
   isValidRootDirectory,
+  LeaseSupervisor,
   PlaneApiError,
   Redactor,
   SpawnProcessRunner,
   stageCapture,
+  SUPERSEDED_ERROR_CODE,
   validateArtifactDeploymentResult,
   validateGitDeploymentJob,
   WorkspaceManager,
@@ -76,6 +79,55 @@ test('lease supervision treats only plane fencing responses as definite ownershi
   assert.equal(isDefiniteHeartbeatRejection(new PlaneApiError(404, 'job missing')), true)
   assert.equal(isDefiniteHeartbeatRejection(new PlaneApiError(500, 'plane error')), false)
   assert.equal(isDefiniteHeartbeatRejection(new Error('network failed')), false)
+})
+
+/** @param {Record<string, unknown>} heartbeatResult */
+function supervisorWithHeartbeat(heartbeatResult) {
+  const abortController = new AbortController()
+  const supervisor = new LeaseSupervisor({
+    planeClient: {
+      heartbeatJob: async () => heartbeatResult,
+    },
+    jobId: 'bld_0123456789abcdef01234567',
+    runnerId: 'runner-test',
+    intervalMs: 10_000,
+    marginMs: 1_000,
+    abortController,
+    logger: { info() {}, warn() {}, error() {} },
+    jobLabel: 'build',
+  })
+  supervisor.observe({ leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() })
+  return { abortController, supervisor }
+}
+
+test('lease supervision aborts and fences on a build cancellation flag', async () => {
+  const { abortController, supervisor } = supervisorWithHeartbeat({
+    buildId: 'bld_0123456789abcdef01234567',
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    cancelRequested: true,
+    supersedeRequested: false,
+  })
+  await supervisor.beat()
+  assert.equal(abortController.signal.aborted, true)
+  assert.throws(
+    () => supervisor.assertActive('build'),
+    (error) => error instanceof Error && 'code' in error && error.code === CANCELED_ERROR_CODE
+  )
+})
+
+test('lease supervision aborts and fences on a build supersede flag', async () => {
+  const { abortController, supervisor } = supervisorWithHeartbeat({
+    buildId: 'bld_0123456789abcdef01234567',
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    cancelRequested: false,
+    supersedeRequested: true,
+  })
+  await supervisor.beat()
+  assert.equal(abortController.signal.aborted, true)
+  assert.throws(
+    () => supervisor.assertActive('push'),
+    (error) => error instanceof Error && 'code' in error && error.code === SUPERSEDED_ERROR_CODE
+  )
 })
 
 test('workspace manager creates private job directories and cleanup removes the tree', async () => {

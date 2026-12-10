@@ -42,15 +42,25 @@ for (const [name, value, max] of [
 }
 
 const pool = new Pool({ connectionString: url })
+const metrics = openMetrics(process.env)
 try {
   const store = createPlaneStore(pool)
-  const report = await pruneRetention(pool, store, {
-    ...env,
-    keepPerCell,
-    logRetentionDays,
-    opsRetentionDays,
-    metricsRetentionDays,
-  })
+  const report = await pruneRetention(
+    pool,
+    store,
+    {
+      ...env,
+      keepPerCell,
+      logRetentionDays,
+      opsRetentionDays,
+      metricsRetentionDays,
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { metrics }
+  )
   console.log(
     'openflare-plane retention: ' +
       `logs=${report.logsDeleted} d1Ops=${report.d1OpsDeleted} cellOps=${report.cellOpsDeleted} ` +
@@ -62,22 +72,18 @@ try {
   )
   // One sqlite metrics round (rollup + retention + series cleanup). It may
   // overlap a running plane: WAL plus busy_timeout serialise the writers.
-  const metrics = openMetrics(process.env)
-  try {
-    const reports = await maintainStore(metrics, { seriesCleanup: true })
-    console.log(
-      'openflare-plane metrics: ' +
-        reports
-          .map(
-            (r) =>
-              `${r.bucket}[rolled5m=${r.rolled5m} rolled1h=${r.rolled1h} deleted=${r.deleted} ` +
-              `series=${r.seriesDeleted} bytes=${r.bytes}]`
-          )
-          .join(' ')
-    )
-  } finally {
-    metrics.close()
-  }
+  const reports = await maintainStore(metrics, { seriesCleanup: true })
+  console.log(
+    'openflare-plane metrics: ' +
+      reports
+        .map(
+          (r) =>
+            `${r.bucket}[rolled5m=${r.rolled5m} rolled1h=${r.rolled1h} deleted=${r.deleted} ` +
+            `series=${r.seriesDeleted} bytes=${r.bytes}]`
+        )
+        .join(' ')
+  )
 } finally {
+  metrics.close()
   await pool.end()
 }

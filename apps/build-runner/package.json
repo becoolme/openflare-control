@@ -1,0 +1,20 @@
+{
+  "name": "openflare-build-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pull-model image build executor for the OpenFlare control plane",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "openflare-runner-core": "workspace:*"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

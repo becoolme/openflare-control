@@ -435,6 +435,21 @@ maybe('container migration target deploy/verify e2e', () => {
     expect(execHistory.body.data.execs).toEqual([])
   })
 
+  it('stops distributing frozen shadow secrets once the container is deleted', async () => {
+    const fixture = await createFixture(`del${suffix}`)
+    await publishDeployingShadow(fixture.migrationId)
+    const ref = `ctrsec:${fixture.containerId}:DB_PASSWORD`
+    const before = await call('GET', `/api/internal/clusters/${target}/of/render-inputs`)
+    expect(before.body.tenants[team].secrets[ref]).toBe(secretValue)
+
+    await pool.query('update plane_containers set deleted_at=now() where container_id=$1', [
+      fixture.containerId,
+    ])
+    const after = await call('GET', `/api/internal/clusters/${target}/of/render-inputs`)
+    expect(after.status).toBe(200)
+    expect(after.body.tenants[team]?.secrets?.[ref]).toBeUndefined()
+  })
+
   it('does not treat a stale applied shadow as current desired state', async () => {
     const fixture = await createFixture(`stale${suffix}`)
     const publication = await publishDeployingShadow(fixture.migrationId)
