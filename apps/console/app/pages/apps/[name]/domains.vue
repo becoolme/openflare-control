@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { DNS_LABEL, standalonePath, type StandaloneDomain } from '~/utils/standaloneContainers'
-import { tlsStateView } from '~/utils/hostnames'
+import {
+  domainConnectApplyUrl,
+  domainConnectFallback,
+  tlsStateView,
+  type DomainConnectOffer,
+} from '~/utils/hostnames'
 definePageMeta({
   nav: 'Apps',
   crumbs: (r) => [{ label: 'apps', to: '/apps' }, { label: decodeURIComponent(String(r.params.name ?? '')), to: `/apps/${encodeURIComponent(String(r.params.name))}?team=${encodeURIComponent(String(r.query.team ?? ''))}` }, { label: 'domains' }],
@@ -24,6 +29,54 @@ async function load() {
   }
 }
 watch(apiPath, () => void load(), { immediate: true })
+const domainConnect = ref<Record<string, DomainConnectOffer | 'loading'>>({})
+/** Hostname → verification token the current detection was built for. */
+const domainConnectRequested = new Map<string, string>()
+async function detectDomainConnect() {
+  const path = apiPath.value
+  if (!path) return
+  for (const d of domains.value) {
+    if (!d.verification?.value) continue
+    if (d.kind && d.kind !== 'CUSTOM') continue
+    // A refreshed challenge mints a new TXT value; the previous apply URL is
+    // signed with the old token, so detect again instead of reusing it.
+    if (
+      domainConnectRequested.get(d.hostname) === d.verification.value &&
+      d.hostname in domainConnect.value
+    ) {
+      continue
+    }
+    domainConnectRequested.set(d.hostname, d.verification.value)
+    domainConnect.value = { ...domainConnect.value, [d.hostname]: 'loading' }
+    try {
+      const offer = await consoleApi<DomainConnectOffer>(
+        `${path}/domains/${encodeURIComponent(d.hostname)}/domain-connect`
+      )
+      domainConnect.value = { ...domainConnect.value, [d.hostname]: offer }
+    } catch {
+      // Detection is an optional accelerator; never let it block the manual
+      // DNS instructions or retry in a loop.
+      domainConnectRequested.delete(d.hostname)
+      const next = { ...domainConnect.value }
+      delete next[d.hostname]
+      domainConnect.value = next
+    }
+  }
+}
+watch(domains, () => void detectDomainConnect())
+function domainConnectState(d: StandaloneDomain) {
+  return domainConnect.value[d.hostname]
+}
+function domainConnectHref(d: StandaloneDomain) {
+  return domainConnectApplyUrl(domainConnectState(d))
+}
+function domainConnectNote(d: StandaloneDomain) {
+  return domainConnectFallback(domainConnectState(d))
+}
+function domainConnectProvider(d: StandaloneDomain) {
+  const state = domainConnectState(d)
+  return state && state !== 'loading' ? (state.providerName ?? null) : null
+}
 // Domains route HTTP only; TCP ports are reached through Public TCP.
 const ports = computed(() => (detail.value?.container.ports ?? []).filter((p) => (p.protocol ?? 'http') === 'http'))
 const container = computed(() => detail.value?.container ?? null)
@@ -114,6 +167,12 @@ async function remove() {
           </tr>
           <tr v-if="d.verification" :data-verification="d.hostname">
             <td colspan="3" style="padding: 4px 16px 14px">
+              <div v-if="domainConnectState(d) === 'loading'" class="dc-state dim">Checking for one-click DNS setup…</div>
+              <div v-else-if="domainConnectHref(d)" class="dc-offer">
+                <a class="dc-link" :href="domainConnectHref(d)!" target="_blank" rel="noopener noreferrer">Set up DNS automatically<template v-if="domainConnectProvider(d)"> at {{ domainConnectProvider(d) }}</template></a>
+                <span class="dim">Opens your DNS provider to review and apply both records. The manual records below remain available.</span>
+              </div>
+              <p v-else-if="domainConnectNote(d)" class="dc-fallback dim">{{ domainConnectNote(d) }}</p>
               <div class="muted sm" style="margin-bottom: 6px">Add this TXT record at your DNS provider, then select Verify.</div>
               <div class="dom-txt">
                 <span class="muted">Name</span><span class="mono">{{ d.verification.name }}</span><UiIconButton icon="copy" :size="12" label="Copy name" @click="copy(d.verification.name)" />
@@ -156,6 +215,37 @@ async function remove() {
   gap: 6px 12px;
   align-items: center;
   font-size: 12.5px;
+}
+.dc-state {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+.dc-offer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  font-size: 12px;
+}
+.dc-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--accent-soft);
+}
+.dc-link:hover {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+.dc-fallback {
+  margin: 0 0 12px;
+  font-size: 12px;
 }
 .dom-txt .mono {
   overflow-wrap: anywhere;

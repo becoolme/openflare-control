@@ -684,6 +684,24 @@ const TlsCheckResult = z.looseObject({
   tlsStale: z.boolean().optional(),
 })
 
+const DomainConnectOffer = z.looseObject({
+  supported: z.boolean(),
+  applyUrl: z.string().optional(),
+  providerName: z.string().optional(),
+  reason: z
+    .enum([
+      'not_configured',
+      'no_domain_connect',
+      'no_synchronous_flow',
+      'template_not_supported',
+      'apex_not_supported',
+      'no_cname_target',
+      'verification_expired',
+      'unavailable',
+    ])
+    .optional(),
+})
+
 const ContainerHostname = z.looseObject({
   hostname: z.string(),
   portName: z.string(),
@@ -2815,6 +2833,18 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Manual retry for certificate verification. It shares the per-host issuance lock and the 30-second per-host minimum probe interval with post-deploy audits and the automatic sweep; inside the interval the stored verdict is returned with `cached: true`. 409 OF_TLS_CHECK_IN_PROGRESS when another check for the hostname is running. Inconclusive failures (probe-runner errors, local resolver or network errors) return 503 OF_TLS_CHECK_UNKNOWN and leave stored state unchanged.',
     response: TlsCheckResult,
+  },
+  [`GET ${C}/:name/domains/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
+  },
+  [`GET ${C}/:name/hostnames/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending container hostname',
+    description:
+      'Alias of the container domains Domain Connect route, mirroring the worker hostnames route naming. Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: DomainConnectOffer,
   },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
