@@ -1731,6 +1731,82 @@ test('rawjson parse failure reports cacheStatsUnavailable without failing the bu
   }
 })
 
+test('rawjson capture gets a larger budget while the reconstructed log keeps the claim limit', async () => {
+  const outputLimitBytes = 64 * 1024
+  const claim = buildClaim({
+    cachePolicy: { mode: 'per-project' },
+    limits: { ...buildClaim().limits, outputLimitBytes },
+  })
+  // Repeated status ticks for one vertex: a large raw stream that renders to
+  // a few lines of plain log.
+  const tick = rawJsonEvent({
+    vertexes: [
+      { digest: 'sha256:run', name: '[1/1] RUN echo ok', started: '2026-12-10T00:00:00Z' },
+    ],
+  })
+  const rawStderr = `${tick.repeat(Math.ceil((outputLimitBytes * 2) / tick.length))}${rawBuildKitProgress()}`
+  assert.ok(Buffer.byteLength(rawStderr) > outputLimitBytes)
+
+  /** @param {string} stderr */
+  const run = async (stderr) => {
+    const { workspace, cleanup } = await fixture()
+    const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-rawjson-limit-'))
+    const slots = new BuildCacheSlotManager({
+      cacheRoot,
+      logger: { info: () => {}, warn: () => {}, error: () => {} },
+    })
+    const processes = fakeProcesses(async (command, args) => {
+      if (command === 'buildctl' && args.includes('rawjson')) return processResult({ stderr })
+      return undefined
+    })
+    /** @type {{ stage: string, stdout: string, stderr: string, outputTruncated: boolean }[]} */
+    const logs = []
+    const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
+    /** @type {string | null} */
+    let outcome = null
+    /** @type {unknown} */
+    let error = null
+    try {
+      outcome = (await exec.execute(executeInput({ processes, workspace, claim, logs }))).outcome
+    } catch (cause) {
+      error = cause
+    } finally {
+      await slots.close().catch(() => {})
+      await cleanup()
+      await rm(cacheRoot, { recursive: true, force: true })
+    }
+    return { outcome, error, processes, logs }
+  }
+
+  const small = await run(rawStderr)
+  assert.equal(small.error, null)
+  assert.equal(small.outcome, 'succeeded')
+  const rawCall = small.processes.calls.find(
+    (call) => call.command === 'buildctl' && call.args.includes('rawjson')
+  )
+  assert.ok(rawCall)
+  assert.equal(
+    /** @type {{ maxOutputBytes?: number }} */ (rawCall.options).maxOutputBytes,
+    outputLimitBytes * 8
+  )
+  const buildLog = small.logs.find((entry) => entry.stage === 'build')
+  assert.ok(buildLog)
+  assert.equal(buildLog.outputTruncated, false)
+  assert.ok(Buffer.byteLength(buildLog.stdout) < outputLimitBytes)
+
+  const bigLog = rawJsonEvent({
+    logs: [
+      {
+        vertex: 'sha256:run',
+        stream: 1,
+        data: Buffer.from('x'.repeat(outputLimitBytes + 1)).toString('base64'),
+      },
+    ],
+  })
+  const big = await run(`${rawBuildKitProgress()}${bigLog}`)
+  assert.ok(isRunnerError(big.error, 'BUILD_LIMIT_EXCEEDED'))
+})
+
 test('a build with no cacheable vertices reports no ratio and still succeeds', async () => {
   const { workspace, cleanup } = await fixture()
   const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-no-steps-'))

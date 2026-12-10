@@ -58,6 +58,13 @@ const CACHE_STORAGE_ID = /^[0-9a-f]{64}$/
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 const NUMERIC_USER = /^([1-9][0-9]*):([1-9][0-9]*)$/
 const SAFE_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,511}$/
+/**
+ * rawjson wraps every status tick and every log chunk (base64) in a JSON
+ * envelope, so the raw capture is several times larger than the plain log
+ * it reconstructs. The claim's output limit is enforced on the reconstructed
+ * log; the raw capture only gets this bounded multiple of it.
+ */
+const RAWJSON_CAPTURE_FACTOR = 8
 const LIMIT_OUTPUT =
   /no space left on device|disk quota exceeded|out of memory|oom[- ]killed|cannot allocate memory|resource temporarily unavailable|too many processes/i
 
@@ -1248,21 +1255,28 @@ export class BuildKitExecutor {
    * diagnostics that are not JSON events are preserved by the parser while
    * the raw event envelopes are removed.
    *
+   * The reconstructed log is held to `outputLimitBytes`, the same budget a
+   * plain capture gets: over it, the log is cut to the limit and marked
+   * truncated so the build fails with BUILD_LIMIT_EXCEEDED as before.
+   *
    * @param {ProcessResult} result
+   * @param {number} outputLimitBytes
    * @returns {{ stats: import('openflare-build-cache').BuildKitCacheProgressResult, logOutput: ProcessResult }}
    */
-  rawJsonBuildLog(result) {
+  rawJsonBuildLog(result, outputLimitBytes) {
     const parser = new BuildKitRawJsonProgressParser()
     parser.write(result.stderr)
     const stats = parser.finish()
-    return {
-      stats,
-      logOutput: {
-        ...result,
-        stdout: `${result.stdout}${result.stdout.length === 0 || result.stdout.endsWith('\n') ? '' : '\n'}${stats.stdout}`,
-        stderr: stats.stderr,
-      },
+    let stdout = `${result.stdout}${result.stdout.length === 0 || result.stdout.endsWith('\n') ? '' : '\n'}${stats.stdout}`
+    let stderr = stats.stderr
+    let outputTruncated = result.outputTruncated
+    const stdoutBytes = Buffer.byteLength(stdout)
+    if (stdoutBytes + Buffer.byteLength(stderr) > outputLimitBytes) {
+      outputTruncated = true
+      stdout = truncateUtf8(stdout, outputLimitBytes)
+      stderr = truncateUtf8(stderr, Math.max(0, outputLimitBytes - Buffer.byteLength(stdout)))
     }
+    return { stats, logOutput: { ...result, stdout, stderr, outputTruncated } }
   }
 
   /**
@@ -1522,7 +1536,7 @@ export class BuildKitExecutor {
           buildArgs,
           this.remainingMs(deadline),
           authDir,
-          claim.limits.outputLimitBytes,
+          claim.limits.outputLimitBytes * RAWJSON_CAPTURE_FACTOR,
           signal
         )
       } catch (cause) {
@@ -1531,7 +1545,10 @@ export class BuildKitExecutor {
           step: 'build',
         })
       }
-      const { stats: cacheStats, logOutput: buildLogOutput } = this.rawJsonBuildLog(buildResult)
+      const { stats: cacheStats, logOutput: buildLogOutput } = this.rawJsonBuildLog(
+        buildResult,
+        claim.limits.outputLimitBytes
+      )
       /** @type {number | null} */
       let cacheSizeBytes = null
       if (slotHandle !== null) {
@@ -1679,4 +1696,19 @@ export class BuildKitExecutor {
     }
     return success
   }
+}
+
+/**
+ * Cut `text` to at most `maxBytes` UTF-8 bytes without splitting a code point.
+ *
+ * @param {string} text
+ * @param {number} maxBytes
+ * @returns {string}
+ */
+function truncateUtf8(text, maxBytes) {
+  const bytes = Buffer.from(text, 'utf8')
+  if (bytes.length <= maxBytes) return text
+  let end = maxBytes
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end -= 1
+  return bytes.subarray(0, end).toString('utf8')
 }

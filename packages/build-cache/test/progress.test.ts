@@ -141,6 +141,14 @@ describe('BuildKit rawjson progress parser', () => {
     expect(result).toMatchObject({ hitSteps: 0, missSteps: 0, cacheableSteps: 0 })
   })
 
+  it('keeps plain diagnostics that follow a malformed progress line', () => {
+    const result = parseBuildKitRawJsonProgress(
+      '{not json}\nerror: failed to solve: process did not complete successfully\n'
+    )
+    expect(result.cacheStatsUnavailable).toBe(true)
+    expect(result.stderr).toContain('error: failed to solve: process did not complete successfully')
+  })
+
   it('classifies numbered and instruction-shaped cacheable vertices', () => {
     expect(isBuildKitCacheableVertexName('[1/2] FROM docker.io/library/alpine')).toBe(true)
     expect(isBuildKitCacheableVertexName('[stage-1 2/2] RUN npm test')).toBe(true)

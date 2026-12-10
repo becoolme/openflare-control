@@ -124,14 +124,16 @@ export class BuildKitRawJsonProgressParser {
   }
 
   private consumeLine(line: string): void {
-    if (line.trim().length === 0 || this.parseFailed) return
+    if (line.trim().length === 0) return
     // buildctl writes rawjson progress to stderr, where CLI warnings and
     // errors can share the stream. Only object lines are progress events;
-    // other diagnostics remain visible as human-readable stderr.
+    // other diagnostics remain visible as human-readable stderr, including
+    // after a malformed event, so buildctl's final error is never dropped.
     if (!line.trimStart().startsWith('{')) {
       this.stderrParts.push(`${line}\n`)
       return
     }
+    if (this.parseFailed) return
     let event: unknown
     try {
       event = JSON.parse(line)
