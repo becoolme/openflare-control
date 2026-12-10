@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { Redactor } from 'openflare-runner-core'
+import { BuildContextExtractor } from '../lib/context.mjs'
 import { FakeBuildExecutor } from '../lib/executor.mjs'
 import { BuildRunnerService } from '../lib/runner.mjs'
 import {
@@ -13,24 +17,36 @@ import {
   PUSH_PASSWORD,
   RUNNER_ID,
 } from './helpers.mjs'
+import { gzipContext, tar, tarEntry } from './tarFixtures.mjs'
+
+/** @param {Buffer} data */
+function sha256(data) {
+  return createHash('sha256').update(data).digest('hex')
+}
 
 /**
  * @param {{
  *   claim?: unknown,
  *   config?: Partial<import('../lib/config.mjs').BuildRunnerConfig>,
  *   executor?: import('../lib/executor.mjs').BuildExecutor,
+ *   context?: import('../lib/context.mjs').ContextDownload,
+ *   contextExtractor?: import('../lib/context.mjs').BuildContextExtractor,
  * }} [options]
  */
 function service(options = {}) {
   /** @type {string[]} */
   const messages = []
   const redactor = new Redactor()
-  const plane = new FakePlaneClient({ claim: 'claim' in options ? options.claim : buildClaim() })
+  const plane = new FakePlaneClient({
+    claim: 'claim' in options ? options.claim : buildClaim(),
+    context: options.context,
+  })
   const workspaces = new FakeWorkspaceManager()
   const runner = new BuildRunnerService({
     config: config(options.config),
     planeClient: plane,
     executor: options.executor ?? new FakeBuildExecutor(),
+    contextExtractor: options.contextExtractor,
     workspaceManager: workspaces,
     redactor,
     logger: muteLogger(messages),
@@ -136,4 +152,88 @@ test('runOnce stays idle when the plane has no claim', async () => {
   const result = await runner.runOnce()
   assert.deepEqual(result, { claimed: false })
   assert.deepEqual(workspaces.created, [])
+})
+
+test('a malicious context fails in PREPARING before the build starts', async () => {
+  let executed = false
+  const executor = {
+    async execute() {
+      executed = true
+      throw new Error('must not run')
+    },
+  }
+  const archive = gzipContext(tar([tarEntry({ name: '../escape.txt' }, Buffer.from('x'))]))
+  const claim = buildClaim({
+    context: {
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  })
+  const { plane, runner, workspaces } = service({
+    claim,
+    executor,
+    contextExtractor: new BuildContextExtractor(),
+    context: {
+      stream: (async function* () {
+        yield archive
+      })(),
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+    },
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_CONTEXT_INVALID')
+  assert.equal(executed, false)
+  assert.deepEqual(plane.transitions, [])
+  assert.deepEqual(workspaces.cleaned, [claim.deploymentId])
+  assert.equal(plane.failures.length, 1)
+  assert.equal(plane.failures[0].failure.errorCode, 'BUILD_CONTEXT_INVALID')
+})
+
+test('a verified context is extracted into the workspace before BUILDING', async () => {
+  const dockerfile = Buffer.from('FROM scratch\n')
+  const archive = gzipContext(tar([tarEntry({ name: 'Dockerfile' }, dockerfile)]))
+  const claim = buildClaim({
+    context: {
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  })
+  /** @type {string | null} */
+  let seen = null
+  const executor = {
+    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
+    async execute(input) {
+      seen = await readFile(join(input.workspace.repoDir, 'Dockerfile'), 'utf8')
+      throw new Error('stop after prepare')
+    },
+  }
+  const { plane, runner, workspaces } = service({
+    claim,
+    executor,
+    contextExtractor: new BuildContextExtractor(),
+    context: {
+      stream: (async function* () {
+        yield archive
+      })(),
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+    },
+  })
+
+  await runner.runOnce()
+
+  assert.equal(seen, 'FROM scratch\n')
+  assert.deepEqual(
+    plane.transitions.map((entry) => entry.state),
+    ['BUILDING']
+  )
+  assert.equal(plane.stageLogs[0].stage, 'prepare')
+  assert.match(String(plane.stageLogs[0].data.stdout), /extracted 13 bytes in 1 entries/)
+  assert.deepEqual(workspaces.cleaned, [claim.deploymentId])
 })

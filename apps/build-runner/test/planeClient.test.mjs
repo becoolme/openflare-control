@@ -104,3 +104,59 @@ test('plane errors stay typed and never add the bearer token themselves', async 
       !error.message.includes(BUILD_SECRET)
   )
 })
+
+test('context download uses attempt headers and streams the gzip body', async () => {
+  /** @type {{ url: string, init: RequestInit }[]} */
+  const calls = []
+  const compressed = Buffer.from([0x1f, 0x8b, 0x08, 0x00])
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      return new Response(compressed, {
+        status: 200,
+        headers: {
+          'content-type': 'application/gzip',
+          'content-length': String(compressed.byteLength),
+          'x-openflare-context-sha256': 'a'.repeat(64),
+        },
+      })
+    },
+  })
+
+  const download = await client.downloadContext(
+    BUILD_ID,
+    RUNNER_ID,
+    3,
+    new AbortController().signal
+  )
+
+  assert.equal(calls[0].url, `http://plane.test/api/internal/image-builds/jobs/${BUILD_ID}/context`)
+  assert.equal(calls[0].init.method, 'GET')
+  const headers = /** @type {Record<string, string>} */ (calls[0].init.headers)
+  assert.equal(headers.accept, 'application/gzip')
+  assert.equal(headers['x-openflare-runner-id'], RUNNER_ID)
+  assert.equal(headers['x-openflare-build-attempt'], '3')
+  assert.equal(download.sha256, 'a'.repeat(64))
+  assert.equal(download.bytes, compressed.byteLength)
+  const chunks = []
+  for await (const chunk of download.stream) chunks.push(Buffer.from(chunk))
+  assert.deepEqual(Buffer.concat(chunks), compressed)
+})
+
+test('context download surfaces the plane error envelope', async () => {
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    fetchImpl: async () =>
+      jsonResponse({ error: { code: 'OF_BUILD_CONTEXT_EXPIRED', message: 'upload expired' } }, 410),
+  })
+  await assert.rejects(
+    () => client.downloadContext(BUILD_ID, RUNNER_ID, 1, new AbortController().signal),
+    (error) =>
+      error instanceof PlaneApiError &&
+      error.status === 410 &&
+      error.planeCode === 'OF_BUILD_CONTEXT_EXPIRED'
+  )
+})
