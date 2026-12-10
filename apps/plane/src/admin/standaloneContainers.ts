@@ -85,6 +85,7 @@ import {
   estimateBuildMinutes,
   lockTeamBuildQuota,
 } from '../imageBuildQuotas.js'
+import { DEFAULT_IMAGE_BUILD_CACHE_POLICY } from '../imageBuilds.js'
 import { createImageDigestResolver, type ResolveImageDigest } from '../imageResolver.js'
 import {
   composeProjectSlug,
@@ -1216,8 +1217,8 @@ export async function enqueueContainerBuild(
          (build_id, team_id, cell_id, container_id, deployment_id,
           strategy, strategy_version, strategy_preference, framework, build_overrides,
           dockerfile_path, target, build_args,
-          source_kind, source_ref, source_commit, source_bytes, status)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'QUEUED')
+          source_kind, source_ref, source_commit, source_bytes, cache_policy, status)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED')
        returning *`,
       [
         buildId,
@@ -1237,6 +1238,7 @@ export async function enqueueContainerBuild(
         s(upload.sha256),
         input.sourceCommit,
         Number(upload.bytes),
+        JSON.stringify(DEFAULT_IMAGE_BUILD_CACHE_POLICY),
       ]
     )
     const deploymentRows = await client.query(

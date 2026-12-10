@@ -565,10 +565,11 @@ released. Protection is per `storageId`, not per owner name.
 - A build requeued after a lost lease keeps its protection until the lease
   expiry plus a grace period, so a retry does not race an eviction.
 - A queued build is protected before it is claimed. The claim poll returns a
-  bounded `protectedOwners` list of queued and building build owners for the
-  cell, and eviction skips every existing state whose owner appears in the
-  list. This covers the window between enqueue and claim without exposing
-  per-build secret generations to the plane.
+  bounded `protectedOwners` list (at most 256 distinct owners) of queued and
+  building build owners for the claimed build's cell, and eviction skips
+  every existing state whose owner appears in the list. This covers the
+  window between enqueue and claim without exposing per-build secret
+  generations to the plane.
 - If the queue snapshot is unavailable, the runner protects active leases only
   and logs a degraded state. A queued build may then run cold; it cannot reuse
   a state that was evicted, and no security invariant is relaxed.
