@@ -13,7 +13,11 @@ import {
   type BuildLimits,
 } from './buildLimits.js'
 import { DEFAULT_BUILD_CONCURRENCY, lockTeamBuildQuota } from './imageBuildQuotas.js'
-import { readBuildEnvironment, type BuildVariable } from './gitBuildEnvironment.js'
+import {
+  readBuildEnvironment,
+  secretBuildVariableNames,
+  type BuildVariable,
+} from './gitBuildEnvironment.js'
 import type { SecretsCipher } from './secretsCipher.js'
 
 export const IMAGE_BUILD_PROGRESS_STATUSES = ['PREPARING', 'BUILDING', 'PUSHING'] as const
@@ -428,7 +432,10 @@ function runnableImageBuildsSql(forTeam: boolean): string {
 export const BUILD_ENV_UNREADABLE_CODE = 'OF_BUILD_ENV_UNREADABLE'
 export const BUILD_ENV_UNREADABLE_MESSAGE =
   'The app build environment could not be read; set the build variables again and redeploy'
-const SKIPPED_UNREADABLE = Symbol('skipped-unreadable-build-environment')
+export const BUILD_ARG_SECRET_COLLISION_CODE = 'OF_BUILD_ARG_SECRET_COLLISION'
+export const BUILD_ARG_SECRET_COLLISION_MESSAGE =
+  'A build argument now shares its name with a sealed build secret; rename one and redeploy'
+const SKIPPED_UNREADABLE = Symbol('skipped-unclaimable-build')
 const CLAIM_MAX_UNREADABLE_SKIPS = 8
 
 /**
@@ -508,6 +515,23 @@ export async function claimNextImageBuild(
         }
       }
 
+      // Enqueue rejects build arguments that reuse a sealed secret name, but
+      // the environment can change while the build waits. Re-check against the
+      // environment this claim would deliver: a public build argument with a
+      // secret's name would put the secret in image metadata (§9.2). The
+      // message names no variable and carries no value.
+      const queuedBuildArgs = (row.build_args as Record<string, string> | null) ?? {}
+      const secretNames = secretBuildVariableNames(buildEnvironment)
+      if (Object.keys(queuedBuildArgs).some((argName) => secretNames.has(argName))) {
+        await failBuildWithClient(client, row, {
+          errorCode: BUILD_ARG_SECRET_COLLISION_CODE,
+          errorMessage: BUILD_ARG_SECRET_COLLISION_MESSAGE,
+          step: 'claim',
+          fromStatuses: ['QUEUED'],
+        })
+        return SKIPPED_UNREADABLE
+      }
+
       const buildId = text(row.build_id)
       const deploymentId = text(row.deployment_id)
       const teamId = text(row.team_id)
@@ -582,7 +606,8 @@ export async function claimNextImageBuild(
       }
     })
   try {
-    // A build failed for an unreadable sealed environment commits on its own,
+    // A build failed at claim (unreadable sealed environment or a build
+    // argument colliding with a secret) commits on its own,
     // then the scan continues so the next runnable build is still claimed.
     for (let skipped = 0; skipped < CLAIM_MAX_UNREADABLE_SKIPS; skipped++) {
       const claim = await execute()

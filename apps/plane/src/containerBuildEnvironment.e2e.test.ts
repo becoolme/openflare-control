@@ -475,4 +475,48 @@ maybe('container sealed build environment e2e', () => {
     )
     expect(brokenDeployment.rows[0]?.status).toBe('FAILED')
   })
+
+  it('fails a queued build whose build argument became a sealed secret name before claim', async () => {
+    const late = await createContainer('env-late')
+    await createContainer('env-late-ok')
+    const lateUpload = await uploadContext('env-late')
+    const okUpload = await uploadContext('env-late-ok')
+
+    // No sealed environment yet, so enqueue accepts the public argument.
+    const lateBuild = await call('POST', `${base}/env-late/deployments`, {
+      source: { upload: lateUpload.uploadId, buildArgs: { NPM_TOKEN: 'public-value' } },
+    })
+    expect(lateBuild.status).toBe(202)
+    const okBuild = await call('POST', `${base}/env-late-ok/deployments`, {
+      source: { upload: okUpload.uploadId },
+    })
+    expect(okBuild.status).toBe(202)
+
+    // The same name becomes a sealed secret while the build is still queued.
+    expect(
+      (
+        await setEnvironment('env-late', late.containerId, [
+          { name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE },
+        ])
+      ).status
+    ).toBe(200)
+
+    const claimed = await runnerCall('POST', '/api/internal/image-builds/jobs/claim', {
+      runnerId: 'runner-three',
+    })
+    expect(claimed.status).toBe(200)
+    expect(claimed.body.data.job.buildId).toBe(okBuild.body.data.build.buildId)
+    expect(JSON.stringify(claimed.body)).not.toContain(SECRET_VALUE)
+
+    const lateRow = await pool.query(
+      'select status, error_code, error_message from plane_image_builds where build_id=$1',
+      [lateBuild.body.data.build.buildId]
+    )
+    expect(lateRow.rows[0]).toMatchObject({
+      status: 'FAILED',
+      error_code: 'OF_BUILD_ARG_SECRET_COLLISION',
+    })
+    expect(lateRow.rows[0].error_message).not.toContain(SECRET_VALUE)
+    expect(lateRow.rows[0].error_message).not.toContain('NPM_TOKEN')
+  })
 })
