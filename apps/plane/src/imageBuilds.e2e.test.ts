@@ -277,7 +277,10 @@ maybe('internal image-build runner queue e2e', () => {
       status: 'PREPARING',
       deploymentId: fixture.deployment.deploymentId,
       teamId: team,
+      projectId: expect.any(String),
+      environmentId: expect.any(String),
       cellId: cell,
+      containerId: fixture.created.container.containerId,
       containerName: 'runner-flow',
       strategy: 'dockerfile',
       strategyVersion: 'dockerfile-v1',
@@ -293,6 +296,8 @@ maybe('internal image-build runner queue e2e', () => {
         username: PUSH_USER,
         password: PUSH_PASSWORD,
       },
+      cachePolicy: { mode: 'off' },
+      protectedOwners: expect.any(Array),
       attempt: 1,
     })
     expect(new Date(job.context.expiresAt).getTime()).toBeGreaterThan(Date.now())
@@ -686,5 +691,88 @@ maybe('internal image-build runner queue e2e', () => {
     )
     expect(skipped.status).toBe(409)
     expect(skipped.body.error.code).toBe('OF_BUILD_STATE_INVALID')
+  })
+
+  it('sends cache owner fields, the recorded cache policy and a bounded protected-owner snapshot', async () => {
+    const ownerOf = async (containerId: string) => {
+      const rows = await pool.query(
+        `select c.environment_id, e.project_id
+           from plane_containers c
+           join plane_project_environments e on e.environment_id=c.environment_id
+          where c.container_id=$1`,
+        [containerId]
+      )
+      expect(rows.rows).toHaveLength(1)
+      return {
+        teamId: team,
+        projectId: rows.rows[0].project_id,
+        environmentId: rows.rows[0].environment_id,
+        containerId,
+      }
+    }
+
+    const first = await uploadAndEnqueue('cache-owner-a')
+    const second = await uploadAndEnqueue('cache-owner-b')
+    const firstOwner = await ownerOf(first.created.container.containerId)
+    const secondOwner = await ownerOf(second.created.container.containerId)
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(first.build.buildId)
+    expect(job).toMatchObject({
+      teamId: team,
+      projectId: firstOwner.projectId,
+      environmentId: firstOwner.environmentId,
+      containerId: firstOwner.containerId,
+      cachePolicy: { mode: 'off' },
+    })
+
+    // The cache policy is recorded on the job row, not invented at claim time.
+    const stored = await pool.query(
+      'select cache_policy from plane_image_builds where build_id=$1',
+      [job.buildId]
+    )
+    expect(stored.rows[0].cache_policy).toEqual({ mode: 'off' })
+
+    // Both the claimed owner and the still-queued second owner are protected.
+    // Entries are identifier tuples only: no build-arg values, no push
+    // credential fields and no secret-derived values.
+    const owners = job.protectedOwners
+    expect(owners).toContainEqual(firstOwner)
+    expect(owners).toContainEqual(secondOwner)
+    expect(owners.length).toBeLessThanOrEqual(256)
+    const tuples = owners.map((owner: any) =>
+      JSON.stringify([owner.teamId, owner.projectId, owner.environmentId, owner.containerId])
+    )
+    expect(new Set(tuples).size).toBe(tuples.length)
+    for (const owner of owners) {
+      expect(Object.keys(owner).sort()).toEqual([
+        'containerId',
+        'environmentId',
+        'projectId',
+        'teamId',
+      ])
+    }
+    const snapshotJson = JSON.stringify(owners)
+    expect(snapshotJson).not.toContain(PUSH_PASSWORD)
+    expect(snapshotJson).not.toContain(PUSH_USER)
+    expect(snapshotJson).not.toContain('production')
+    expect(snapshotJson).not.toContain(REGISTRY)
+
+    // Once the first build is terminal its owner leaves the snapshot; the
+    // queued second build stays protected until it is claimed and finished.
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'cache snapshot fixture',
+    })
+    expect(failed.status).toBe(200)
+    const next = await claim(app, 'runner-two')
+    expect(next.status).toBe(200)
+    expect(next.body.data.job.buildId).toBe(second.build.buildId)
+    expect(next.body.data.job.protectedOwners).toContainEqual(secondOwner)
+    expect(next.body.data.job.protectedOwners).not.toContainEqual(firstOwner)
   })
 })

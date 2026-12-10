@@ -93,13 +93,124 @@ export type ImageBuildPushCredentialProvider = (
  * fallback to an admin token or a host Docker configuration. */
 export const defaultImageBuildPushCredentialProvider: ImageBuildPushCredentialProvider = () => null
 
+export const IMAGE_BUILD_CACHE_MODES = ['off', 'per-project'] as const
+export type ImageBuildCacheMode = (typeof IMAGE_BUILD_CACHE_MODES)[number]
+
+/**
+ * Cache policy recorded on the job row at enqueue and sent in the claim
+ * (build-cache design §12). Only the mode is carried: a runner that receives
+ * a claim without complete owner fields must treat the build as `off` and
+ * never invent an owner.
+ */
+export interface ImageBuildCachePolicy {
+  mode: ImageBuildCacheMode
+}
+
+/**
+ * Step 2 of the build-cache sequence (§15) records the policy on the job but
+ * keeps it `off` until the per-owner worker exists; the recording shape and
+ * the claim field are what later steps build on.
+ */
+export const DEFAULT_IMAGE_BUILD_CACHE_POLICY: ImageBuildCachePolicy = { mode: 'off' }
+
+/**
+ * Hard bound on the queued-owner snapshot returned with a claim (§8.4). The
+ * runner feeds the list to its eviction planner as queued owners, so the
+ * snapshot must stay small and deterministic even on a busy cell.
+ */
+export const IMAGE_BUILD_PROTECTED_OWNERS_LIMIT = 256
+
+/** The cache owner of one app build: identifiers only, never secrets (§4.1). */
+export interface ImageBuildCacheOwner {
+  teamId: string
+  projectId: string
+  environmentId: string
+  containerId: string
+}
+
+export interface ImageBuildCacheOwnerInput {
+  readonly teamId: string | null | undefined
+  readonly projectId: string | null | undefined
+  readonly environmentId: string | null | undefined
+  readonly containerId: string | null | undefined
+}
+
+function ownerPart(value: string | null | undefined): string | null {
+  return typeof value === 'string' && value.length > 0 && !value.includes('\0') ? value : null
+}
+
+/**
+ * Build one complete cache owner from identifier parts, or null when any part
+ * is missing. Only the four identifier fields are copied, so no other value
+ * (a build argument, a secret, a push credential) can ride along.
+ */
+export function imageBuildCacheOwner(
+  input: ImageBuildCacheOwnerInput
+): ImageBuildCacheOwner | null {
+  const teamId = ownerPart(input.teamId)
+  const projectId = ownerPart(input.projectId)
+  const environmentId = ownerPart(input.environmentId)
+  const containerId = ownerPart(input.containerId)
+  if (!teamId || !projectId || !environmentId || !containerId) return null
+  return { teamId, projectId, environmentId, containerId }
+}
+
+function compareCacheOwners(left: ImageBuildCacheOwner, right: ImageBuildCacheOwner): number {
+  for (const field of ['teamId', 'projectId', 'environmentId', 'containerId'] as const) {
+    if (left[field] !== right[field]) return left[field] < right[field] ? -1 : 1
+  }
+  return 0
+}
+
+/**
+ * Normalize a protected-owner snapshot: drop incomplete owners, deduplicate
+ * by owner tuple, sort by tuple and cap at the bound. The result contains
+ * identifier fields only, so it can never carry a secret-derived value.
+ */
+export function normalizeProtectedOwners(
+  owners: readonly ImageBuildCacheOwnerInput[],
+  limit: number = IMAGE_BUILD_PROTECTED_OWNERS_LIMIT
+): ImageBuildCacheOwner[] {
+  const cap = Number.isSafeInteger(limit) && limit > 0 ? limit : IMAGE_BUILD_PROTECTED_OWNERS_LIMIT
+  const seen = new Map<string, ImageBuildCacheOwner>()
+  for (const input of owners) {
+    const owner = input ? imageBuildCacheOwner(input) : null
+    if (!owner) continue
+    const key = JSON.stringify([
+      owner.teamId,
+      owner.projectId,
+      owner.environmentId,
+      owner.containerId,
+    ])
+    if (!seen.has(key)) seen.set(key, owner)
+  }
+  return [...seen.values()].sort(compareCacheOwners).slice(0, cap)
+}
+
+/**
+ * Read a recorded cache policy. Anything malformed fails safe to `off`: the
+ * cache is an optimization and must never break or silently widen a build.
+ */
+export function normalizeImageBuildCachePolicy(value: unknown): ImageBuildCachePolicy {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { ...DEFAULT_IMAGE_BUILD_CACHE_POLICY }
+  }
+  const mode = (value as { mode?: unknown }).mode
+  return { mode: mode === 'per-project' ? 'per-project' : 'off' }
+}
+
 export interface ImageBuildClaim {
   buildId: string
   runnerId: string
   status: 'PREPARING'
   deploymentId: string
   teamId: string
+  /** Project of the container's environment; null when the container has no
+   * environment (legacy rows). A null owner id means cache mode `off`. */
+  projectId: string | null
+  environmentId: string | null
   cellId: string
+  containerId: string
   containerName: string
   strategy: string
   strategyVersion: string
@@ -117,6 +228,14 @@ export interface ImageBuildClaim {
     tag: string
   }
   limits: BuildClaimLimits
+  /** Cache policy recorded on the job row (§12); `off` when the owner is incomplete. */
+  cachePolicy: ImageBuildCachePolicy
+  /**
+   * Bounded snapshot of the distinct cache owners with a queued or building
+   * build on the claimed build's cell (§8.4), including the claimed owner.
+   * Identifier tuples only: never build arguments, secrets or credentials.
+   */
+  protectedOwners: ImageBuildCacheOwner[]
   attempt: number
   leaseExpiresAt: string
   heartbeatIntervalMs: number
@@ -392,6 +511,7 @@ function runnableImageBuildsSql(forTeam: boolean): string {
   return `
      from plane_image_builds b
      join plane_containers c on c.container_id=b.container_id
+     left join plane_project_environments e on e.environment_id=c.environment_id
      join plane_container_uploads u
        on u.team_id=b.team_id and u.cell_id=b.cell_id and u.container_name=c.name
       and u.sha256=b.source_ref and u.status='READY'
@@ -419,7 +539,10 @@ function runnableImageBuildsSql(forTeam: boolean): string {
 /**
  * Atomically claim the oldest runnable queued image build. The queue scan uses
  * FOR UPDATE SKIP LOCKED; a missing push credential provider result leaves the
- * row queued and returns null, so the default installation fails closed.
+ * row queued and returns null, so the default installation fails closed. A
+ * successful claim carries the cache owner fields, the cache policy recorded
+ * on the job row, and the bounded protected-owner snapshot for the claimed
+ * build's cell (§8.4); no snapshot is returned when no job is claimed.
  */
 export async function claimNextImageBuild(
   pool: Pool,
@@ -452,6 +575,8 @@ export async function claimNextImageBuild(
       await lockTeamBuildQuota(client, candidateTeam)
       const selected = await client.query(
         `select b.*, c.name as container_name, c.cluster_id as container_cell_id,
+                c.environment_id as container_environment_id,
+                e.project_id as container_project_id,
                 u.expires_at as context_expires_at
            ${runnableImageBuildsSql(true)}
           limit 1
@@ -496,19 +621,55 @@ export async function claimNextImageBuild(
       if (!claimed) return null
       const leaseExpiresAt = timestamp(claimed.lease_expires_at)
       if (!leaseExpiresAt) throw new OfControlError(500, 'Image build claim did not round-trip')
+      const projectId = nullableText(row.container_project_id)
+      const environmentId = nullableText(row.container_environment_id)
+      const containerId = text(row.container_id)
+      // A claim without complete owner fields is a cache-off build (§12): the
+      // runner must never invent an owner, so force the recorded policy off.
+      const cacheOwner = imageBuildCacheOwner({ teamId, projectId, environmentId, containerId })
+      const cachePolicy: ImageBuildCachePolicy = cacheOwner
+        ? normalizeImageBuildCachePolicy(claimed.cache_policy)
+        : { mode: 'off' }
       await insertBuildEvent(client, buildId, {
         state: 'PREPARING',
         step: 'claim',
         message: 'image build claimed',
-        metadata: { attempt, leaseExpiresAt },
+        metadata: { attempt, leaseExpiresAt, cacheMode: cachePolicy.mode },
       })
+      // Bounded queued-owner snapshot for eviction protection (§8.4): the
+      // distinct owners of every queued or building build on the claimed
+      // build's cell, including this claim. Only identifier columns are
+      // selected, so the snapshot cannot carry a secret-derived value.
+      const protectedRows = await client.query(
+        `select b.team_id, e.project_id, c.environment_id, b.container_id
+           from plane_image_builds b
+           join plane_containers c on c.container_id=b.container_id
+           join plane_project_environments e on e.environment_id=c.environment_id
+          where b.cell_id=$1
+            and b.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+            and c.deleted_at is null
+          order by b.team_id asc, e.project_id asc, c.environment_id asc, b.container_id asc
+          limit $2`,
+        [cellId, IMAGE_BUILD_PROTECTED_OWNERS_LIMIT]
+      )
+      const protectedOwners = normalizeProtectedOwners(
+        (protectedRows.rows as SqlRow[]).map((ownerRow) => ({
+          teamId: nullableText(ownerRow.team_id),
+          projectId: nullableText(ownerRow.project_id),
+          environmentId: nullableText(ownerRow.environment_id),
+          containerId: nullableText(ownerRow.container_id),
+        }))
+      )
       return {
         buildId,
         runnerId,
         status: 'PREPARING',
         deploymentId,
         teamId,
+        projectId,
+        environmentId,
         cellId,
+        containerId,
         containerName,
         strategy: text(claimed.strategy),
         strategyVersion: text(claimed.strategy_version),
@@ -530,6 +691,8 @@ export async function claimNextImageBuild(
           tag: `build-${buildId}`,
         },
         limits,
+        cachePolicy,
+        protectedOwners,
         attempt,
         leaseExpiresAt,
         heartbeatIntervalMs: Math.floor(leaseMs / 5),

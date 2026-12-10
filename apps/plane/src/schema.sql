@@ -2019,6 +2019,7 @@ create table if not exists plane_image_builds (
   build_args jsonb not null default '{}'::jsonb check (
     jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536
   ),
+  cache_policy jsonb not null default '{"mode":"off"}'::jsonb,
   effective_dockerfile text check (
     effective_dockerfile is null or octet_length(effective_dockerfile) <= 262144
   ),
@@ -2051,6 +2052,25 @@ create table if not exists plane_image_builds (
 -- github build's `source_ref` is the packed context SHA-256 and its
 -- `source_commit` is the exact commit the context was packed from.
 alter table plane_image_builds add column if not exists source_commit text;
+-- Cache policy recorded on the job at enqueue (build-cache design §12/§15
+-- step 2). Kept `off` until the per-owner worker exists; the claim sends the
+-- recorded mode and treats an incomplete owner as `off`.
+alter table plane_image_builds add column if not exists cache_policy jsonb
+  not null default '{"mode":"off"}'::jsonb;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'plane_image_builds_cache_policy_check'
+  ) then
+    alter table plane_image_builds add constraint plane_image_builds_cache_policy_check
+      check (
+        jsonb_typeof(cache_policy)='object'
+        and cache_policy->>'mode' in ('off','per-project')
+        and octet_length(cache_policy::text) <= 256
+      );
+  end if;
+end
+$$;
 -- Each step is guarded so a boot that already applied it does not re-take an
 -- ACCESS EXCLUSIVE lock and re-validate every row.
 do $$
