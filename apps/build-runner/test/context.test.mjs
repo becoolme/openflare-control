@@ -118,6 +118,29 @@ const maliciousArchives = [
     ]),
   ],
   [
+    'chained symlink escape',
+    tar([
+      tarEntry({ name: 'a', type: '5' }),
+      tarEntry({ name: 'a/b', type: '2', linkname: '..' }),
+      tarEntry({ name: 'c', type: '2', linkname: 'a/b/..' }),
+    ]),
+  ],
+  [
+    'symlink escape through a later symlink',
+    tar([
+      tarEntry({ name: 'c', type: '2', linkname: 'a/b/..' }),
+      tarEntry({ name: 'a', type: '5' }),
+      tarEntry({ name: 'a/b', type: '2', linkname: '..' }),
+    ]),
+  ],
+  [
+    'symlink loop',
+    tar([
+      tarEntry({ name: 'x', type: '2', linkname: 'y' }),
+      tarEntry({ name: 'y', type: '2', linkname: 'x' }),
+    ]),
+  ],
+  [
     'NUL byte in a pax path',
     tar([
       tarEntry({ name: 'PaxHeaders/0', type: 'x' }, paxRecord('path', 'bad\0name')),

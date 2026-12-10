@@ -224,6 +224,45 @@ function resolveSymlinkTarget(parentParts, target) {
   return parts
 }
 
+const MAX_SYMLINK_HOPS = 40
+
+/**
+ * Resolve a path inside the extracted tree, following the symlinks recorded
+ * so far. Lexical resolution of one target is not enough: `a/b -> ..`
+ * followed by `c -> a/b/..` stays inside the root lexically but escapes it
+ * on the filesystem, and a later symlink can change what an earlier target
+ * resolves to. Running this over every symlink once the tree is complete
+ * catches both, plus symlink loops.
+ *
+ * @param {string[]} start already-resolved directory parts
+ * @param {string} target
+ * @param {Map<string, string>} links relative symlink path -> link target
+ */
+function resolveInTree(start, target, links) {
+  /** @type {string[]} */
+  const stack = [...start]
+  const queue = target.split('/')
+  let hops = 0
+  while (queue.length > 0) {
+    const part = /** @type {string} */ (queue.shift())
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      if (stack.length === 0) {
+        throw invalidContext('tar symlink target escapes the extraction root')
+      }
+      stack.pop()
+      continue
+    }
+    stack.push(part)
+    const link = links.get(stack.join('/'))
+    if (link === undefined) continue
+    hops += 1
+    if (hops > MAX_SYMLINK_HOPS) throw invalidContext('tar symlinks form a loop')
+    stack.pop()
+    queue.unshift(...link.split('/'))
+  }
+}
+
 /**
  * @typedef {object} TarHeader
  * @property {string} name
@@ -277,6 +316,8 @@ class TarExtractor {
     this.sawEnd = false
     /** @type {Map<string, 'file' | 'dir' | 'symlink'>} */
     this.existing = new Map()
+    /** @type {Map<string, string>} */
+    this.symlinks = new Map()
     /** @type {Map<string, string>} */
     this.paxGlobal = new Map()
     /** @type {Map<string, string>} */
@@ -482,6 +523,7 @@ class TarExtractor {
       await symlink(linkname, path)
       await this.applyOwner(path)
       this.existing.set(relative, 'symlink')
+      this.symlinks.set(relative, linkname)
       return
     }
 
@@ -547,6 +589,9 @@ class TarExtractor {
       throw invalidContext('compressed build context is truncated')
     }
     if (!this.sawEnd) throw invalidContext('compressed build context has no end marker')
+    for (const [relative, target] of this.symlinks) {
+      resolveInTree(relative.split('/').slice(0, -1), target, this.symlinks)
+    }
   }
 
   async destroy() {
