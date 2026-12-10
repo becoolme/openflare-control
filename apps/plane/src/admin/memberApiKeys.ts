@@ -16,9 +16,11 @@ import { type ConsoleSession, limiterAddress, publicId, verifyCredentials } from
 import { authorizeMemberRoute } from './members.js'
 import {
   admittedByScopes,
+  API_KEY_TOUCH_INTERVAL_MS,
   apiKeyScopeShape,
   routeShape,
   scopeRequirement,
+  shouldTouchApiKeyLastUsed,
   type ScopeRequirement,
 } from './apiKeys.js'
 import { auditHint, insertAuditEvent, requestIdOf, requestIp } from '../audit.js'
@@ -281,9 +283,15 @@ export async function authorizeMemberApiKey(
     denyUse(c, key, 'scope_not_in_key', 'Member API key does not include the required scope')
   }
 
-  deps.pool
-    .query('update plane_member_api_keys set last_used_at=now() where id=$1', [key.id])
-    .catch(() => {})
+  if (shouldTouchApiKeyLastUsed(key.lastUsedAt)) {
+    deps.pool
+      .query(
+        `update plane_member_api_keys set last_used_at=now()
+          where id=$1 and (last_used_at is null or last_used_at < now() - make_interval(secs => $2::double precision))`,
+        [key.id, API_KEY_TOUCH_INTERVAL_MS / 1000]
+      )
+      .catch(() => {})
+  }
 }
 
 function requireMemberSession(c: Context): ConsoleSession {

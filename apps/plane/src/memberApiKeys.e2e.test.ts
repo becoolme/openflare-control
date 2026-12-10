@@ -257,6 +257,48 @@ maybe('member api keys e2e', () => {
     expect(JSON.stringify(denied.rows[0].details)).not.toContain(token)
   })
 
+  it('throttles member key last-used writes within one minute', async () => {
+    const member = await createMember('touch')
+    const signed = await signIn(member.login, member.credential)
+    const created = await createKey(signed.token, {
+      label: 'touch automation',
+      expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      password: member.credential,
+      scopes: ['*'],
+    })
+    const token = created.body.data.key.token as string
+    const keyId = created.body.data.key.id as string
+    const read = async () =>
+      (await pool.query('select last_used_at from plane_member_api_keys where id=$1', [keyId]))
+        .rows[0]?.last_used_at as Date | null
+
+    expect((await call('GET', '/api/v1/identity', bearer(token))).status).toBe(200)
+    await expect
+      .poll(async () => (await read()) != null, { interval: 25, timeout: 5000 })
+      .toBe(true)
+    const firstUsed = await read()
+    if (!firstUsed) throw new Error('first member API key use did not land')
+    await call('GET', '/api/v1/identity', bearer(token))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect((await read())?.getTime()).toBe(firstUsed.getTime())
+
+    await pool.query(
+      `update plane_member_api_keys set last_used_at=now() - interval '2 minutes' where id=$1`,
+      [keyId]
+    )
+    const stale = (await read())?.getTime()
+    await call('GET', '/api/v1/identity', bearer(token))
+    await expect
+      .poll(
+        async () => {
+          const current = await read()
+          return current != null && current.getTime() !== stale
+        },
+        { interval: 25, timeout: 5000 }
+      )
+      .toBe(true)
+  })
+
   it('never reaches master-only, authentication, credential-minting or unknown surfaces', async () => {
     const member = await createMember('boundary')
     const signed = await signIn(member.login, member.credential)
