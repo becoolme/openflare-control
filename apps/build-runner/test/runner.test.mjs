@@ -12,6 +12,7 @@ import {
   BUILD_SECRET,
   buildClaim,
   config,
+  deferred,
   FakePlaneClient,
   FakeWorkspaceManager,
   muteLogger,
@@ -33,6 +34,10 @@ function sha256(data) {
  *   context?: import('../lib/context.mjs').ContextDownload,
  *   contextExtractor?: import('../lib/context.mjs').BuildContextExtractor,
  *   workspaceFiles?: Record<string, string>,
+ *   cacheMaintenance?: {
+ *     updateProtectedOwners(owners: readonly import('../lib/cacheSlots.mjs').BuildCacheOwner[], available: boolean): void,
+ *     run(reason?: 'startup' | 'periodic' | 'post-build' | 'manual'): Promise<unknown>,
+ *   },
  * }} [options]
  */
 function service(options = {}) {
@@ -52,10 +57,38 @@ function service(options = {}) {
     workspaceManager: workspaces,
     redactor,
     logger: muteLogger(messages),
+    cacheMaintenance: options.cacheMaintenance,
     sleep: async () => {},
   })
   return { messages, plane, redactor, runner, workspaces }
 }
+
+test('the runner feeds the queue snapshot to cache maintenance and runs a post-build pass', async () => {
+  /** @type {unknown[][]} */
+  const events = []
+  const protectedOwner = {
+    teamId: 'team-a',
+    projectId: 'prj_1',
+    environmentId: 'env_1',
+    containerId: 'ctr_1',
+  }
+  const { runner } = service({
+    claim: buildClaim({ protectedOwners: [protectedOwner] }),
+    cacheMaintenance: {
+      updateProtectedOwners(owners, available) {
+        events.push(['update', owners, available])
+      },
+      async run(reason) {
+        events.push(['run', reason])
+      },
+    },
+  })
+
+  await runner.runOnce()
+
+  assert.deepEqual(events[0], ['update', [protectedOwner], true])
+  assert.deepEqual(events.at(-1), ['run', 'post-build'])
+})
 
 test('a claimed build records stages, reports a terminal failure and cleans up', async () => {
   const { messages, plane, redactor, runner, workspaces } = service()
@@ -205,10 +238,22 @@ test('a stage log over the plane limit is truncated with a marker and accepted',
 })
 
 test('runOnce stays idle when the plane has no claim', async () => {
-  const { runner, workspaces } = service({ claim: null })
+  /** @type {unknown[][]} */
+  const events = []
+  const { runner, workspaces } = service({
+    claim: null,
+    cacheMaintenance: {
+      updateProtectedOwners(owners, available) {
+        events.push([owners, available])
+      },
+      async run() {},
+    },
+  })
   const result = await runner.runOnce()
   assert.deepEqual(result, { claimed: false })
   assert.deepEqual(workspaces.created, [])
+  // No claimed job means no queue snapshot for eviction protection.
+  assert.deepEqual(events, [[[], false]])
 })
 
 test('a malicious context fails in PREPARING before the build starts', async () => {
@@ -467,4 +512,89 @@ test('a pinned dockerfile that is missing fails without falling back to generate
   const failure = plane.failures[0].failure
   assert.match(String(failure.errorMessage), /\.\/Dockerfile does not exist/)
   assert.match(String(failure.errorMessage), /Checked: Dockerfile at \.\/Dockerfile/)
+})
+
+test('a successful heartbeat renews the registered cache protection lease', async () => {
+  const gate = deferred()
+  let renewals = 0
+  const executor = {
+    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
+    async execute(input) {
+      input.registerCacheLeaseRenewal?.(async () => {
+        renewals += 1
+        return true
+      })
+      await gate.promise
+      await input.recordOutput('build', { stdout: 'built', stderr: '', outputTruncated: false })
+      await input.enterPhase('PUSHING', { step: 'push', message: 'image push started' })
+      await input.recordOutput('push', { stdout: 'pushed', stderr: '', outputTruncated: false })
+      input.registerCacheLeaseRenewal?.(null)
+      return {
+        outcome: /** @type {const} */ ('succeeded'),
+        digest: `sha256:${'0'.repeat(64)}`,
+        image: 'registry.example.test/team-a/api:build',
+        effectiveDockerfile: 'FROM scratch\n',
+      }
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({ heartbeatIntervalMs: 100 }),
+    executor,
+  })
+
+  const run = runner.runOnce()
+  // Heartbeats fire every 100ms (the claim cadence wins over the runner
+  // ceiling); wait until at least two renewals rode on successful beats.
+  const deadline = Date.now() + 5_000
+  while (renewals < 2 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(renewals >= 2, `expected heartbeat renewals, got ${renewals}`)
+  assert.ok(plane.heartbeats >= 2)
+
+  gate.resolve(undefined)
+  const result = await run
+  assert.equal(result.outcome, 'succeeded')
+  // Registration was cleared by the executor (and again by the runner), so
+  // no renewal can fire after the build ends.
+  const renewalsAtEnd = renewals
+  await new Promise((resolve) => setTimeout(resolve, 250))
+  assert.equal(renewals, renewalsAtEnd)
+})
+
+test('a failing cache lease renewal never fails the heartbeat or the build', async () => {
+  const gate = deferred()
+  let attempts = 0
+  const executor = {
+    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
+    async execute(input) {
+      input.registerCacheLeaseRenewal?.(async () => {
+        attempts += 1
+        throw new Error('metadata disk busy')
+      })
+      await gate.promise
+      input.registerCacheLeaseRenewal?.(null)
+      return {
+        outcome: /** @type {const} */ ('succeeded'),
+        digest: `sha256:${'0'.repeat(64)}`,
+        image: 'registry.example.test/team-a/api:build',
+        effectiveDockerfile: 'FROM scratch\n',
+      }
+    },
+  }
+  const { plane, runner } = service({
+    claim: buildClaim({ heartbeatIntervalMs: 100 }),
+    executor,
+  })
+
+  const run = runner.runOnce()
+  const deadline = Date.now() + 5_000
+  while (attempts < 1 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.ok(attempts >= 1, 'expected at least one renewal attempt on heartbeat')
+  gate.resolve(undefined)
+  const result = await run
+  assert.equal(result.outcome, 'succeeded')
+  assert.ok(plane.heartbeats >= 1)
 })

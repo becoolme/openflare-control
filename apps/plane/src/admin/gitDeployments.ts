@@ -40,6 +40,10 @@ import {
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
 import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
+import {
+  githubCredentialsUnavailable,
+  verifyGitHubBindingRepository,
+} from './githubBindingCheck.js'
 import { registerGitConnections } from './gitConnections.js'
 import { registerGitPreviews } from './gitPreviews.js'
 import { registerAppGitSources } from './appGitSources.js'
@@ -191,6 +195,30 @@ function bindingRepository(body: z.output<typeof bindingBody>): { owner: string;
   return { owner: body.repositoryOwner!, name: body.repositoryName! }
 }
 
+/**
+ * Ask GitHub whether the installation can reach the repository and whether the
+ * branch exists. Disconnecting is a local state change and never calls GitHub.
+ */
+async function verifyBindingRepository(
+  deps: AdminDeps,
+  body: z.output<typeof bindingBody>,
+  scope: BindingScopeStatus,
+  repository: { owner: string; name: string }
+): Promise<void> {
+  if (body.provider !== 'github' || body.status === 'DISABLED') return
+  if (!scope.github || body.installationId === undefined) {
+    throw githubCredentialsUnavailable()
+  }
+  await verifyGitHubBindingRepository(deps, {
+    installationId: body.installationId,
+    appId: scope.github.appId,
+    privateKeySecretRef: scope.github.privateKeySecretRef,
+    owner: repository.owner,
+    name: repository.name,
+    branch: body.branch,
+  })
+}
+
 const claimBody = z.object({ runnerId }).strict()
 const heartbeatBody = z.object({ runnerId }).strict()
 const emptyBody = z.object({}).strict()
@@ -255,11 +283,17 @@ function parseAdvertisedProviders(header: string | undefined): string[] {
     .filter((value) => isGitProviderId(value))
 }
 
-/** Status of the installation or connection a binding request names. */
+interface BindingScopeStatus {
+  status: string
+  /** Installation credentials for a bind-time GitHub repository check. */
+  github?: { appId: string; privateKeySecretRef: string }
+}
+
+/** Status and credentials of the installation or connection a binding names. */
 async function bindingScopeStatus(
   deps: AdminDeps,
   body: { provider: string; installationId?: string; connectionId?: string }
-): Promise<string> {
+): Promise<BindingScopeStatus> {
   if (body.connectionId !== undefined) {
     const [connection] = await rows(
       deps,
@@ -269,11 +303,12 @@ async function bindingScopeStatus(
     if (!connection) {
       throw new OfControlError(404, 'Git connection not found', 'OF_GIT_CONNECTION_NOT_FOUND')
     }
-    return String(connection.status)
+    return { status: String(connection.status) }
   }
   const [installation] = await rows(
     deps,
-    'select status from plane_github_installations where installation_id=$1',
+    `select status, app_id, private_key_secret_ref
+       from plane_github_installations where installation_id=$1`,
     [body.installationId]
   )
   if (!installation) {
@@ -283,7 +318,13 @@ async function bindingScopeStatus(
       'OF_GITHUB_INSTALLATION_NOT_FOUND'
     )
   }
-  return String(installation.status)
+  return {
+    status: String(installation.status),
+    github: {
+      appId: String(installation.app_id),
+      privateKeySecretRef: String(installation.private_key_secret_ref),
+    },
+  }
 }
 
 const newBindingId = (): string => `gb${randomBytes(16).toString('hex')}`.slice(0, 26)
@@ -754,7 +795,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
     // credential or remote repository state. It must remain available even
     // after the installation/connection is suspended or removed; every other
     // mutation still requires an ACTIVE scope.
-    if (scope !== 'ACTIVE' && body.status !== 'DISABLED') {
+    if (scope.status !== 'ACTIVE' && body.status !== 'DISABLED') {
       throw body.connectionId
         ? new OfControlError(409, 'Git connection is not active', 'OF_GIT_CONNECTION_INACTIVE')
         : new OfControlError(
@@ -764,6 +805,7 @@ export function registerGitDeployments(app: Hono, deps: AdminDeps): void {
           )
     }
     const repository = bindingRepository(body)
+    await verifyBindingRepository(deps, body, scope, repository)
     const existing = await rows(
       deps,
       'select binding_id from plane_git_repositories where worker_id=$1',

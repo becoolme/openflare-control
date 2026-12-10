@@ -70,9 +70,31 @@ import {
  *  so the rollback path still runs. Bounds are sized far above healthy
  *  operation latency; they exist to bound the wedged case, not to police
  *  slow-but-working operations. */
-// pg_dump piped through docker compose exec: seconds for a healthy plane
-// database; two minutes absorbs large installations while bounding a wedge.
-const PG_DUMP_TIMEOUT_MS = 120_000
+// pg_dump piped through docker compose exec: seconds for a small plane
+// database, but append-heavy long-lived installations can be multi-GB. One
+// hour is the default wedge bound rather than a healthy-operation target;
+// operators can raise it in the authoritative env file when their database
+// needs longer. Zero is deliberately not accepted: every updater child keeps
+// a finite deadline.
+const DEFAULT_PG_DUMP_TIMEOUT_MS = 3_600_000
+const PG_DUMP_TIMEOUT_ENV = 'OPENFLARE_UPDATE_PG_DUMP_TIMEOUT_MS'
+const MIN_PG_DUMP_TIMEOUT_MS = 1_000
+const MAX_PG_DUMP_TIMEOUT_MS = 24 * 60 * 60 * 1000
+
+function pgDumpTimeoutMsFromEnv(envText) {
+  const raw = (readEnvValue(envText, PG_DUMP_TIMEOUT_ENV) ?? '').trim()
+  if (!raw) return DEFAULT_PG_DUMP_TIMEOUT_MS
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`${PG_DUMP_TIMEOUT_ENV} must be a positive integer number of milliseconds`)
+  }
+  const value = Number(raw)
+  if (value < MIN_PG_DUMP_TIMEOUT_MS || value > MAX_PG_DUMP_TIMEOUT_MS) {
+    throw new Error(
+      `${PG_DUMP_TIMEOUT_ENV} must be between ${MIN_PG_DUMP_TIMEOUT_MS} and ${MAX_PG_DUMP_TIMEOUT_MS} milliseconds`
+    )
+  }
+  return value
+}
 // Registry pulls of the release train dominate wall-clock time on slow
 // links; applies to both `compose pull` and direct `docker pull` of
 // non-service evidence images (same operation class).
@@ -814,6 +836,7 @@ export async function performUpdate(job, store, config) {
   let pullOnlyImages = []
   let releaseDigestEvidence = null
   let backupAgeRecipients = []
+  let pgDumpTimeoutMs = DEFAULT_PG_DUMP_TIMEOUT_MS
   const digestEvidence = {}
 
   const persistJobEvidence = async () => {
@@ -967,6 +990,7 @@ export async function performUpdate(job, store, config) {
     // back to a plaintext dump.
     try {
       backupAgeRecipients = parseAgeRecipients(readEnvValue(envText, AGE_RECIPIENTS_ENV))
+      pgDumpTimeoutMs = pgDumpTimeoutMsFromEnv(envText)
     } catch (error) {
       throw new UpdateFailed(step, error instanceof Error ? error.message : String(error))
     }
@@ -1297,13 +1321,14 @@ export async function performUpdate(job, store, config) {
       `${job.id}-postgres.sql${backupEncrypted ? '.age' : ''}`
     )
     let dumpBytes
+    const dumpStartedAt = Date.now()
     if (backupEncrypted) {
       await log(
         `backup: dumping Postgres through age (${backupAgeRecipients.length} recipient(s)) to updater volume (${backupFile})`
       )
       const result = await execToAgeFileImpl('docker', pgDumpArgv, backupFile, {
         env: composeEnv,
-        timeoutMs: PG_DUMP_TIMEOUT_MS,
+        timeoutMs: pgDumpTimeoutMs,
         recipients: backupAgeRecipients,
         ageBin,
       })
@@ -1314,7 +1339,7 @@ export async function performUpdate(job, store, config) {
       )
       await execToFileImpl('docker', pgDumpArgv, backupFile, {
         env: composeEnv,
-        timeoutMs: PG_DUMP_TIMEOUT_MS,
+        timeoutMs: pgDumpTimeoutMs,
       })
       dumpBytes = (await stat(backupFile)).size
     }
@@ -1322,10 +1347,11 @@ export async function performUpdate(job, store, config) {
       throw new UpdateFailed(step, 'Postgres backup is unexpectedly small; aborting before update')
     }
     const backupStat = await stat(backupFile)
+    const dumpDurationMs = Date.now() - dumpStartedAt
     await log(
       backupEncrypted
-        ? `backup: wrote ${backupStat.size} encrypted bytes (${dumpBytes} bytes of dump)`
-        : `backup: wrote ${backupStat.size} bytes`
+        ? `backup: wrote ${backupStat.size} encrypted bytes (${dumpBytes} bytes of dump) in ${dumpDurationMs} ms; pg_dump timeout ${pgDumpTimeoutMs} ms`
+        : `backup: wrote ${backupStat.size} bytes in ${dumpDurationMs} ms; pg_dump timeout ${pgDumpTimeoutMs} ms`
     )
 
     step = 'checkout'

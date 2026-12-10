@@ -24,6 +24,7 @@ import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { DirAssetStore } from './assetStore.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 // @ts-expect-error the git-runner ships typed-via-JSDoc .mjs modules without .d.ts
 import { GitRunnerService } from '../../git-runner/lib/runner.mjs'
@@ -180,6 +181,7 @@ maybe('git push to deployment: real runner against real plane', () => {
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
     scratchRoot = await mkdtemp(join(tmpdir(), 'xrt-plane-e2e-'))
     tempDirs.push(scratchRoot)
+    const githubBinding = createGitHubBindingTestDeps()
     const app = createApp({
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
@@ -192,6 +194,7 @@ maybe('git push to deployment: real runner against real plane', () => {
       gitRunnerToken: RUNNER_TOKEN,
       gitRunnerLeaseMs: 30_000,
       githubWebhookSecret: WEBHOOK_SECRET,
+      gitBinding: githubBinding.deps,
     })
     const info = await new Promise<{ port: number }>((resolveInfo) => {
       server = serve({ fetch: app.fetch, port: 0, hostname: '127.0.0.1' }, (address) =>

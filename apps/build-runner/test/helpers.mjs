@@ -11,7 +11,7 @@ export const PUSH_PASSWORD = 'push-password-0123456789abcdef'
 
 /** @param {Partial<import('../lib/config.mjs').BuildRunnerConfig>} [overrides] */
 export function config(overrides = {}) {
-  return {
+  return /** @type {import('../lib/config.mjs').BuildRunnerConfig} */ ({
     planeUrl: 'http://plane.test',
     bearerToken: 'b'.repeat(32),
     runnerId: RUNNER_ID,
@@ -21,8 +21,28 @@ export function config(overrides = {}) {
     planeTimeoutMs: 1000,
     shutdownGraceMs: 30_000,
     workspaceRoot: '/tmp/openflare-build-runner-test',
+    cacheRoot: '/tmp/openflare-build-cache-test',
+    cacheMode: 'off',
+    cacheConfig: {
+      mode: 'off',
+      enabled: false,
+      maxPercent: 20,
+      maxBytes: 0,
+      minBytes: 2 * 1024 ** 3,
+      ttlHours: 168,
+      ttlMs: 168 * 3_600_000,
+      targetPercent: 90,
+      perOwnerMaxBytes: 0,
+      evictionIntervalMs: 900_000,
+      workerIdleMs: 600_000,
+      filesystemTotalBytes: 100 * 1024 ** 3,
+      capBytes: 20 * 1024 ** 3,
+      targetBytes: 18 * 1024 ** 3,
+    },
+    cacheWorkerIdleMs: 600_000,
+    cacheLeaseMs: 120_000,
     ...overrides,
-  }
+  })
 }
 
 /**
@@ -37,10 +57,17 @@ export function buildClaim(overrides = {}) {
       status: 'PREPARING',
       deploymentId: DEPLOYMENT_ID,
       teamId: 'team-a',
+      projectId: 'prj_1',
+      environmentId: 'env_1',
       cellId: 'cell-a',
+      containerId: 'ctr_1',
       containerName: 'api',
       strategy: 'dockerfile',
       strategyVersion: 'dockerfile-v1',
+      templateId: null,
+      cachePolicy: { mode: 'off' },
+      protectedOwners: [],
+      protectedOwnersAvailable: true,
       context: {
         sha256: 'a'.repeat(64),
         bytes: 4096,

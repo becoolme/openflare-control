@@ -367,8 +367,9 @@ export interface ImageBuildCachePolicy {
 
 /**
  * Step 2 of the build-cache sequence (§15) records the policy on the job but
- * keeps it `off` until the per-owner worker exists; the recording shape and
- * the claim field are what later steps build on.
+ * keeps it `off` until validated cache attach lands (§15 step 4); the
+ * recording shape and the claim field are what later steps build on. The
+ * per-owner worker slots themselves exist in the runner (step 3).
  */
 export const DEFAULT_IMAGE_BUILD_CACHE_POLICY: ImageBuildCachePolicy = { mode: 'off' }
 

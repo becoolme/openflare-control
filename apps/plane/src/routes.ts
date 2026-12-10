@@ -28,10 +28,13 @@ import {
   type ErrorExportQueue,
 } from './observability.js'
 import { StepUpRequiredError } from './stepUp/enforce.js'
+import { isDatabaseBusyError } from './dbPool.js'
 
 export interface AppDeps {
   store: OfControlStore
   pool: Pool
+  /** Bound on contended advisory-lock waits (PLANE_DB_ADVISORY_LOCK_TIMEOUT_MS). */
+  advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
   errorExporter?: ErrorExportQueue
@@ -54,6 +57,8 @@ export interface AppDeps {
   gitCatalogUrl?: string
   /** GitHub API overrides for the clone-free detection preview. */
   gitDetection?: import('./gitDetectionPreview.js').GitDetectionPreviewDeps
+  /** GitHub API overrides and credential hook for bind-time repository checks. */
+  gitBinding?: import('./gitProviders/githubBinding.js').GitHubBindingDeps
   /** Runner execution lease in milliseconds. */
   gitRunnerLeaseMs?: number
   /** Needed by the management publish endpoint. */
@@ -153,6 +158,7 @@ function isForeignKeyViolation(error: unknown): boolean {
 export function errorResponse(c: Context, error: unknown, exporter?: ErrorExportQueue): Response {
   const report = reportError(error, { exporter, context: requestContextFromHono(c) })
   if (error instanceof OfControlError) {
+    if (error.status === 503 && error.errorCode === 'OF_RESOURCE_BUSY') c.header('Retry-After', '1')
     return c.json(
       {
         data: null,
@@ -164,6 +170,19 @@ export function errorResponse(c: Context, error: unknown, exporter?: ErrorExport
         errorId: report.errorId,
       },
       error.status as 400
+    )
+  }
+  if (isDatabaseBusyError(error)) {
+    // A pool, lock or statement wait bound was reached. That is transient
+    // load, not a fault in the request, so answer with a retryable 503.
+    c.header('Retry-After', '1')
+    return c.json(
+      {
+        data: null,
+        error: { code: 'OF_DATABASE_BUSY', message: 'Database is busy; retry shortly' },
+        errorId: report.errorId,
+      },
+      503
     )
   }
   if (isForeignKeyViolation(error)) {

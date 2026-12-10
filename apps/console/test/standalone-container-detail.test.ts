@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OverviewPage from '~/pages/apps/[name]/index.vue'
 import DeploymentsPage from '~/pages/apps/[name]/deployments.vue'
 import DomainsPage from '~/pages/apps/[name]/domains.vue'
+import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import UiBadge from '~/components/ui/Badge.vue'
 import UiBanner from '~/components/ui/Banner.vue'
 import UiButton from '~/components/ui/Button.vue'
@@ -30,10 +31,19 @@ import {
   normalizeStandaloneContainer,
   type StandaloneContainer,
 } from '~/utils/standaloneContainers'
+import type { ContainerBuildSummary } from '~/types/generated/plane-openapi.v1'
 
 const api = vi.fn()
 const refresh = vi.fn()
 const copy = vi.fn()
+const downloadDockerfile = vi.fn()
+const toastOk = vi.fn()
+const toastErr = vi.fn()
+const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>({
+  kind: 'admin',
+  login: 'admin',
+})
+const legacyBasicAuth = ref(false)
 const PATH = '/api/v1/cells/cell-1/teams/team-1/containers/pg'
 
 /** The detail shape the plane serves, normalized as the composable does. */
@@ -81,6 +91,81 @@ function planeContainer(over: Record<string, unknown> = {}): StandaloneContainer
 
 let current: StandaloneContainer
 
+const CONTEXT_SHA = 'a'.repeat(64)
+
+function buildSummary(over: Partial<ContainerBuildSummary> = {}): ContainerBuildSummary {
+  return {
+    buildId: 'bld_0123456789abcdef01234567',
+    status: 'BUILDING',
+    strategy: 'dockerfile',
+    strategyVersion: 'dockerfile-v1',
+    strategyPreference: 'auto',
+    framework: null,
+    templateId: null,
+    detection: null,
+    evidence: [],
+    overrides: {},
+    dockerfilePath: 'Dockerfile',
+    target: null,
+    buildArgs: {},
+    sourceKind: 'upload',
+    sourceRef: CONTEXT_SHA,
+    sourceCommit: null,
+    sourceBytes: 2048,
+    ...over,
+  }
+}
+
+function generatedBuildSummary(over: Partial<ContainerBuildSummary> = {}): ContainerBuildSummary {
+  const evidence = ['package.json depends on next@^15', 'pnpm-lock.yaml present']
+  return buildSummary({
+    status: 'SUCCEEDED',
+    strategy: 'generated',
+    strategyVersion: 'generated-v1',
+    strategyPreference: 'generated',
+    framework: 'next',
+    templateId: 'next@1',
+    evidence,
+    detection: {
+      framework: 'next',
+      confidence: 'high',
+      evidence,
+      packageManager: 'pnpm',
+      packageManagerVersion: null,
+      runtimeVersion: '22',
+      install: 'pnpm install --frozen-lockfile',
+      build: 'pnpm run build',
+      start: 'pnpm start',
+      outputDir: '.next',
+      port: 3000,
+      templateId: 'next@1',
+      outputMode: 'standalone',
+      lockfile: 'pnpm-lock.yaml',
+      manifestFiles: ['package.json', 'pnpm-lock.yaml'],
+      hasPublicDir: false,
+    },
+    ...over,
+  })
+}
+
+function uploadDeployment(over: Record<string, unknown> = {}) {
+  const build = buildSummary()
+  return {
+    deploymentId: 'dep_build',
+    cause: 'DEPLOY',
+    createdBy: 'admin',
+    createdAt: '2026-12-08T00:00:00Z',
+    status: 'BUILDING',
+    source: 'upload',
+    sourceRef: CONTEXT_SHA,
+    buildId: build.buildId,
+    error: null,
+    spec: null,
+    build,
+    ...over,
+  }
+}
+
 const NuxtLink = defineComponent({
   props: { to: { type: String, default: '' } },
   setup:
@@ -95,6 +180,12 @@ beforeEach(() => {
   refresh.mockReset()
   refresh.mockResolvedValue(undefined)
   copy.mockReset()
+  downloadDockerfile.mockReset()
+  downloadDockerfile.mockResolvedValue(undefined)
+  toastOk.mockReset()
+  toastErr.mockReset()
+  principal.value = { kind: 'admin', login: 'admin' }
+  legacyBasicAuth.value = false
   current = planeContainer()
   for (const [name, value] of Object.entries({
     computed,
@@ -105,13 +196,34 @@ beforeEach(() => {
     onBeforeUnmount,
     definePageMeta: () => undefined,
     useAction,
-    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useToasts: () => ({ ok: toastOk, err: toastErr }),
+    stepUpDownload: downloadDockerfile,
     useCopy: () => ({ copy }),
+    useConsoleAuth: () => ({
+      principal,
+      legacyBasicAuth,
+      enrollmentRequired: ref(false),
+      loaded: ref(true),
+      refresh: vi.fn(),
+      signOut: vi.fn(),
+    }),
     useRoute: () => ({ params: { name: 'pg' }, query: { team: 'team-1' } }),
     useStandaloneContainer: () => ({
       detail: computed(() => ({ container: current })),
       apiPath: ref(PATH),
+      teamId: ref('team-1'),
       refresh,
+    }),
+    useCellSelection: () => ({ activeCell: ref('cell-1') }),
+    useLazyAsyncData: (key: () => string) => ({
+      data: ref(
+        key().startsWith('image-build-settings')
+          ? { enabled: true, maxUploadBytes: 104_857_600, uploadTtlMs: 86_400_000 }
+          : null
+      ),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
     }),
     consoleApi: api,
   }))
@@ -129,6 +241,7 @@ function mountPage(page: Component) {
       global: {
         components: {
           NuxtLink,
+          AppUploadPanel,
           UiBadge,
           UiBanner,
           UiButton,
@@ -319,6 +432,260 @@ describe('standalone container deployments', () => {
       },
     })
     expect(refresh).toHaveBeenCalled()
+  })
+
+  it('shows image and upload deployment status, source, build state and stage logs', async () => {
+    current = planeContainer({ activeDeploymentId: 'dep_image' })
+    const imageDeployment = {
+      deploymentId: 'dep_image',
+      cause: 'CREATE',
+      createdBy: 'admin',
+      createdAt: '2026-12-07T00:00:00Z',
+      active: true,
+      status: 'ACTIVE',
+      source: 'image',
+      sourceRef: null,
+      buildId: null,
+      error: null,
+      spec: { image: 'postgres:18', imageDigest: 'postgres@sha256:bbbbbbbbbbbbbbbb' },
+      build: null,
+    }
+    const upload = uploadDeployment()
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [imageDeployment, upload] }
+      if (path === `${PATH}/deployments/dep_build/logs`)
+        return { logs: [{ attempt: 1, stage: 'build', bytes: 24, truncated: false }] }
+      if (path === `${PATH}/deployments/dep_build/logs/1/build`)
+        return { log: { stdout: 'image build complete', stderr: '', truncated: false } }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const imageRow = w.get('[data-deployment="dep_image"]')
+    expect(imageRow.get('[data-deployment-status]').text()).toContain('ACTIVE')
+    expect(imageRow.get('[data-deployment-source]').text()).toContain('image')
+    expect(imageRow.find('[data-build-state]').exists()).toBe(false)
+    expect(w.find('[data-build-logs-for="dep_image"]').exists()).toBe(false)
+
+    const uploadRow = w.get('[data-deployment="dep_build"]')
+    expect(uploadRow.get('[data-deployment-status]').text()).toContain('BUILDING')
+    expect(uploadRow.get('[data-deployment-source]').text()).toContain('upload')
+    expect(uploadRow.get('[data-source-ref]').text()).toContain(CONTEXT_SHA)
+    expect(uploadRow.get('[data-build-state]').text()).toContain('BUILDING')
+    expect(uploadRow.get('[data-build-state]').text()).toContain('dockerfile')
+    expect(uploadRow.get('[data-build-state]').text()).toContain('bld_0123456789abcdef01234567')
+    expect(uploadRow.find('[data-build-detection]').exists()).toBe(false)
+    expect(uploadRow.findAll('button').some((b) => b.text() === 'Download Dockerfile')).toBe(false)
+
+    const details = w.get('[data-build-logs-for="dep_build"] details')
+    expect(details.text()).toContain('Stage logs')
+    ;(details.element as HTMLDetailsElement).open = true
+    await details.trigger('toggle')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/deployments/dep_build/logs`)
+    const select = w.get('select[aria-label="Attempt and stage"]')
+    expect(select.text()).toContain('Attempt 1 · build')
+    await select.setValue('1/build')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/deployments/dep_build/logs/1/build`)
+    expect(w.text()).toContain('image build complete')
+  })
+
+  it('offers upload deployments to a writer and hides them from a viewer', async () => {
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [] }
+      if (path === '/api/v1/identity/workers')
+        return { teams: [{ teamId: 'team-1', role: 'viewer' }] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const writer = mountPage(DeploymentsPage)
+    await flushPromises()
+    const card = writer.get('[data-upload-deploy]')
+    expect(card.text()).toContain('Deploy from an upload')
+    expect(card.find('[data-upload-drop]').exists()).toBe(true)
+    writer.unmount()
+
+    principal.value = { kind: 'member', login: 'viewer1' }
+    const viewer = mountPage(DeploymentsPage)
+    await flushPromises()
+    expect(viewer.find('[data-upload-deploy]').exists()).toBe(false)
+    viewer.unmount()
+  })
+
+  it('shows generated-build strategy, template and evidence and downloads the Dockerfile', async () => {
+    const generated = uploadDeployment({ status: 'ACTIVE', build: generatedBuildSummary() })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [generated] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const row = w.get('[data-deployment="dep_build"]')
+    expect(row.get('[data-build-state]').text()).toContain('generated')
+    const detection = row.get('[data-build-detection]')
+    expect(detection.text()).toContain('generated')
+    expect(detection.get('[data-build-template]').text()).toBe('next@1')
+    expect(detection.get('[data-build-framework]').text()).toBe('Next.js')
+    const evidence = detection.get('[data-build-evidence]')
+    expect(evidence.get('summary').text()).toContain('evidence (2)')
+    expect(evidence.text()).toContain('package.json depends on next@^15')
+    expect(evidence.text()).toContain('pnpm-lock.yaml present')
+
+    const download = row.findAll('button').find((b) => b.text() === 'Download Dockerfile')!
+    expect(download).toBeTruthy()
+    await download.trigger('click')
+    await flushPromises()
+    expect(downloadDockerfile).toHaveBeenCalledWith(
+      `${PATH}/deployments/dep_build/dockerfile`,
+      'Dockerfile'
+    )
+    expect(toastOk).toHaveBeenCalled()
+  })
+
+  it('shows why the effective Dockerfile could not be downloaded', async () => {
+    downloadDockerfile.mockRejectedValueOnce(
+      new Error('No effective Dockerfile has been reported for this build yet')
+    )
+    const generating = uploadDeployment({
+      status: 'ACTIVE',
+      build: generatedBuildSummary({ status: 'SUCCEEDED' }),
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [generating] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const row = w.get('[data-deployment="dep_build"]')
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Download Dockerfile')!
+      .trigger('click')
+    await flushPromises()
+    expect(row.get('[data-download-error]').text()).toContain(
+      'No effective Dockerfile has been reported for this build yet'
+    )
+  })
+
+  it('polls while a build is running and stops when it reaches a terminal state', async () => {
+    let phase: 'BUILDING' | 'ACTIVE' = 'BUILDING'
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`)
+        return {
+          deployments: [
+            uploadDeployment({
+              status: phase,
+              build: buildSummary({ status: phase === 'BUILDING' ? 'BUILDING' : 'SUCCEEDED' }),
+            }),
+          ],
+        }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(1)
+
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(2)
+    expect(refresh).not.toHaveBeenCalled()
+
+    phase = 'ACTIVE'
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(3)
+    expect(refresh).toHaveBeenCalledTimes(1)
+
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length).toBe(3)
+    expect(refresh).toHaveBeenCalledTimes(1)
+    w.unmount()
+  })
+
+  it('shows the failed build code and message on the deployment', async () => {
+    const failed = uploadDeployment({
+      status: 'FAILED',
+      error: { code: 'OF_BUILD_DOCKERFILE', message: 'Dockerfile not found in context' },
+      build: buildSummary({ status: 'FAILED' }),
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [failed] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    const error = w.get('[data-build-error]')
+    expect(error.text()).toContain('OF_BUILD_DOCKERFILE')
+    expect(error.text()).toContain('Dockerfile not found in context')
+    expect(w.get('[data-build-state]').text()).toContain('FAILED')
+    expect(w.findAll('button').some((b) => b.text() === 'Cancel build')).toBe(false)
+  })
+
+  it('cancels a building deployment and does not offer the action again', async () => {
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (path === `${PATH}/deployments`) return { deployments: [uploadDeployment()] }
+      if (path === `${PATH}/deployments/dep_build/cancel` && options?.method === 'POST')
+        return { outcome: 'CANCEL_REQUESTED' }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+    const row = w.get('[data-deployment="dep_build"]')
+    const cancel = row.findAll('button').find((b) => b.text() === 'Cancel build')
+    expect(cancel).toBeDefined()
+    await cancel!.trigger('click')
+    await flushPromises()
+
+    expect(api).toHaveBeenCalledWith(`${PATH}/deployments/dep_build/cancel`, { method: 'POST' })
+    expect(
+      api.mock.calls.filter(([path]) => path === `${PATH}/deployments`).length
+    ).toBeGreaterThanOrEqual(2)
+    expect(refresh).toHaveBeenCalled()
+    expect(w.get('[data-deployment="dep_build"]').text()).toContain('cancel requested')
+    expect(
+      w
+        .get('[data-deployment="dep_build"]')
+        .findAll('button')
+        .some((b) => b.text() === 'Cancel build')
+    ).toBe(false)
+  })
+
+  it('hides cancel from a viewer member but offers it to a deployer member', async () => {
+    principal.value = { kind: 'member', login: 'viewer1' }
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/identity/workers')
+        return { teams: [{ teamId: 'team-1', role: 'viewer' }] }
+      if (path === `${PATH}/deployments`) return { deployments: [uploadDeployment()] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const viewerPage = mountPage(DeploymentsPage)
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/v1/identity/workers')
+    expect(
+      viewerPage
+        .get('[data-deployment="dep_build"]')
+        .findAll('button')
+        .some((b) => b.text() === 'Cancel build')
+    ).toBe(false)
+    viewerPage.unmount()
+
+    api.mockReset()
+    principal.value = { kind: 'member', login: 'deployer1' }
+    api.mockImplementation(async (path: string) => {
+      if (path === '/api/v1/identity/workers')
+        return { teams: [{ teamId: 'team-1', role: 'deployer' }] }
+      if (path === `${PATH}/deployments`) return { deployments: [uploadDeployment()] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const deployerPage = mountPage(DeploymentsPage)
+    await flushPromises()
+    expect(
+      deployerPage
+        .get('[data-deployment="dep_build"]')
+        .findAll('button')
+        .some((b) => b.text() === 'Cancel build')
+    ).toBe(true)
   })
 })
 

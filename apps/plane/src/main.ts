@@ -21,6 +21,7 @@ import { cancelQueuedImageBuilds } from './imageBuilds.js'
 import { pruneRetention, retentionFromEnv } from './retention.js'
 import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
+import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
 import { envSecret, requireEnvSecret } from './envSecret.js'
 import { relyingParty } from './mfa/passkeys.js'
 import { parseReservedWorkerLabels } from './hostnames.js'
@@ -237,7 +238,10 @@ if (!Number.isSafeInteger(maxBundleBytes) || maxBundleBytes < 1) {
 // file-first secret mechanism (DATABASE_URL_FILE as a compose secret mount)
 // instead of sitting plaintext in the container environment. The plain env
 // form stays accepted for non-compose runtimes.
-const pool = new Pool({ connectionString: requireEnvSecret('DATABASE_URL') })
+// Pool size and wait bounds come from PLANE_DB_* (see dbPool.ts): callers
+// fail fast with a retryable error instead of queueing forever.
+const dbPoolConfig = dbPoolConfigFromEnv()
+const pool = new Pool(dbPoolOptions(requireEnvSecret('DATABASE_URL'), dbPoolConfig))
 // Schema is fully idempotent (`create table if not exists`), so the plane
 // applies it at boot instead of dying with relation errors on first
 // request. Operators running a least-privilege DB role opt out with
@@ -509,6 +513,7 @@ const app = createApp({
   reservedWorkerLabels: parseReservedWorkerLabels(process.env.PLANE_RESERVED_WORKER_LABELS),
   store,
   pool,
+  advisoryLockTimeoutMs: dbPoolConfig.advisoryLockTimeoutMs,
   bundleStore: new DirBundleStore(env('PLANE_BUNDLE_DIR', './data/bundles')),
   adminToken,
   consolePassword,

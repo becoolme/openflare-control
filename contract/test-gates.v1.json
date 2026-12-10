@@ -327,6 +327,12 @@
       "reason": "requires a real isolated Postgres database because SQL transaction/constraint semantics are the contract; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/dbPool.e2e.test.ts",
+      "owner": "plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database to exercise pool exhaustion, advisory-lock waits and lock_timeout behaviour; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/deploySource.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

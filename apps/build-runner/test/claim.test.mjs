@@ -77,6 +77,68 @@ test('a build argument cannot collide with a secret build environment name', () 
   )
 })
 
+test('cache owner fields, policy and the protected-owner snapshot are validated', () => {
+  const claim = validateBuildClaim(
+    buildClaim({
+      cachePolicy: { mode: 'per-project' },
+      protectedOwners: [
+        { teamId: 'team-a', projectId: 'prj_1', environmentId: 'env_1', containerId: 'ctr_2' },
+        { teamId: 'team-a', projectId: 'prj_1', environmentId: 'env_1', containerId: 'ctr_1' },
+        { teamId: 'team-a', projectId: 'prj_1', environmentId: 'env_1', containerId: 'ctr_1' },
+        { teamId: 'team-a', projectId: null, environmentId: 'env_1', containerId: 'ctr_9' },
+        {
+          teamId: 'team-a',
+          projectId: 'prj_1',
+          environmentId: 'env_1',
+          containerId: 'ctr_1',
+          secret: 'must-not-survive',
+        },
+      ],
+    }),
+    RUNNER_ID
+  )
+  assert.equal(claim.projectId, 'prj_1')
+  assert.equal(claim.environmentId, 'env_1')
+  assert.equal(claim.containerId, 'ctr_1')
+  assert.deepEqual(claim.cachePolicy, { mode: 'per-project' })
+  // Sorted, deduplicated, incomplete entries dropped, extra fields gone.
+  assert.deepEqual(claim.protectedOwners, [
+    { teamId: 'team-a', projectId: 'prj_1', environmentId: 'env_1', containerId: 'ctr_1' },
+    { teamId: 'team-a', projectId: 'prj_1', environmentId: 'env_1', containerId: 'ctr_2' },
+  ])
+  assert.equal(claim.protectedOwnersAvailable, true)
+})
+
+test('a claim without cache owner fields reads as cache-off and invents nothing', () => {
+  const raw = /** @type {Record<string, unknown>} */ (buildClaim())
+  delete raw.projectId
+  delete raw.environmentId
+  delete raw.containerId
+  delete raw.cachePolicy
+  delete raw.protectedOwners
+  const claim = validateBuildClaim(raw, RUNNER_ID)
+  assert.equal(claim.projectId, null)
+  assert.equal(claim.environmentId, null)
+  assert.equal(claim.containerId, null)
+  assert.deepEqual(claim.cachePolicy, { mode: 'off' })
+  assert.deepEqual(claim.protectedOwners, [])
+  assert.equal(claim.protectedOwnersAvailable, false)
+})
+
+test('a malformed cache policy fails safe to off instead of failing the build', () => {
+  for (const cachePolicy of [{ mode: 'shared' }, 'per-project', 42, null]) {
+    const claim = validateBuildClaim(buildClaim({ cachePolicy }), RUNNER_ID)
+    assert.deepEqual(claim.cachePolicy, { mode: 'off' })
+  }
+})
+
+test('a malformed cache owner part is a malformed claim', () => {
+  assert.throws(
+    () => validateBuildClaim(buildClaim({ projectId: { nested: true } }), RUNNER_ID),
+    (error) => error instanceof Error && 'code' in error && error.code === 'PLANE_JOB_INVALID'
+  )
+})
+
 test('unsafe Dockerfile paths and malformed environment entries are rejected', () => {
   for (const claim of [
     buildClaim({ dockerfile: '../Dockerfile' }),

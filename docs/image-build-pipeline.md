@@ -742,6 +742,21 @@ Rules:
   `409 OF_IMAGE_BUILDS_DISABLED`. Uploads are refused in the same state so a
   user does not create contexts that can never build.
 
+### 9.2.1 Console preview and strategy pinning
+
+Before sending any bytes, the console runs `planAppBuild` from
+`openflare-app-build` on the packed file list. A Dockerfile at the chosen path
+is shown as the build source; otherwise the detected framework, its evidence
+and the rendered Dockerfile are shown with editable start and port overrides.
+When neither matches, the console blocks submission and lists what the detector
+checked, so the user adds a Dockerfile or a supported manifest (or runs the CLI
+command) instead of uploading a context that cannot build.
+
+The deployment source then pins the previewed decision: `dockerfile` with the
+chosen `dockerfile` path, or `generated` with the start/port overrides the user
+applied. The build runner still re-runs detection on the extracted context and
+remains authoritative.
+
 ### 9.3 Create an app from an upload
 
 `POST .../containers` accepts `source` in place of `image`. The container row is
@@ -777,6 +792,12 @@ Every deployment view gains:
 - `sourceRef`: upload SHA-256 for upload builds, null for image builds.
 - `buildId`: present for build-backed deployments.
 - `error`: `{ code, message }` for a failed build, otherwise null.
+
+A generated build also shows the resolved strategy, the generated-Dockerfile
+template id, the detected framework and the bounded evidence strings. Its
+**Download Dockerfile** action reads
+`GET .../containers/{name}/deployments/{deploymentId}/dockerfile`, so the saved
+file is the exact redacted Dockerfile the builder used.
 
 Existing image deployments return `status: "ACTIVE"` and `source: "image"`, so
 the console can use one model for both.
@@ -1133,8 +1154,9 @@ platform in a working state.
    extraction, network policy, secrets, stage logs, runner tests.
 5. **Registry and GC.** Registry service, ACL, TLS, system pull credentials,
    digest verification, image GC, registry quota.
-6. **Console and CLI.** Upload card with the CLI command, deployment source and
-   build logs; `of apps deploy` is tracked in the CLI repository.
+6. **Console and CLI.** Upload card with browser drag-and-drop, an upload
+   deployment panel on an app's Deployments tab, deployment source and build
+   logs; `of apps deploy` is tracked in the CLI repository.
 
 Steps 2 and 3 can land before the runner exists only if the feature flag stays
 off and the endpoints fail closed. Step 4 is the first point where an upload can
@@ -1154,7 +1176,6 @@ actually deploy.
 - Build cache: #360.
 - Generated Dockerfiles: #393.
 - GitHub-sourced apps: #385.
-- Console drag-and-drop: #386.
 - Compose `build:`: #361.
 - App previews: #387, designed in
   [previews.md](previews.md#container-app-previews-design).

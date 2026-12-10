@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import NewContainerPage from '~/pages/apps/new.vue'
 import SettingsPage from '~/pages/apps/[name]/settings.vue'
 import StandalonePublicAccess from '~/components/StandalonePublicAccess.vue'
+import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import AppUploadPanel from '~/components/AppUploadPanel.vue'
 import UiSegment from '~/components/ui/Segment.vue'
 import UiSegmented from '~/components/ui/Segmented.vue'
 import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
@@ -130,6 +132,8 @@ function mountPage(page: Component) {
             props: { cell: String, team: String },
             setup: () => () => h('div', { 'data-compose-review-stub': '' }),
           }),
+          AppUploadDropZone,
+          AppUploadPanel,
           StandalonePublicAccess,
           UiBadge,
           UiBanner,
@@ -173,17 +177,18 @@ describe('new app source chooser', () => {
     })
   })
 
-  it('shows the CLI upload card with the selected cell and team', async () => {
+  it('shows the upload card with the selected cell, team and CLI fallback', async () => {
     routeQuery = { team: 'team-1' }
     const w = mountPage(NewContainerPage)
     await flushPromises()
     const card = w.get('[data-upload-card]')
     expect(card.attributes('data-builds')).toBe('enabled')
-    expect(card.text()).toContain('Upload from the CLI')
+    expect(card.text()).toContain('Upload a project')
     expect(card.get('[data-upload-command]').text()).toBe(
       'of apps deploy --cell cell-1 --team team-1 .'
     )
     expect(card.text()).toContain('team-1')
+    expect(card.find('[data-upload-drop]').exists()).toBe(true)
   })
 
   it('shows the disabled build state when the plane has image builds off', async () => {

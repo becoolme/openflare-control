@@ -13,6 +13,7 @@ import { createApp } from './routes.js'
 import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -40,6 +41,7 @@ maybe('self-hosted forge connections', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    const githubBinding = createGitHubBindingTestDeps()
     app = createApp({
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
@@ -48,6 +50,7 @@ maybe('self-hosted forge connections', () => {
       adminToken: TOKEN,
       secrets: cipher,
       gitRunnerToken: RUNNER_TOKEN,
+      gitBinding: githubBinding.deps,
     })
   })
 

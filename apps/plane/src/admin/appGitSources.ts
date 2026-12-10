@@ -44,6 +44,7 @@ import {
   teamId,
 } from './context.js'
 import { writeAudit } from './standaloneContainers.js'
+import { verifyGitHubBindingRepository } from './githubBindingCheck.js'
 
 const installationId = z.string().regex(/^[0-9]{1,39}$/)
 const branch = z.string().refine(isValidGitBranch)
@@ -162,6 +163,48 @@ async function assertInstallationOwned(
   )
 }
 
+async function loadActiveInstallation(
+  db: AdminDeps | PoolClient,
+  id: string,
+  lock = false
+): Promise<Row> {
+  const [installation] = await rows(
+    db,
+    `select installation_id, account_login, status, app_id, private_key_secret_ref
+       from plane_github_installations
+      where installation_id=$1${lock ? '\n      for update' : ''}`,
+    [id]
+  )
+  if (!installation) {
+    throw new OfControlError(
+      404,
+      'GitHub installation not found',
+      'OF_GITHUB_INSTALLATION_NOT_FOUND'
+    )
+  }
+  if (s(installation.status) !== 'ACTIVE') {
+    throw new OfControlError(
+      409,
+      'GitHub installation is not active',
+      'OF_GITHUB_INSTALLATION_INACTIVE'
+    )
+  }
+  return installation
+}
+
+function assertRepositoryInInstallationAccount(
+  repository: { owner: string },
+  installation: Row
+): void {
+  if (repository.owner.toLowerCase() !== s(installation.account_login).toLowerCase()) {
+    throw new OfControlError(
+      403,
+      'GitHub repository is outside the installation account',
+      'OF_GIT_REPOSITORY_NOT_OWNED'
+    )
+  }
+}
+
 export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
   const base = `${appGitScope}/binding`
 
@@ -191,6 +234,23 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
     const root = normalizeRootDirectory(body.rootDirectory)
     const dockerfilePath = body.dockerfilePath ?? `${root === '.' ? '' : `${root}/`}Dockerfile`
 
+    // Ask GitHub about the repository and branch before taking a pooled client
+    // or the installation advisory lock. The local checks run first so GitHub is
+    // never asked about an installation this team cannot use; the transaction
+    // below repeats them under lock.
+    await loadAppContainer(deps, params)
+    const installation = await loadActiveInstallation(deps, body.installationId)
+    await assertInstallationOwned(deps, params.team, installation)
+    assertRepositoryInInstallationAccount(repository, installation)
+    await verifyGitHubBindingRepository(deps, {
+      installationId: body.installationId,
+      appId: s(installation.app_id),
+      privateKeySecretRef: s(installation.private_key_secret_ref),
+      owner: repository.owner,
+      name: repository.name,
+      branch: body.branch,
+    })
+
     const client = await deps.pool.connect()
     try {
       await client.query('begin')
@@ -201,36 +261,9 @@ export function registerAppGitSources(app: Hono, deps: AdminDeps): void {
       const container = await loadAppContainer(client, params, true)
       const containerId = s(container.container_id)
 
-      const [installation] = await rows(
-        client,
-        `select installation_id, account_login, status
-           from plane_github_installations
-          where installation_id=$1
-          for update`,
-        [body.installationId]
-      )
-      if (!installation) {
-        throw new OfControlError(
-          404,
-          'GitHub installation not found',
-          'OF_GITHUB_INSTALLATION_NOT_FOUND'
-        )
-      }
-      if (s(installation.status) !== 'ACTIVE') {
-        throw new OfControlError(
-          409,
-          'GitHub installation is not active',
-          'OF_GITHUB_INSTALLATION_INACTIVE'
-        )
-      }
-      await assertInstallationOwned(client, params.team, installation)
-      if (repository.owner.toLowerCase() !== s(installation.account_login).toLowerCase()) {
-        throw new OfControlError(
-          403,
-          'GitHub repository is outside the installation account',
-          'OF_GIT_REPOSITORY_NOT_OWNED'
-        )
-      }
+      const locked = await loadActiveInstallation(client, body.installationId, true)
+      await assertInstallationOwned(client, params.team, locked)
+      assertRepositoryInInstallationAccount(repository, locked)
 
       const buildEnvironment = readBuildEnvironment(deps.secrets, s(container.build_environment))
       const secretNames = secretBuildVariableNames(buildEnvironment)

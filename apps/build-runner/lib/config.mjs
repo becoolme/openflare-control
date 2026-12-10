@@ -1,5 +1,7 @@
+import { statfsSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { parseBuildCacheConfig } from 'openflare-build-cache'
 import { hasControlCharacters } from 'openflare-runner-core'
 import { parseDenyCidrs, parseDnsServers, validateNetworkImage } from './networkPolicy.mjs'
 import { envSecret } from './secrets.mjs'
@@ -15,6 +17,11 @@ import { envSecret } from './secrets.mjs'
  * @property {number} planeTimeoutMs
  * @property {number} shutdownGraceMs
  * @property {string} workspaceRoot
+ * @property {string} cacheRoot
+ * @property {'off' | 'per-project'} cacheMode
+ * @property {import('openflare-build-cache').BuildCacheConfig} cacheConfig
+ * @property {number} cacheWorkerIdleMs
+ * @property {number} cacheLeaseMs
  * @property {string | null} [networkImage]
  * @property {string[]} [dnsServers]
  * @property {string[]} [denyCidrs]
@@ -62,6 +69,29 @@ function validRunnerId(value) {
   return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value)
 }
 
+/**
+ * The cache root becomes part of a Docker bind-mount CSV value, so commas
+ * are refused for the same reason as in the workspace root. The two roots
+ * must also stay disjoint: the workspace sweep removes stale build
+ * directories, and the cache sweep must never see workspace files (or the
+ * other way round after a misconfigured mount).
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function validateCacheRoot(value) {
+  const absolute = isAbsolute(value) ? value : resolve(value)
+  if (hasControlCharacters(absolute) || absolute.includes(',')) {
+    throw new Error('BUILD_CACHE_ROOT must not contain control characters or commas')
+  }
+  for (const forbidden of ['/opt/openflare', '/var/lib/openflare', '/var/run/docker.sock']) {
+    if (absolute === forbidden || absolute.startsWith(`${forbidden}/`)) {
+      throw new Error(`BUILD_CACHE_ROOT must not be inside ${forbidden}`)
+    }
+  }
+  return absolute
+}
+
 /** @param {string} value */
 function validateWorkspaceRoot(value) {
   const absolute = isAbsolute(value) ? value : resolve(value)
@@ -74,6 +104,38 @@ function validateWorkspaceRoot(value) {
     }
   }
   return absolute
+}
+
+/**
+ * Total bytes of the filesystem that holds the cache root. The root may not
+ * exist yet, so walk up to the nearest existing ancestor.
+ *
+ * @param {string} path
+ * @returns {number}
+ */
+function filesystemTotalBytes(path) {
+  let current = resolve(path)
+  for (;;) {
+    try {
+      const stats = statfsSync(current)
+      const total = stats.blocks * stats.bsize
+      if (Number.isSafeInteger(total) && total > 0) return total
+      throw new Error('cache filesystem size is not a positive safe integer')
+    } catch (error) {
+      if (
+        error !== null &&
+        typeof error === 'object' &&
+        'code' in error &&
+        (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      ) {
+        const parent = dirname(current)
+        if (parent === current) throw error
+        current = parent
+        continue
+      }
+      throw error
+    }
+  }
 }
 
 /**
@@ -101,6 +163,31 @@ export function loadConfig(env = process.env) {
 
   const runnerId = env.BUILD_RUNNER_ID ?? defaultRunnerId()
   if (!validRunnerId(runnerId)) throw new Error('BUILD_RUNNER_ID has an invalid shape')
+
+  const workspaceRoot = validateWorkspaceRoot(
+    env.BUILD_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-build-runner-${process.pid}`)
+  )
+  const cacheRoot = validateCacheRoot(
+    env.BUILD_CACHE_ROOT ?? join(tmpdir(), 'openflare-build-cache')
+  )
+  if (
+    cacheRoot === workspaceRoot ||
+    cacheRoot.startsWith(`${workspaceRoot}/`) ||
+    workspaceRoot.startsWith(`${cacheRoot}/`)
+  ) {
+    throw new Error('BUILD_CACHE_ROOT must not overlap BUILD_RUNNER_WORKSPACE_ROOT')
+  }
+
+  const cacheModeRaw = env.BUILD_CACHE_MODE ?? 'off'
+  if (cacheModeRaw !== 'off' && cacheModeRaw !== 'per-project') {
+    throw new Error('BUILD_CACHE_MODE must be "off" or "per-project"')
+  }
+  const cacheConfigResult = parseBuildCacheConfig(
+    { ...env, BUILD_CACHE_MODE: cacheModeRaw },
+    filesystemTotalBytes(cacheRoot)
+  )
+  if (!cacheConfigResult.ok) throw new Error(cacheConfigResult.error.message)
+  const cacheConfig = cacheConfigResult.config
 
   return {
     planeUrl,
@@ -146,8 +233,23 @@ export function loadConfig(env = process.env) {
       0,
       300_000
     ),
-    workspaceRoot: validateWorkspaceRoot(
-      env.BUILD_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-build-runner-${process.pid}`)
+    workspaceRoot,
+    cacheRoot,
+    cacheMode: cacheModeRaw,
+    // Cap, target, TTL, per-owner ceiling and eviction interval come from the
+    // pure policy module so the runner and the policy tests cannot drift.
+    cacheConfig,
+    // Stop an idle per-owner worker without deleting its state (§4.2).
+    cacheWorkerIdleMs: cacheConfig.workerIdleMs,
+    // Protection-lease lifetime for attached caches (§8.4). The lease is
+    // renewed on every plane heartbeat, so this only bounds how long a
+    // crashed runner's lease survives before the sweep may clear it.
+    cacheLeaseMs: integerInRange(
+      env.BUILD_CACHE_LEASE_TTL_MS,
+      'BUILD_CACHE_LEASE_TTL_MS',
+      120_000,
+      5_000,
+      3_600_000
     ),
     // The network holder is the runner's own image by default so it carries
     // the pinned nftables userspace. An operator can name an explicit

@@ -71,6 +71,10 @@ export class BuildRunnerService {
    *   workspaceManager: { create(id: string): Promise<{ rootDir: string, repoDir: string, artifactDir: string, homeDir: string, cleanup(): Promise<void> }> },
    *   redactor: import('openflare-runner-core').Redactor,
    *   logger: { info(message: string): void, warn(message: string): void, error(message: string): void },
+   *   cacheMaintenance?: {
+   *     updateProtectedOwners(owners: readonly import('./cacheSlots.mjs').BuildCacheOwner[], available: boolean): void,
+   *     run(reason?: 'startup' | 'periodic' | 'post-build' | 'manual'): Promise<unknown>,
+   *   },
    *   sleep?: (ms: number) => Promise<void>,
    *   clock?: import('openflare-runner-core').RunnerClock,
    * }} options
@@ -83,6 +87,7 @@ export class BuildRunnerService {
     this.workspaceManager = options.workspaceManager
     this.redactor = options.redactor
     this.logger = options.logger
+    this.cacheMaintenance = options.cacheMaintenance ?? null
     this.clock = options.clock ?? systemClock
     this.sleep = options.sleep ?? defaultSleep
     this.shutdownGraceMs =
@@ -96,6 +101,32 @@ export class BuildRunnerService {
     this.activeAbortController = null
     /** @type {ActiveJobState | null} */
     this.activeJobState = null
+    /**
+     * Cache protection-lease renewal registered by the executor for the
+     * in-flight build, or null when the build uses no cache. Called after
+     * every successful plane heartbeat (§8.4 of the build-cache design).
+     *
+     * @type {(() => Promise<boolean>) | null}
+     */
+    this.cacheLeaseRenewal = null
+  }
+
+  /**
+   * Renew the in-flight build's cache protection lease after a successful
+   * heartbeat. A renewal failure never fails the heartbeat: the lease
+   * simply keeps its previous expiry and the sweep or the next heartbeat
+   * settles it.
+   */
+  async renewCacheLeaseOnHeartbeat() {
+    const renewal = this.cacheLeaseRenewal
+    if (renewal === null) return
+    try {
+      await renewal()
+    } catch (error) {
+      this.logger.warn(
+        `cache protection lease could not be renewed on heartbeat: ${this.formatErrorForLog(error)}`
+      )
+    }
   }
 
   /**
@@ -274,6 +305,14 @@ export class BuildRunnerService {
       }
     }
 
+    // The queued-owner snapshot protects state for builds that are queued but
+    // not claimed yet (§8.4). A claim without the field marks the snapshot
+    // unavailable, which puts eviction into its documented degraded mode.
+    this.cacheMaintenance?.updateProtectedOwners(
+      claim.protectedOwners,
+      claim.protectedOwnersAvailable
+    )
+
     const abortController = new AbortController()
     this.activeAbortController = abortController
     /** @type {ActiveJobState} */
@@ -303,8 +342,15 @@ export class BuildRunnerService {
     )
     const supervisor = new LeaseSupervisor({
       planeClient: {
-        heartbeatJob: async () =>
-          this.planeClient.heartbeatBuild(claim.buildId, this.config.runnerId, claim.attempt),
+        heartbeatJob: async () => {
+          const view = await this.planeClient.heartbeatBuild(
+            claim.buildId,
+            this.config.runnerId,
+            claim.attempt
+          )
+          await this.renewCacheLeaseOnHeartbeat()
+          return view
+        },
       },
       jobId: claim.buildId,
       runnerId: this.config.runnerId,
@@ -447,6 +493,9 @@ export class BuildRunnerService {
         recordOutput,
         enterPhase: (state, patch) => transition(state, patch),
         assertActive: (step) => supervisor.assertActive(step),
+        registerCacheLeaseRenewal: (renewal) => {
+          this.cacheLeaseRenewal = renewal
+        },
       })
       supervisor.assertActive('complete')
       if (activeState.shutdownAbort) {
@@ -516,6 +565,7 @@ export class BuildRunnerService {
       }
     } finally {
       supervisor.stop()
+      this.cacheLeaseRenewal = null
       if (activeState.timer !== null) {
         this.clock.clearTimeout(activeState.timer)
         activeState.timer = null
@@ -532,6 +582,13 @@ export class BuildRunnerService {
         }
       }
       for (const secret of jobSecrets) this.redactor.remove(secret)
+      if (this.cacheMaintenance) {
+        try {
+          await this.cacheMaintenance.run('post-build')
+        } catch (error) {
+          this.logger.warn(`post-build cache eviction failed: ${this.formatErrorForLog(error)}`)
+        }
+      }
     }
   }
 
@@ -545,7 +602,12 @@ export class BuildRunnerService {
   async runOnce() {
     if (this.stopRequested) return { claimed: false }
     const claimed = await this.planeClient.claimBuild(this.config.runnerId)
-    if (!claimed) return { claimed: false }
+    if (!claimed) {
+      // No claim means no queue snapshot. Eviction falls back to active
+      // leases and running workers and reports its degraded state (§8.4).
+      this.cacheMaintenance?.updateProtectedOwners([], false)
+      return { claimed: false }
+    }
     return this.executeJob(claimed)
   }
 
