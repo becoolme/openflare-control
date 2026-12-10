@@ -173,6 +173,15 @@ const CONTAINER_METRICS = [
   'blk_write_bytes',
 ] as const
 
+/**
+ * Internal placeholder image for the first deployment of a container created
+ * from an upload. The deployment stays `BUILDING`/`FAILED`/`SUPERSEDED` and is
+ * never rendered; activation replaces this spec's image with the verified
+ * build digest. It only exists so ports, env, volumes and domains can be
+ * validated and stored before the first digest exists.
+ */
+export const CONTAINER_PENDING_BUILD_IMAGE = 'openflare-build-pending@sha256:' + '0'.repeat(64)
+
 const newContainerId = () => 'ctr_' + randomBytes(10).toString('hex')
 const newDeploymentId = () => 'dep_' + randomBytes(10).toString('hex')
 const newBuildId = () => 'bld_' + randomBytes(12).toString('hex')
@@ -297,6 +306,18 @@ export const containerDeploymentInput = z.union([
   uploadDeploymentInput,
 ])
 export type ContainerDeploymentInput = z.infer<typeof containerDeploymentInput>
+
+/** Create one container from an uploaded build context instead of an image
+ * (image build pipeline §9.3). `image` and the image credential are image-only
+ * fields; the source branch rejects them through the strict schema. */
+export const createContainerFromUploadInput = createContainerInput
+  .omit({ image: true, imageCredentialRef: true })
+  .extend({ source: containerUploadBuildSourceInput })
+  .strict()
+export type CreateContainerFromUploadInput = z.infer<typeof createContainerFromUploadInput>
+
+export const containerCreateInput = z.union([createContainerInput, createContainerFromUploadInput])
+export type ContainerCreateInput = z.infer<typeof containerCreateInput>
 
 export const updatePublicPortInput = z
   .object({
@@ -628,7 +649,13 @@ const mapDeployment = (r: Row, activeId: string | null, build?: Row | null) => (
   imageDigest: r.image_digest == null ? null : s(r.image_digest),
   envKeys: Array.isArray(r.env_keys) ? r.env_keys.map((key) => s(key)) : [],
   sourceCommit: r.source_commit == null ? null : s(r.source_commit),
-  spec: r.spec == null ? null : publicSpec(r.spec as ContainerSpec),
+  // A non-ACTIVE deployment can reserve a pending spec for the first build
+  // (create-from-upload). That spec carries an internal placeholder image and
+  // is never a deployable view until activation replaces it with a digest.
+  spec:
+    s(r.status ?? 'ACTIVE') === 'ACTIVE' && r.spec != null
+      ? publicSpec(r.spec as ContainerSpec)
+      : null,
   tlsAudit: (r.tls_audit as Record<string, unknown> | null) ?? null,
   preDeployBackups: Array.isArray(r.pre_deploy_backups) ? r.pre_deploy_backups : [],
   build: build ? mapContainerBuild(build) : null,
@@ -953,6 +980,19 @@ async function issueChallenge(client: PoolClient, hostnameId: string) {
     : null
 }
 
+/** Container rows and hostnames created atomically with the first build. */
+export interface CreateContainerWithBuild {
+  containerId: string
+  /** Validated create spec; `image` is the internal pending-build placeholder. */
+  spec: ContainerSpec
+  secrets: { name: string; value: string; asFile?: boolean }[]
+  project: string
+  environment: string
+  template: { templateId: string; major: string } | null
+  domains: { hostname: string; portName: string }[]
+  managed: { hostname: string; portName: string } | null
+}
+
 export interface EnqueueContainerBuildInput {
   team: string
   cell: string
@@ -972,6 +1012,9 @@ export interface EnqueueContainerBuildInput {
   overrides?: AppBuildOverrides | null
   createdBy: string
   auditActor?: AuditActor
+  /** Create the container with this build in the same transaction instead of
+   * requiring an existing container (§9.3). */
+  create?: CreateContainerWithBuild
 }
 
 /**
@@ -996,6 +1039,88 @@ export interface EnqueueContainerBuildOutcome {
   /** True when a github handoff replayed an already-queued build for the
    * same context and commit instead of inserting a second one. */
   replayed: boolean
+}
+
+/**
+ * Insert the container row, its volumes/secrets and its hostnames for a
+ * create-from-upload. Runs inside the enqueue transaction so a rejected
+ * upload, quota refusal or domain conflict leaves no container behind.
+ */
+async function insertContainerForBuild(
+  client: PoolClient,
+  deps: AdminDeps,
+  team: string,
+  cell: string,
+  name: string,
+  create: CreateContainerWithBuild
+): Promise<void> {
+  await assertTcpPortsSupported(client, cell, create.spec)
+  const [worker] = await rows(
+    client,
+    `select 1 from plane_workers where id=$1 and cluster_id=$2 and status<>'DELETED'`,
+    [workerId(team, name), cell]
+  )
+  if (worker)
+    throw new OfControlError(
+      409,
+      `A worker named '${name}' already exists on this cell`,
+      'OF_CONTAINER_EXISTS'
+    )
+  const env = await ensureEnvironment(client, team, create.project, create.environment)
+  await assertEnvironmentNameFree(client, env.environmentId, name)
+  try {
+    await client.query('savepoint ctr_insert')
+    await client.query(
+      `insert into plane_containers
+         (container_id, team_id, cluster_id, environment_id, name, template_id, template_major, status)
+       values ($1,$2,$3,$4,$5,$6,$7,'BUILDING')`,
+      [
+        create.containerId,
+        team,
+        cell,
+        env.environmentId,
+        name,
+        create.template?.templateId ?? null,
+        create.template?.major ?? null,
+      ]
+    )
+    await client.query('release savepoint ctr_insert')
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error
+    await client.query('rollback to savepoint ctr_insert')
+    throw new OfControlError(409, `Container '${name}' already exists`, 'OF_CONTAINER_EXISTS')
+  }
+  for (const volume of create.spec.volumes)
+    await client.query(
+      `insert into plane_container_volumes (volume_id, container_id, team_id, cluster_id, name, size_gb)
+       values ($1,$2,$3,$4,$5,$6)`,
+      [newVolumeId(), create.containerId, team, cell, volume.name, volume.sizeGb]
+    )
+  for (const secret of create.secrets)
+    await client.query(
+      `insert into plane_container_secrets (container_id, key, value, as_file)
+       values ($1,$2,$3,$4)`,
+      [create.containerId, secret.name, deps.secrets.encrypt(secret.value), secret.asFile === true]
+    )
+  if (create.managed) {
+    await claimHostname(client, {
+      containerId: create.containerId,
+      containerPort: create.managed.portName,
+      hostname: create.managed.hostname,
+      kind: 'MANAGED',
+      status: 'VERIFIED',
+    })
+  }
+  for (const domain of create.domains) {
+    const claim = await claimHostname(client, {
+      containerId: create.containerId,
+      containerPort: domain.portName,
+      hostname: domain.hostname,
+      kind: 'CUSTOM',
+      status: 'PENDING',
+    })
+    await issueChallenge(client, claim.id)
+  }
 }
 
 /**
@@ -1036,8 +1161,16 @@ export async function enqueueContainerBuild(
   const client = await deps.pool.connect()
   try {
     await client.query('begin')
+    // Create and deploy share this transaction. A create resolves its project
+    // and environment first, using the same lock order as the image path.
+    if (input.create) {
+      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        projectLockKey(team),
+      ])
+    }
     await containerLock(team, cell, name)(client)
     await assertCapability(client, cell)
+    if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
     const row = await loadContainer(client, team, cell, name, true)
     const containerId = s(row.container_id)
 
@@ -1143,15 +1276,36 @@ export async function enqueueContainerBuild(
     }
     await assertBuildEnqueueQuota(client, team, estimateBuildMinutes(Number(upload.bytes)))
 
+    // A container with no active deployment still needs a spec that the
+    // first successful build can activate. Create carries the validated
+    // create spec; a retry after a failed first build reuses the spec the
+    // previous pending deployment reserved (pipeline §4.4, §9.3).
+    let pendingSpec: string | null = null
+    if (row.active_deployment_id == null) {
+      if (input.create) pendingSpec = JSON.stringify(input.create.spec)
+      else {
+        const [prior] = await rows(
+          client,
+          `select spec from plane_container_deployments
+            where container_id=$1 and spec is not null
+            order by created_at desc, deployment_id desc
+            limit 1`,
+          [containerId]
+        )
+        pendingSpec = prior?.spec == null ? null : JSON.stringify(prior.spec)
+      }
+    }
+
     const deploymentId = newDeploymentId()
     const buildId = newBuildId()
     await client.query(
       `insert into plane_container_deployments
          (deployment_id, container_id, spec, cause, created_by, status, source, source_ref, source_commit)
-       values ($1,$2,null,'DEPLOY',$3,'BUILDING',$4,$5,$6)`,
+       values ($1,$2,$3::jsonb,'DEPLOY',$4,'BUILDING',$5,$6,$7)`,
       [
         deploymentId,
         containerId,
+        pendingSpec,
         input.createdBy,
         input.sourceKind,
         s(upload.sha256),
@@ -1235,6 +1389,37 @@ export async function enqueueContainerBuild(
           : {}),
       },
     })
+    if (input.create) {
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.create',
+        targetKind: 'container',
+        targetId: containerId,
+        detail: {
+          name,
+          project: input.create.project,
+          environment: input.create.environment,
+          deploymentId,
+          buildId,
+          source: 'upload',
+          uploadId: input.uploadId,
+          sourceRef: s(upload.sha256),
+          ...(input.create.template
+            ? {
+                template: {
+                  id: input.create.template.templateId,
+                  major: input.create.template.major,
+                },
+              }
+            : {}),
+          secrets: input.create.secrets.map((secret) => secret.name),
+          domains: [
+            ...(input.create.managed ? [input.create.managed.hostname] : []),
+            ...input.create.domains.map((domain) => domain.hostname),
+          ],
+        },
+      })
+    }
     const outcome: EnqueueContainerBuildOutcome = {
       deployment: deploymentRows.rows[0] as Row,
       build: buildRows.rows[0] as Row,
@@ -1576,6 +1761,7 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
               project: env.projectName,
               environment: env.name,
               deploymentId: s(deployment.deployment_id),
+              source: 'image',
               image: spec.image,
               ...(template ? { template: { id: template.templateId, major: template.major } } : {}),
               secrets: secretNames,
@@ -1608,6 +1794,87 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     }
   }
 
+  /**
+   * Create a container from an uploaded build context (pipeline §9.3).
+   * Ports, env, volumes and domains are validated before the shared enqueue
+   * transaction starts; the container row and first BUILDING deployment are
+   * committed atomically with the queued build, and the cell receives nothing
+   * until the first build activates a digest.
+   */
+  async function createStandaloneContainerFromUpload(
+    c: Context,
+    cell: string,
+    team: string,
+    body: CreateContainerFromUploadInput
+  ) {
+    const { source: _source, ...create } = body
+    const spec = specFromCreate(
+      { ...create, image: CONTAINER_PENDING_BUILD_IMAGE },
+      CONTAINER_PENDING_BUILD_IMAGE
+    )
+    const secrets = body.secrets ?? []
+    const secretNames = secrets.map((secret) => secret.name)
+    if (new Set(secretNames).size !== secretNames.length)
+      throw new OfControlError(400, 'Invalid request: duplicate secret')
+    assertContainerSpec(spec, secretNames)
+    const portNames = httpPortNames(spec)
+    const domains = (body.domains ?? []).map((domain) => {
+      if (!portNames.has(domain.portName))
+        throw new OfControlError(
+          400,
+          `Invalid request: domains.portName '${domain.portName}' must name an http port`
+        )
+      return { hostname: customHost(domain.hostname), portName: domain.portName }
+    })
+    const autoDomainPort = spec.ports.find((port) => port.protocol === 'http')?.name
+    let managed: { hostname: string; portName: string } | null = null
+    if (body.autoDomain === true) {
+      if (!autoDomainPort)
+        throw new OfControlError(400, 'Invalid request: autoDomain requires an http port')
+      const hostname = defaultHostnameFor(deps, body.name)
+      if (!hostname)
+        throw new OfControlError(
+          400,
+          'autoDomain requires a configured default domain and a non-reserved name'
+        )
+      managed = { hostname, portName: autoDomainPort }
+    }
+    const outcome = await enqueueContainerBuild(deps, c, {
+      team,
+      cell,
+      name: body.name,
+      uploadId: body.source.upload,
+      sourceKind: 'upload',
+      sourceCommit: null,
+      dockerfile: body.source.dockerfile,
+      target: body.source.target ?? null,
+      buildArgs: body.source.buildArgs,
+      strategyPreference: body.source.strategy,
+      overrides: (body.source.overrides ?? null) as AppBuildOverrides | null,
+      createdBy: actorOf(c),
+      create: {
+        containerId: newContainerId(),
+        spec,
+        secrets,
+        project: body.project ?? body.name,
+        environment: body.environment ?? DEFAULT_ENVIRONMENT,
+        template: null,
+        domains,
+        managed,
+      },
+    })
+    const container = await viewOf(deps, team, cell, body.name, deps.tlsVerification?.intervalMs)
+    return {
+      container,
+      deployment: mapDeployment(outcome.deployment, container.activeDeploymentId, outcome.build),
+      build: {
+        ...mapContainerBuild(outcome.build),
+        expiresAt: iso(outcome.upload.expires_at),
+      },
+      revision: null,
+    }
+  }
+
   app.post(base, async (c) => {
     const { cellId: cell, teamId: team } = c.req.param()
     const raw = await readJson(c)
@@ -1616,10 +1883,19 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
       raw && typeof raw === 'object' && !Array.isArray(raw) && 'template' in raw
         ? expandTemplate(parse(createFromTemplateInput, raw))
         : null
-    const body = parse(createContainerInput, template ? template.body : raw)
     await requireTeam(deps, team)
     await assertCapability(deps, cell)
-    return c.json({ data: await createStandaloneContainer(c, cell, team, body, { template }) }, 201)
+    if (template) {
+      const body = parse(createContainerInput, template.body)
+      return c.json(
+        { data: await createStandaloneContainer(c, cell, team, body, { template }) },
+        201
+      )
+    }
+    const body = parse(containerCreateInput, raw)
+    if ('source' in body)
+      return c.json({ data: await createStandaloneContainerFromUpload(c, cell, team, body) }, 201)
+    return c.json({ data: await createStandaloneContainer(c, cell, team, body) }, 201)
   })
 
   // ------------------------------------------------------------ compose import
@@ -3006,8 +3282,14 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
             `Container is bound by worker '${s(ref.name)}'; remove the service binding first`,
             'OF_CONTAINER_REFERENCED'
           )
+        // Clear the sealed build environment with the runtime secrets: a
+        // deleted container never builds again, and the row is retained for
+        // volume retention, so its ciphertext must not linger. The revision is
+        // cleared too, so a re-created container starts from its own identity.
         await client.query(
-          `update plane_containers set deleted_at=now(), status='DELETED', updated_at=now()
+          `update plane_containers
+              set deleted_at=now(), status='DELETED',
+                  build_environment=null, build_env_revision=null, updated_at=now()
             where container_id=$1`,
           [id]
         )

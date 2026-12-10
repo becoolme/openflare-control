@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "id": "container-create-from-upload",
+  "version": 1,
+  "owner": "containers",
+  "inputCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "io": "body",
+      "fields": ["<root>"],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Production zod schema containerCreateInput in apps/plane/src/admin/standaloneContainers.ts is shared by the route and OpenAPI registry. The root union fixture covers image, template and upload-source branches; apps/plane/src/containerUploads.e2e.test.ts verifies ports and domains are validated and the container insert is rolled back before any build is enqueued when the source is invalid or unknown."
+    }
+  ],
+  "responseCoverage": [
+    {
+      "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "method": "POST",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers",
+      "fields": [
+        "build.buildArgs.*",
+        "build.buildId",
+        "build.detection",
+        "build.detection.build",
+        "build.detection.confidence",
+        "build.detection.evidence[]",
+        "build.detection.framework",
+        "build.detection.hasPublicDir",
+        "build.detection.install",
+        "build.detection.lockfile",
+        "build.detection.manifestFiles[]",
+        "build.detection.outputDir",
+        "build.detection.outputMode",
+        "build.detection.packageManager",
+        "build.detection.packageManagerVersion",
+        "build.detection.port",
+        "build.detection.runtimeVersion",
+        "build.detection.start",
+        "build.detection.templateId",
+        "build.dockerfilePath",
+        "build.evidence[]",
+        "build.expiresAt",
+        "build.framework",
+        "build.overrides.build",
+        "build.overrides.framework",
+        "build.overrides.install",
+        "build.overrides.outputDir",
+        "build.overrides.port",
+        "build.overrides.runtimeVersion",
+        "build.overrides.start",
+        "build.sourceBytes",
+        "build.sourceCommit",
+        "build.sourceKind",
+        "build.sourceRef",
+        "build.status",
+        "build.strategy",
+        "build.strategyPreference",
+        "build.strategyVersion",
+        "build.target",
+        "build.templateId",
+        "container.activeDeploymentId",
+        "container.status",
+        "deployment.active",
+        "deployment.buildId",
+        "deployment.source",
+        "deployment.sourceRef",
+        "deployment.status",
+        "revision"
+      ],
+      "owner": "containers",
+      "basis": {
+        "kind": "status-quo"
+      },
+      "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts; apps/plane/src/imageBuilds.e2e.test.ts creates a container from an upload, asserts the 201 BUILDING container and deployment with no publication before completion, then claims and completes the build through the fake runner and asserts the ACTIVE container and digest publication. The same file verifies a failed first build leaves the container ERROR and unrendered, retries with a new deployment, and deletes the failed container."
+    }
+  ]
+}
