@@ -245,6 +245,8 @@ describe('app upload panel', () => {
     await flushPromises()
     expect(w.get('[data-upload-summary]').text()).toContain('2')
     expect(w.get('[data-upload-summary]').text()).toContain('files')
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
+    expect(w.get('[data-dockerfile-path]').text()).toBe('Dockerfile')
 
     await w.get('[data-upload-name]').setValue('api')
     await w.get('[data-upload-port]').setValue(3000)
@@ -271,7 +273,11 @@ describe('app upload panel', () => {
       ports: [{ name: 'http', containerPort: 3000, protocol: 'http' }],
       instance: 'basic',
       autoDomain: true,
-      source: { upload: uploadId },
+      source: {
+        upload: uploadId,
+        strategy: 'dockerfile',
+        dockerfile: 'Dockerfile',
+      },
     })
 
     const result = w.get('[data-upload-result]')
@@ -293,6 +299,125 @@ describe('app upload panel', () => {
 
     await vi.advanceTimersByTimeAsync(2500)
     expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    w.unmount()
+  })
+
+  it('detects a framework and deploys a generated build', async () => {
+    mocks.upload.mockResolvedValue({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'c'.repeat(64),
+      bytes: 96,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (options?.method === 'POST') {
+        return {
+          container: { name: 'web', teamId: 'team-1' },
+          deployment: {
+            deploymentId: 'dep_3',
+            status: 'BUILDING',
+            createdAt: '2026-12-10T00:00:00Z',
+          },
+        }
+      }
+      if (path.endsWith('/deployments')) return { deployments: [] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'create',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: {
+        items: [
+          droppedFile(
+            'package.json',
+            JSON.stringify({ scripts: { build: 'next build' }, dependencies: { next: '^15.0.0' } })
+          ),
+          droppedFile('app/page.tsx', 'export default function Page() { return null }\n'),
+        ],
+      },
+    })
+    await flushPromises()
+
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('generated')
+    expect(w.get('[data-detected-framework]').text()).toBe('Next.js')
+    expect(w.get('[data-dockerfile-preview]').text()).toContain('FROM')
+    expect((w.get('[data-upload-port]').element as HTMLInputElement).value).toBe('3000')
+
+    await w.get('[data-override-start]').setValue('node server.js')
+    await w.get('[data-override-port]').setValue('4000')
+    await flushPromises()
+    expect((w.get('[data-upload-port]').element as HTMLInputElement).value).toBe('4000')
+    await w.get('[data-upload-name]').setValue('web')
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
+    expect(post[0]).toBe('/api/v1/cells/cell-1/teams/team-1/containers')
+    expect(post[1].body).toEqual({
+      name: 'web',
+      ports: [{ name: 'http', containerPort: 4000, protocol: 'http' }],
+      instance: 'basic',
+      autoDomain: true,
+      source: {
+        upload: 'upl_0123456789abcdef01234567',
+        strategy: 'generated',
+        overrides: { start: 'node server.js', port: 4000 },
+      },
+    })
+    w.unmount()
+  })
+
+  it('uses a Dockerfile chosen by path', async () => {
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'deploy',
+      appName: 'api',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: {
+        items: [
+          droppedFile('docker/Dockerfile', Dockerfile),
+          droppedFile('src/index.js', 'console.log(1)\n'),
+        ],
+      },
+    })
+    await flushPromises()
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('none')
+
+    await w.get('[data-upload-dockerfile-path]').setValue('docker/Dockerfile')
+    await flushPromises()
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('dockerfile')
+    expect(w.get('[data-dockerfile-path]').text()).toBe('docker/Dockerfile')
+  })
+
+  it('refuses a context with neither a Dockerfile nor a detectable framework', async () => {
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'create',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('README.md', '# Notes\n')] },
+    })
+    await flushPromises()
+
+    expect(w.get('[data-detection-state]').attributes('data-detection-state')).toBe('none')
+    expect(w.get('[data-detection-message]').text()).toContain('No Dockerfile')
+    const message = w.get('[data-upload-detection-error]').text()
+    expect(message).toContain('Nothing was uploaded')
+    expect(message).toContain('of apps deploy')
+
+    const submit = w.get('[data-upload-submit]')
+    expect(submit.attributes('disabled')).toBeDefined()
+    await submit.trigger('click')
+    expect(mocks.upload).not.toHaveBeenCalled()
     w.unmount()
   })
 
@@ -381,7 +506,11 @@ describe('app upload panel', () => {
     const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
     expect(post[0]).toBe('/api/v1/cells/cell-1/teams/team-1/containers/api/deployments')
     expect(post[1].body).toEqual({
-      source: { upload: 'upl_0123456789abcdef01234567' },
+      source: {
+        upload: 'upl_0123456789abcdef01234567',
+        strategy: 'dockerfile',
+        dockerfile: 'Dockerfile',
+      },
     })
     expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
     expect(w.emitted('deployed')).toEqual([['dep_2']])

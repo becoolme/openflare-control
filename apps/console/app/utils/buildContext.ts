@@ -103,6 +103,12 @@ export interface BuildContextSkippedFile {
   readonly reason: 'unsupported-entry'
 }
 
+/** A regular file that passed `.dockerignore` and secret filtering. */
+export interface BuildContextPackedFile {
+  readonly path: string
+  readonly data: Uint8Array
+}
+
 export interface PackedBuildContext {
   /** Exact gzip tar bytes ready for `Content-Type: application/gzip`. */
   readonly archive: Uint8Array
@@ -120,6 +126,11 @@ export interface PackedBuildContext {
   readonly excludedFiles: readonly BuildContextExcludedFile[]
   /** Archive entries that cannot be represented safely in the output tar. */
   readonly skippedFiles: readonly BuildContextSkippedFile[]
+  /**
+   * Regular files included in the archive, with their context paths. Callers
+   * use this to inspect the exact uploaded file list before sending any bytes.
+   */
+  readonly files: readonly BuildContextPackedFile[]
   /** Whether a root `.dockerignore` was applied. */
   readonly dockerignoreApplied: boolean
 }
@@ -1043,6 +1054,9 @@ function packNormalized(
     secretFiles,
     excludedFiles,
     skippedFiles: skipped,
+    files: included
+      .filter((entry) => entry.kind === 'file')
+      .map((entry) => ({ path: entry.path, data: entry.data })),
     dockerignoreApplied: matcher !== null,
   }
 }

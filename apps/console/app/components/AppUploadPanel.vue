@@ -10,7 +10,14 @@
  */
 import GitStageLogs from '~/components/GitStageLogs.vue'
 import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import AppBuildDetection from '~/components/AppBuildDetection.vue'
 import { uploadAppBuildContext } from '~/composables/useAppUpload'
+import {
+  planPackedBuildContext,
+  type AppBuildDetectionPreview,
+  type AppBuildOverrides,
+  type AppBuildPlanOutcome,
+} from '~/utils/appBuildDetection'
 import {
   BuildContextError,
   BuildContextTooLargeError,
@@ -77,6 +84,57 @@ const includeSecrets = ref(false)
 /** Latest pack input, so the secret-file choice can repack without a drop. */
 let lastSource: UploadSource | null = null
 
+/* ---------- detection ----------
+ * The shared app-build planner runs on the packed file list before any bytes
+ * leave the browser. A root Dockerfile wins; otherwise a detected framework
+ * renders a generated Dockerfile; when neither matches, submission is blocked
+ * with the planner's checked-inputs message. */
+const dockerfilePath = ref('Dockerfile')
+const detection = ref<AppBuildPlanOutcome | null>(null)
+const detecting = ref(false)
+const overrides = ref<AppBuildOverrides>({})
+/** True once the user sets a port, so detection no longer replaces it. */
+const portEdited = ref(false)
+let detectionSeq = 0
+
+const detectionPreview = computed<AppBuildDetectionPreview | null>(() =>
+  detection.value ? { plan: detection.value } : null
+)
+const plan = computed(() => (detection.value?.ok ? detection.value.plan : null))
+const detectionError = computed(() =>
+  detection.value && !detection.value.ok ? detection.value.error : null
+)
+
+async function analyze(context: PackedBuildContext) {
+  const seq = ++detectionSeq
+  detecting.value = true
+  try {
+    const path = dockerfilePath.value.trim()
+    const result = await planPackedBuildContext(context, {
+      dockerfilePath: path || 'Dockerfile',
+    })
+    if (seq === detectionSeq) detection.value = result
+  } catch (error) {
+    if (seq === detectionSeq) {
+      detection.value = {
+        ok: false,
+        error: {
+          code: 'OVERRIDES_INVALID',
+          message: error instanceof Error ? error.message : String(error),
+          checked: [],
+        },
+      }
+    }
+  } finally {
+    if (seq === detectionSeq) detecting.value = false
+  }
+}
+
+function rerunDetection() {
+  if (packed.value) void analyze(packed.value)
+}
+watch(dockerfilePath, rerunDetection)
+
 function packingErrorMessage(error: unknown): string {
   if (error instanceof BuildContextTooLargeError)
     return buildContextOversizeMessage(error.bytes, error.maxBytes, cliCommand.value)
@@ -100,7 +158,13 @@ function packingErrorMessage(error: unknown): string {
 
 async function pack(input: UploadSource) {
   if (props.disabled) return
+  const newSource = lastSource !== input
   lastSource = input
+  if (newSource) {
+    detection.value = null
+    overrides.value = {}
+    portEdited.value = false
+  }
   packing.value = true
   packError.value = null
   packed.value = null
@@ -120,6 +184,8 @@ async function pack(input: UploadSource) {
     } else {
       packed.value = await packBuildContextFiles(input.files, options)
     }
+    packing.value = false
+    await analyze(packed.value)
   } catch (error) {
     packError.value = packingErrorMessage(error)
   } finally {
@@ -140,6 +206,9 @@ function reset() {
   packed.value = null
   packError.value = null
   lastSource = null
+  detection.value = null
+  overrides.value = {}
+  portEdited.value = false
   uploadProgress.value = null
   submitError.value = null
 }
@@ -160,6 +229,30 @@ onMounted(() => {
 /* ---------- create form ---------- */
 const draftName = ref('')
 const port = ref(8080)
+
+const detectedPort = computed(() => plan.value?.port ?? plan.value?.detection?.port ?? null)
+
+/** Detection selects the port a generated image listens on, until the user
+ *  edits it. The container spec and the build override then stay in sync. */
+watch(detectedPort, (value) => {
+  if (value !== null && !portEdited.value) port.value = value
+})
+
+watch(
+  () => overrides.value.port,
+  (value) => {
+    if (value == null || value === port.value) return
+    port.value = value
+    portEdited.value = true
+  }
+)
+
+function onPortInput() {
+  portEdited.value = true
+  if (plan.value?.strategy !== 'generated') return
+  if (!Number.isInteger(port.value) || port.value < 1 || port.value > 65535) return
+  overrides.value = { ...overrides.value, port: port.value }
+}
 
 function formError(): string | null {
   if (props.mode !== 'create') return null
@@ -257,8 +350,37 @@ function uploadErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Deployment source pinned to the strategy the preview showed. */
+function buildSource(uploadId: string): Record<string, unknown> {
+  const source: Record<string, unknown> = { upload: uploadId }
+  const current = plan.value
+  if (!current) return source
+  source.strategy = current.strategy
+  if (current.strategy === 'dockerfile') {
+    source.dockerfile = current.dockerfilePath
+    return source
+  }
+  const applied: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(overrides.value)) {
+    if (value !== undefined && value !== null && value !== '') applied[key] = value
+  }
+  // In create mode the container port field owns the port. If the user edited
+  // it before detection finished, it has no matching override yet.
+  if (props.mode === 'create' && portEdited.value && applied.port == null) {
+    applied.port = port.value
+  }
+  if (Object.keys(applied).length) source.overrides = applied
+  return source
+}
+
 async function submit() {
   if (!packed.value || submitting.value || props.disabled) return
+  if (!plan.value) {
+    submitError.value =
+      detectionError.value?.message ??
+      'Build detection is still running; wait for the result before uploading.'
+    return
+  }
   const invalid = formError()
   if (invalid) {
     submitError.value = invalid
@@ -283,6 +405,7 @@ async function submit() {
         uploadProgress.value = Math.round(fraction * 100)
       }
     )
+    const source = buildSource(upload.uploadId)
     const body =
       props.mode === 'create'
         ? {
@@ -290,9 +413,9 @@ async function submit() {
             ports: [{ name: 'http', containerPort: port.value, protocol: 'http' }],
             instance: 'basic',
             autoDomain: true,
-            source: { upload: upload.uploadId },
+            source,
           }
-        : { source: { upload: upload.uploadId } }
+        : { source }
     const started = await consoleApi<BuildStartResponse>(
       props.mode === 'create' ? containerPath : `${appPath}/deployments`,
       { method: 'POST', body }
@@ -387,6 +510,39 @@ const secretLabel = computed(
         </label>
       </UiBanner>
 
+      <div class="aup-build" data-upload-build>
+        <label class="csf-f aup-dockerfile">
+          <span class="csf-l">Dockerfile path</span>
+          <input
+            v-model="dockerfilePath"
+            class="inp mono"
+            placeholder="Dockerfile"
+            aria-label="Dockerfile path"
+            spellcheck="false"
+            data-upload-dockerfile-path
+          />
+          <span class="csf-hint"
+            >Used when the packed context contains this file; otherwise a supported framework is
+            built from a generated Dockerfile.</span
+          >
+        </label>
+        <AppBuildDetection
+          :preview="detectionPreview"
+          :pending="detecting"
+          v-model:overrides="overrides"
+        />
+        <UiBanner
+          v-if="!detecting && detectionError"
+          tone="err"
+          icon="warn"
+          role="alert"
+          data-upload-detection-error
+        >
+          Nothing was uploaded. Add a Dockerfile (or correct the path), add a supported framework
+          manifest, or run <span class="mono">{{ cliCommand }}</span> from a terminal.
+        </UiBanner>
+      </div>
+
       <div v-if="mode === 'create'" class="csf-row aup-fields">
         <label class="csf-f">
           <span class="csf-l">Name</span>
@@ -412,6 +568,7 @@ const secretLabel = computed(
             max="65535"
             aria-label="Container port"
             data-upload-port
+            @input="onPortInput"
           />
           <span class="csf-hint">Served over HTTP on the first port.</span>
         </label>
@@ -454,7 +611,7 @@ const secretLabel = computed(
         <UiButton
           variant="primary"
           type="button"
-          :disabled="submitting || disabled"
+          :disabled="submitting || disabled || detecting || !plan"
           data-upload-submit
           @click="submit"
         >
@@ -520,6 +677,18 @@ const secretLabel = computed(
 }
 .aup-fields {
   align-items: flex-start;
+}
+.aup-build {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  background: var(--s2);
+}
+.aup-dockerfile {
+  max-width: 360px;
 }
 .aup-check {
   display: inline-flex;

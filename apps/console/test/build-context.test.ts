@@ -115,6 +115,7 @@ describe('build context packer .dockerignore semantics', () => {
       'node_modules/pkg/index.js',
       'src/dist/app.js',
     ])
+    expect(packed.files.map((entry) => entry.path)).toEqual(paths(packed.archive))
   })
 
   it('follows Docker per-pattern parent propagation for negated paths', () => {
