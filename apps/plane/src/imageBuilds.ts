@@ -14,6 +14,12 @@ import {
 } from './buildLimits.js'
 import { DEFAULT_BUILD_CONCURRENCY, lockTeamBuildQuota } from './imageBuildQuotas.js'
 import {
+  readBuildEnvironment,
+  secretBuildVariableNames,
+  type BuildVariable,
+} from './gitBuildEnvironment.js'
+import type { SecretsCipher } from './secretsCipher.js'
+import {
   emitImageBuildTerminals,
   type ImageBuildMetricsSink,
   type ImageBuildTerminalMetricInput,
@@ -347,6 +353,8 @@ async function failBuildWithClient(
     step?: string
     message?: string | null
     metadata?: JsonObject
+    /** Statuses the build may be failed from; defaults to the leased states. */
+    fromStatuses?: readonly string[]
   },
   terminal?: TerminalCollector
 ): Promise<boolean> {
@@ -354,9 +362,14 @@ async function failBuildWithClient(
     `update plane_image_builds
         set status='FAILED', error_code=$2, error_message=$3,
             finished_at=now(), lease_expires_at=null, updated_at=now()
-      where build_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
+      where build_id=$1 and status = any($4::text[])
       returning build_id`,
-    [text(row.build_id), input.errorCode, input.errorMessage]
+    [
+      text(row.build_id),
+      input.errorCode,
+      input.errorMessage,
+      [...(input.fromStatuses ?? ['PREPARING', 'BUILDING', 'PUSHING'])],
+    ]
   )
   if ((updated.rowCount ?? 0) === 0) return false
   await client.query(
@@ -580,6 +593,15 @@ function runnableImageBuildsSql(forTeam: boolean): string {
     order by b.created_at asc, b.build_id asc`
 }
 
+export const BUILD_ENV_UNREADABLE_CODE = 'OF_BUILD_ENV_UNREADABLE'
+export const BUILD_ENV_UNREADABLE_MESSAGE =
+  'The app build environment could not be read; set the build variables again and redeploy'
+export const BUILD_ARG_SECRET_COLLISION_CODE = 'OF_BUILD_ARG_SECRET_COLLISION'
+export const BUILD_ARG_SECRET_COLLISION_MESSAGE =
+  'A build argument now shares its name with a sealed build secret; rename one and redeploy'
+const SKIPPED_UNREADABLE = Symbol('skipped-unclaimable-build')
+const CLAIM_MAX_UNREADABLE_SKIPS = 8
+
 /**
  * Atomically claim the oldest runnable queued image build. The queue scan uses
  * FOR UPDATE SKIP LOCKED; a missing push credential provider result leaves the
@@ -596,14 +618,22 @@ export async function claimNextImageBuild(
     /** Validated limits (main.ts parses them at startup); defaults otherwise. */
     limits?: BuildLimits
     pushCredentialProvider?: ImageBuildPushCredentialProvider
+    /** Decrypts the app's sealed build environment into the claim response.
+     * A build whose app has sealed variables is not claimable without it:
+     * the claim fails closed (null, row stays QUEUED) rather than handing a
+     * runner a job stripped of its build secrets. */
+    secrets?: SecretsCipher
     metrics?: ImageBuildMetricsSink
   } = {}
 ): Promise<ImageBuildClaim | null> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
   const limits = buildClaimLimits(options.limits ?? DEFAULT_BUILD_LIMITS)
   const provider = options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider
-  const terminal: TerminalCollector = []
-  const execute = (): Promise<ImageBuildClaim | null> =>
+  // Each attempt is its own transaction, so each gets its own collector:
+  // terminal metrics are emitted only after that transaction commits.
+  const execute = (
+    terminal: TerminalCollector
+  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> =>
     inTransaction(pool, async (client) => {
       await expireImageBuildLeasesWithClient(client, terminal)
       // Pick the team first without locking rows, then take that team's build
@@ -623,6 +653,7 @@ export async function claimNextImageBuild(
         `select b.*, c.name as container_name, c.cluster_id as container_cell_id,
                 c.environment_id as container_environment_id,
                 e.project_id as container_project_id,
+                c.build_environment as container_build_environment,
                 u.expires_at as context_expires_at
            ${runnableImageBuildsSql(true)}
           limit 1
@@ -631,6 +662,61 @@ export async function claimNextImageBuild(
       )
       const row = selected.rows[0] as SqlRow | undefined
       if (!row) return null
+
+      // Decrypt the app's sealed build environment for this claim only. The
+      // values live on the container row (never the job row) and travel in
+      // memory to the runner, which registers them with its redactor before
+      // any child process starts (§4.2, §6).
+      const sealedEnvironment =
+        row.container_build_environment == null ? null : text(row.container_build_environment)
+      if (sealedEnvironment !== null && !options.secrets) return null
+      let buildEnvironment: BuildVariable[] = []
+      if (sealedEnvironment) {
+        try {
+          buildEnvironment = readBuildEnvironment(options.secrets!, sealedEnvironment)
+        } catch {
+          // ignore: the build is failed below with a generic code; decryption
+          // detail is deliberately not surfaced.
+          // An undecryptable or invalid sealed environment (for example after a
+          // key rotation) can never become claimable. Fail this build so it
+          // does not sit at the head of the queue and starve every other team.
+          // The error is deliberately generic: no ciphertext or parse detail.
+          await failBuildWithClient(
+            client,
+            row,
+            {
+              errorCode: BUILD_ENV_UNREADABLE_CODE,
+              errorMessage: BUILD_ENV_UNREADABLE_MESSAGE,
+              step: 'claim',
+              fromStatuses: ['QUEUED'],
+            },
+            terminal
+          )
+          return SKIPPED_UNREADABLE
+        }
+      }
+
+      // Enqueue rejects build arguments that reuse a sealed secret name, but
+      // the environment can change while the build waits. Re-check against the
+      // environment this claim would deliver: a public build argument with a
+      // secret's name would put the secret in image metadata (§9.2). The
+      // message names no variable and carries no value.
+      const queuedBuildArgs = (row.build_args as Record<string, string> | null) ?? {}
+      const secretNames = secretBuildVariableNames(buildEnvironment)
+      if (Object.keys(queuedBuildArgs).some((argName) => secretNames.has(argName))) {
+        await failBuildWithClient(
+          client,
+          row,
+          {
+            errorCode: BUILD_ARG_SECRET_COLLISION_CODE,
+            errorMessage: BUILD_ARG_SECRET_COLLISION_MESSAGE,
+            step: 'claim',
+            fromStatuses: ['QUEUED'],
+          },
+          terminal
+        )
+        return SKIPPED_UNREADABLE
+      }
 
       const buildId = text(row.build_id)
       const deploymentId = text(row.deployment_id)
@@ -727,10 +813,9 @@ export async function claimNextImageBuild(
         dockerfile: text(claimed.dockerfile_path),
         target: nullableText(claimed.target),
         buildArgs: (claimed.build_args as Record<string, string> | null) ?? {},
-        // Upload-backed phase-1 builds have no sealed build-environment input yet.
-        // The field is still explicit so a runner never invents variables from
-        // runtime container secrets.
-        buildEnvironment: [],
+        // Memory-only: decrypted above from the container's sealed column.
+        // Runtime container secrets are never substituted into a build.
+        buildEnvironment,
         push: {
           ...credentials,
           repository: `${teamId}/${containerName}`,
@@ -745,9 +830,16 @@ export async function claimNextImageBuild(
       }
     })
   try {
-    const result = await execute()
-    emitImageBuildTerminals(options.metrics, terminal)
-    return result
+    // A build failed at claim (unreadable sealed environment or a build
+    // argument colliding with a secret) commits on its own,
+    // then the scan continues so the next runnable build is still claimed.
+    for (let skipped = 0; skipped < CLAIM_MAX_UNREADABLE_SKIPS; skipped++) {
+      const terminal: TerminalCollector = []
+      const claim = await execute(terminal)
+      emitImageBuildTerminals(options.metrics, terminal)
+      if (claim !== SKIPPED_UNREADABLE) return claim
+    }
+    return null
   } catch (error) {
     const pgError = error as { code?: unknown; constraint?: unknown }
     if (

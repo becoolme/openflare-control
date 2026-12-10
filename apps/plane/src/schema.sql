@@ -1823,6 +1823,11 @@ create index if not exists plane_container_deployments_container
 -- audit has not completed (or there was no verified custom hostname to audit).
 alter table plane_container_deployments add column if not exists tls_audit jsonb;
 alter table plane_containers add column if not exists rollback_retention integer not null default 10;
+-- Per-app sealed build environment (image build pipeline §6): the same
+-- SecretsCipher-sealed shape as the Worker git build environment, stored on
+-- the container that owns the builds and decrypted only into a runner claim.
+alter table plane_containers add column if not exists build_environment text;
+alter table plane_containers add column if not exists build_env_revision text;
 alter table plane_container_deployments add column if not exists image_digest text;
 alter table plane_container_deployments add column if not exists freeze_state text not null default 'legacy';
 alter table plane_container_deployments add column if not exists env_snapshot_id text;

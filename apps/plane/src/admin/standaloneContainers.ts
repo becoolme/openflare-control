@@ -142,6 +142,7 @@ import {
   projectAudit,
   projectLockKey,
 } from './projects.js'
+import { readBuildEnvironment, secretBuildVariableNames } from '../gitBuildEnvironment.js'
 
 type Db = AdminDeps | PoolClient
 
@@ -1039,6 +1040,28 @@ export async function enqueueContainerBuild(
       new Date(String(upload.expires_at)).getTime() <= Date.now()
     ) {
       throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
+    }
+
+    // A public build argument may never reuse a sealed build-secret name:
+    // build arguments are visible in image metadata (image build pipeline
+    // §6, §9.2). Refuse before superseding or inserting anything, so a
+    // rejected enqueue leaves the queue and active deployment untouched.
+    const buildArgNames = Object.keys(input.buildArgs)
+    if (buildArgNames.length > 0) {
+      const secretNames = secretBuildVariableNames(
+        readBuildEnvironment(
+          deps.secrets,
+          row.build_environment == null ? null : s(row.build_environment)
+        )
+      )
+      const colliding = buildArgNames.find((argName) => secretNames.has(argName))
+      if (colliding) {
+        throw new OfControlError(
+          400,
+          `Build argument ${colliding} collides with a sealed build secret`,
+          'OF_BUILD_ARG_SECRET_COLLISION'
+        )
+      }
     }
 
     if (input.sourceKind === 'github' && input.sourceCommit) {

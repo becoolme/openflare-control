@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { OfControlError } from 'openflare-control'
 import type { SecretsCipher } from './secretsCipher.js'
 
-const name = z
+export const buildVariableName = z
   .string()
   .regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/)
   .refine(
@@ -12,6 +12,7 @@ const name = z
       ),
     'Reserved build variable name'
   )
+const name = buildVariableName
 const value = z
   .string()
   .max(8192)
@@ -56,4 +57,12 @@ export function readBuildEnvironment(
 }
 export function sealBuildEnvironment(cipher: SecretsCipher, items: BuildVariable[]): string | null {
   return items.length ? cipher.encrypt(JSON.stringify(items)) : null
+}
+
+/** Names of the sealed entries marked secret. Public build arguments may
+ * never reuse one of these names: build arguments are visible in image
+ * metadata, while a secret is delivered only as a memory-only claim value
+ * (image build pipeline §6). */
+export function secretBuildVariableNames(items: readonly BuildVariable[]): Set<string> {
+  return new Set(items.filter((item) => item.secret).map((item) => item.name))
 }
