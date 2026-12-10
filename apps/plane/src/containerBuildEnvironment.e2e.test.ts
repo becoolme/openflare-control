@@ -424,4 +424,55 @@ maybe('container sealed build environment e2e', () => {
     const listed = await call('GET', envPath('env-claim'))
     expect(JSON.stringify(listed.body)).not.toContain(SECRET_VALUE)
   })
+
+  it('fails a build whose sealed environment is unreadable and claims the next one', async () => {
+    const broken = await createContainer('env-broken')
+    expect(
+      (
+        await setEnvironment('env-broken', broken.containerId, [
+          { name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE },
+        ])
+      ).status
+    ).toBe(200)
+    await createContainer('env-healthy')
+    const brokenUpload = await uploadContext('env-broken')
+    const healthyUpload = await uploadContext('env-healthy')
+
+    const brokenBuild = await call('POST', `${base}/env-broken/deployments`, {
+      source: { upload: brokenUpload.uploadId },
+    })
+    expect(brokenBuild.status).toBe(202)
+    const healthyBuild = await call('POST', `${base}/env-healthy/deployments`, {
+      source: { upload: healthyUpload.uploadId },
+    })
+    expect(healthyBuild.status).toBe(202)
+    // Simulate ciphertext sealed under a previous key: no longer decryptable.
+    const foreign = createSecretsCipher('container-build-env-secrets-key-rotated-0002')
+    await pool.query('update plane_containers set build_environment=$2 where container_id=$1', [
+      broken.containerId,
+      foreign.encrypt(JSON.stringify([{ name: 'NPM_TOKEN', secret: true, value: 'x' }])),
+    ])
+
+    const claimed = await runnerCall('POST', '/api/internal/image-builds/jobs/claim', {
+      runnerId: 'runner-two',
+    })
+    expect(claimed.status).toBe(200)
+    expect(claimed.body.data.job.buildId).toBe(healthyBuild.body.data.build.buildId)
+    expect(claimed.body.data.job.buildEnvironment).toEqual([])
+
+    const brokenRow = await pool.query(
+      'select status, error_code, error_message from plane_image_builds where build_id=$1',
+      [brokenBuild.body.data.build.buildId]
+    )
+    expect(brokenRow.rows[0]).toMatchObject({
+      status: 'FAILED',
+      error_code: 'OF_BUILD_ENV_UNREADABLE',
+    })
+    expect(brokenRow.rows[0].error_message).not.toContain(SECRET_VALUE)
+    const brokenDeployment = await pool.query(
+      'select status from plane_container_deployments where deployment_id=$1',
+      [brokenBuild.body.data.deployment?.deploymentId ?? brokenBuild.body.data.build.deploymentId]
+    )
+    expect(brokenDeployment.rows[0]?.status).toBe('FAILED')
+  })
 })

@@ -211,15 +211,22 @@ async function failBuildWithClient(
     step?: string
     message?: string | null
     metadata?: JsonObject
+    /** Statuses the build may be failed from; defaults to the leased states. */
+    fromStatuses?: readonly string[]
   }
 ): Promise<boolean> {
   const updated = await client.query(
     `update plane_image_builds
         set status='FAILED', error_code=$2, error_message=$3,
             finished_at=now(), lease_expires_at=null, updated_at=now()
-      where build_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
+      where build_id=$1 and status = any($4::text[])
       returning build_id`,
-    [text(row.build_id), input.errorCode, input.errorMessage]
+    [
+      text(row.build_id),
+      input.errorCode,
+      input.errorMessage,
+      [...(input.fromStatuses ?? ['PREPARING', 'BUILDING', 'PUSHING'])],
+    ]
   )
   if ((updated.rowCount ?? 0) === 0) return false
   await client.query(
@@ -418,6 +425,12 @@ function runnableImageBuildsSql(forTeam: boolean): string {
     order by b.created_at asc, b.build_id asc`
 }
 
+export const BUILD_ENV_UNREADABLE_CODE = 'OF_BUILD_ENV_UNREADABLE'
+export const BUILD_ENV_UNREADABLE_MESSAGE =
+  'The app build environment could not be read; set the build variables again and redeploy'
+const SKIPPED_UNREADABLE = Symbol('skipped-unreadable-build-environment')
+const CLAIM_MAX_UNREADABLE_SKIPS = 8
+
 /**
  * Atomically claim the oldest runnable queued image build. The queue scan uses
  * FOR UPDATE SKIP LOCKED; a missing push credential provider result leaves the
@@ -441,7 +454,7 @@ export async function claimNextImageBuild(
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
   const limits = buildClaimLimits(options.limits ?? DEFAULT_BUILD_LIMITS)
   const provider = options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider
-  const execute = (): Promise<ImageBuildClaim | null> =>
+  const execute = (): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> =>
     inTransaction(pool, async (client) => {
       await expireImageBuildLeasesWithClient(client)
       // Pick the team first without locking rows, then take that team's build
@@ -476,9 +489,24 @@ export async function claimNextImageBuild(
       const sealedEnvironment =
         row.container_build_environment == null ? null : text(row.container_build_environment)
       if (sealedEnvironment !== null && !options.secrets) return null
-      const buildEnvironment: BuildVariable[] = sealedEnvironment
-        ? readBuildEnvironment(options.secrets!, sealedEnvironment)
-        : []
+      let buildEnvironment: BuildVariable[] = []
+      if (sealedEnvironment) {
+        try {
+          buildEnvironment = readBuildEnvironment(options.secrets!, sealedEnvironment)
+        } catch {
+          // An undecryptable or invalid sealed environment (for example after a
+          // key rotation) can never become claimable. Fail this build so it
+          // does not sit at the head of the queue and starve every other team.
+          // The error is deliberately generic: no ciphertext or parse detail.
+          await failBuildWithClient(client, row, {
+            errorCode: BUILD_ENV_UNREADABLE_CODE,
+            errorMessage: BUILD_ENV_UNREADABLE_MESSAGE,
+            step: 'claim',
+            fromStatuses: ['QUEUED'],
+          })
+          return SKIPPED_UNREADABLE
+        }
+      }
 
       const buildId = text(row.build_id)
       const deploymentId = text(row.deployment_id)
@@ -554,7 +582,13 @@ export async function claimNextImageBuild(
       }
     })
   try {
-    return await execute()
+    // A build failed for an unreadable sealed environment commits on its own,
+    // then the scan continues so the next runnable build is still claimed.
+    for (let skipped = 0; skipped < CLAIM_MAX_UNREADABLE_SKIPS; skipped++) {
+      const claim = await execute()
+      if (claim !== SKIPPED_UNREADABLE) return claim
+    }
+    return null
   } catch (error) {
     const pgError = error as { code?: unknown; constraint?: unknown }
     if (
