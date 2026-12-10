@@ -28,6 +28,8 @@ test('build-runner image has node, the shared core and the pinned builder client
     'COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl',
     'test -x /usr/local/bin/docker',
     'test -x /usr/local/bin/buildctl',
+    'nftables',
+    'test -x /usr/sbin/nft',
     'BUILD_RUNNER_WORKSPACE_ROOT=/workspace',
     'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
     'COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl',

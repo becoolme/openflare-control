@@ -28,7 +28,12 @@ try {
   const service = new BuildRunnerService({
     config,
     planeClient,
-    executor: new BuildKitExecutor({ redactor }),
+    executor: new BuildKitExecutor({
+      redactor,
+      networkImage: config.networkImage,
+      dnsServers: config.dnsServers,
+      denyCidrs: config.denyCidrs,
+    }),
     contextExtractor: new BuildContextExtractor(),
     workspaceManager,
     redactor,

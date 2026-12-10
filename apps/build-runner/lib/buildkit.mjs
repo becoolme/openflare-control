@@ -1,6 +1,22 @@
 import { mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { conciseText, RunnerError, SpawnProcessRunner } from 'openflare-runner-core'
+import {
+  buildEgressRuleset,
+  buildNetworkCreateArguments,
+  buildNetworkHolderName,
+  buildNetworkHolderRunArguments,
+  buildNetworkInspectArguments,
+  buildNetworkName,
+  buildNetworkRemoveArguments,
+  buildNetworkRulesExecArguments,
+  buildNetworkVerifyExecArguments,
+  parseDnsServers,
+  parseNetworkGatewayAddresses,
+  validateNetworkImage,
+  verifyEgressRuleset,
+} from './networkPolicy.mjs'
 
 const IMAGE_NAME = /^[A-Za-z0-9._:/-]+$/
 
@@ -40,6 +56,7 @@ const LIMIT_OUTPUT =
  * @property {'runsc' | null} runtime
  * @property {string} user
  * @property {string} networkName
+ * @property {string[]} dnsServers
  * @property {string} buildId
  * @property {string} runnerId
  * @property {{ cpus: string, memory: string, pidsLimit: number, diskMb: number }} resources
@@ -76,7 +93,7 @@ export function validateBuildKitImage(image) {
  * daemon cannot host-path escape through a mount. Scratch space is bounded
  * tmpfs and disappears with the one-build container.
  *
- * @param {{ claim: BuildClaim, image: string, runtime: 'runsc' | null }} input
+ * @param {{ claim: BuildClaim, image: string, runtime: 'runsc' | null, networkName: string, dnsServers: string[] }} input
  * @returns {BuildKitDaemonSpec}
  */
 export function createBuildKitDaemonSpec(input) {
@@ -86,7 +103,8 @@ export function createBuildKitDaemonSpec(input) {
     image: validateBuildKitImage(input.image),
     runtime: input.runtime,
     user: BUILDKIT_USER,
-    networkName: 'bridge',
+    networkName: input.networkName,
+    dnsServers: input.dnsServers,
     buildId: input.claim.buildId,
     runnerId: input.claim.runnerId,
     resources: {
@@ -135,6 +153,12 @@ export function assertBuildKitDaemonSpecIsolated(spec) {
     throw new RunnerError('BUILD_SANDBOX_INVALID', message, { step: 'build' })
   }
   if (!NUMERIC_USER.test(spec.user)) fail('BuildKit daemon must use a numeric non-root uid:gid')
+  if (!/^ofbn-[0-9a-f]{24}$/.test(spec.networkName)) {
+    fail('BuildKit daemon must use the runner-owned build network')
+  }
+  if (!Array.isArray(spec.dnsServers) || spec.dnsServers.length === 0) {
+    fail('BuildKit daemon must receive public resolvers')
+  }
   if (Array.isArray(spec.mounts) && spec.mounts.length > 0) {
     fail('BuildKit daemon must not receive host mounts')
   }
@@ -187,6 +211,7 @@ export function buildKitDaemonRunArguments(spec) {
     `openflare.runner=${spec.runnerId}`,
     ...(spec.runtime === 'runsc' ? ['--runtime=runsc'] : []),
     `--network=${spec.networkName}`,
+    ...spec.dnsServers.map((server) => `--dns=${server}`),
     `--user=${spec.user}`,
     '--read-only',
     '--cap-drop=ALL',
@@ -508,6 +533,9 @@ export class BuildKitExecutor {
    *   image?: string,
    *   runtime?: 'runsc' | null,
    *   hostEnv?: Record<string, string | undefined>,
+   *   networkImage?: string | null,
+   *   dnsServers?: string[],
+   *   denyCidrs?: string[],
    *   redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean },
    *   clock?: () => number,
    * }} [options]
@@ -521,6 +549,12 @@ export class BuildKitExecutor {
     this.hostEnv = options.hostEnv
     this.redactor = options.redactor
     this.clock = options.clock ?? (() => Date.now())
+    this.networkImage =
+      options.networkImage === undefined || options.networkImage === null
+        ? null
+        : validateNetworkImage(options.networkImage)
+    this.dnsServers = parseDnsServers(options.dnsServers)
+    this.denyCidrs = options.denyCidrs ?? []
   }
 
   /** @param {number} deadline */
@@ -548,6 +582,236 @@ export class BuildKitExecutor {
       maxOutputBytes: 64 * 1024,
       signal,
     })
+  }
+
+  /**
+   * Docker command with bounded stdin, used to feed the nftables ruleset
+   * without a shell, host path or argv copy.
+   *
+   * @param {readonly string[]} args
+   * @param {string} stdin
+   * @param {number} timeoutMs
+   * @param {string} envDir
+   * @param {AbortSignal} signal
+   * @returns {Promise<ProcessResult>}
+   */
+  async runDockerWithInput(args, stdin, timeoutMs, envDir, signal) {
+    return this.processRunner.run(this.dockerBinary, args, {
+      env: buildkitClientEnvironment(this.hostEnv ?? process.env, envDir),
+      timeoutMs,
+      maxOutputBytes: 64 * 1024,
+      stdin,
+      signal,
+    })
+  }
+
+  /**
+   * Every build-network setup failure is a closed failure: the build must not
+   * run without the policy in place.
+   *
+   * @param {ProcessResult} result
+   * @param {string} operation
+   */
+  assertNetworkOutcome(result, operation) {
+    if (result.aborted) {
+      throw new RunnerError('BUILD_ABORTED', 'build aborted by runner shutdown or cancellation', {
+        step: 'build',
+      })
+    }
+    if (result.timedOut) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        `${operation} timed out before the build could start`,
+        { step: 'build' }
+      )
+    }
+    if (result.code !== 0) {
+      throw new RunnerError('BUILD_NETWORK_POLICY_FAILED', this.failureDetail(result, operation), {
+        step: 'build',
+      })
+    }
+  }
+
+  /**
+   * @param {number} deadline
+   * @param {string} envDir
+   * @param {AbortSignal} signal
+   * @returns {Promise<string>}
+   */
+  async resolveNetworkImage(deadline, envDir, signal) {
+    if (this.networkImage !== null) return this.networkImage
+    let inspect
+    try {
+      inspect = await this.runDocker(
+        ['inspect', '--format', '{{.Image}}', hostname()],
+        Math.min(10_000, this.remainingMs(deadline)),
+        envDir,
+        signal
+      )
+    } catch (cause) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'the runner image for the build-network holder could not be resolved',
+        { cause, step: 'build' }
+      )
+    }
+    this.assertNetworkOutcome(inspect, 'build-network holder image lookup')
+    return validateNetworkImage(inspect.stdout.trim())
+  }
+
+  /**
+   * @param {string} networkName
+   * @param {string} envDir
+   * @returns {Promise<boolean>}
+   */
+  async cleanupNetwork(networkName, envDir) {
+    try {
+      const result = await this.runDocker(
+        buildNetworkRemoveArguments(networkName),
+        15_000,
+        envDir,
+        new AbortController().signal
+      )
+      const missing = /no such network|network .* not found/i.test(result.stderr)
+      return (result.code === 0 && !result.timedOut) || missing
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Create the per-build bridge and read back its gateway before the daemon
+   * starts. A failed create or inspect leaves no daemon behind.
+   *
+   * @param {{
+   *   claim: BuildClaim,
+   *   envDir: string,
+   *   signal: AbortSignal,
+   *   deadline: number,
+   * }} input
+   * @returns {Promise<{ networkName: string, gatewayAddresses: string[] }>}
+   */
+  async prepareBuildNetwork(input) {
+    const networkName = buildNetworkName(input.claim.buildId)
+    const holderName = buildNetworkHolderName(input.claim.buildId)
+
+    // Fixed names reconcile a runner crash between network creation and the
+    // cleanup path. Remove the holder before its network.
+    const holderClean = await this.cleanupContainer(holderName, input.envDir)
+    const networkClean = await this.cleanupNetwork(networkName, input.envDir)
+    if (!holderClean || !networkClean) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'stale build-network resources could not be removed before the build',
+        { step: 'build' }
+      )
+    }
+
+    try {
+      const create = await this.runDocker(
+        buildNetworkCreateArguments({
+          networkName,
+          buildId: input.claim.buildId,
+          runnerId: input.claim.runnerId,
+        }),
+        Math.min(15_000, this.remainingMs(input.deadline)),
+        input.envDir,
+        input.signal
+      )
+      this.assertNetworkOutcome(create, 'build-network create')
+
+      const inspect = await this.runDocker(
+        buildNetworkInspectArguments(networkName),
+        Math.min(15_000, this.remainingMs(input.deadline)),
+        input.envDir,
+        input.signal
+      )
+      this.assertNetworkOutcome(inspect, 'build-network inspect')
+      return {
+        networkName,
+        gatewayAddresses: parseNetworkGatewayAddresses(inspect.stdout),
+      }
+    } catch (error) {
+      await this.cleanupNetwork(networkName, input.envDir)
+      throw error
+    }
+  }
+
+  /**
+   * Start the idle holder in the already-running daemon's namespace, install
+   * the nftables output chain and verify the readback. The daemon is trusted
+   * upstream code and does no build work before BuildKit is invoked, so this
+   * ordering does not expose build input to an unfiltered path.
+   *
+   * @param {{
+   *   claim: BuildClaim,
+   *   envDir: string,
+   *   signal: AbortSignal,
+   *   deadline: number,
+   *   daemonName: string,
+   *   gatewayAddresses: string[],
+   * }} input
+   * @returns {Promise<string>} holder container name
+   */
+  async installBuildNetworkPolicy(input) {
+    const holderName = buildNetworkHolderName(input.claim.buildId)
+    const image = await this.resolveNetworkImage(input.deadline, input.envDir, input.signal)
+    if (!(await this.cleanupContainer(holderName, input.envDir))) {
+      throw new RunnerError(
+        'BUILD_NETWORK_POLICY_FAILED',
+        'stale build-network holder could not be removed before the build',
+        { step: 'build' }
+      )
+    }
+
+    try {
+      const holder = await this.runDocker(
+        buildNetworkHolderRunArguments({
+          holderName,
+          image,
+          networkName: `container:${input.daemonName}`,
+          buildId: input.claim.buildId,
+          runnerId: input.claim.runnerId,
+        }),
+        Math.min(15_000, this.remainingMs(input.deadline)),
+        input.envDir,
+        input.signal
+      )
+      this.assertNetworkOutcome(holder, 'build-network holder start')
+
+      const ruleset = buildEgressRuleset({
+        denyCidrs: this.denyCidrs,
+        resolvers: this.dnsServers,
+        gatewayAddresses: input.gatewayAddresses,
+      })
+      const apply = await this.runDockerWithInput(
+        buildNetworkRulesExecArguments(holderName),
+        ruleset,
+        Math.min(15_000, this.remainingMs(input.deadline)),
+        input.envDir,
+        input.signal
+      )
+      this.assertNetworkOutcome(apply, 'build-network rule installation')
+
+      const verify = await this.runDocker(
+        buildNetworkVerifyExecArguments(holderName),
+        Math.min(15_000, this.remainingMs(input.deadline)),
+        input.envDir,
+        input.signal
+      )
+      this.assertNetworkOutcome(verify, 'build-network rule verification')
+      if (!verifyEgressRuleset(verify.stdout)) {
+        throw new RunnerError(
+          'BUILD_NETWORK_POLICY_FAILED',
+          'the installed build-network ruleset did not match the requested policy',
+          { step: 'build' }
+        )
+      }
+      return holderName
+    } catch (error) {
+      await this.cleanupContainer(holderName, input.envDir)
+      throw error
+    }
   }
 
   /**
@@ -778,6 +1042,8 @@ export class BuildKitExecutor {
     let success = null
     /** @type {unknown} */
     let primaryError = null
+    /** @type {{ networkName: string, holderName: string | null } | null} */
+    let buildNetwork = null
     /** @type {string[]} */
     const cleanupFailures = []
 
@@ -806,22 +1072,38 @@ export class BuildKitExecutor {
       await chmod(join(authDir, 'config.json'), 0o600)
 
       const runtime = await this.detectRuntime(deadline, authDir, signal)
-      const runtimeSpec = createBuildKitDaemonSpec({ claim, image: this.image, runtime })
-      const runArgs = buildKitDaemonRunArguments(runtimeSpec)
       const clientEnv = buildkitClientEnvironment(this.hostEnv ?? process.env, authDir)
-      this.assertNoRegisteredSecretInProcessInterface(runArgs, clientEnv)
       await this.ensureRootlessImage(deadline, authDir, signal)
 
       // Fixed-name reconciliation covers a runner crash between daemon creation
-      // and cleanup. The name is derived only from the hex build id.
-      const preClean = await this.cleanupContainer(runtimeSpec.containerName, authDir)
-      if (!preClean) {
+      // and cleanup. Remove the daemon before its holder and network so a stale
+      // container cannot keep the network attached.
+      const daemonName = buildKitContainerName(claim.buildId)
+      if (!(await this.cleanupContainer(daemonName, authDir))) {
         throw new RunnerError(
           'BUILD_INFRASTRUCTURE_FAILED',
           'stale BuildKit container could not be removed before the build',
           { step: 'build' }
         )
       }
+
+      const prepared = await this.prepareBuildNetwork({
+        claim,
+        envDir: authDir,
+        signal,
+        deadline,
+      })
+      buildNetwork = { networkName: prepared.networkName, holderName: null }
+
+      const runtimeSpec = createBuildKitDaemonSpec({
+        claim,
+        image: this.image,
+        runtime,
+        networkName: prepared.networkName,
+        dnsServers: this.dnsServers,
+      })
+      const runArgs = buildKitDaemonRunArguments(runtimeSpec)
+      this.assertNoRegisteredSecretInProcessInterface(runArgs, clientEnv)
 
       input.assertActive('build')
       let started
@@ -839,6 +1121,15 @@ export class BuildKitExecutor {
         })
       }
       this.assertInfrastructureOutcome(started, 'BuildKit container start')
+
+      buildNetwork.holderName = await this.installBuildNetworkPolicy({
+        claim,
+        envDir: authDir,
+        signal,
+        deadline,
+        daemonName: runtimeSpec.containerName,
+        gatewayAddresses: prepared.gatewayAddresses,
+      })
 
       const shared = {
         claim,
@@ -928,6 +1219,17 @@ export class BuildKitExecutor {
 
     if (!(await this.cleanupContainer(containerName, authDir))) {
       cleanupFailures.push('buildkit-container')
+    }
+    if (buildNetwork !== null) {
+      if (
+        buildNetwork.holderName !== null &&
+        !(await this.cleanupContainer(buildNetwork.holderName, authDir))
+      ) {
+        cleanupFailures.push('build-network-holder')
+      }
+      if (!(await this.cleanupNetwork(buildNetwork.networkName, authDir))) {
+        cleanupFailures.push('build-network')
+      }
     }
     for (const [directory, label] of [
       [secretDir, 'secret-files'],

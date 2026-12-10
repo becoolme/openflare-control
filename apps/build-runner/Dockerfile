@@ -40,13 +40,16 @@ LABEL org.opencontainers.image.title="openflare-build-runner" \
 
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates; \
+    apt-get install -y --no-install-recommends ca-certificates nftables; \
     rm -rf /var/lib/apt/lists/*; \
-    test -s /etc/ssl/certs/ca-certificates.crt
+    test -s /etc/ssl/certs/ca-certificates.crt; \
+    test -x /usr/sbin/nft
 
 # Only the clients are needed here; the daemon itself is the immutable rootless
 # BuildKit image started per build by the executor. buildctl must come from the
 # same digest-pinned image as that daemon so client and server cannot drift.
+# nftables is not a build client: the runner also starts this image as the idle
+# build-network holder and installs the egress policy in its namespace.
 COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl
 

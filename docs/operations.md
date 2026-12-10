@@ -508,6 +508,14 @@ the first-party registry lands.
 - `BUILD_RUNNER_WORKSPACE_ROOT` (default a private temporary directory):
   per-attempt workspace root. It must be a dedicated directory, never
   `/opt/openflare`, `/var/lib/openflare` or the Docker socket path.
+- `BUILD_RUNNER_DNS_SERVERS` (default a public IPv4/IPv6 resolver set):
+  comma-separated resolvers used as the build network's only DNS upstreams.
+  Loopback, private, CGNAT, ULA and metadata addresses are refused at startup.
+- `BUILD_RUNNER_DENY_CIDRS`: extra comma-separated CIDRs for plane, cell,
+  registry or host networks that the build network must also deny.
+- `BUILD_RUNNER_NETWORK_IMAGE`: explicit image for the idle network-policy
+  holder. It defaults to the running runner image, which carries the pinned
+  nftables userspace.
 - `BUILD_RUNNER_HEARTBEAT_INTERVAL_MS` (default `10000`): runner ceiling for
   the heartbeat cadence. The plane's claim value wins when it is shorter.
 - `BUILD_RUNNER_POLL_INTERVAL_MS` (default `2000`), and
