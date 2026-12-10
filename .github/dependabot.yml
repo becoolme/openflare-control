@@ -3,12 +3,20 @@
 # update unit described in docs/image-pinning.md: land it together with the
 # pin inventory table and the test pin map, or the image-pinning regression
 # test correctly rejects the drift.
+#
+# Node major bumps are ignored: dependabot would otherwise propose odd,
+# short-lived Node releases and bump one image at a time. Node majors move
+# deliberately, to an LTS line, across every image and the CI setup-node
+# version in one change.
 version: 2
 updates:
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
   - package-ecosystem: docker
     directories:
       - /apps/plane
@@ -21,6 +29,9 @@ updates:
       - /deploy/docker/node
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:

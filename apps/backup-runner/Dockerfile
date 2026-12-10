@@ -4,7 +4,7 @@
 # upload credential; deliberately no docker socket (unlike the updater) —
 # everything it needs arrives over TCP or read-only mounts.
 
-ARG NODE_IMAGE=node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+ARG NODE_IMAGE=node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4
 
 FROM ${NODE_IMAGE}
 ARG OPENFLARE_VERSION=dev
