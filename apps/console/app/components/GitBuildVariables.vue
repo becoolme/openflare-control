@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import type { GitBuildVariable } from '~/composables/useConsoleApi'
-const props = withDefaults(
-  defineProps<{ readonly?: boolean; entryErrors?: Record<string, string> }>(),
-  { readonly: false }
-)
+withDefaults(defineProps<{ readonly?: boolean }>(), { readonly: false })
 const entries = defineModel<GitBuildVariable[]>({ required: true })
-function entryError(name: string) {
-  return props.entryErrors?.[name]
-}
 function set(index: number, patch: Partial<GitBuildVariable>) {
   entries.value = entries.value.map((entry, i) => (i === index ? { ...entry, ...patch } : entry))
 }
@@ -53,9 +47,6 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
         @click="entries = entries.filter((_, index) => index !== i)"
         >Remove</UiButton
       >
-      <p v-if="entryError(v.name)" class="bv-error" role="alert" :data-entry-error="v.name">{{
-        entryError(v.name)
-      }}</p>
     </div>
     <p v-if="!entries.length" class="pnl-empty bv-empty">No build variables.</p>
     <UiButton
@@ -97,13 +88,6 @@ function set(index: number, patch: Partial<GitBuildVariable>) {
 }
 .bv-empty {
   padding: 4px 0;
-}
-.bv-error {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--err);
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
 }
 .masked {
   -webkit-text-security: disc;
