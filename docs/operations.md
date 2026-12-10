@@ -386,11 +386,11 @@ removed before deletion) so the action is observable.
 
 ### Container build uploads
 
-Image-build upload intake is disabled unless `PLANE_IMAGE_BUILDS=1`. While
-disabled, upload requests fail closed with `409 OF_IMAGE_BUILDS_DISABLED`; no
-build queue or deployment source exists yet. `GET /api/v1/image-builds/settings`
-reports the same flag and the configured upload limits so the console and the
-CLI can show the disabled state before packing a context.
+Image-build upload intake and upload-backed deployment enqueue are disabled
+unless `PLANE_IMAGE_BUILDS=1`. While disabled, those requests fail closed with
+`409 OF_IMAGE_BUILDS_DISABLED`. `GET /api/v1/image-builds/settings` reports the
+same flag and the configured upload limits so the console and the CLI can show
+the disabled state before packing a context.
 
 - `PLANE_CONTAINER_UPLOAD_DIR` (default `./data/container-uploads`): dedicated,
   plane-private object store for gzip-compressed build contexts, separate from
@@ -407,6 +407,35 @@ CLI can show the disabled state before packing a context.
 
 The upload bytes are operational data, not static assets. They are not part of
 the asset store and are not exposed through any download endpoint.
+
+Team build quotas live on `plane_team_quotas`. A `null` value uses the platform
+default and `0` disables builds for that team:
+
+- `buildConcurrency` (default `2`): non-terminal builds (`QUEUED`, `PREPARING`,
+  `BUILDING`, `PUSHING`) admitted at once.
+- `buildsMonth` (default `500`): terminal builds finished in the current UTC
+  month.
+- `buildMinutesMonth` (default `1000`): claimed execution minutes
+  (`claimed_at` to `finished_at`) of terminal build rows, plus one estimated
+  minute per 10 MiB of compressed context at enqueue. A build superseded or
+  canceled before a runner claimed it uses no minutes.
+
+Monthly usage is derived from terminal build rows on every request, so it
+survives a plane restart and a lost replica. An over-quota enqueue returns
+`429 OF_BUILD_QUOTA_EXCEEDED` and names the limiting dimension.
+
+Per-build sandbox limits are validated at startup. Each value may be lowered
+from the documented default but never raised:
+
+| Variable                         | Default      |
+| -------------------------------- | ------------ |
+| `PLANE_BUILD_CPU`                | `2`          |
+| `PLANE_BUILD_MEMORY_MB`          | `2048`       |
+| `PLANE_BUILD_PIDS_LIMIT`         | `512`        |
+| `PLANE_BUILD_DISK_MB`            | `10240`      |
+| `PLANE_BUILD_TIMEOUT_MS`         | `1200000`    |
+| `PLANE_BUILD_OUTPUT_LIMIT_BYTES` | `2097152`    |
+| `PLANE_BUILD_MAX_IMAGE_BYTES`    | `5368709120` |
 
 ## Cutting a release
 

@@ -200,8 +200,9 @@ export type ContainerBuild = {
   buildArgs: {
     [key: string]: string
   }
-  sourceKind: 'upload'
+  sourceKind: 'upload' | 'github'
   sourceRef: string
+  sourceCommit: string | null
   sourceBytes: number
   expiresAt: string
 }
@@ -213,7 +214,7 @@ export type ContainerDeployment = {
   createdAt: string | null
   active: boolean
   status: 'BUILDING' | 'ACTIVE' | 'FAILED' | 'CANCELED' | 'SUPERSEDED'
-  source: 'image' | 'upload'
+  source: 'image' | 'upload' | 'github'
   sourceRef: string | null
   buildId: string | null
   error: {
@@ -926,6 +927,9 @@ export type Team = {
     previewsMax?: number | null
     appPreviewsMax?: number
     uploadStorageBytes?: number | null
+    buildConcurrency?: number | null
+    buildsMonth?: number | null
+    buildMinutesMonth?: number | null
   }
 }
 

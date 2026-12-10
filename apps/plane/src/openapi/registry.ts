@@ -455,6 +455,27 @@ export const Team = named(
           .describe(
             'Compressed build-context bytes retained across uploads; null uses the platform default, zero disables uploads.'
           ),
+        buildConcurrency: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Concurrent non-terminal image builds; null uses the platform default, zero disables builds.'
+          ),
+        buildsMonth: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Image builds admitted per UTC month; null uses the platform default, zero disables builds.'
+          ),
+        buildMinutesMonth: z
+          .number()
+          .nullable()
+          .optional()
+          .describe(
+            'Build minutes per UTC month including the enqueue estimate; null uses the platform default, zero disables builds.'
+          ),
       })
       .optional(),
   })
@@ -864,8 +885,13 @@ export const ContainerBuild = named(
     dockerfilePath: z.string(),
     target: z.string().nullable(),
     buildArgs: z.record(z.string(), z.string()),
-    sourceKind: z.enum(['upload']),
+    sourceKind: z.enum(['upload', 'github']),
     sourceRef: z.string().regex(/^[0-9a-f]{64}$/),
+    sourceCommit: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/)
+      .nullable()
+      .describe('Exact commit the context was packed from; set only for github builds.'),
     sourceBytes: z.number().int().nonnegative(),
     expiresAt: z.string().describe('Expiry of the referenced build-context upload.'),
   }),
@@ -881,7 +907,7 @@ export const ContainerDeployment = named(
     createdAt: timestamp,
     active: z.boolean(),
     status: z.enum(['BUILDING', 'ACTIVE', 'FAILED', 'CANCELED', 'SUPERSEDED']),
-    source: z.enum(['image', 'upload']),
+    source: z.enum(['image', 'upload', 'github']),
     sourceRef: z.string().nullable(),
     buildId: z.string().nullable(),
     error: z
@@ -1424,7 +1450,8 @@ export const contracts: Record<string, OperationContract> = {
       '`workersMax` is a hard Worker limit (`null` means unlimited; creation over it returns 409 `OF_TEAM_QUOTA_WORKERS`). ' +
       '`previewsMax` is a hard limit on concurrent live previews (Worker and app). ' +
       '`appPreviewsMax` is the lower app-only cap (zero disables app previews). ' +
-      '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads).',
+      '`uploadStorageBytes` is the compressed build-context upload quota (`null` uses the platform default; zero disables uploads). ' +
+      '`buildConcurrency`, `buildsMonth` and `buildMinutesMonth` are hard image-build limits (`null` uses the platform default; zero disables builds); enqueue returns 429 `OF_BUILD_QUOTA_EXCEEDED` naming the limiting dimension.',
     body: patchTeamInput,
     response: z.looseObject({ team: Team }),
   },

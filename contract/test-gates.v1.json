@@ -525,6 +525,12 @@
       "reason": "requires a real isolated Postgres database because upload idempotency, advisory-lock quota enforcement and TTL deletion are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/containerGitBuilds.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because github-build handoff queuing, supersede and source-shape constraints are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/retention.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",

@@ -7616,12 +7616,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -11646,6 +11648,27 @@
           "defaulted": false
         },
         {
+          "path": "teams[].quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "teams[].quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "teams[].quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
           "path": "teams[].quotas.cpuMsMonth",
           "type": "number",
           "optional": false,
@@ -11739,6 +11762,27 @@
           "type": "number",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -14406,12 +14450,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -15494,6 +15540,51 @@
           }
         },
         {
+          "path": "quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 2147483647,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
+          "path": "quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "numberFormat": "safeint",
+            "integer": true,
+            "minimum": 0,
+            "minimumInclusive": true,
+            "maximum": 9007199254740991,
+            "maximumInclusive": true
+          }
+        },
+        {
           "path": "quotas.cpuMsMonth",
           "type": "number",
           "optional": true,
@@ -15604,6 +15695,27 @@
           "type": "number",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
@@ -19652,12 +19764,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -21053,12 +21167,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -21596,6 +21712,17 @@
           }
         },
         {
+          "path": "build.sourceCommit",
+          "type": "string",
+          "optional": false,
+          "nullable": true,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^[0-9a-f]{40}$"
+          }
+        },
+        {
           "path": "build.sourceKind",
           "type": "enum",
           "optional": false,
@@ -21603,11 +21730,13 @@
           "defaulted": false,
           "constraints": {
             "values": [
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -22163,12 +22292,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -24202,12 +24333,14 @@
           "constraints": {
             "values": [
               "image",
-              "upload"
+              "upload",
+              "github"
             ]
           },
           "values": [
             "image",
-            "upload"
+            "upload",
+            "github"
           ]
         },
         {
@@ -28458,6 +28591,27 @@
           "type": "number",
           "optional": true,
           "nullable": false,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildConcurrency",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildMinutesMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
+          "defaulted": false
+        },
+        {
+          "path": "team.quotas.buildsMonth",
+          "type": "number",
+          "optional": true,
+          "nullable": true,
           "defaulted": false
         },
         {
