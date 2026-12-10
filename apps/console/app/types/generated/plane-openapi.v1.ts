@@ -207,6 +207,27 @@ export type ContainerBuild = {
   expiresAt: string
 }
 
+export type ContainerBuildCancellation = {
+  outcome: 'CANCELED' | 'CANCEL_REQUESTED'
+  deployment: ContainerDeployment
+  build: {
+    buildId: string
+    deploymentId: string
+    status:
+      | 'QUEUED'
+      | 'PREPARING'
+      | 'BUILDING'
+      | 'PUSHING'
+      | 'SUCCEEDED'
+      | 'FAILED'
+      | 'CANCELED'
+      | 'SUPERSEDED'
+    attempt: number
+    cancelRequested: boolean
+    supersedeRequested: boolean
+  }
+}
+
 export type ContainerBuildEnvironment = {
   revision: string
   variables: Array<{

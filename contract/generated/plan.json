@@ -672,6 +672,64 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-build-cancellation",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/cancel",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/cancel",
+          "fields": [
+            "build.attempt",
+            "build.buildId",
+            "build.cancelRequested",
+            "build.deploymentId",
+            "build.status",
+            "build.supersedeRequested",
+            "deployment.active",
+            "deployment.buildId",
+            "deployment.cause",
+            "deployment.createdAt",
+            "deployment.createdBy",
+            "deployment.deploymentId",
+            "deployment.envKeys[]",
+            "deployment.error.code",
+            "deployment.error.message",
+            "deployment.freezeState",
+            "deployment.imageDigest",
+            "deployment.preDeployBackups[].backupId",
+            "deployment.preDeployBackups[].bytes",
+            "deployment.preDeployBackups[].sha256",
+            "deployment.preDeployBackups[].status",
+            "deployment.preDeployBackups[].volumeId",
+            "deployment.source",
+            "deployment.sourceCommit",
+            "deployment.sourceRef",
+            "deployment.status",
+            "deployment.tlsAudit.checkedAt",
+            "deployment.tlsAudit.error",
+            "deployment.tlsAudit.hostnames[].actionRequired",
+            "deployment.tlsAudit.hostnames[].certExpiresAt",
+            "deployment.tlsAudit.hostnames[].error",
+            "deployment.tlsAudit.hostnames[].errorKind",
+            "deployment.tlsAudit.hostnames[].hostname",
+            "deployment.tlsAudit.hostnames[].status",
+            "deployment.tlsAudit.status",
+            "deployment.tlsAudit.version",
+            "outcome"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema in apps/plane/src/openapi/registry.ts. apps/plane/src/imageBuilds.e2e.test.ts cancels a queued build atomically, requests cancellation of a running build while the image-build feature flag is off, verifies that completion cannot activate either canceled or superseded builds, and asserts the terminal CANCELED/SUPERSEDED deployment states without changing activeDeploymentId. Cancel after activation is pinned as 409 OF_BUILD_TERMINAL; negative authorization is pinned by apps/plane/src/authz.e2e.test.ts."
+        }
+      ],
+      "file": "container-build-cancellation.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-build-environment",
       "version": 1,
       "owner": "containers",
@@ -247592,6 +247650,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "6b9d20f1ab13bbdd12ccc51f9d1d1dc0473ff876724fe0d400bc805ab80489f7",
-  "planDigest": "f1e64615d414eae0c75a4a6c2e29e103becec3fbdab685b3c2b060f510b94c58"
+  "definitionsDigest": "5ad4bbd470d89a3ca538a37f60364483fabc6ea7688f0ae5b304b4bce49fcefd",
+  "planDigest": "aa7209de77e5cfb04c30043a526a9b3d1bcaaaa7ff7672fd6194368281b5551c"
 }

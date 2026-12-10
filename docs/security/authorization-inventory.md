@@ -553,8 +553,11 @@ not management API operations and do not accept any management principal. A
 master token, scoped API key, member credential, worker token and the git-runner
 token are all refused with `401 OF_BUILD_RUNNER_UNAUTHORIZED`; only the dedicated
 `PLANE_BUILD_RUNNER_TOKEN` bearer is accepted. The scoped credential must differ
-from the admin and git-runner tokens at startup. Every endpoint is additionally
-closed with `409 OF_IMAGE_BUILDS_DISABLED` while `PLANE_IMAGE_BUILDS` is off.
+from the admin and git-runner tokens at startup. While `PLANE_IMAGE_BUILDS` is
+off, claim is closed with `409 OF_IMAGE_BUILDS_DISABLED`; the attempt-fenced
+heartbeat, state, context, log, completion and terminal-report endpoints remain
+available so an already claimed build can finish or report an explicit
+cancellation.
 
 Claim uses `FOR UPDATE SKIP LOCKED` and returns the only copy of the memory-only
 push credential. Mutations and the compressed-context download carry the owning
@@ -578,6 +581,28 @@ actor `image-build-runner`. High-volume claim, heartbeat, state, context and
 log plumbing is not audited per request, but credential failures are
 rate-limited audit events. The behavior and negative credential matrix are
 pinned by `imageBuilds.e2e.test.ts` and `imageBuilds.test.ts`.
+
+## Container build cancellation
+
+`POST /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/cancel`
+is a container write operation: API keys need `containers:write`; members must
+be `deployer` members of the team in the URL with
+`allow_member_container_deploy` enabled; worker tokens are not admitted. The
+container and deployment ids are resolved only inside the team, cell and
+container name from the URL, so a foreign deployment answers the same 404 as a
+missing one. `containers.build.cancel` is the step-up action.
+
+A queued build is terminally `CANCELED` in the same transaction as the audit
+row. A claimed build records `cancel_requested_at` and returns `202`; the
+runner terminal report is still required, and lease expiry is the backstop if
+the runner disappears. Once activation has committed the route returns
+`409 OF_BUILD_TERMINAL` and rollback is the recovery path. The route remains
+available when the plane-wide build flag is off because explicit cancellation
+of an in-flight build is part of disabling the feature safely. Cancellation is
+audited as `container.build.cancel`; the sweeper uses the same action with the
+internal system actor `image-builds-disabled` when it cancels queued builds
+after the flag is disabled. Negative authorization cases are pinned by
+`authz.e2e.test.ts`.
 
 ## Upload-backed container deployments
 

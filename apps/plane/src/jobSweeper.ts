@@ -1,7 +1,11 @@
 import type { Pool } from 'pg'
 import { expireStaleBackupJobs, type BackupExpiryResult } from './backupLeases.js'
 import { expireGitDeploymentLeases } from './gitDeployments.js'
-import { expireImageBuildLeases, type ImageBuildMetricsSink } from './imageBuilds.js'
+import {
+  cancelQueuedImageBuilds,
+  expireImageBuildLeases,
+  type ImageBuildMetricsSink,
+} from './imageBuilds.js'
 import { sweepGitCommitStatusOutbox, type CommitStatusSweepResult } from './gitCommitStatuses.js'
 import { sweepNotificationOutbox, type OutboxSweepResult } from './notifications/outbox.js'
 import { runVolumeBackupTick, type VolumeBackupDeps } from './volumeBackups.js'
@@ -83,10 +87,18 @@ export interface SweepResult {
 
 export async function sweepStuckJobs(
   pool: Pool,
-  options: { metrics?: ImageBuildMetricsSink } = {}
+  options: { metrics?: ImageBuildMetricsSink; imageBuildsEnabled?: boolean } = {}
 ): Promise<SweepResult> {
   const git = await expireGitDeploymentLeases(pool)
-  const imageBuilds = await expireImageBuildLeases(pool, { metrics: options.metrics })
+  const disabledCancellation =
+    options.imageBuildsEnabled === false
+      ? await cancelQueuedImageBuilds(pool, { metrics: options.metrics })
+      : { canceledBuildIds: [] }
+  const leaseExpiry = await expireImageBuildLeases(pool, { metrics: options.metrics })
+  const imageBuilds = {
+    ...leaseExpiry,
+    canceledBuildIds: [...disabledCancellation.canceledBuildIds, ...leaseExpiry.canceledBuildIds],
+  }
   const backups = await expireStaleBackupJobs(pool)
   const publications = await expireUnacknowledgedPublications(pool)
   const notifications = await sweepNotificationOutbox(pool)
@@ -110,6 +122,7 @@ export function startJobSweeper(opts: {
   pool: Pool
   intervalMs: number
   metrics?: ImageBuildMetricsSink
+  imageBuildsEnabled?: boolean
   log: (msg: string) => void
   /** Container volume backups: expiry, scheduling and retention ride the
    * same tick (independently guarded — a failure there never blocks the
@@ -124,7 +137,10 @@ export function startJobSweeper(opts: {
       if (running || stopped) return
       running = true
       try {
-        const r = await sweepStuckJobs(opts.pool, { metrics: opts.metrics })
+        const r = await sweepStuckJobs(opts.pool, {
+          metrics: opts.metrics,
+          imageBuildsEnabled: opts.imageBuildsEnabled,
+        })
         const touched =
           r.git.requeuedDeploymentIds.length +
           r.git.failedDeploymentIds.length +
@@ -142,7 +158,8 @@ export function startJobSweeper(opts: {
           opts.log(
             `job sweep: git requeued=${r.git.requeuedDeploymentIds.length} ` +
               `failed=${r.git.failedDeploymentIds.length} canceled=${r.git.canceledDeploymentIds.length}; ` +
-              `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length}; ` +
+              `image builds requeued=${r.imageBuilds.requeuedBuildIds.length} failed=${r.imageBuilds.failedBuildIds.length} ` +
+              `canceled=${r.imageBuilds.canceledBuildIds.length} superseded=${r.imageBuilds.supersededBuildIds.length}; ` +
               `backups failed=${r.backups.failedJobIds.length}; ` +
               `publications expired=${r.publications.expired} superseded=${r.publications.superseded}; ` +
               `notifications reclaimed=${r.notifications.reclaimed} expired=${r.notifications.expired}; ` +

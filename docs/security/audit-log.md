@@ -95,7 +95,10 @@ console (**Audit log** in the side navigation) or through
   `git_runner`. Image-build completion is `container.build.complete` and
   terminal runner-reported failure is `container.build.fail`, both with the
   internal system actor `image-build-runner`; the completion row commits atomically
-  with the digest activation and carries no credential material.
+  with the digest activation and carries no credential material. User cancellation
+  is `container.build.cancel` with the calling management principal; cancellation
+  by the disabled-feature sweeper uses the same action with system actor
+  `image-builds-disabled`.
 - **Audit exports** as `audit.export`, with the filters used.
 
 Handlers that already run in a transaction call `recordAudit(c, event, client)`
