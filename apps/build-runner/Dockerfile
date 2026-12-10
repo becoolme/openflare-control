@@ -1,8 +1,11 @@
 # syntax=docker/dockerfile:1
 # openflare-build-runner — pull-model image build executor. It holds only the
 # dedicated build-runner token and uses the host container engine solely to
-# start one hardened rootless BuildKit daemon per build. No Docker socket,
-# host path, forge credential or admin token is exposed to a build container.
+# start hardened rootless BuildKit daemons: one per build, or one reusable
+# worker per cache owner when per-owner caching is enabled. No Docker socket,
+# host path, forge credential or admin token is exposed to a build container;
+# the only bind mount a cache worker receives is its owner's own state
+# directory under BUILD_CACHE_ROOT.
 #
 # The image carries the clients needed by the rootless BuildKit executor: the
 # docker CLI that starts one daemon container per build and the buildctl client
@@ -22,11 +25,13 @@ WORKDIR /src
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY packages/runner-core/package.json packages/runner-core/
+COPY packages/build-cache/package.json packages/build-cache/
 COPY apps/build-runner/package.json apps/build-runner/
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY packages/runner-core packages/runner-core
+COPY packages/build-cache packages/build-cache
 COPY apps/build-runner apps/build-runner
-RUN pnpm --filter openflare-build-runner deploy --prod /deploy
+RUN pnpm --filter openflare-build-cache build && pnpm --filter openflare-build-runner deploy --prod /deploy
 
 FROM ${NODE_IMAGE}
 ARG OPENFLARE_VERSION=dev
@@ -52,7 +57,8 @@ COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl
 
 WORKDIR /app
 ENV NODE_ENV=production \
-    BUILD_RUNNER_WORKSPACE_ROOT=/workspace
+    BUILD_RUNNER_WORKSPACE_ROOT=/workspace \
+    BUILD_CACHE_ROOT=/cache
 COPY --from=runner-deps /deploy/package.json ./package.json
 COPY --from=runner-deps /deploy/server.mjs ./server.mjs
 COPY --from=runner-deps /deploy/lib ./lib
@@ -61,15 +67,15 @@ COPY --from=runner-deps /deploy/node_modules ./node_modules
 RUN set -eux; \
     test -x /usr/local/bin/docker; \
     test -x /usr/local/bin/buildctl; \
-    mkdir -p /workspace; \
-    chmod 0700 /workspace
+    mkdir -p /workspace /cache; \
+    chmod 0700 /workspace /cache
 
 # Untrusted builds and their rootless BuildKit daemons never run as root, and
 # neither does this supervisor. It reaches the host container engine through
 # the socket's group granted at deploy time (as `group_add`), never as root.
 # It does not bake in registry credentials, build secrets or a Docker socket.
 USER node
-VOLUME ["/workspace"]
+VOLUME ["/workspace", "/cache"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
   CMD grep -aq server.mjs /proc/1/cmdline || exit 1
 CMD ["node", "server.mjs"]

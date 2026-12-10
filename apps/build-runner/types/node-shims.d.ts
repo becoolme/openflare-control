@@ -38,9 +38,13 @@ declare module 'node:fs' {
 declare module 'node:fs/promises' {
   export interface FileHandle {
     write(data: Uint8Array): Promise<unknown>
+    writeFile(data: string | Uint8Array, encoding?: string): Promise<void>
+    chmod(mode: number): Promise<void>
+    sync(): Promise<void>
     close(): Promise<void>
   }
   export function open(path: string, flags: string, mode?: number): Promise<FileHandle>
+  export function rename(oldPath: string, newPath: string): Promise<void>
   export function chmod(path: string, mode: number): Promise<void>
   export function lstat(path: string): Promise<{
     isDirectory(): boolean
@@ -59,7 +63,9 @@ declare module 'node:fs/promises' {
   export function readdir(
     path: string,
     options: { withFileTypes: true }
-  ): Promise<{ name: string; isDirectory(): boolean; isSymbolicLink(): boolean }[]>
+  ): Promise<
+    { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }[]
+  >
   export function lchown(path: string, uid: number, gid: number): Promise<void>
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
   export function readFile(path: string): Promise<Buffer>
@@ -70,7 +76,7 @@ declare module 'node:fs/promises' {
   export function writeFile(
     path: string,
     data: string | Uint8Array,
-    options?: { mode?: number }
+    options?: { mode?: number; flag?: string }
   ): Promise<void>
   export function stat(
     path: string

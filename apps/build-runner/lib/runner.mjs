@@ -90,6 +90,32 @@ export class BuildRunnerService {
     this.activeAbortController = null
     /** @type {ActiveJobState | null} */
     this.activeJobState = null
+    /**
+     * Cache protection-lease renewal registered by the executor for the
+     * in-flight build, or null when the build uses no cache. Called after
+     * every successful plane heartbeat (§8.4 of the build-cache design).
+     *
+     * @type {(() => Promise<boolean>) | null}
+     */
+    this.cacheLeaseRenewal = null
+  }
+
+  /**
+   * Renew the in-flight build's cache protection lease after a successful
+   * heartbeat. A renewal failure never fails the heartbeat: the lease
+   * simply keeps its previous expiry and the sweep or the next heartbeat
+   * settles it.
+   */
+  async renewCacheLeaseOnHeartbeat() {
+    const renewal = this.cacheLeaseRenewal
+    if (renewal === null) return
+    try {
+      await renewal()
+    } catch (error) {
+      this.logger.warn(
+        `cache protection lease could not be renewed on heartbeat: ${this.formatErrorForLog(error)}`
+      )
+    }
   }
 
   /**
@@ -297,8 +323,15 @@ export class BuildRunnerService {
     )
     const supervisor = new LeaseSupervisor({
       planeClient: {
-        heartbeatJob: async () =>
-          this.planeClient.heartbeatBuild(claim.buildId, this.config.runnerId, claim.attempt),
+        heartbeatJob: async () => {
+          const view = await this.planeClient.heartbeatBuild(
+            claim.buildId,
+            this.config.runnerId,
+            claim.attempt
+          )
+          await this.renewCacheLeaseOnHeartbeat()
+          return view
+        },
       },
       jobId: claim.buildId,
       runnerId: this.config.runnerId,
@@ -398,6 +431,9 @@ export class BuildRunnerService {
         recordOutput,
         enterPhase: (state, patch) => transition(state, patch),
         assertActive: (step) => supervisor.assertActive(step),
+        registerCacheLeaseRenewal: (renewal) => {
+          this.cacheLeaseRenewal = renewal
+        },
       })
       supervisor.assertActive('complete')
       if (activeState.shutdownAbort) {
@@ -468,6 +504,7 @@ export class BuildRunnerService {
       }
     } finally {
       supervisor.stop()
+      this.cacheLeaseRenewal = null
       if (activeState.timer !== null) {
         this.clock.clearTimeout(activeState.timer)
         activeState.timer = null

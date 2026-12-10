@@ -486,10 +486,15 @@ from the documented default but never raised:
 [image-build-pipeline.md](image-build-pipeline.md#31-runner-placement). The
 service claims queued builds, supervises the lease, aborts on cancel or
 supersede, stores redacted stage captures and reports terminal outcomes. Each
-build runs in a fresh hardened rootless BuildKit container started per build:
-numeric non-root user, read-only root filesystem, dropped capabilities (only
-the `SETUID`/`SETGID` pair the rootless uid-map helpers require is kept),
-bounded tmpfs scratch, no host mounts and no Docker socket inside the build.
+build runs in a hardened rootless BuildKit container: numeric non-root user,
+read-only root filesystem, dropped capabilities (only the `SETUID`/`SETGID`
+pair the rootless uid-map helpers require is kept), bounded tmpfs scratch, no
+Docker socket inside the build and no host mounts — except, in per-owner
+cache mode, the build owner's own BuildKit state directory bound read-write
+under the cache root. Cache-off builds start a fresh container per build;
+cache-enabled builds reuse one worker per cache owner (see
+[build-cache.md](build-cache.md)) and stop it after the idle timeout without
+deleting its state.
 The runner service itself runs as the unprivileged `node` user and is the only
 client of the daemon; it needs host container engine access through the
 socket's group. On shutdown (`SIGTERM`/`SIGINT`) it stops claiming, lets the
@@ -517,6 +522,19 @@ the first-party registry lands.
   attempt may finish after a shutdown signal before the runner aborts it and
   releases its lease for requeue. Set the deployment's stop grace above this
   value so the release can complete.
+- `BUILD_CACHE_MODE` (default `off`): `per-project` enables one reusable
+  rootless BuildKit worker per cache owner. A build only uses it when its
+  claim also records a `per-project` policy and a complete owner tuple.
+- `BUILD_CACHE_ROOT` (default `openflare-build-cache` under the system
+  temporary directory; `/cache` in the runner image): dedicated cache root
+  holding `state/`, `meta/` and `work/` directories at mode `0700`. It must
+  not overlap the workspace root. Mount a persistent volume there to keep
+  cache state across runner restarts.
+- `BUILD_CACHE_WORKER_IDLE_MS` (default `600000`): stop an idle per-owner
+  worker after this long without deleting its state.
+- `BUILD_CACHE_LEASE_TTL_MS` (default `120000`): protection-lease lifetime
+  for an attached cache. The lease is renewed on every plane heartbeat; a
+  crashed runner's expired lease is cleared by the startup sweep.
 
 ## Cutting a release
 

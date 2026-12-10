@@ -1,12 +1,14 @@
 # openflare-build-cache
 
 Pure build-cache policy for the OpenFlare image build pipeline. It implements
-step 1 of [the build-cache design](../../docs/build-cache.md#15-implementation-sequence)
-without wiring a runner.
+step 1 of [the build-cache design](../../docs/build-cache.md#15-implementation-sequence).
 
 The package performs no I/O. A build runner supplies owners, build inputs,
 secret values, environment settings and already collected filesystem stats, and
-gets back ids, validation decisions and eviction plans.
+gets back ids, validation decisions and eviction plans. The image build runner
+(`apps/build-runner`) consumes the identity derivation to locate the per-owner
+worker slot and state directory it manages; filesystem layout, leases and
+worker processes stay in the runner.
 
 ## Identity
 
