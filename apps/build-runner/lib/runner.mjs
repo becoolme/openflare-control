@@ -12,14 +12,6 @@ import { validateBuildClaim } from './claim.mjs'
 
 const BUILD_ID = /^bld_[0-9a-f]{24}$/
 
-/**
- * The image-build queue does not yet expose `complete` (§4.3). A fake executor
- * can still model a successful build, and the runner must refuse to pretend it
- * activated one. This terminal code keeps the row out of the retry loop until
- * completion lands.
- */
-const COMPLETE_UNAVAILABLE = 'BUILD_COMPLETE_UNAVAILABLE'
-
 /** Fallback when a hand-built config carries no shutdown grace. */
 const DEFAULT_SHUTDOWN_GRACE_MS = 30_000
 
@@ -64,6 +56,7 @@ export class BuildRunnerService {
    *     heartbeatBuild(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
    *     transitionBuild(buildId: string, runnerId: string, attempt: number, state: 'PREPARING' | 'BUILDING' | 'PUSHING', patch?: { step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
    *     putStageLog(buildId: string, stage: 'prepare' | 'build' | 'push', data: Record<string, unknown>, signal: AbortSignal): Promise<void>,
+   *     completeBuild(buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string, effectiveDockerfile: string }): Promise<Record<string, unknown>>,
    *     releaseBuild?(buildId: string, runnerId: string, attempt: number): Promise<Record<string, unknown>>,
    *     failBuild(buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> }): Promise<Record<string, unknown>>,
    *   },
@@ -423,14 +416,18 @@ export class BuildRunnerService {
           }
         )
       }
-      throw new RunnerError(
-        COMPLETE_UNAVAILABLE,
-        'image build completion is not implemented by this runner yet',
-        {
-          step: 'complete',
-          metadata: { digest: result.digest, image: result.image },
-        }
-      )
+      const completed = await this.planeClient.completeBuild(claim.buildId, this.config.runnerId, {
+        attempt: claim.attempt,
+        digest: result.digest,
+        image: result.image,
+        effectiveDockerfile: result.effectiveDockerfile,
+      })
+      supervisor.observe(completed)
+      return {
+        claimed: true,
+        outcome: 'succeeded',
+        buildId: claim.buildId,
+      }
     } catch (error) {
       supervisor.stop()
       if (

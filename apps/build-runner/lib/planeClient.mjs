@@ -1,6 +1,8 @@
 import { conciseText, PlaneApiError } from 'openflare-runner-core'
 import { HttpResponseTooLargeError, readBoundedResponseJson } from './httpResponse.mjs'
 
+const COMPLETE_ATTEMPTS = 3
+
 /**
  * Decode the plane error envelope without copying the response body into the
  * error. Error messages never include the bearer credential.
@@ -36,13 +38,14 @@ function planeErrorForResponse(status, payload, step) {
  */
 export class PlaneClient {
   /**
-   * @param {{ baseUrl: string, token: string, timeoutMs?: number, fetchImpl?: typeof fetch }} options
+   * @param {{ baseUrl: string, token: string, timeoutMs?: number, fetchImpl?: typeof fetch, completeRetryDelayMs?: number }} options
    */
   constructor(options) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '')
     this.token = options.token
     this.timeoutMs = options.timeoutMs ?? 10_000
     this.fetchImpl = options.fetchImpl ?? fetch
+    this.completeRetryDelayMs = options.completeRetryDelayMs ?? 1_000
   }
 
   /**
@@ -358,6 +361,47 @@ export class PlaneClient {
       }
       await save()
     }
+  }
+
+  /**
+   * Report a successful digest, traceability image reference and the exact
+   * bounded Dockerfile bytes used by the executor. Plane-side verification
+   * and activation are owned by the completion endpoint; this client only
+   * performs the fenced runner report. The plane treats an exact replay as
+   * idempotent, so a network failure or 5xx is retried with the same payload:
+   * the image is already pushed, and a lost response must not turn into a
+   * failure report for a build the plane may have activated. A 4xx is final.
+   *
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {{ attempt: number, digest: string, image: string, effectiveDockerfile: string }} completion
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async completeBuild(buildId, runnerId, completion) {
+    const send = () =>
+      this.request(
+        'POST',
+        `/api/internal/image-builds/jobs/${encodeURIComponent(buildId)}/complete`,
+        { runnerId, ...completion },
+        'complete'
+      )
+    let payload
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        payload = await send()
+        break
+      } catch (error) {
+        const transient =
+          error instanceof PlaneApiError && (error.status === 0 || error.status >= 500)
+        if (!transient || attempt >= COMPLETE_ATTEMPTS) throw error
+        await new Promise((resolve) => setTimeout(resolve, this.completeRetryDelayMs * attempt))
+      }
+    }
+    const data = this.dataObject(payload, 'complete')
+    const job = data.job
+    return /** @type {Record<string, unknown>} */ (
+      job !== null && typeof job === 'object' && !Array.isArray(job) ? job : data
+    )
   }
 
   /**

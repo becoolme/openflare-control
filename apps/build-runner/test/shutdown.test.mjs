@@ -114,6 +114,7 @@ test('a build that finishes within the shutdown grace reports its genuine outcom
         outcome: /** @type {const} */ ('succeeded'),
         digest: `sha256:${'0'.repeat(64)}`,
         image: 'registry.example.test/team-a/api:build',
+        effectiveDockerfile: 'FROM scratch\n',
       }
     },
   }
@@ -130,13 +131,11 @@ test('a build that finishes within the shutdown grace reports its genuine outcom
   const result = await timeout(run)
 
   assert.equal(executor.aborted, false)
-  // The skeleton still fails closed on completion, and that genuine
-  // outcome is reported terminally instead of being released.
-  assert.equal(result.outcome, 'failed')
-  assert.equal(result.errorCode, 'BUILD_COMPLETE_UNAVAILABLE')
-  assert.equal(result.failureReported, true)
+  // The genuine success is completed, not released or failed.
+  assert.equal(result.outcome, 'succeeded')
   assert.deepEqual(plane.releases, [])
-  assert.equal(plane.failures.length, 1)
+  assert.deepEqual(plane.failures, [])
+  assert.equal(plane.completions.length, 1)
 })
 
 test('a second shutdown signal forces the abort without waiting out the grace', async () => {

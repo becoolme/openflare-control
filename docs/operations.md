@@ -438,6 +438,19 @@ never leased a build it cannot push, and push credentials are not read from the
 admin token, host Docker configuration or the job row. Stage log captures are
 bounded to 2 MiB per `(build, attempt, stage)` and redacted before storage.
 
+`POST /api/internal/image-builds/jobs/:buildId/complete` reports the pushed tag
+reference and its `sha256:<64 hex>` digest. The plane accepts only the
+`<teamId>/<containerName>` repository and the exact `build-<buildId>` tag, then
+resolves that tag with a team-scoped registry read credential through the
+injected manifest verifier; until that issuer is wired the default read
+credential provider also fails closed. A missing manifest, an authentication
+failure or a digest mismatch terminally fails the build without changing the
+active deployment or publishing a revision. Successful completion writes the
+digest-pinned spec, frozen environment metadata, deployment/container
+activation, audit event and one cell publication in a single transaction. A
+repeat of the same successful completion returns the recorded result without
+publishing again.
+
 Team build quotas live on `plane_team_quotas`. A `null` value uses the platform
 default and `0` disables builds for that team:
 
@@ -471,14 +484,19 @@ from the documented default but never raised:
 
 `apps/build-runner` is the separate pull-model executor described in
 [image-build-pipeline.md](image-build-pipeline.md#31-runner-placement). The
-current service skeleton claims queued builds, supervises the lease, aborts on
-cancel or supersede, stores redacted stage captures and reports terminal
-failures. On shutdown (`SIGTERM`/`SIGINT`) it stops claiming, lets the
+service claims queued builds, supervises the lease, aborts on cancel or
+supersede, stores redacted stage captures and reports terminal outcomes. Each
+build runs in a fresh hardened rootless BuildKit container started per build:
+numeric non-root user, read-only root filesystem, dropped capabilities (only
+the `SETUID`/`SETGID` pair the rootless uid-map helpers require is kept),
+bounded tmpfs scratch, no host mounts and no Docker socket inside the build.
+The runner service itself runs as the unprivileged `node` user and is the only
+client of the daemon; it needs host container engine access through the
+socket's group. On shutdown (`SIGTERM`/`SIGINT`) it stops claiming, lets the
 in-flight attempt finish within `BUILD_RUNNER_SHUTDOWN_GRACE_MS`, and then
 releases the lease so the plane requeues the build instead of failing it; a
-second signal forces the abort. It ships with a fake executor and is not part
-of a compose profile until the rootless BuildKit executor and the first-party
-registry land.
+second signal forces the abort. It is not yet part of a compose profile until
+the first-party registry lands.
 
 - `BUILD_RUNNER_TOKEN` or `BUILD_RUNNER_TOKEN_FILE`: the dedicated plane
   credential used for `/api/internal/image-builds`. There is no admin or

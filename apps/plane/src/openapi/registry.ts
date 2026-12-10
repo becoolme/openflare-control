@@ -2773,7 +2773,7 @@ export const contracts: Record<string, OperationContract> = {
   [`PUT ${C}/:name/build-environment`]: {
     summary: 'Set the sealed container build environment',
     description:
-      'Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited.',
+      'Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited. This write does not compare names with future per-build public arguments; the `OF_BUILD_ARG_SECRET_COLLISION` check runs when a build is enqueued.',
     body: containerBuildEnvironmentInput,
     response: ContainerBuildEnvironment,
   },
@@ -2815,6 +2815,11 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. ' +
       'An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. ' +
+      'Public `source.buildArgs` values can appear in image metadata and must never contain secrets. ' +
+      'A key that names a sealed build secret is rejected during this enqueue with `400 OF_BUILD_ARG_SECRET_COLLISION` ' +
+      'before any deployment or build row is created. The build-environment write cannot perform that check because ' +
+      'build arguments arrive with each deployment; if a matching secret is added while a build is queued, the queued ' +
+      'build fails at claim with the same error code. ' +
       '`source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides ' +
       '(framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build ' +
       'validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the ' +
