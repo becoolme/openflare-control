@@ -321,18 +321,20 @@ compose_validate_release_image_digest_asset_or_die() {
   # Completeness is part of the admission contract: a tampered/truncated asset
   # must not become valid merely because it covers the subset this install
   # happens to pull. Keep this list aligned with the release workflow's
-  # twelve-image train and apps/updater/lib/releaseImageDigests.mjs.
+  # thirteen-image train and the published image inventory in
+  # docs/image-pinning.md.
   local required
   for required in \
     openflare-host openflare-provider openflare-sql openflare-cell-controller \
     openflare-container-agent openflare-plane openflare-console openflare-updater \
-    openflare-git-builder openflare-git-runner openflare-cell-router openflare-backup-runner; do
+    openflare-git-builder openflare-git-runner openflare-cell-router openflare-backup-runner \
+    openflare-build-runner; do
     if ! printf '%s' "$duplicate" | grep -Fqx "$required"; then
       die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence is incomplete; missing $required"
     fi
   done
-  ((count == 12)) || \
-    die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence has $count entries, expected exactly 12"
+  ((count == 13)) || \
+    die_unavailable 'E_IMAGE_DIGEST' "release image digest evidence has $count entries, expected exactly 13"
 }
 
 compose_image_repo_name() {

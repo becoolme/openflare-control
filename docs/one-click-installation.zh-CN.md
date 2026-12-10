@@ -1615,7 +1615,7 @@ install.sh.sha256
 install.sh.sigstore.json
 ```
 
-`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；updater 在 release discovery 时也必须确认 exact-tag asset 存在、可解析且覆盖当前十二镜像 train，否则该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
+`ofctl` 是主要运维入口；`install.sh` 是兼容 shim，转发已识别的子命令，纯 flag 调用仍执行安装。必须发布每个 release train image 的 build-time digest 记录 `image-digests.txt`；stable 与 strict rc tag 都要发布该 asset（rc 不发布 stable installer bundle）。installer/updater 把它作为 pull 后 admission evidence；同一 tag 的 installer 与 release workflow 要求完整的十三镜像 train（含 build-only 的 `openflare-build-runner`），updater 在 release discovery 时确认 exact-tag asset 存在、可解析且覆盖其部署的十二个运行时镜像，额外条目（如 build-runner）被接受；不满足时该版本只报告 incomplete/不可见，绝不作为可升级版本提供。cosign/Sigstore 签名已按 `docs/image-pinning.md` 实施：stable 与 rc 都必须发布 `image-digests.txt.sigstore.json`（stable 另有 `ofctl.sigstore.json`、`install.sigstore.json`、`install.sh.sigstore.json`），缺少 bundle 的 release 在 updater discovery 中视为不完整而不可见。
 
 ### 17.2 image architecture
 

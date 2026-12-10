@@ -5712,13 +5712,13 @@ test_release_image_digest_enforcement() {
     : >"$file"
     for image in \
       host provider sql cell-controller container-agent plane console updater \
-      git-builder git-runner cell-router backup-runner; do
+      git-builder git-runner cell-router backup-runner build-runner; do
       printf 'ghcr.io/becoolme/openflare-%s@sha256:%s\n' "$image" "$digest_a" >>"$file"
     done
   }
   write_release_digest_fixture "$asset_dir/complete.txt"
   if ! compose_validate_release_image_digest_asset_or_die "$asset_dir/complete.txt"; then
-    test_fail 'complete twelve-image release digest evidence was rejected'
+    test_fail 'complete thirteen-image release digest evidence was rejected'
     return 1
   fi
   grep -v 'openflare-container-agent@' "$asset_dir/complete.txt" >"$asset_dir/truncated.txt"

@@ -20,7 +20,7 @@ beside `install.sh` and the self-contained operator CLI `ofctl`; strict rc tags
 (`vX.Y.Z-rc.N`) publish the same digest asset without publishing the stable
 installer bundle.
 
-The complete train has twelve entries:
+The complete train has thirteen entries:
 
 - `openflare-host`
 - `openflare-provider`
@@ -34,6 +34,7 @@ The complete train has twelve entries:
 - `openflare-git-runner`
 - `openflare-cell-router`
 - `openflare-backup-runner`
+- `openflare-build-runner`
 
 The installer downloads the exact-tag `image-digests.txt` before pulling. After
 the pull it compares Docker's post-pull `RepoDigests` with that record and
@@ -56,7 +57,13 @@ retirement is a train-shape migration requiring a deliberately transitioned
 updater. Releases that predate digest evidence are therefore invisible as
 in-panel update targets instead of being trusted under the old mutable-tag
 rule. The same-tag installer and release workflow enforce the exact
-twelve-image train for the release they themselves describe.
+thirteen-image train for the release they themselves describe.
+
+The updater's discovery intersection intentionally names only the twelve
+runtime images it deploys. `openflare-build-runner` is a build-only image that
+the updater does not roll out, so it is an accepted extra evidence entry
+rather than a discovery requirement; adding it there would make every older
+release fixture look truncated.
 
 Digest evidence files retain **every** valid `RepoDigests` alias Docker
 reports, rather than only index zero. Multiple aliases are normal when an
@@ -96,6 +103,25 @@ IDs. Resolve one with:
 ```sh
 docker buildx imagetools inspect postgres:16 --format '{{.Manifest.Digest}}'
 ```
+
+### Build-time images
+
+The `openflare-build-runner` release image embeds two third-party build
+images. They are build inputs rather than compose services, but they are on the
+same supply-chain boundary because they provide the Docker client and the
+BuildKit client/daemon used for application builds:
+
+| image                            | pinned digest                                                             |
+| -------------------------------- | ------------------------------------------------------------------------- |
+| `docker:27.5.1-cli`              | `sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c` |
+| `moby/buildkit:v0.35.1-rootless` | `sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be` |
+
+Both references must stay identical in `apps/build-runner/Dockerfile` and the
+`Release images` workflow inputs, and must remain digest-pinned.
+`scripts/test/image-pinning.test.mjs` enforces that alignment and
+`scripts/test/build-runner-container.test.mjs` enforces the resulting image
+contents (a non-root runtime user, both client binaries and no baked
+credential or socket).
 
 ## Updating a third-party image pin
 

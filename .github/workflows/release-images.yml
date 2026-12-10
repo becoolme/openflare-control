@@ -4,7 +4,7 @@ on:
   push:
     # Cutting a v* tag publishes the matching image set with no further
     # operator action: ghcr.io/<owner>/openflare-{host,provider,sql,
-    # cell-controller,container-agent,plane,console,updater,git-runner,git-builder,cell-router,backup-runner}:<tag>.
+    # cell-controller,container-agent,plane,console,updater,git-runner,git-builder,cell-router,backup-runner,build-runner}:<tag>.
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -24,6 +24,14 @@ on:
         description: 'Pinned Debian runtime image (name@sha256:...)'
         required: false
         default: 'debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e'
+      docker_image:
+        description: 'Pinned Docker CLI image used by the build-runner (name@sha256:...)'
+        required: false
+        default: 'docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c'
+      buildkit_image:
+        description: 'Pinned rootless BuildKit image used by the build-runner (name@sha256:...)'
+        required: false
+        default: 'moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be'
       platform:
         description: 'linux/amd64 only — arm64 requires a true multi-arch manifest pipeline (a single-arch build pushed to the canonical tag would overwrite the amd64 manifest)'
         required: false
@@ -54,6 +62,8 @@ jobs:
       registry: ${{ steps.coords.outputs.registry }}
       rust_image: ${{ steps.coords.outputs.rust_image }}
       debian_image: ${{ steps.coords.outputs.debian_image }}
+      docker_image: ${{ steps.coords.outputs.docker_image }}
+      buildkit_image: ${{ steps.coords.outputs.buildkit_image }}
       contract_rev: ${{ steps.contract.outputs.rev }}
       cli_commit: ${{ steps.cli.outputs.commit }}
       cli_repository: ${{ steps.cli.outputs.repository }}
@@ -66,6 +76,8 @@ jobs:
           IN_TAG: ${{ inputs.tag }}
           IN_RUST: ${{ inputs.rust_image }}
           IN_DEBIAN: ${{ inputs.debian_image }}
+          IN_DOCKER: ${{ inputs.docker_image }}
+          IN_BUILDKIT: ${{ inputs.buildkit_image }}
           IN_PLATFORM: ${{ inputs.platform }}
         run: |
           if [ "${IN_PLATFORM:-linux/amd64}" != "linux/amd64" ]; then
@@ -78,6 +90,8 @@ jobs:
             echo "registry=${IN_REGISTRY:-ghcr.io/becoolme}"
             echo "rust_image=${IN_RUST:-rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6}"
             echo "debian_image=${IN_DEBIAN:-debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e}"
+            echo "docker_image=${IN_DOCKER:-docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c}"
+            echo "buildkit_image=${IN_BUILDKIT:-moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be}"
           } >> "$GITHUB_OUTPUT"
       - name: Read the pinned openflare contract revision
         id: contract
@@ -123,12 +137,15 @@ jobs:
           - { leg: git-runner }
           - { leg: cell-router }
           - { leg: backup-runner }
+          - { leg: build-runner }
     env:
       OF_REGISTRY: ${{ needs.prepare.outputs.registry }}
       OF_IMAGE_TAG: ${{ needs.prepare.outputs.tag }}
       OF_PLATFORM: ${{ needs.prepare.outputs.platform }}
       OF_RUST_IMAGE: ${{ needs.prepare.outputs.rust_image }}
       OF_DEBIAN_IMAGE: ${{ needs.prepare.outputs.debian_image }}
+      OF_DOCKER_IMAGE: ${{ needs.prepare.outputs.docker_image }}
+      OF_BUILDKIT_IMAGE: ${{ needs.prepare.outputs.buildkit_image }}
       CONTRACT_REV: ${{ needs.prepare.outputs.contract_rev }}
       CACHE_REF: ${{ needs.prepare.outputs.registry }}/openflare-buildcache
     steps:
@@ -202,6 +219,15 @@ jobs:
                 --build-arg "OPENFLARE_CLI_REPOSITORY=${{ needs.prepare.outputs.cli_repository }}"
               )
               ;;
+            build-runner)
+              # The buildctl client and the per-build rootless daemon must come
+              # from these exact pins; the Dockerfile defaults are the same
+              # references and the image-pinning test keeps the two in sync.
+              args+=(
+                --build-arg "DOCKER_IMAGE=${OF_DOCKER_IMAGE}"
+                --build-arg "BUILDKIT_IMAGE=${OF_BUILDKIT_IMAGE}"
+              )
+              ;;
           esac
           docker buildx build "${args[@]}" .
           node -e 'const m=require("/tmp/meta.json");process.stdout.write(`IMAGE ${process.env.OF_REGISTRY}/openflare-${{ matrix.leg }}@${m["containerimage.digest"]}\n`)' > release-digests/${{ matrix.leg }}.txt
@@ -253,13 +279,14 @@ jobs:
           PLATFORM: ${{ needs.prepare.outputs.platform }}
           REGISTRY: ${{ needs.prepare.outputs.registry }}
         run: |
-          # Twelve images make up the release train: four cell images, the
+          # Thirteen images make up the release train: four cell images, the
           # opt-in container-agent, plus plane, console, updater,
-          # git-builder, git-runner, cell-router and backup-runner.
-          cat digest-parts/cells.txt               digest-parts/plane.txt               digest-parts/console.txt               digest-parts/updater.txt               digest-parts/git-builder.txt               digest-parts/git-runner.txt               digest-parts/cell-router.txt               digest-parts/backup-runner.txt > /tmp/all-images.txt
+          # git-builder, git-runner, cell-router, backup-runner and the
+          # build-runner that serves the builds profile.
+          cat digest-parts/cells.txt               digest-parts/plane.txt               digest-parts/console.txt               digest-parts/updater.txt               digest-parts/git-builder.txt               digest-parts/git-runner.txt               digest-parts/cell-router.txt               digest-parts/backup-runner.txt               digest-parts/build-runner.txt > /tmp/all-images.txt
           count=$(grep -c '^IMAGE ' /tmp/all-images.txt || true)
-          if [ "$count" != 12 ]; then
-            echo "FATAL: expected 12 recorded image digests, found $count" >&2
+          if [ "$count" != 13 ]; then
+            echo "FATAL: expected 13 recorded image digests, found $count" >&2
             exit 1
           fi
           {
