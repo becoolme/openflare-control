@@ -71,8 +71,13 @@ maybe('container sealed build environment e2e', () => {
     }
   }
 
-  async function runnerCall(method: string, path: string, body?: unknown): Promise<any> {
-    const res = await app.request(path, {
+  async function runnerCall(
+    method: string,
+    path: string,
+    body?: unknown,
+    target: ReturnType<typeof createApp> = app
+  ): Promise<any> {
+    const res = await target.request(path, {
       method,
       headers: {
         authorization: `Bearer ${BUILD_RUNNER_TOKEN}`,
@@ -94,6 +99,35 @@ maybe('container sealed build environment e2e', () => {
     expect(res.status).toBe(201)
     createdContainers.push(res.body.data.container.containerId)
     return res.body.data.container
+  }
+
+  /** A fresh app instance sharing the pool, cipher and upload store, like a
+   * restarted plane or a second replica. */
+  function makeApp() {
+    return createApp({
+      metrics: testMetricsStore(),
+      store: createPlaneStore(pool),
+      pool,
+      bundleStore: new NoBundles(),
+      adminToken: ADMIN_TOKEN,
+      buildRunnerToken: BUILD_RUNNER_TOKEN,
+      signing: resolvePlaneSigningKey('container-build-env-signing-secret-0001'),
+      secrets: cipher,
+      containerUploadStore: objectStore,
+      imageBuilds: {
+        enabled: true,
+        uploadMaxBytes: 1024 * 1024,
+        uploadTtlMs: 10 * 60_000,
+        leaseMs: 30_000,
+        pushCredentialProvider: () => ({
+          registry: 'registry.example.test',
+          username: 'build-push-user',
+          password: PUSH_PASSWORD,
+        }),
+      },
+      resolveImageDigest: async (image: string) =>
+        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${IMAGE_DIGEST}`,
+    })
   }
 
   const envPath = (name: string) => `${base}/${name}/build-environment`
@@ -130,30 +164,7 @@ maybe('container sealed build environment e2e', () => {
     // this file is the head of the queue (serial file execution).
     await pool.query('delete from plane_image_builds')
     cipher = createSecretsCipher('container-build-env-secrets-key-00000001')
-    app = createApp({
-      metrics: testMetricsStore(),
-      store: createPlaneStore(pool),
-      pool,
-      bundleStore: new NoBundles(),
-      adminToken: ADMIN_TOKEN,
-      buildRunnerToken: BUILD_RUNNER_TOKEN,
-      signing: resolvePlaneSigningKey('container-build-env-signing-secret-0001'),
-      secrets: cipher,
-      containerUploadStore: objectStore,
-      imageBuilds: {
-        enabled: true,
-        uploadMaxBytes: 1024 * 1024,
-        uploadTtlMs: 10 * 60_000,
-        leaseMs: 30_000,
-        pushCredentialProvider: () => ({
-          registry: 'registry.example.test',
-          username: 'build-push-user',
-          password: PUSH_PASSWORD,
-        }),
-      },
-      resolveImageDigest: async (image: string) =>
-        image.includes('@') ? image : `${image.replace(/:[^:/]+$/, '')}@${IMAGE_DIGEST}`,
-    })
+    app = makeApp()
     expect((await call('POST', '/api/v1/cells', { cellId: cell })).status).toBe(201)
     await pool.query(
       `update plane_cells set capabilities='{"standaloneContainers":true}'::jsonb where cell_id=$1`,
@@ -518,5 +529,145 @@ maybe('container sealed build environment e2e', () => {
     })
     expect(lateRow.rows[0].error_message).not.toContain(SECRET_VALUE)
     expect(lateRow.rows[0].error_message).not.toContain('NPM_TOKEN')
+  })
+
+  it('redacts sealed build secrets on a plane instance that did not serve the claim', async () => {
+    const container = await createContainer('env-replica')
+    expect(
+      (
+        await setEnvironment('env-replica', container.containerId, [
+          { name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE },
+        ])
+      ).status
+    ).toBe(200)
+    const upload = await uploadContext('env-replica')
+    const enqueued = await call('POST', `${base}/env-replica/deployments`, {
+      source: { upload: upload.uploadId },
+    })
+    expect(enqueued.status).toBe(202)
+    const claimed = await runnerCall('POST', '/api/internal/image-builds/jobs/claim', {
+      runnerId: 'runner-replica',
+    })
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(enqueued.body.data.build.buildId)
+
+    // The replica never saw the claim response; it re-reads the container's
+    // sealed environment before accepting the runner's later reports.
+    const replica = makeApp()
+    const building = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      { runnerId: 'runner-replica', attempt: job.attempt, state: 'BUILDING' },
+      replica
+    )
+    expect(building.status).toBe(200)
+    const logged = await runnerCall(
+      'PUT',
+      `/api/internal/image-builds/jobs/${job.buildId}/logs/build`,
+      {
+        runnerId: 'runner-replica',
+        attempt: job.attempt,
+        stdout: `installing with token ${SECRET_VALUE}`,
+        stderr: 'see stdout',
+        truncated: false,
+      },
+      replica
+    )
+    expect(logged.status).toBe(200)
+    const stored = await pool.query(
+      'select stdout from plane_build_stage_logs where build_id=$1 and attempt=$2 and stage=$3',
+      [job.buildId, job.attempt, 'build']
+    )
+    expect(stored.rows[0].stdout).not.toContain(SECRET_VALUE)
+    expect(stored.rows[0].stdout).toContain('[redacted]')
+  })
+
+  it('clears the sealed build environment when a container is deleted or purged', async () => {
+    const softDeleted = await createContainer('env-soft-delete')
+    expect(
+      (
+        await setEnvironment('env-soft-delete', softDeleted.containerId, [
+          { name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE },
+        ])
+      ).status
+    ).toBe(200)
+    expect((await storedEnvironment(softDeleted.containerId)).build_environment).not.toBeNull()
+
+    expect((await call('DELETE', `${base}/env-soft-delete`)).status).toBe(200)
+    expect(await storedEnvironment(softDeleted.containerId)).toMatchObject({
+      build_environment: null,
+      build_env_revision: null,
+    })
+
+    const purged = await createContainer('env-hard-purge')
+    expect(
+      (
+        await setEnvironment('env-hard-purge', purged.containerId, [
+          { name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE },
+        ])
+      ).status
+    ).toBe(200)
+    expect((await call('DELETE', `${base}/env-hard-purge?purgeVolumes=1`)).status).toBe(200)
+    expect(await storedEnvironment(purged.containerId)).toMatchObject({
+      build_environment: null,
+      build_env_revision: null,
+    })
+    expect(JSON.stringify(await storedEnvironment(purged.containerId))).not.toContain(SECRET_VALUE)
+  })
+
+  it('requires step-up for the sealed build-environment write routes', async () => {
+    const container = await createContainer('env-step-up')
+    const tag = suffix.replace(/\D/g, '').slice(-10)
+    const created = await call('POST', '/api/v1/members', {
+      login: `bes${tag}`,
+      teamId: team,
+      role: 'deployer',
+    })
+    expect(created.status).toBe(201)
+    const member = { authorization: `Bearer ${created.body.data.credential}` }
+    expect(
+      (await call('PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: true })).status
+    ).toBe(200)
+
+    // A member credential cannot confirm a second factor. When the policy
+    // protects these actions, both writes are refused before any handler runs.
+    const policy = await call('PUT', '/api/v1/auth/step-up/policy', {
+      memberBearerAllowed: false,
+      actions: {
+        'containers.build_environment.set': 'always',
+        'containers.build_environment.delete': 'always',
+      },
+    })
+    expect(policy.status).toBe(200)
+    try {
+      const put = await call(
+        'PUT',
+        envPath('env-step-up'),
+        { variables: [{ name: 'NPM_TOKEN', secret: true, value: SECRET_VALUE }] },
+        { ...member, 'if-match': `"${container.containerId}"` }
+      )
+      expect(put.status).toBe(403)
+      expect(put.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'containers.build_environment.set',
+      })
+
+      const remove = await call('DELETE', `${envPath('env-step-up')}/NPM_TOKEN`, undefined, {
+        ...member,
+        'if-match': `"${container.containerId}"`,
+      })
+      expect(remove.status).toBe(403)
+      expect(remove.body.error).toMatchObject({
+        code: 'OF_STEP_UP_REQUIRED',
+        action: 'containers.build_environment.delete',
+      })
+
+      // Neither refused call wrote a sealed value.
+      expect((await storedEnvironment(container.containerId)).build_environment).toBeNull()
+    } finally {
+      await pool.query('delete from plane_step_up_policy where id = 1')
+      await call('PATCH', `/api/v1/teams/${team}`, { allowMemberContainerDeploy: false })
+    }
   })
 })

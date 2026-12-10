@@ -283,6 +283,15 @@ there instead. The terminal report endpoint accepts `CANCELED` only when
 for the same app; an unrequested cancellation or supersede report is a typed
 `409`, not a terminal state the runner can invent.
 
+Stage logs, state reports and failures are redacted with the attempt's build
+secrets and registry push credentials. That material is re-derived from
+durable state on each report — the sealed build environment is read from the
+container row and the push credentials are requested with the same claim
+inputs — so a restarted plane or another replica redacts the attempt the same
+way. Once the registry credential issuer exists it must persist a resolvable
+reference per attempt, because a re-issued credential is not necessarily the
+value the claim delivered.
+
 ### 4.4 Completion and activation
 
 `complete` is idempotent. The plane:

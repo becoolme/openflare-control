@@ -456,6 +456,43 @@ Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
 keys and a `containers:read` key on `PUT` get 403; a read key reaches the
 handler on `GET`) and `appPreviews.e2e.test.ts`.
 
+## App GitHub source discovery
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations`
+and
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/git-deploy/installations/:installationId/catalog`
+sit under the `containers` API-key resource, but they keep the binding
+write's authorization even though they are GETs: the lists are derived
+through the installation token while preparing an app source write, like
+the upload detection preview. API keys need `containers:write`; members
+need the `deployer` role on a team that sets `allowMemberContainerDeploy`.
+Viewers, other-team members, worker tokens and read-only keys get 403
+before the handler runs.
+
+Installations are installation-wide credentials, so the team URL is not by
+itself authorization. The list returns only ACTIVE installations the team
+may use under the first-team claim rule: an installation no other team
+binds, or one this team already binds. The catalog route applies the same
+rule to one installation and refuses another team's claimed installation
+with `403 OF_GIT_INSTALLATION_NOT_OWNED`, before any runner catalog call;
+an unknown installation is `404 OF_GITHUB_INSTALLATION_NOT_FOUND` and an
+inactive one is `409 OF_GITHUB_INSTALLATION_INACTIVE`.
+
+Repositories (no `repositoryId`) and branches (with `repositoryId`) are
+read through the trusted runner catalog, which mints a short-lived
+installation token scoped to the metadata or single-repository contents
+read; both lists and the installation list paginate by `page` (100 per
+page, `nextPage` or null). Responses never contain secret references,
+secret values or webhook material: installation entries carry only
+`installationId`, `appId`, `accountLogin`, `accountType` and `status`.
+
+Pinned by `authz.e2e.test.ts` (viewers, other-team deployers, worker
+tokens and read/non-container keys get 403; a deployer without the team
+flag gets 403 and with it lists only usable installations; a
+`containers:write` key is admitted and claim-filtered) and
+`gitCatalog.test.ts` (claim filter, pagination, secret stripping, and no
+runner call for a foreign installation).
+
 ## Standalone app GitHub source settings
 
 `GET`, `PUT` and `DELETE

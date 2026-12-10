@@ -21,6 +21,7 @@ import { importAcmeJsonQuery } from '../admin/certificates.js'
 import { createContainerInput, patchContainerInput } from '../containerSpec.js'
 import {
   containerDeploymentInput,
+  createContainerFromUploadInput,
   exposePublicPortInput,
   updatePublicPortInput,
 } from '../admin/standaloneContainers.js'
@@ -45,6 +46,7 @@ import {
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
+import { gitSourceCatalogQuery, gitSourceInstallationsQuery } from '../admin/gitCatalog.js'
 import { appGitBindingInput } from '../admin/appGitSources.js'
 import {
   appBuildDetectionSchema,
@@ -118,6 +120,7 @@ const named = <T extends z.ZodType>(id: string, schema: T, description?: string)
 // Large request fragments shared by several operations.
 named('WorkerBinding', bindingRecordSchema)
 named('ContainerInput', createContainerInput)
+named('ContainerSourceInput', createContainerFromUploadInput)
 named('ContainerPatch', patchContainerInput)
 named('ContainerExecInput', containerExecInput)
 
@@ -1453,6 +1456,28 @@ export interface OperationContract {
 
 const W = '/api/v1/cells/:cellId/teams/:teamId/workers/:name'
 const C = '/api/v1/cells/:cellId/teams/:teamId/containers'
+const GitSourceInstallation = named(
+  'GitSourceInstallation',
+  z.looseObject({
+    installationId: z.string(),
+    appId: z.string(),
+    accountLogin: z.string(),
+    accountType: z.string(),
+    status: z.string(),
+  })
+)
+const GitSourceRepository = named(
+  'GitSourceRepository',
+  z.looseObject({
+    id: z.number().int().positive(),
+    name: z.string(),
+    defaultBranch: z.string(),
+  })
+)
+const GitSourceBranch = named(
+  'GitSourceBranch',
+  z.looseObject({ name: z.string(), sha: z.string() })
+)
 const P = '/api/v1/teams/:teamId/projects'
 const GN = '/api/v1/notifications/channels'
 const TN = '/api/v1/teams/:teamId/notifications/channels'
@@ -2553,6 +2578,33 @@ export const contracts: Record<string, OperationContract> = {
     body: appPreviewSettingsInput,
     response: z.looseObject({ settings: AppPreviewSettings, tornDown: z.number().int() }),
   },
+  [`GET ${C}/git-deploy/installations`]: {
+    summary: 'List GitHub App installations usable by the team for an app source',
+    description:
+      'Returns ACTIVE installations the team may bind under the first-team claim rule: ' +
+      'an installation no other team binds, or one this team already binds. ' +
+      'The response carries only the public installation account fields, never secret references or secret values. ' +
+      'Paged by `page` (100 per page); `nextPage` is the following page or null.',
+    query: gitSourceInstallationsQuery,
+    response: z.looseObject({
+      installations: z.array(GitSourceInstallation),
+      nextPage: z.number().int().positive().nullable(),
+    }),
+  },
+  [`GET ${C}/git-deploy/installations/:installationId/catalog`]: {
+    summary: 'List repositories or branches of a team-usable GitHub App installation',
+    description:
+      'Without `repositoryId`, returns the repositories the installation can reach; with it, that ' +
+      "repository's branches. Both lists are read through the installation token by the trusted runner " +
+      'catalog and paged by `page` (100 per page). An installation another team has claimed is ' +
+      '`403 OF_GIT_INSTALLATION_NOT_OWNED`.',
+    query: gitSourceCatalogQuery,
+    response: z.looseObject({
+      repositories: z.array(GitSourceRepository).optional(),
+      branches: z.array(GitSourceBranch).optional(),
+      nextPage: z.number().int().positive().nullable(),
+    }),
+  },
   [`GET ${C}/:name/git-deploy/binding`]: {
     summary: 'Get the GitHub source settings of a standalone app',
     response: z.looseObject({ binding: AppGitBinding }),
@@ -2684,12 +2736,18 @@ export const contracts: Record<string, OperationContract> = {
     }),
   },
   [`POST ${C}`]: {
-    summary: 'Create a standalone container (from an image or a template)',
-    body: z.union([createContainerInput, createFromTemplateInput]),
+    summary: 'Create a standalone container (from an image, an upload or a template)',
+    description:
+      'Exactly one of `image`, `source` or `template` is required. An image or template create activates immediately and returns 201. ' +
+      'An upload source creates the container in `BUILDING` state with a `BUILDING` first deployment and a `QUEUED` build; ' +
+      'ports, env, volumes and domains are validated before the build is enqueued, and the cell receives nothing until the first build succeeds. ' +
+      'A failed first build leaves the container `ERROR` and deletable, and a later deployment can retry the build.',
+    body: z.union([createContainerInput, createFromTemplateInput, createContainerFromUploadInput]),
     status: 201,
     response: z.looseObject({
       container: Container,
       deployment: ContainerDeployment,
+      build: ContainerBuild.optional(),
       revision,
       generatedSecrets: z
         .array(z.looseObject({ name: z.string(), value: z.string() }))

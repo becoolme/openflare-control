@@ -779,6 +779,76 @@ export type ContainerSecretReveal = {
   } | null
 }
 
+export type ContainerSourceInput = {
+  name: string
+  project?: string
+  environment?: string
+  command?: Array<string> | null
+  args?: Array<string> | null
+  env?: Array<{
+    name: string
+    value: string
+  }>
+  ports: Array<{
+    name: string
+    containerPort: number
+    protocol?: 'http' | 'tcp'
+  }>
+  instance:
+    | string
+    | {
+        vcpuMicros: number
+        memoryMib: number
+        diskMb: number
+      }
+  replicas?: number
+  healthCheck?: {
+    kind: 'http' | 'tcp'
+    portName: string
+    path?: string
+    intervalSecs?: number
+    timeoutSecs?: number
+    retries?: number
+    startPeriodSecs?: number
+  } | null
+  volumes?: Array<{
+    name: string
+    mountPath: string
+    sizeGb: number
+    readOnly?: boolean
+  }>
+  restartPolicy?: 'always' | 'onFailure'
+  readonlyRootfs?: boolean
+  secrets?: Array<{
+    name: string
+    value: string
+    asFile?: boolean
+  }>
+  domains?: Array<{
+    hostname: string
+    portName: string
+  }>
+  autoDomain?: boolean
+  source: {
+    upload: string
+    dockerfile?: string
+    target?: string
+    buildArgs?: {
+      [key: string]: string
+    }
+    strategy?: 'auto' | 'dockerfile' | 'generated'
+    overrides?: {
+      framework?: string | null
+      install?: string | null
+      build?: string | null
+      start?: string | null
+      outputDir?: string | null
+      port?: number | null
+      runtimeVersion?: string | null
+    }
+  }
+}
+
 export type ContainerUpload = {
   uploadId: string
   sha256: string
@@ -966,6 +1036,25 @@ export type GitDetectionPreview = {
   portHint: number | null
   portHintSource: 'detection' | 'dockerfile' | null
   commitSha: string
+}
+
+export type GitSourceBranch = {
+  name: string
+  sha: string
+}
+
+export type GitSourceInstallation = {
+  installationId: string
+  appId: string
+  accountLogin: string
+  accountType: string
+  status: string
+}
+
+export type GitSourceRepository = {
+  id: number
+  name: string
+  defaultBranch: string
 }
 
 export type Hyperdrive = {

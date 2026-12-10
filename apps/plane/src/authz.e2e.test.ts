@@ -949,6 +949,131 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('app git source discovery: containers authorization boundary', () => {
+    const discover = (team: string) =>
+      `/api/v1/cells/${CELL}/teams/${team}/containers/git-deploy/installations`
+    const catalog = (team: string, installationId: string) =>
+      `${discover(team)}/${installationId}/catalog`
+    const unclaimedId = '900641001'
+    const foreignId = '900641002'
+    const claimBindingId = `gb${'641'.padEnd(24, '0')}`
+
+    let deployerA: Headers
+    let workerToken: Headers
+
+    const setAllowA = (allowed: boolean) =>
+      pool.query('update plane_teams set allow_member_container_deploy=$2 where team_id=$1', [
+        'authz-a',
+        allowed,
+      ])
+
+    beforeAll(async () => {
+      const member = await ok('POST', '/api/v1/members', {
+        login: `deployer-a-${Date.now().toString(36)}`,
+        teamId: 'authz-a',
+        role: 'deployer',
+      })
+      deployerA = bearer(member.data.credential)
+      const minted = await ok('POST', worker('authz-a', 'app') + '/api-tokens', {
+        label: 'ci-discovery',
+        scopes: ['logs:read', 'metrics:read', 'code:deploy'],
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      })
+      workerToken = bearer(minted.data.token)
+      for (const installationId of [unclaimedId, foreignId]) {
+        await pool.query(
+          `insert into plane_github_installations
+             (installation_id, app_id, account_login, account_type, status,
+              private_key_secret_ref, webhook_secret_ref)
+           values ($1, '5001', 'authz-acct', 'Organization', 'ACTIVE',
+              'file:/run/secrets/authz-private.pem', 'env-file:AUTHZ_WEBHOOK_SENTINEL')
+           on conflict (installation_id) do nothing`,
+          [installationId]
+        )
+      }
+      // Team B claims the second installation through a repository binding.
+      if (!(await workerExists('authz-b', 'discovery-claim')))
+        await ok('POST', `/api/v1/cells/${CELL}/workers`, {
+          teamId: 'authz-b',
+          name: 'discovery-claim',
+        })
+      await pool.query(
+        `insert into plane_git_repositories
+           (binding_id, installation_id, team_id, cell_id, worker_id, worker_name,
+            repo_owner, repo_name, branch)
+         values ($1, $2, 'authz-b', $3, 'authz-b:discovery-claim', 'discovery-claim',
+            'acme', 'site', 'main')
+         on conflict (binding_id) do nothing`,
+        [claimBindingId, foreignId, CELL]
+      )
+    })
+
+    afterAll(async () => {
+      await setAllowA(false)
+      await pool.query('delete from plane_git_repositories where binding_id=$1', [claimBindingId])
+      await pool.query('delete from plane_workers where id=$1', ['authz-b:discovery-claim'])
+      await pool.query('delete from plane_github_installations where installation_id=$1', [
+        foreignId,
+      ])
+      await pool.query('delete from plane_github_installations where installation_id=$1', [
+        unclaimedId,
+      ])
+    })
+
+    it('lets a same-team deployer list usable installations only when the team allows member container deploy', async () => {
+      await setAllowA(false)
+      expect((await call('GET', discover('authz-a'), deployerA)).status).toBe(403)
+      await setAllowA(true)
+      const res = await call('GET', discover('authz-a'), deployerA)
+      expect(res.status).toBe(200)
+      const ids = res.body.data.installations.map((i: any) => i.installationId)
+      expect(ids).toContain(unclaimedId)
+      expect(ids).not.toContain(foreignId)
+      const text = JSON.stringify(res.body)
+      expect(text).not.toContain('authz-private')
+      expect(text).not.toContain('AUTHZ_WEBHOOK_SENTINEL')
+    })
+
+    it('denies viewers, other-team deployers and worker tokens on both discovery routes', async () => {
+      await setAllowA(true)
+      for (const [who, auth] of [
+        ['viewer-a', viewerA],
+        ['deployer-b', deployerB],
+        ['worker-token-a', workerToken],
+      ] as [string, Headers][]) {
+        expect((await call('GET', discover('authz-a'), auth)).status, `${who} list`).toBe(403)
+        expect(
+          (await call('GET', catalog('authz-a', unclaimedId), auth)).status,
+          `${who} catalog`
+        ).toBe(403)
+      }
+    })
+
+    it('API keys need containers:write; a write key is filtered by the first-team claim', async () => {
+      for (const scopes of [['containers:read'], ['git-deploy:read'], ['workers:write']]) {
+        const auth = await key(scopes)
+        expect((await call('GET', discover('authz-a'), auth)).status, `${scopes} list`).toBe(403)
+        expect(
+          (await call('GET', catalog('authz-a', unclaimedId), auth)).status,
+          `${scopes} catalog`
+        ).toBe(403)
+      }
+      const writer = await key(['containers:write'])
+      const list = await call('GET', discover('authz-a'), writer)
+      expect(list.status).toBe(200)
+      const ids = list.body.data.installations.map((i: any) => i.installationId)
+      expect(ids).toContain(unclaimedId)
+      expect(ids).not.toContain(foreignId)
+      // An installation team B claimed first is refused in the handler.
+      const foreign = await call('GET', catalog('authz-a', foreignId), writer)
+      expect(foreign.status).toBe(403)
+      expect(foreign.body.error.code).toBe('OF_GIT_INSTALLATION_NOT_OWNED')
+      // An unclaimed installation reaches the runner catalog, which this app
+      // does not configure: 503 proves the handler admitted the request.
+      expect((await call('GET', catalog('authz-a', unclaimedId), writer)).status).toBe(503)
+    })
+  })
+
   describe('standalone app git source settings: containers authorization boundary', () => {
     const path = (team: string, container = 'buildapp') =>
       `/api/v1/cells/${CELL}/teams/${team}/containers/${container}/git-deploy/binding`
