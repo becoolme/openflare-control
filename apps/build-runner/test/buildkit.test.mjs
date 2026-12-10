@@ -21,6 +21,8 @@ import {
   validateBuildKitImage,
   writeBuildSecretFiles,
 } from '../lib/buildkit.mjs'
+import { deriveCacheIdentityForClaim } from '../lib/cacheIdentity.mjs'
+import { BuildCacheSlotManager, buildCacheSlotContainerName } from '../lib/cacheSlots.mjs'
 import { buildNetworkHolderName, buildNetworkName } from '../lib/networkPolicy.mjs'
 import { BUILD_ID, BUILD_SECRET, buildClaim, PUSH_PASSWORD } from './helpers.mjs'
 
@@ -110,11 +112,15 @@ function fakeProcesses(override) {
     if (command === 'buildctl') {
       const metadataIndex = args.indexOf('--metadata-file')
       if (metadataIndex !== -1) {
+        const outputArg = args.find((arg) => arg.startsWith('type=image,name='))
+        const imageName = outputArg
+          ? outputArg.slice('type=image,name='.length).replace(/,push=true$/, '')
+          : IMAGE_NAME
         await writeFile(
           args[metadataIndex + 1],
           JSON.stringify({
             'containerimage.digest': DIGEST,
-            'image.name': IMAGE_NAME,
+            'image.name': imageName,
           })
         )
       }
@@ -150,6 +156,7 @@ async function fixture() {
  *   signal?: AbortSignal,
  *   events?: string[],
  *   dockerfile?: { directory: string, filename: string },
+ *   renewals?: (((() => Promise<boolean>) | null)[]) ,
  * }} input
  */
 function executeInput(input) {
@@ -159,6 +166,10 @@ function executeInput(input) {
     workspace: input.workspace,
     ...(input.dockerfile ? { dockerfile: input.dockerfile } : {}),
     signal: input.signal ?? controller.signal,
+    /** @param {(() => Promise<boolean>) | null} renewal */
+    registerCacheLeaseRenewal: (renewal) => {
+      input.renewals?.push(renewal)
+    },
     /** @param {'prepare' | 'build' | 'push'} stage */
     recordOutput: async (stage) => {
       input.events?.push(`record:${stage}`)
@@ -294,10 +305,14 @@ test('the sandbox invariant check fails closed on root users, mounts and credent
   )
   assert.throws(
     () =>
-      assertBuildKitDaemonSpecIsolated({
-        ...base,
-        mounts: [{ source: '/var/run/docker.sock' }],
-      }),
+      assertBuildKitDaemonSpecIsolated(
+        /** @type {Parameters<typeof assertBuildKitDaemonSpecIsolated>[0]} */ (
+          /** @type {unknown} */ ({
+            ...base,
+            mounts: [{ source: '/var/run/docker.sock' }],
+          })
+        )
+      ),
     /host mounts/
   )
   assert.throws(
@@ -1202,4 +1217,336 @@ test('the startup daemon listing parser rejects malformed docker output', () => 
     () => parseBuildKitDaemonList('not-a-container-id\n'),
     (error) => isRunnerError(error, 'BUILD_INFRASTRUCTURE_FAILED')
   )
+})
+
+const RUNNER_CACHE_KEY = Uint8Array.from({ length: 32 }, (_, index) => index + 1)
+const OTHER_BUILD_ID = 'bld_89abcdef0123456789abcdef'
+
+/** @param {{ command: string, args: string[] }} call */
+function callKind(call) {
+  if (call.command === 'buildctl') return 'buildctl build'
+  if (call.command === 'docker' && call.args[0] === 'network') {
+    return `docker network ${call.args[1]}`
+  }
+  return `${call.command} ${call.args[0]}`
+}
+
+test('a cache-mode daemon binds only its owner state directory, nowhere else', () => {
+  const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
+  const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  const cacheRoot = '/tmp/of-cache-spec-cache'
+  const stateDir = join(cacheRoot, 'state', identity.storageId)
+  const spec = createBuildKitDaemonSpec({
+    claim,
+    image: DEFAULT_BUILDKIT_IMAGE,
+    runtime: null,
+    networkName: NETWORK,
+    dnsServers: ['1.1.1.1'],
+    cacheStateDir: stateDir,
+    cacheRoot,
+    containerName: buildCacheSlotContainerName(identity.owner, identity.storageId),
+  })
+  assertBuildKitDaemonSpecIsolated(spec)
+  const args = buildKitDaemonRunArguments(spec)
+  assert.ok(args.includes(`--mount=type=bind,src=${stateDir},dst=/home/user/.local/share/buildkit`))
+  assert.equal(
+    args.some(
+      (arg) => arg.includes('ofbk-') && arg.startsWith('--tmpfs=/home/user/.local/share/buildkit')
+    ),
+    false
+  )
+  assert.equal(
+    args.some((arg) => arg.startsWith('--tmpfs=/home/user/.local/share/buildkit:')),
+    false
+  )
+
+  // A state directory outside `<cacheRoot>/state/<hex>` is a host mount,
+  // not a cache mount, and fails closed.
+  const foreign = createBuildKitDaemonSpec({
+    claim,
+    image: DEFAULT_BUILDKIT_IMAGE,
+    runtime: null,
+    networkName: NETWORK,
+    dnsServers: ['1.1.1.1'],
+    cacheStateDir: join('/tmp', 'elsewhere', identity.storageId),
+    cacheRoot,
+    containerName: spec.containerName,
+  })
+  assert.throws(() => assertBuildKitDaemonSpecIsolated(foreign), /host mounts/)
+})
+
+test('two builds for the same owner reuse the slot worker and keep its state', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-exec-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    workerIdleMs: 600_000,
+    leaseMs: 120_000,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const processes = fakeProcesses()
+  const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
+  const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  const slotName = buildCacheSlotContainerName(identity.owner, identity.storageId)
+  const slotNetwork = `ofbn-${slotName.slice(5)}`
+  const slotHolder = `ofnh-${slotName.slice(5)}`
+  /** @type {((( ) => Promise<boolean>) | null)[]} */
+  const renewals = []
+  const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
+  try {
+    await exec.execute(executeInput({ processes, workspace, claim, renewals }))
+    const firstSequence = processes.calls.map(callKind)
+    // The worker starts behind its own policed build network, named after
+    // the slot, and nothing is removed when the build finishes.
+    assert.deepEqual(firstSequence, [
+      'docker image',
+      'docker rm',
+      'docker rm',
+      'docker network rm',
+      'docker network create',
+      'docker network inspect',
+      'docker run',
+      'docker rm',
+      'docker run',
+      'docker exec',
+      'docker exec',
+      'buildctl build',
+      'buildctl build',
+    ])
+    const runArgs = processes.calls[6].args
+    assert.ok(runArgs.includes(`--name=${slotName}`))
+    assert.ok(runArgs.includes(`--network=${slotNetwork}`))
+    assert.ok(processes.calls[8].args.includes(`--network=container:${slotName}`))
+    assert.ok(processes.calls[8].args.includes(`--name=${slotHolder}`))
+    assert.ok(
+      runArgs.includes(
+        `--mount=type=bind,src=${join(cacheRoot, 'state', identity.storageId)},dst=/home/user/.local/share/buildkit`
+      )
+    )
+    assert.equal(runArgs.join('\n').includes('storageId'), false)
+    // The renewal was registered during the build and cleared on release.
+    assert.equal(renewals.length, 2)
+    assert.equal(typeof renewals[0], 'function')
+    assert.equal(renewals[1], null)
+    assert.equal(await /** @type {() => Promise<boolean>} */ (renewals[0])(), false)
+
+    const meta = JSON.parse(
+      await readFile(join(cacheRoot, 'meta', `${identity.storageId}.json`), 'utf8')
+    )
+    assert.equal(meta.lease, null)
+    assert.deepEqual(meta.owner, identity.owner)
+    assert.equal((await stat(join(cacheRoot, 'state', identity.storageId))).isDirectory(), true)
+    await assert.rejects(() => stat(join(workspace.rootDir, 'build-secrets')))
+
+    const callsBeforeSecond = processes.calls.length
+    await exec.execute(
+      executeInput({
+        processes,
+        workspace,
+        claim: buildClaim({ cachePolicy: { mode: 'per-project' }, attempt: 2 }),
+        renewals,
+      })
+    )
+    const secondCalls = processes.calls.slice(callsBeforeSecond)
+    // Worker reuse: no image check and no second `docker run`; both
+    // buildctl passes address the same slot container.
+    assert.deepEqual(
+      secondCalls.map((call) => call.command),
+      ['buildctl', 'buildctl']
+    )
+    for (const call of secondCalls) {
+      assert.equal(call.args[1], `docker-container://${slotName}`)
+    }
+    assert.equal(
+      processes.calls.filter(
+        (call) => call.args[0] === 'run' && call.args.includes(`--name=${slotName}`)
+      ).length,
+      1
+    )
+
+    const callsBeforeClose = processes.calls.length
+    await slots.close()
+    // Stopping the worker removes it, its holder and its network, and the
+    // stop call does not see the build's registry credentials directory.
+    const stopCalls = processes.calls.slice(callsBeforeClose)
+    assert.deepEqual(
+      stopCalls.map((call) => call.args.join(' ')),
+      [`rm --force ${slotName}`, `rm --force ${slotHolder}`, `network rm ${slotNetwork}`]
+    )
+    for (const call of stopCalls) {
+      const dockerConfig = call.options.env?.DOCKER_CONFIG ?? ''
+      assert.ok(dockerConfig.startsWith(tmpdir()))
+      assert.equal(dockerConfig.startsWith(cacheRoot), false)
+      await assert.rejects(() => stat(dockerConfig))
+    }
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
+test('two owners get separate slot workers and state directories', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-exec-owners-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    workerIdleMs: 600_000,
+    leaseMs: 120_000,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const processes = fakeProcesses()
+  const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
+  const claimA = buildClaim({ cachePolicy: { mode: 'per-project' } })
+  const claimB = buildClaim({
+    cachePolicy: { mode: 'per-project' },
+    containerId: 'ctr_2',
+    buildId: OTHER_BUILD_ID,
+    push: {
+      ...buildClaim().push,
+      tag: `build-${OTHER_BUILD_ID}`,
+    },
+  })
+  const identityA = deriveCacheIdentityForClaim(claimA, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  const identityB = deriveCacheIdentityForClaim(claimB, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  assert.notEqual(identityA.storageId, identityB.storageId)
+  try {
+    await exec.execute(executeInput({ processes, workspace, claim: claimA }))
+    await exec.execute(executeInput({ processes, workspace, claim: claimB }))
+
+    // Each worker start runs the daemon and then its network holder.
+    const runs = processes.calls.filter(
+      (call) =>
+        call.command === 'docker' &&
+        call.args[0] === 'run' &&
+        call.args.some((arg) => arg.startsWith('--name=ofbk-'))
+    )
+    assert.equal(runs.length, 2)
+    const nameA = buildCacheSlotContainerName(identityA.owner, identityA.storageId)
+    const nameB = buildCacheSlotContainerName(identityB.owner, identityB.storageId)
+    assert.notEqual(nameA, nameB)
+    assert.ok(runs[0].args.includes(`--name=${nameA}`))
+    assert.ok(runs[1].args.includes(`--name=${nameB}`))
+    assert.ok(
+      runs[0].args.includes(
+        `--mount=type=bind,src=${join(cacheRoot, 'state', identityA.storageId)},dst=/home/user/.local/share/buildkit`
+      )
+    )
+    assert.ok(
+      runs[1].args.includes(
+        `--mount=type=bind,src=${join(cacheRoot, 'state', identityB.storageId)},dst=/home/user/.local/share/buildkit`
+      )
+    )
+    // Neither build removed the other's worker: each daemon name was only
+    // removed by the pre-clean before its own start.
+    const daemonRemovals = () =>
+      processes.calls
+        .filter((call) => call.command === 'docker' && call.args[0] === 'rm')
+        .map((call) => call.args[2])
+        .filter((name) => name === nameA || name === nameB)
+    assert.deepEqual(daemonRemovals(), [nameA, nameB])
+    await slots.close()
+    assert.equal(daemonRemovals().length, 4)
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
+test('a cache-off claim stays on the per-build daemon even when slots exist', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-exec-off-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const processes = fakeProcesses()
+  const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
+  try {
+    await exec.execute(executeInput({ processes, workspace }))
+    const run = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'run')
+    assert.ok(run)
+    assert.ok(run.args.includes(`--name=${CONTAINER}`))
+    assert.equal(
+      run.args.some((arg) => arg.startsWith('--mount=')),
+      false
+    )
+    assert.deepEqual(
+      processes.calls.slice(-3).map((call) => call.args.join(' ')),
+      [`rm --force ${CONTAINER}`, `rm --force ${HOLDER}`, `network rm ${NETWORK}`]
+    )
+    assert.equal(slots.runningWorkerCount(), 0)
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
+})
+
+test('a cache build that fails before acquiring its slot leaves the shared worker running', async () => {
+  const { workspace, cleanup } = await fixture()
+  const cacheRoot = await mkdtemp(join(tmpdir(), 'of-cache-exec-'))
+  const slots = new BuildCacheSlotManager({
+    cacheRoot,
+    workerIdleMs: 600_000,
+    leaseMs: 120_000,
+    logger: { info: () => {}, warn: () => {}, error: () => {} },
+  })
+  const processes = fakeProcesses()
+  const claim = buildClaim({ cachePolicy: { mode: 'per-project' } })
+  const identity = deriveCacheIdentityForClaim(claim, RUNNER_CACHE_KEY, DEFAULT_BUILDKIT_IMAGE)
+  const slotName = buildCacheSlotContainerName(identity.owner, identity.storageId)
+  const slotNetwork = `ofbn-${slotName.slice(5)}`
+  const slotHolder = `ofnh-${slotName.slice(5)}`
+  const exec = executor(processes, { cacheSlots: slots, runnerCacheKey: RUNNER_CACHE_KEY })
+  try {
+    // The first build starts the owner's slot worker.
+    await exec.execute(executeInput({ processes, workspace, claim }))
+    assert.equal(slots.runningWorkerCount(), 1)
+
+    // The second build for the same owner fails before it acquires the
+    // slot: its Dockerfile does not exist.
+    const callsBeforeFailure = processes.calls.length
+    await assert.rejects(() =>
+      exec.execute(
+        executeInput({
+          processes,
+          workspace,
+          claim: buildClaim({ cachePolicy: { mode: 'per-project' }, attempt: 2 }),
+          dockerfile: { directory: workspace.repoDir, filename: 'Missing.Dockerfile' },
+        })
+      )
+    )
+    const failureCalls = processes.calls.slice(callsBeforeFailure)
+    for (const call of failureCalls) {
+      assert.equal(call.args.includes(slotName), false, call.args.join(' '))
+      assert.equal(call.args.includes(slotHolder), false, call.args.join(' '))
+      assert.equal(call.args.includes(slotNetwork), false, call.args.join(' '))
+    }
+    assert.equal(slots.runningWorkerCount(), 1)
+
+    // The next build reuses the still-running worker without starting it.
+    const callsBeforeThird = processes.calls.length
+    await exec.execute(
+      executeInput({
+        processes,
+        workspace,
+        claim: buildClaim({ cachePolicy: { mode: 'per-project' }, attempt: 3 }),
+      })
+    )
+    const thirdCalls = processes.calls.slice(callsBeforeThird)
+    assert.deepEqual(
+      thirdCalls.map((call) => call.command),
+      ['buildctl', 'buildctl']
+    )
+    for (const call of thirdCalls) {
+      assert.equal(call.args[1], `docker-container://${slotName}`)
+    }
+    await slots.close()
+  } finally {
+    await slots.close().catch(() => {})
+    await cleanup()
+    await rm(cacheRoot, { recursive: true, force: true })
+  }
 })

@@ -18,7 +18,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "prepare": "pnpm run build",
+    "typecheck": "pnpm run build && tsc --noEmit",
     "test": "vitest run"
   },
   "devDependencies": {

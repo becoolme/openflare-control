@@ -23,12 +23,54 @@ test('configuration has safe defaults and reads the scoped token file first', as
     assert.equal(config.shutdownGraceMs, 30_000)
     assert.match(config.runnerId, /^build-runner-/)
     assert.equal(config.workspaceRoot.includes('openflare-build-runner-'), true)
+    assert.equal(config.cacheMode, 'off')
+    assert.equal(config.cacheWorkerIdleMs, 600_000)
+    assert.equal(config.cacheLeaseMs, 120_000)
+    assert.match(config.cacheRoot, /openflare-build-cache$/)
     assert.equal(config.networkImage, null)
     assert.deepEqual(config.dnsServers, [...DEFAULT_DNS_SERVERS])
     assert.deepEqual(config.denyCidrs, [])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('cache configuration reads the documented environment variables', () => {
+  const config = loadConfig({
+    BUILD_RUNNER_TOKEN: TOKEN,
+    BUILD_CACHE_MODE: 'per-project',
+    BUILD_CACHE_ROOT: '/tmp/of-cache-root',
+    BUILD_CACHE_WORKER_IDLE_MS: '5000',
+    BUILD_CACHE_LEASE_TTL_MS: '30000',
+  })
+  assert.equal(config.cacheMode, 'per-project')
+  assert.equal(config.cacheRoot, '/tmp/of-cache-root')
+  assert.equal(config.cacheWorkerIdleMs, 5_000)
+  assert.equal(config.cacheLeaseMs, 30_000)
+})
+
+test('cache configuration rejects bad modes, bad roots and workspace overlap', () => {
+  assert.throws(
+    () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_MODE: 'shared' }),
+    /BUILD_CACHE_MODE must be "off" or "per-project"/
+  )
+  assert.throws(
+    () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_WORKER_IDLE_MS: 'soon' }),
+    /BUILD_CACHE_WORKER_IDLE_MS must be an integer/
+  )
+  assert.throws(
+    () => loadConfig({ BUILD_RUNNER_TOKEN: TOKEN, BUILD_CACHE_ROOT: '/tmp/has,comma' }),
+    /BUILD_CACHE_ROOT must not contain control characters or commas/
+  )
+  assert.throws(
+    () =>
+      loadConfig({
+        BUILD_RUNNER_TOKEN: TOKEN,
+        BUILD_RUNNER_WORKSPACE_ROOT: '/tmp/of-workspace',
+        BUILD_CACHE_ROOT: '/tmp/of-workspace/cache',
+      }),
+    /BUILD_CACHE_ROOT must not overlap BUILD_RUNNER_WORKSPACE_ROOT/
+  )
 })
 
 test('configuration rejects missing or weak credentials', () => {

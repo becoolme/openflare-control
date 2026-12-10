@@ -1,7 +1,9 @@
-import { mkdir, readFile, rm, writeFile, chmod } from 'node:fs/promises'
-import { hostname } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { mkdir, mkdtemp, readFile, rm, writeFile, chmod } from 'node:fs/promises'
+import { hostname, tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { conciseText, RunnerError, SpawnProcessRunner } from 'openflare-runner-core'
+import { claimCacheEnabled, deriveCacheIdentityForClaim } from './cacheIdentity.mjs'
+import { buildCacheSlotContainerName } from './cacheSlots.mjs'
 import {
   buildEgressRuleset,
   buildNetworkCreateArguments,
@@ -42,6 +44,15 @@ export const DEFAULT_BUILDKIT_IMAGE =
 export const BUILDKIT_USER = '1000:1000'
 export const BUILDKIT_UID = 1000
 export const BUILDKIT_GID = 1000
+/**
+ * In-daemon path of the persistent BuildKit state root. In cache mode this
+ * is the one bind mount the daemon may receive (§7.1): the owner's own
+ * state directory under the runner cache root, replacing the bounded
+ * tmpfs scratch state used for cache-off builds.
+ */
+export const BUILDKIT_STATE_TARGET = '/home/user/.local/share/buildkit'
+
+const CACHE_STORAGE_ID = /^[0-9a-f]{64}$/
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/
 const NUMERIC_USER = /^([1-9][0-9]*):([1-9][0-9]*)$/
@@ -61,11 +72,31 @@ const LIMIT_OUTPUT =
  * @property {string} runnerId
  * @property {{ cpus: string, memory: string, pidsLimit: number, diskMb: number }} resources
  * @property {{ target: string, sizeMb: number, mode: string, uid?: number, gid?: number }[]} tmpfs
+ * @property {{ type: 'bind', source: string, target: string }[]} mounts
+ * @property {string | null} cacheRoot cache root when a state mount is bound
+ * @property {string | null} cacheStateDir owner state directory when bound
  */
 
 /** @param {string} buildId */
 export function buildKitContainerName(buildId) {
   return `ofbk-${buildId.slice(4)}`
+}
+
+/**
+ * Network scope of a per-owner cache worker. Its build network and holder
+ * live as long as the worker, so they are named after the slot container
+ * (`ofbk-<hex>`) rather than any one build.
+ *
+ * @param {string} workerName
+ * @returns {string} a build-id shaped scope accepted by the network helpers
+ */
+export function cacheSlotNetworkScope(workerName) {
+  if (!/^ofbk-[0-9a-f]{24}$/.test(workerName)) {
+    throw new RunnerError('BUILD_SANDBOX_INVALID', 'cache worker name is invalid', {
+      step: 'build',
+    })
+  }
+  return `bld_${workerName.slice(5)}`
 }
 
 /**
@@ -125,18 +156,54 @@ export function validateBuildKitImage(image) {
 
 /**
  * Construct the declarative boundary of the per-build BuildKit daemon. The
- * daemon deliberately has no bind mounts: `buildctl` streams the context,
- * secret files and registry session from the trusted runner side, so even the
- * daemon cannot host-path escape through a mount. Scratch space is bounded
- * tmpfs and disappears with the one-build container.
+ * daemon deliberately has no bind mounts in cache-off mode: `buildctl`
+ * streams the context, secret files and registry session from the trusted
+ * runner side, so even the daemon cannot host-path escape through a mount.
+ * Scratch space is bounded tmpfs and disappears with the one-build
+ * container.
  *
- * @param {{ claim: BuildClaim, image: string, runtime: 'runsc' | null, networkName: string, dnsServers: string[] }} input
+ * In cache mode the daemon is the owner's reusable worker instead: its
+ * state tmpfs is replaced by exactly one bind mount of the owner's state
+ * directory (§4.2, §7.1), created by the cache slot manager from a hex
+ * storage id under the configured cache root. Every other mount stays
+ * forbidden, and `assertBuildKitDaemonSpecIsolated` rejects any other
+ * shape.
+ *
+ * @param {{ claim: BuildClaim, image: string, runtime: 'runsc' | null, networkName: string, dnsServers: string[], cacheStateDir?: string | null, cacheRoot?: string | null, containerName?: string }} input
  * @returns {BuildKitDaemonSpec}
  */
 export function createBuildKitDaemonSpec(input) {
   const limits = input.claim.limits
+  const cacheStateDir = input.cacheStateDir ?? null
+  /** @type {BuildKitDaemonSpec['tmpfs']} */
+  const tmpfs = [
+    { target: '/tmp', sizeMb: 64, mode: '1777' },
+    {
+      target: '/run/user/1000',
+      sizeMb: 16,
+      mode: '0700',
+      uid: BUILDKIT_UID,
+      gid: BUILDKIT_GID,
+    },
+    {
+      target: '/home/user/.local/tmp',
+      sizeMb: 256,
+      mode: '0700',
+      uid: BUILDKIT_UID,
+      gid: BUILDKIT_GID,
+    },
+  ]
+  if (cacheStateDir === null) {
+    tmpfs.push({
+      target: BUILDKIT_STATE_TARGET,
+      sizeMb: limits.diskMb,
+      mode: '0700',
+      uid: BUILDKIT_UID,
+      gid: BUILDKIT_GID,
+    })
+  }
   return {
-    containerName: buildKitContainerName(input.claim.buildId),
+    containerName: input.containerName ?? buildKitContainerName(input.claim.buildId),
     image: validateBuildKitImage(input.image),
     runtime: input.runtime,
     user: BUILDKIT_USER,
@@ -150,37 +217,22 @@ export function createBuildKitDaemonSpec(input) {
       pidsLimit: limits.pidsLimit,
       diskMb: limits.diskMb,
     },
-    tmpfs: [
-      { target: '/tmp', sizeMb: 64, mode: '1777' },
-      {
-        target: '/run/user/1000',
-        sizeMb: 16,
-        mode: '0700',
-        uid: BUILDKIT_UID,
-        gid: BUILDKIT_GID,
-      },
-      {
-        target: '/home/user/.local/tmp',
-        sizeMb: 256,
-        mode: '0700',
-        uid: BUILDKIT_UID,
-        gid: BUILDKIT_GID,
-      },
-      {
-        target: '/home/user/.local/share/buildkit',
-        sizeMb: limits.diskMb,
-        mode: '0700',
-        uid: BUILDKIT_UID,
-        gid: BUILDKIT_GID,
-      },
-    ],
+    tmpfs,
+    mounts:
+      cacheStateDir === null
+        ? []
+        : [{ type: 'bind', source: cacheStateDir, target: BUILDKIT_STATE_TARGET }],
+    cacheRoot: input.cacheRoot ?? null,
+    cacheStateDir,
   }
 }
 
 /**
- * Fail closed if the sandbox shape regresses. This function intentionally
- * checks for any mount at all, not just sensitive paths: the executor design
- * streams inputs through the BuildKit session instead.
+ * Fail closed if the sandbox shape regresses. Cache-off daemons receive no
+ * mounts at all: the executor streams inputs through the BuildKit session
+ * instead. A cache-mode daemon may bind exactly one mount — its owner's
+ * state directory directly under `<cacheRoot>/state/<storage-id>` — and
+ * nothing else, so a host path can never enter through a mount option.
  *
  * @param {BuildKitDaemonSpec & { mounts?: unknown[], env?: Record<string, string> }} spec
  */
@@ -197,7 +249,34 @@ export function assertBuildKitDaemonSpecIsolated(spec) {
     fail('BuildKit daemon must receive public resolvers')
   }
   if (Array.isArray(spec.mounts) && spec.mounts.length > 0) {
-    fail('BuildKit daemon must not receive host mounts')
+    const rejectMounts = () =>
+      fail('BuildKit daemon must not receive host mounts other than its cache state directory')
+    if (spec.mounts.length !== 1) rejectMounts()
+    const mount = /** @type {Record<string, unknown>} */ (spec.mounts[0])
+    if (
+      mount.type !== 'bind' ||
+      mount.target !== BUILDKIT_STATE_TARGET ||
+      typeof mount.source !== 'string' ||
+      mount.source.includes(',') ||
+      mount.readOnly === true
+    ) {
+      rejectMounts()
+    }
+    const source = /** @type {string} */ (mount.source)
+    if (
+      typeof spec.cacheRoot !== 'string' ||
+      spec.cacheRoot.length === 0 ||
+      spec.cacheStateDir !== source ||
+      dirname(resolve(source)) !== resolve(spec.cacheRoot, 'state') ||
+      !CACHE_STORAGE_ID.test(source.split('/').pop() ?? '')
+    ) {
+      rejectMounts()
+    }
+    if (spec.tmpfs.some((entry) => entry.target === BUILDKIT_STATE_TARGET)) {
+      fail('BuildKit daemon cache state mount conflicts with its tmpfs state directory')
+    }
+  } else if (spec.cacheStateDir) {
+    fail('BuildKit daemon cache state directory is not bound as a mount')
   }
   if (spec.env) {
     for (const [key, value] of Object.entries(spec.env)) {
@@ -277,6 +356,11 @@ export function buildKitDaemonRunArguments(spec) {
       `--tmpfs=${mount.target}:rw,nosuid,nodev,size=${mount.sizeMb}m,mode=${mount.mode}` +
         (mount.uid === undefined ? '' : `,uid=${mount.uid},gid=${mount.gid}`)
     )
+  }
+  for (const mount of spec.mounts) {
+    // `assertBuildKitDaemonSpecIsolated` has already proven the source is a
+    // hex storage directory under the cache root with no CSV characters.
+    args.push(`--mount=type=bind,src=${mount.source},dst=${mount.target}`)
   }
   args.push(spec.image)
   return args
@@ -579,6 +663,8 @@ export class BuildKitExecutor {
    *   denyCidrs?: string[],
    *   redactor?: { redact(input: unknown): string, containsRegisteredSecret?(input: unknown): boolean },
    *   clock?: () => number,
+   *   cacheSlots?: import('./cacheSlots.mjs').BuildCacheSlotManager | null,
+   *   runnerCacheKey?: Uint8Array | null,
    * }} [options]
    */
   constructor(options = {}) {
@@ -590,12 +676,32 @@ export class BuildKitExecutor {
     this.hostEnv = options.hostEnv
     this.redactor = options.redactor
     this.clock = options.clock ?? (() => Date.now())
+    this.cacheSlots = options.cacheSlots ?? null
+    this.runnerCacheKey = options.runnerCacheKey ?? null
+    if (this.cacheSlots !== null && this.runnerCacheKey === null) {
+      throw new Error('BuildKitExecutor cache slots require the runner cache key')
+    }
     this.networkImage =
       options.networkImage === undefined || options.networkImage === null
         ? null
         : validateNetworkImage(options.networkImage)
     this.dnsServers = parseDnsServers(options.dnsServers)
     this.denyCidrs = options.denyCidrs ?? []
+  }
+
+  /**
+   * The cache identity for one claim, or null when this build runs uncached
+   * (no slot manager configured, the claim policy is `off`, or the owner
+   * tuple is incomplete). Derivation failures are real claim defects and
+   * fail the build instead of silently widening or narrowing the cache.
+   *
+   * @param {BuildClaim} claim
+   * @returns {import('./cacheIdentity.mjs').DerivedCacheIdentity | null}
+   */
+  cacheIdentityForClaim(claim) {
+    if (this.cacheSlots === null || this.runnerCacheKey === null) return null
+    if (!claimCacheEnabled(claim)) return null
+    return deriveCacheIdentityForClaim(claim, this.runnerCacheKey, this.image)
   }
 
   /** @param {number} deadline */
@@ -702,7 +808,7 @@ export class BuildKitExecutor {
 
   /**
    * @param {string} networkName
-   * @param {string} envDir
+   * @param {string | null} envDir
    * @returns {Promise<boolean>}
    */
   async cleanupNetwork(networkName, envDir) {
@@ -724,8 +830,13 @@ export class BuildKitExecutor {
    * Create the per-build bridge and read back its gateway before the daemon
    * starts. A failed create or inspect leaves no daemon behind.
    *
+   * `scopeId` names the network and holder; it defaults to the build id. A
+   * per-owner cache worker passes its own slot scope instead, because its
+   * network lives as long as the worker, not one build.
+   *
    * @param {{
    *   claim: BuildClaim,
+   *   scopeId?: string,
    *   envDir: string,
    *   signal: AbortSignal,
    *   deadline: number,
@@ -733,8 +844,9 @@ export class BuildKitExecutor {
    * @returns {Promise<{ networkName: string, gatewayAddresses: string[] }>}
    */
   async prepareBuildNetwork(input) {
-    const networkName = buildNetworkName(input.claim.buildId)
-    const holderName = buildNetworkHolderName(input.claim.buildId)
+    const scopeId = input.scopeId ?? input.claim.buildId
+    const networkName = buildNetworkName(scopeId)
+    const holderName = buildNetworkHolderName(scopeId)
 
     // Fixed names reconcile a runner crash between network creation and the
     // cleanup path. Remove the holder before its network.
@@ -786,6 +898,7 @@ export class BuildKitExecutor {
    *
    * @param {{
    *   claim: BuildClaim,
+   *   scopeId?: string,
    *   envDir: string,
    *   signal: AbortSignal,
    *   deadline: number,
@@ -795,7 +908,7 @@ export class BuildKitExecutor {
    * @returns {Promise<string>} holder container name
    */
   async installBuildNetworkPolicy(input) {
-    const holderName = buildNetworkHolderName(input.claim.buildId)
+    const holderName = buildNetworkHolderName(input.scopeId ?? input.claim.buildId)
     const image = await this.resolveNetworkImage(input.deadline, input.envDir, input.signal)
     if (!(await this.cleanupContainer(holderName, input.envDir))) {
       throw new RunnerError(
@@ -1037,6 +1150,28 @@ export class BuildKitExecutor {
   }
 
   /**
+   * Remove a daemon and the build-network resources it runs behind, daemon
+   * first so a stale container cannot keep the network attached.
+   *
+   * @param {string} daemonName
+   * @param {{ networkName: string | null, holderName: string | null }} network
+   * @param {string | null} envDir
+   * @returns {Promise<string[]>} labels of the resources that could not be removed
+   */
+  async removeDaemonResources(daemonName, network, envDir) {
+    /** @type {string[]} */
+    const failures = []
+    if (!(await this.cleanupContainer(daemonName, envDir))) failures.push('buildkit-container')
+    if (network.holderName !== null && !(await this.cleanupContainer(network.holderName, envDir))) {
+      failures.push('build-network-holder')
+    }
+    if (network.networkName !== null && !(await this.cleanupNetwork(network.networkName, envDir))) {
+      failures.push('build-network')
+    }
+    return failures
+  }
+
+  /**
    * Remove one-build daemon containers owned by this runner that no active
    * attempt owns. Startup passes an empty active set: a freshly started runner
    * process cannot legitimately own any pre-existing daemon. Docker label
@@ -1106,8 +1241,13 @@ export class BuildKitExecutor {
   }
 
   /**
-   * Execute one claim in a fresh rootless BuildKit daemon. All daemon and
-   * secret/auth cleanup is unconditional, including timeout and cancellation.
+   * Execute one claim in a rootless BuildKit daemon. Cache-off claims get a
+   * fresh per-build daemon with tmpfs state, removed unconditionally after
+   * the build. Cache-enabled claims instead acquire the owner's worker
+   * slot (§4.2): the daemon is started once per owner and cache identity,
+   * reused across builds, and stopped by the slot manager after its idle
+   * timeout — releasing the slot never removes the container. Secret/auth
+   * cleanup is unconditional on every path in both modes.
    *
    * @param {BuildExecutorInput} input
    * @returns {Promise<BuildSuccess>}
@@ -1129,17 +1269,23 @@ export class BuildKitExecutor {
     const secretDir = join(workspace.rootDir, 'build-secrets')
     const authDir = join(workspace.rootDir, 'registry-auth')
     const metadataFile = join(workspace.artifactDir, 'buildkit-metadata.json')
-    const containerName = buildKitContainerName(claim.buildId)
+    const cacheIdentity = this.cacheIdentityForClaim(claim)
+    const containerName =
+      cacheIdentity === null
+        ? buildKitContainerName(claim.buildId)
+        : buildCacheSlotContainerName(cacheIdentity.owner, cacheIdentity.storageId)
     const imageName = `${claim.push.registry}/${claim.push.repository}:${claim.push.tag}`
 
     /** @type {BuildSuccess | null} */
     let success = null
     /** @type {unknown} */
     let primaryError = null
-    /** @type {{ networkName: string, holderName: string | null } | null} */
+    /** @type {{ networkName: string | null, holderName: string | null } | null} */
     let buildNetwork = null
     /** @type {string[]} */
     const cleanupFailures = []
+    /** @type {import('./cacheSlots.mjs').BuildCacheSlotHandle | null} */
+    let slotHandle = null
 
     try {
       input.assertActive('build')
@@ -1167,70 +1313,174 @@ export class BuildKitExecutor {
 
       const runtime = await this.detectRuntime(deadline, authDir, signal)
       const clientEnv = buildkitClientEnvironment(this.hostEnv ?? process.env, authDir)
-      await this.ensureRootlessImage(deadline, authDir, signal)
+      let daemonContainerName = containerName
 
-      // Fixed-name reconciliation covers a runner crash between daemon creation
-      // and cleanup. Remove the daemon before its holder and network so a stale
-      // container cannot keep the network attached.
-      const daemonName = buildKitContainerName(claim.buildId)
-      if (!(await this.cleanupContainer(daemonName, authDir))) {
-        throw new RunnerError(
-          'BUILD_INFRASTRUCTURE_FAILED',
-          'stale BuildKit container could not be removed before the build',
-          { step: 'build' }
-        )
-      }
+      /**
+       * Start one daemon behind its own policed build network: verify the
+       * rootless image, reconcile a stale daemon under the fixed name (a
+       * runner crash between creation and cleanup), create the network,
+       * `docker run` the exact hardened argv, then install and verify the
+       * egress policy. Each resource is recorded in `created` as soon as it
+       * exists so the caller can remove it. Shared by the per-build and
+       * per-owner worker paths.
+       *
+       * @param {{ containerName: string, scopeId: string, cacheStateDir?: string | null, cacheRoot?: string | null }} target
+       * @param {{ networkName: string | null, holderName: string | null }} created
+       * @returns {Promise<void>}
+       */
+      const startDaemon = async (target, created) => {
+        await this.ensureRootlessImage(deadline, authDir, signal)
 
-      const prepared = await this.prepareBuildNetwork({
-        claim,
-        envDir: authDir,
-        signal,
-        deadline,
-      })
-      buildNetwork = { networkName: prepared.networkName, holderName: null }
+        // Remove the daemon before its holder and network so a stale
+        // container cannot keep the network attached.
+        if (!(await this.cleanupContainer(target.containerName, authDir))) {
+          throw new RunnerError(
+            'BUILD_INFRASTRUCTURE_FAILED',
+            'stale BuildKit container could not be removed before the build',
+            { step: 'build' }
+          )
+        }
 
-      const runtimeSpec = createBuildKitDaemonSpec({
-        claim,
-        image: this.image,
-        runtime,
-        networkName: prepared.networkName,
-        dnsServers: this.dnsServers,
-      })
-      const runArgs = buildKitDaemonRunArguments(runtimeSpec)
-      this.assertNoRegisteredSecretInProcessInterface(runArgs, clientEnv)
+        const prepared = await this.prepareBuildNetwork({
+          claim,
+          scopeId: target.scopeId,
+          envDir: authDir,
+          signal,
+          deadline,
+        })
+        created.networkName = prepared.networkName
 
-      input.assertActive('build')
-      let started
-      try {
-        started = await this.runDocker(
-          runArgs,
-          Math.min(15_000, this.remainingMs(deadline)),
-          authDir,
-          signal
-        )
-      } catch (cause) {
-        throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', 'BuildKit container start failed', {
-          cause,
-          step: 'build',
+        const spec = createBuildKitDaemonSpec({
+          claim,
+          image: this.image,
+          runtime,
+          networkName: prepared.networkName,
+          dnsServers: this.dnsServers,
+          cacheStateDir: target.cacheStateDir ?? null,
+          cacheRoot: target.cacheRoot ?? null,
+          containerName: target.containerName,
+        })
+        const runArgs = buildKitDaemonRunArguments(spec)
+        this.assertNoRegisteredSecretInProcessInterface(runArgs, clientEnv)
+
+        input.assertActive('build')
+        let started
+        try {
+          started = await this.runDocker(
+            runArgs,
+            Math.min(15_000, this.remainingMs(deadline)),
+            authDir,
+            signal
+          )
+        } catch (cause) {
+          throw new RunnerError('BUILD_INFRASTRUCTURE_FAILED', 'BuildKit container start failed', {
+            cause,
+            step: 'build',
+          })
+        }
+        this.assertInfrastructureOutcome(started, 'BuildKit container start')
+
+        created.holderName = await this.installBuildNetworkPolicy({
+          claim,
+          scopeId: target.scopeId,
+          envDir: authDir,
+          signal,
+          deadline,
+          daemonName: spec.containerName,
+          gatewayAddresses: prepared.gatewayAddresses,
         })
       }
-      this.assertInfrastructureOutcome(started, 'BuildKit container start')
 
-      buildNetwork.holderName = await this.installBuildNetworkPolicy({
-        claim,
-        envDir: authDir,
-        signal,
-        deadline,
-        daemonName: runtimeSpec.containerName,
-        gatewayAddresses: prepared.gatewayAddresses,
-      })
+      if (cacheIdentity !== null && this.cacheSlots !== null) {
+        // Every input that changes the daemon argv restarts the slot worker
+        // instead of reusing a container started with different bounds.
+        const workerKey = JSON.stringify({
+          image: this.image,
+          runtime,
+          user: BUILDKIT_USER,
+          resources: {
+            cpus: claim.limits.cpus,
+            memory: claim.limits.memory,
+            pidsLimit: claim.limits.pidsLimit,
+            diskMb: claim.limits.diskMb,
+          },
+        })
+        const acquiredHandle = await this.cacheSlots.acquire({
+          owner: cacheIdentity.owner,
+          storageId: cacheIdentity.storageId,
+          buildId: claim.buildId,
+          deploymentId: claim.deploymentId,
+          metadata: cacheIdentity.metadata,
+          workerKey,
+          signal,
+          startWorker: async (context) => {
+            const workerName = buildCacheSlotContainerName(context.owner, context.storageId)
+            /** @type {{ networkName: string | null, holderName: string | null }} */
+            const created = { networkName: null, holderName: null }
+            try {
+              await startDaemon(
+                {
+                  containerName: workerName,
+                  scopeId: cacheSlotNetworkScope(workerName),
+                  cacheStateDir: context.stateDir,
+                  cacheRoot: context.cacheRoot,
+                },
+                created
+              )
+            } catch (error) {
+              // The slot never records a worker whose start failed, so this
+              // build owns the half-started resources and removes them.
+              await this.removeDaemonResources(workerName, created, authDir)
+              throw error
+            }
+            return { containerName: workerName }
+          },
+          stopWorker: async (context) => {
+            const workerName = buildCacheSlotContainerName(context.owner, context.storageId)
+            const scopeId = cacheSlotNetworkScope(workerName)
+            // Removal needs no registry credentials; a throwaway Docker
+            // config directory keeps the host's config out of the call.
+            const envDir = await mkdtemp(join(tmpdir(), 'openflare-buildkit-stop-'))
+            let failures
+            try {
+              failures = await this.removeDaemonResources(
+                workerName,
+                {
+                  networkName: buildNetworkName(scopeId),
+                  holderName: buildNetworkHolderName(scopeId),
+                },
+                envDir
+              )
+            } finally {
+              await rm(envDir, { recursive: true, force: true }).catch(() => {})
+            }
+            if (failures.length > 0) {
+              throw new RunnerError(
+                'BUILD_INFRASTRUCTURE_FAILED',
+                `cache BuildKit worker could not be stopped: ${failures.join(', ')}`,
+                { step: 'build' }
+              )
+            }
+          },
+        })
+        slotHandle = acquiredHandle
+        daemonContainerName = containerName
+        input.registerCacheLeaseRenewal?.(() => acquiredHandle.renewLease())
+      } else {
+        buildNetwork = { networkName: null, holderName: null }
+        await startDaemon(
+          { containerName, scopeId: claim.buildId, cacheStateDir: null, cacheRoot: null },
+          buildNetwork
+        )
+        daemonContainerName = containerName
+      }
 
       const shared = {
         claim,
         repoDir: workspace.repoDir,
         dockerfileDir,
         dockerfilePath,
-        containerName: runtimeSpec.containerName,
+        containerName: daemonContainerName,
         secretFiles,
       }
       const buildArgs = buildctlBuildArguments({
@@ -1313,20 +1563,31 @@ export class BuildKitExecutor {
       }
     }
 
-    if (!(await this.cleanupContainer(containerName, authDir))) {
-      cleanupFailures.push('buildkit-container')
-    }
-    if (buildNetwork !== null) {
-      if (
-        buildNetwork.holderName !== null &&
-        !(await this.cleanupContainer(buildNetwork.holderName, authDir))
-      ) {
-        cleanupFailures.push('build-network-holder')
+    if (slotHandle !== null) {
+      // Release, never remove: the slot worker stays running for the next
+      // build of this owner until the idle timeout stops it. The state
+      // directory and metadata stay on disk either way.
+      input.registerCacheLeaseRenewal?.(null)
+      try {
+        await slotHandle.release()
+      } catch {
+        cleanupFailures.push('cache-slot')
       }
-      if (!(await this.cleanupNetwork(buildNetwork.networkName, authDir))) {
-        cleanupFailures.push('build-network')
-      }
+    } else if (cacheIdentity === null) {
+      // Cache-off builds remove their per-build daemon and build network
+      // unconditionally, including a failure before the daemon started.
+      cleanupFailures.push(
+        ...(await this.removeDaemonResources(
+          containerName,
+          buildNetwork ?? { networkName: null, holderName: null },
+          authDir
+        ))
+      )
     }
+    // A cache build that failed before its slot was acquired removes
+    // nothing here: `containerName` is the owner's shared slot worker, which
+    // may be live and still referenced by the slot for the next build. A
+    // worker that failed mid-start was already removed by `startWorker`.
     for (const [directory, label] of [
       [secretDir, 'secret-files'],
       [authDir, 'registry-auth'],

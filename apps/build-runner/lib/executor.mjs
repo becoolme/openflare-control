@@ -14,6 +14,10 @@ import { RunnerError } from 'openflare-runner-core'
  * @property {(stage: 'prepare' | 'build' | 'push', output: StageOutput) => Promise<void>} recordOutput
  * @property {(state: 'PUSHING', patch?: { step?: string, message?: string | null }) => Promise<void>} enterPhase
  * @property {(step: string) => void} assertActive
+ * @property {(renewal: (() => Promise<boolean>) | null) => void} [registerCacheLeaseRenewal]
+ *   Registers the function the runner calls after every successful plane
+ *   heartbeat to renew a cache protection lease (§8.4), or null to clear
+ *   it. Optional: executors without a cache never register anything.
  * @property {{ directory: string, filename: string }} [dockerfile] local directory and relative filename the builder reads
  */
 

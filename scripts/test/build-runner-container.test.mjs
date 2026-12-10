@@ -5,13 +5,23 @@
 // supervisor image never bakes in a Docker socket or build secrets.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const repoRoot = join(root, '..')
 const runner = readFileSync(join(root, '../apps/build-runner/Dockerfile'), 'utf8')
 
 test('build-runner image has node, the shared core and the pinned builder clients', () => {
@@ -22,8 +32,9 @@ test('build-runner image has node, the shared core and the pinned builder client
     'FROM ${DOCKER_IMAGE} AS dockercli',
     'FROM ${BUILDKIT_IMAGE} AS buildkit',
     'COPY packages/runner-core/package.json packages/runner-core/',
+    'COPY packages/build-cache/package.json packages/build-cache/',
     'COPY packages/app-build/package.json packages/app-build/',
-    'RUN pnpm --filter openflare-app-build build',
+    'RUN pnpm --filter openflare-build-cache build && pnpm --filter openflare-app-build build',
     'RUN pnpm --filter openflare-build-runner deploy --prod /deploy',
     'COPY --from=runner-deps /deploy/node_modules ./node_modules',
     'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
@@ -102,6 +113,23 @@ test('build-runner runtime import graph resolves every workspace module', () => 
       join(layout, 'node_modules/openflare-runner-core/src'),
       { recursive: true }
     )
+    // The build-cache policy package ships compiled output; build it once
+    // when a previous typecheck has not left a dist directory behind.
+    const buildCacheDist = join(root, '../packages/build-cache/dist')
+    if (!existsSync(join(buildCacheDist, 'index.js'))) {
+      execFileSync('pnpm', ['--filter', 'openflare-build-cache', 'run', 'build'], {
+        cwd: repoRoot,
+        stdio: 'ignore',
+      })
+    }
+    mkdirSync(join(layout, 'node_modules/openflare-build-cache'), { recursive: true })
+    cpSync(
+      join(root, '../packages/build-cache/package.json'),
+      join(layout, 'node_modules/openflare-build-cache/package.json')
+    )
+    cpSync(buildCacheDist, join(layout, 'node_modules/openflare-build-cache/dist'), {
+      recursive: true,
+    })
     cpSync(
       join(root, '../packages/app-build/package.json'),
       join(layout, 'node_modules/openflare-app-build/package.json')

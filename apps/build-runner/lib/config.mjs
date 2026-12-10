@@ -15,6 +15,10 @@ import { envSecret } from './secrets.mjs'
  * @property {number} planeTimeoutMs
  * @property {number} shutdownGraceMs
  * @property {string} workspaceRoot
+ * @property {string} cacheRoot
+ * @property {'off' | 'per-project'} cacheMode
+ * @property {number} cacheWorkerIdleMs
+ * @property {number} cacheLeaseMs
  * @property {string | null} [networkImage]
  * @property {string[]} [dnsServers]
  * @property {string[]} [denyCidrs]
@@ -62,6 +66,29 @@ function validRunnerId(value) {
   return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value)
 }
 
+/**
+ * The cache root becomes part of a Docker bind-mount CSV value, so commas
+ * are refused for the same reason as in the workspace root. The two roots
+ * must also stay disjoint: the workspace sweep removes stale build
+ * directories, and the cache sweep must never see workspace files (or the
+ * other way round after a misconfigured mount).
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+function validateCacheRoot(value) {
+  const absolute = isAbsolute(value) ? value : resolve(value)
+  if (hasControlCharacters(absolute) || absolute.includes(',')) {
+    throw new Error('BUILD_CACHE_ROOT must not contain control characters or commas')
+  }
+  for (const forbidden of ['/opt/openflare', '/var/lib/openflare', '/var/run/docker.sock']) {
+    if (absolute === forbidden || absolute.startsWith(`${forbidden}/`)) {
+      throw new Error(`BUILD_CACHE_ROOT must not be inside ${forbidden}`)
+    }
+  }
+  return absolute
+}
+
 /** @param {string} value */
 function validateWorkspaceRoot(value) {
   const absolute = isAbsolute(value) ? value : resolve(value)
@@ -101,6 +128,25 @@ export function loadConfig(env = process.env) {
 
   const runnerId = env.BUILD_RUNNER_ID ?? defaultRunnerId()
   if (!validRunnerId(runnerId)) throw new Error('BUILD_RUNNER_ID has an invalid shape')
+
+  const workspaceRoot = validateWorkspaceRoot(
+    env.BUILD_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-build-runner-${process.pid}`)
+  )
+  const cacheRoot = validateCacheRoot(
+    env.BUILD_CACHE_ROOT ?? join(tmpdir(), 'openflare-build-cache')
+  )
+  if (
+    cacheRoot === workspaceRoot ||
+    cacheRoot.startsWith(`${workspaceRoot}/`) ||
+    workspaceRoot.startsWith(`${cacheRoot}/`)
+  ) {
+    throw new Error('BUILD_CACHE_ROOT must not overlap BUILD_RUNNER_WORKSPACE_ROOT')
+  }
+
+  const cacheModeRaw = env.BUILD_CACHE_MODE ?? 'off'
+  if (cacheModeRaw !== 'off' && cacheModeRaw !== 'per-project') {
+    throw new Error('BUILD_CACHE_MODE must be "off" or "per-project"')
+  }
 
   return {
     planeUrl,
@@ -146,8 +192,27 @@ export function loadConfig(env = process.env) {
       0,
       300_000
     ),
-    workspaceRoot: validateWorkspaceRoot(
-      env.BUILD_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-build-runner-${process.pid}`)
+    workspaceRoot,
+    cacheRoot,
+    cacheMode: cacheModeRaw,
+    // Stop an idle per-owner worker without deleting its state (§4.2). The
+    // bounds mirror the build-cache policy configuration (§8.1).
+    cacheWorkerIdleMs: integerInRange(
+      env.BUILD_CACHE_WORKER_IDLE_MS,
+      'BUILD_CACHE_WORKER_IDLE_MS',
+      600_000,
+      1_000,
+      86_400_000
+    ),
+    // Protection-lease lifetime for attached caches (§8.4). The lease is
+    // renewed on every plane heartbeat, so this only bounds how long a
+    // crashed runner's lease survives before the sweep may clear it.
+    cacheLeaseMs: integerInRange(
+      env.BUILD_CACHE_LEASE_TTL_MS,
+      'BUILD_CACHE_LEASE_TTL_MS',
+      120_000,
+      5_000,
+      3_600_000
     ),
     // The network holder is the runner's own image by default so it carries
     // the pinned nftables userspace. An operator can name an explicit

@@ -32,10 +32,16 @@ import { hasControlCharacters, RunnerError } from 'openflare-runner-core'
  * @property {'PREPARING'} status
  * @property {string} deploymentId
  * @property {string} teamId
+ * @property {string | null} projectId
+ * @property {string | null} environmentId
  * @property {string} cellId
+ * @property {string | null} containerId
  * @property {string} containerName
  * @property {string} strategy
  * @property {string} strategyVersion
+ * @property {string | null} templateId
+ * @property {{ mode: 'off' | 'per-project' }} cachePolicy
+ * @property {{ teamId: string, projectId: string, environmentId: string, containerId: string }[]} protectedOwners
  * @property {'auto' | 'dockerfile' | 'generated'} strategyPreference
  * @property {import('openflare-app-build').AppBuildOverrides} overrides
  * @property {{ sha256: string, bytes: number, expiresAt: string }} context
@@ -267,6 +273,93 @@ function validateBuildArgs(value) {
 }
 
 /**
+ * One cache-owner identifier part (§4.1 of the build-cache design). Missing
+ * and empty values mean "no complete owner", which the cache layer treats
+ * as cache-off; a present value of the wrong shape is a malformed claim.
+ *
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+function cacheOwnerPart(value) {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string' || !PRINTABLE_ID.test(value)) {
+    throw new RunnerError('PLANE_JOB_INVALID', 'build cache owner has an invalid shape', {
+      step: 'claim',
+    })
+  }
+  return value
+}
+
+/**
+ * Normalize the recorded cache policy. Anything missing or malformed reads
+ * as `off` (build-cache design §12): caching is an optimization and must
+ * never break a build or silently widen when the plane regresses.
+ *
+ * @param {unknown} value
+ * @returns {{ mode: 'off' | 'per-project' }}
+ */
+function normalizeCachePolicy(value) {
+  if (isRecord(value) && value.mode === 'per-project') return { mode: 'per-project' }
+  return { mode: 'off' }
+}
+
+/**
+ * Normalize the bounded queued-owner snapshot (§8.4). Incomplete entries
+ * are dropped, duplicates collapse, and the result is sorted and capped at
+ * 256 owners. Entries carry identifier fields only, copied one by one, so
+ * no claim value outside the owner tuple can ride along.
+ *
+ * @param {unknown} value
+ * @returns {{ teamId: string, projectId: string, environmentId: string, containerId: string }[]}
+ */
+function normalizeProtectedOwners(value) {
+  if (!Array.isArray(value)) return []
+  /** @type {Map<string, { teamId: string, projectId: string, environmentId: string, containerId: string }>} */
+  const seen = new Map()
+  for (const entry of value) {
+    if (!isRecord(entry)) continue
+    /** @type {{ teamId: string | null, projectId: string | null, environmentId: string | null, containerId: string | null }} */
+    let owner
+    try {
+      owner = {
+        teamId: cacheOwnerPart(entry.teamId),
+        projectId: cacheOwnerPart(entry.projectId),
+        environmentId: cacheOwnerPart(entry.environmentId),
+        containerId: cacheOwnerPart(entry.containerId),
+      }
+    } catch {
+      continue
+    }
+    if (!owner.teamId || !owner.projectId || !owner.environmentId || !owner.containerId) continue
+    const key = JSON.stringify([
+      owner.teamId,
+      owner.projectId,
+      owner.environmentId,
+      owner.containerId,
+    ])
+    if (!seen.has(key)) {
+      seen.set(
+        key,
+        /** @type {{ teamId: string, projectId: string, environmentId: string, containerId: string }} */ (
+          owner
+        )
+      )
+    }
+  }
+  const fields = ['teamId', 'projectId', 'environmentId', 'containerId']
+  return [...seen.values()]
+    .sort((left, right) => {
+      for (const field of fields) {
+        const a = left[/** @type {'teamId'} */ (field)]
+        const b = right[/** @type {'teamId'} */ (field)]
+        if (a !== b) return a < b ? -1 : 1
+      }
+      return 0
+    })
+    .slice(0, 256)
+}
+
+/**
  * The requested strategy. Older plane payloads omit `strategyPreference`; the
  * stored `strategy` is the preference until a runner resolves it, so fall back
  * to that while keeping an unknown legacy value on `auto`.
@@ -366,10 +459,25 @@ export function validateBuildClaim(input, expectedRunnerId) {
   if (typeof containerName !== 'string' || !CONTAINER_NAME.test(containerName)) throw invalid()
   if (input.status !== 'PREPARING') throw invalid('claimed image build is not PREPARING')
 
+  // Build-cache owner fields (§4.1): nullable for legacy containers. Any
+  // null part makes the build cache-off downstream; the runner must never
+  // invent the missing identifier.
+  const projectId = cacheOwnerPart(input.projectId)
+  const environmentId = cacheOwnerPart(input.environmentId)
+  const containerId = cacheOwnerPart(input.containerId)
+
   const strategy = input.strategy
   const strategyVersion = input.strategyVersion
   if (typeof strategy !== 'string' || !STRATEGY.test(strategy)) throw invalid()
   if (typeof strategyVersion !== 'string' || !STRATEGY.test(strategyVersion)) throw invalid()
+  /** @type {string | null} */
+  let templateId = null
+  if (input.templateId !== undefined && input.templateId !== null) {
+    if (typeof input.templateId !== 'string' || !PRINTABLE_ID.test(input.templateId)) {
+      throw invalid()
+    }
+    templateId = input.templateId
+  }
   const strategyPreference = validateStrategyPreference(input.strategyPreference, strategy)
   const overrides = validateOverrides(input.overrides)
 
@@ -426,10 +534,16 @@ export function validateBuildClaim(input, expectedRunnerId) {
     status: 'PREPARING',
     deploymentId,
     teamId,
+    projectId,
+    environmentId,
     cellId,
+    containerId,
     containerName,
     strategy,
     strategyVersion,
+    templateId,
+    cachePolicy: normalizeCachePolicy(input.cachePolicy),
+    protectedOwners: normalizeProtectedOwners(input.protectedOwners),
     strategyPreference,
     overrides,
     context: {
