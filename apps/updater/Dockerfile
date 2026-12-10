@@ -4,7 +4,7 @@
 # supplies the runtime. Both base images are digest-pinned.
 FROM docker:27.5.1-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c AS dockercli
 
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4
 ARG OPENFLARE_VERSION=dev
 ARG OPENFLARE_REVISION=dev
 ARG OPENFLARE_CONTRACT_REV=dev
