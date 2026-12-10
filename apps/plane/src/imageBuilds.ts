@@ -986,12 +986,17 @@ interface ImageBuildClaimCandidate {
  * credential provider can be called before the transaction takes the team
  * quota lock or a build row lock.
  */
+// Runs outside any transaction, so the row lock is released when the
+// statement ends. SKIP LOCKED still passes over a build another runner is
+// claiming right now, so concurrent runners pick different candidates instead
+// of racing for the oldest one.
 async function scanImageBuildClaimCandidate(pool: Pool): Promise<ImageBuildClaimCandidate | null> {
   const selected = await pool.query(
     `select b.build_id, b.deployment_id, b.team_id, b.cell_id, b.container_id,
             b.attempt_count, c.name as container_name
        ${runnableImageBuildsSql(false)}
-      limit 1`,
+      limit 1
+      for update of b skip locked`,
     [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY]
   )
   const row = selected.rows[0] as SqlRow | undefined
@@ -1014,6 +1019,7 @@ export const BUILD_ARG_SECRET_COLLISION_CODE = 'OF_BUILD_ARG_SECRET_COLLISION'
 export const BUILD_ARG_SECRET_COLLISION_MESSAGE =
   'A build argument now shares its name with a sealed build secret; rename one and redeploy'
 const SKIPPED_UNREADABLE = Symbol('skipped-unclaimable-build')
+const CLAIM_RACED = Symbol('claim-candidate-taken')
 const CLAIM_MAX_UNREADABLE_SKIPS = 8
 
 /**
@@ -1049,7 +1055,7 @@ export async function claimNextImageBuild(
   // terminal metrics are emitted only after that transaction commits.
   const execute = async (
     terminal: TerminalCollector
-  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> => {
+  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE | typeof CLAIM_RACED> => {
     // Requeue or fail expired leases before the unlocked scan, so a freshly
     // expired attempt is visible to the candidate query. The claim transaction
     // repeats this under its locks; the second pass is a no-op.
@@ -1098,10 +1104,10 @@ export async function claimNextImageBuild(
         [IMAGE_BUILD_MAX_ATTEMPTS, DEFAULT_BUILD_CONCURRENCY, candidate.teamId, candidate.buildId]
       )
       const row = selected.rows[0] as SqlRow | undefined
-      // The build was claimed, requeued, or deleted after the unlocked scan.
-      // Do not lease it with credentials minted for a different attempt;
-      // the runner's next claim re-derives them.
-      if (!row || Number(row.attempt_count) + 1 !== candidate.attempt) return null
+      // The build was claimed, requeued, or deleted after the scan. Do not
+      // lease it with credentials minted for a different attempt; scan again
+      // so another runnable build can still be claimed by this runner.
+      if (!row || Number(row.attempt_count) + 1 !== candidate.attempt) return CLAIM_RACED
 
       // Decrypt the app's sealed build environment for this claim only. The
       // values live on the container row (never the job row) and travel in
@@ -1264,13 +1270,14 @@ export async function claimNextImageBuild(
   }
   try {
     // A build failed at claim (unreadable sealed environment or a build
-    // argument colliding with a secret) commits on its own,
-    // then the scan continues so the next runnable build is still claimed.
+    // argument colliding with a secret) commits on its own, and a candidate
+    // taken by another runner after the scan is passed over; either way the
+    // scan continues so the next runnable build is still claimed.
     for (let skipped = 0; skipped < CLAIM_MAX_UNREADABLE_SKIPS; skipped++) {
       const terminal: TerminalCollector = []
       const claim = await execute(terminal)
       emitImageBuildTerminals(options.metrics, terminal)
-      if (claim !== SKIPPED_UNREADABLE) return claim
+      if (claim !== SKIPPED_UNREADABLE && claim !== CLAIM_RACED) return claim
     }
     return null
   } catch (error) {
