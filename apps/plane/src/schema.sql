@@ -2297,7 +2297,9 @@ create table if not exists plane_build_stage_logs (
 -- Tighten the first-release 4 MiB combined-output prototype to the design
 -- invariant: 2 MiB total per (build, attempt, stage). The original inline
 -- constraint was auto-named, so drop that exact auto name on existing planes
--- before converging on the explicit constraint name.
+-- before converging on the explicit constraint name. Add the new constraint
+-- as NOT VALID: it still checks every new row, but a legacy row above the cap
+-- cannot block schema apply on boot.
 alter table plane_build_stage_logs drop constraint if exists plane_build_stage_logs_check;
 do $$
 begin
@@ -2305,7 +2307,7 @@ begin
     select 1 from pg_constraint where conname = 'plane_build_stage_logs_output_bytes'
   ) then
     alter table plane_build_stage_logs add constraint plane_build_stage_logs_output_bytes
-      check (octet_length(stdout) + octet_length(stderr) <= 2097152);
+      check (octet_length(stdout) + octet_length(stderr) <= 2097152) not valid;
   end if;
 end
 $$;

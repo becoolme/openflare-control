@@ -404,4 +404,83 @@ describe('standalone container domains', () => {
     expect(api).toHaveBeenCalledWith(`${PATH}/domains/api.example.com/verify`, { method: 'POST' })
     expect(refresh).toHaveBeenCalled()
   })
+
+  it('offers one-click Domain Connect setup for a pending domain', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/domains`) {
+        return {
+          domains: [
+            {
+              hostname: 'api.example.com',
+              portName: 'http',
+              status: 'PENDING',
+              kind: 'CUSTOM',
+              verification: { name: '_openflare.api.example.com', value: 'tok-123' },
+            },
+          ],
+        }
+      }
+      if (path === `${PATH}/domains/api.example.com/domain-connect`) {
+        return {
+          supported: true,
+          providerName: 'Provider DNS',
+          applyUrl: 'https://connect.provider.test/apply?domain=example.com',
+        }
+      }
+      throw new Error(`unexpected api path ${path}`)
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(`${PATH}/domains/api.example.com/domain-connect`)
+    const link = w.get('a.dc-link')
+    expect(link.attributes('href')).toBe('https://connect.provider.test/apply?domain=example.com')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.text()).toContain('Set up DNS automatically')
+    expect(link.text()).toContain('Provider DNS')
+    const txt = w.get('[data-verification="api.example.com"]')
+    expect(txt.text()).toContain('manual records below remain available')
+    expect(txt.text()).toContain('tok-123')
+  })
+
+  it('shows the manual fallback note when Domain Connect is unavailable', async () => {
+    current = planeContainer({
+      spec: {
+        image: 'ghcr.io/acme/api:1',
+        ports: [{ name: 'http', containerPort: 8080 }],
+        instanceSize: { vcpuMicros: 250_000, memoryMib: 512, diskMb: 2000 },
+      },
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/domains`) {
+        return {
+          domains: [
+            {
+              hostname: 'api.example.com',
+              portName: 'http',
+              status: 'PENDING',
+              kind: 'CUSTOM',
+              verification: { name: '_openflare.api.example.com', value: 'tok-123' },
+            },
+          ],
+        }
+      }
+      if (path === `${PATH}/domains/api.example.com/domain-connect`) {
+        return { supported: false, reason: 'no_domain_connect' }
+      }
+      throw new Error(`unexpected api path ${path}`)
+    })
+    const w = mountPage(DomainsPage)
+    await flushPromises()
+    expect(w.find('a.dc-link').exists()).toBe(false)
+    expect(w.get('[data-verification="api.example.com"]').text()).toContain(
+      'does not offer one-click setup'
+    )
+  })
 })

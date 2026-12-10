@@ -22,6 +22,8 @@ test('build-runner image has node, the shared core and the pinned builder client
     'FROM ${DOCKER_IMAGE} AS dockercli',
     'FROM ${BUILDKIT_IMAGE} AS buildkit',
     'COPY packages/runner-core/package.json packages/runner-core/',
+    'COPY packages/app-build/package.json packages/app-build/',
+    'RUN pnpm --filter openflare-app-build build',
     'RUN pnpm --filter openflare-build-runner deploy --prod /deploy',
     'COPY --from=runner-deps /deploy/node_modules ./node_modules',
     'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
@@ -87,6 +89,7 @@ test('build-runner runtime import graph resolves every workspace module', () => 
   const layout = mkdtempSync(join(tmpdir(), 'build-runner-image-layout-'))
   try {
     mkdirSync(join(layout, 'node_modules/openflare-runner-core'), { recursive: true })
+    mkdirSync(join(layout, 'node_modules/openflare-app-build'), { recursive: true })
     cpSync(join(root, '../apps/build-runner/package.json'), join(layout, 'package.json'))
     cpSync(join(root, '../apps/build-runner/server.mjs'), join(layout, 'server.mjs'))
     cpSync(join(root, '../apps/build-runner/lib'), join(layout, 'lib'), { recursive: true })
@@ -97,6 +100,15 @@ test('build-runner runtime import graph resolves every workspace module', () => 
     cpSync(
       join(root, '../packages/runner-core/src'),
       join(layout, 'node_modules/openflare-runner-core/src'),
+      { recursive: true }
+    )
+    cpSync(
+      join(root, '../packages/app-build/package.json'),
+      join(layout, 'node_modules/openflare-app-build/package.json')
+    )
+    cpSync(
+      join(root, '../packages/app-build/dist'),
+      join(layout, 'node_modules/openflare-app-build/dist'),
       { recursive: true }
     )
 

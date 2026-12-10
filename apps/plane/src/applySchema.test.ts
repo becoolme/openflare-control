@@ -40,6 +40,58 @@ maybe('applySchema', () => {
     expect(leaseIndex.rowCount).toBe(1)
   })
 
+  it('adds the stage-log size constraint without validating legacy rows', async () => {
+    // A pre-constraint row above the 2 MiB cap must not block boot: the
+    // constraint is added NOT VALID, so apply still succeeds and only new rows
+    // are checked. The foreign key is dropped around the fixture insert
+    // because no real build exists for the oversized legacy row.
+    const legacyBuild = `bld_${'0'.repeat(24)}`
+    const client = await pool.connect()
+    let foreignKey: string | undefined
+    try {
+      await client.query('begin')
+      const fk = await client.query(
+        `select conname from pg_constraint
+          where conrelid='plane_build_stage_logs'::regclass and contype='f'`
+      )
+      foreignKey = fk.rows[0]?.conname as string | undefined
+      if (foreignKey) {
+        await client.query(`alter table plane_build_stage_logs drop constraint "${foreignKey}"`)
+      }
+      await client.query(
+        'alter table plane_build_stage_logs drop constraint if exists plane_build_stage_logs_output_bytes'
+      )
+      await client.query(
+        `insert into plane_build_stage_logs(build_id,attempt,stage,stdout,stderr,truncated)
+         values ($1,1,'build',repeat('x',2097153),'',false)`,
+        [legacyBuild]
+      )
+      await client.query('commit')
+    } catch (error) {
+      await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+    try {
+      await applySchema(pool)
+      const constraint = await pool.query(
+        `select convalidated, pg_get_constraintdef(oid) as definition
+           from pg_constraint where conname='plane_build_stage_logs_output_bytes'`
+      )
+      expect(constraint.rows[0]?.convalidated).toBe(false)
+      expect(constraint.rows[0]?.definition).toContain('2097152')
+    } finally {
+      await pool.query('delete from plane_build_stage_logs where build_id=$1', [legacyBuild])
+      if (foreignKey) {
+        await pool.query(
+          `alter table plane_build_stage_logs add constraint "${foreignKey}"
+             foreign key (build_id) references plane_image_builds(build_id) on delete cascade`
+        )
+      }
+    }
+  })
+
   it('deduplicates legacy cli auth codes before enforcing one per challenge', async () => {
     // Before the unique index, concurrent approvals could store two codes for
     // one PKCE challenge. Simulate such a database and prove that boot keeps

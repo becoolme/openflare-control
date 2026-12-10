@@ -11,6 +11,7 @@ import {
   buildKitContainerName,
   buildKitDaemonRunArguments,
   createBuildKitDaemonSpec,
+  parseBuildKitDaemonList,
   DEFAULT_BUILDKIT_IMAGE,
   EFFECTIVE_DOCKERFILE_BYTES,
   hasRunscRuntime,
@@ -82,6 +83,7 @@ function fakeProcesses(override) {
       if (args[0] === 'image') return processResult({ stdout: `${ROOTLESS_CONFIG}\n` })
       if (args[0] === 'info') return processResult({ stdout: '{}\n' })
       if (args[0] === 'inspect') return processResult({ stdout: `sha256:${'a'.repeat(64)}\n` })
+      if (args[0] === 'ps') return processResult()
       if (args[0] === 'rm') return processResult()
       if (args[0] === 'run') return processResult({ stdout: 'container-id\n' })
       if (args[0] === 'pull') return processResult()
@@ -147,6 +149,7 @@ async function fixture() {
  *   executorOptions?: Record<string, unknown>,
  *   signal?: AbortSignal,
  *   events?: string[],
+ *   dockerfile?: { directory: string, filename: string },
  * }} input
  */
 function executeInput(input) {
@@ -154,6 +157,7 @@ function executeInput(input) {
   return {
     claim: input.claim ?? buildClaim(),
     workspace: input.workspace,
+    ...(input.dockerfile ? { dockerfile: input.dockerfile } : {}),
     signal: input.signal ?? controller.signal,
     /** @param {'prepare' | 'build' | 'push'} stage */
     recordOutput: async (stage) => {
@@ -1090,4 +1094,112 @@ test('an oversized effective Dockerfile fails before any docker or buildctl proc
 test('the container name derives only from the hex build id', () => {
   assert.equal(buildKitContainerName(BUILD_ID), CONTAINER)
   assert.match(buildKitContainerName(BUILD_ID), /^ofbk-[0-9a-f]{24}$/)
+})
+
+test('a generated Dockerfile is read from the private directory, not the context', () => {
+  const repoDir = '/tmp/ofbk-workspace/repo'
+  const dockerfileDir = '/tmp/ofbk-workspace/app-build'
+  const args = buildctlBuildArguments({
+    claim: buildClaim(),
+    repoDir,
+    dockerfileDir,
+    dockerfilePath: 'Dockerfile',
+    containerName: CONTAINER,
+    secretFiles: [],
+    metadataFile: null,
+    output: 'cacheonly',
+  })
+  assert.equal(args[args.indexOf(`context=${repoDir}`) - 1], '--local')
+  assert.equal(args[args.indexOf(`dockerfile=${dockerfileDir}`) - 1], '--local')
+  assert.equal(args[args.indexOf('filename=Dockerfile') - 1], '--opt')
+})
+
+test('the executor reads the effective Dockerfile from the private directory', async () => {
+  const { rootDir, workspace, cleanup } = await fixture()
+  const privateDir = join(rootDir, 'app-build')
+  await mkdir(privateDir)
+  await writeFile(join(privateDir, 'Dockerfile'), 'FROM scratch\nRUN echo generated\n')
+  try {
+    const processes = fakeProcesses()
+    const result = await executor(processes).execute(
+      executeInput({
+        processes,
+        workspace,
+        dockerfile: { directory: privateDir, filename: 'Dockerfile' },
+      })
+    )
+    assert.equal(result.effectiveDockerfile, 'FROM scratch\nRUN echo generated\n')
+    const build = processes.calls.find(
+      (call) => call.command === 'buildctl' && !call.args.includes('--output')
+    )
+    assert.ok(build)
+    assert.equal(build.args[build.args.indexOf(`dockerfile=${privateDir}`) - 1], '--local')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('startup reconciliation removes a crashed runner leftover and spares active builds', async () => {
+  const orphanId = 'a'.repeat(64)
+  const activeId = 'b'.repeat(64)
+  const activeBuildId = 'bld_abcdef0123456789abcdef01'
+  const processes = fakeProcesses(async (command, args) => {
+    if (command === 'docker' && args[0] === 'ps') {
+      return processResult({
+        stdout: `${orphanId}\t${BUILD_ID}\n${activeId}\t${activeBuildId}\n`,
+      })
+    }
+    return undefined
+  })
+
+  const result = await executor(processes).sweepOrphanedDaemons({
+    runnerId: 'build-runner-test',
+    activeBuildIds: [activeBuildId],
+  })
+
+  assert.deepEqual(result, {
+    listed: 2,
+    removed: [orphanId],
+    skipped: 1,
+    failed: [],
+  })
+  const ps = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'ps')
+  assert.ok(ps)
+  assert.ok(ps.args.includes('label=openflare.component=image-buildkit'))
+  assert.ok(ps.args.includes('label=openflare.runner=build-runner-test'))
+  const removals = processes.calls.filter(
+    (call) => call.command === 'docker' && call.args[0] === 'rm'
+  )
+  assert.deepEqual(
+    removals.map((call) => call.args.at(-1)),
+    [orphanId]
+  )
+  assert.equal(
+    removals.some((call) => call.args.at(-1) === activeId),
+    false
+  )
+})
+
+test('startup reconciliation is scoped by runner label and never removes another runner directly', async () => {
+  const otherRunnerId = 'build-runner-other'
+  const processes = fakeProcesses()
+  const result = await executor(processes).sweepOrphanedDaemons({ runnerId: otherRunnerId })
+  assert.deepEqual(result, { listed: 0, removed: [], skipped: 0, failed: [] })
+  const ps = processes.calls.find((call) => call.command === 'docker' && call.args[0] === 'ps')
+  assert.ok(ps)
+  assert.ok(ps.args.includes(`label=openflare.runner=${otherRunnerId}`))
+  assert.equal(
+    processes.calls.some((call) => call.command === 'docker' && call.args[0] === 'rm'),
+    false
+  )
+})
+
+test('the startup daemon listing parser rejects malformed docker output', () => {
+  assert.deepEqual(parseBuildKitDaemonList(`${'c'.repeat(64)}\t${BUILD_ID}\n`), [
+    { containerId: 'c'.repeat(64), buildId: BUILD_ID },
+  ])
+  assert.throws(
+    () => parseBuildKitDaemonList('not-a-container-id\n'),
+    (error) => isRunnerError(error, 'BUILD_INFRASTRUCTURE_FAILED')
+  )
 })

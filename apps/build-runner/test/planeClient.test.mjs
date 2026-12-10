@@ -125,7 +125,7 @@ test('plane errors stay typed and never add the bearer token themselves', async 
   )
 })
 
-test('completion posts digest, image and capped effective Dockerfile with attempt fencing', async () => {
+test('completion posts the digest and image with attempt fencing', async () => {
   /** @type {{ url: string, init: RequestInit }[]} */
   const calls = []
   const client = new PlaneClient({
@@ -141,7 +141,6 @@ test('completion posts digest, image and capped effective Dockerfile with attemp
     attempt: 2,
     digest: `sha256:${'f'.repeat(64)}`,
     image: 'registry.example.test/team-a/api:build-bld_0123456789abcdef01234567',
-    effectiveDockerfile: 'FROM scratch\n',
   }
   const view = await client.completeBuild(BUILD_ID, RUNNER_ID, completion)
 
@@ -159,7 +158,6 @@ test('completion retries a transient failure with the same payload and stops on 
     attempt: 1,
     digest: `sha256:${'e'.repeat(64)}`,
     image: 'registry.example.test/team-a/api:build-bld_0123456789abcdef01234567',
-    effectiveDockerfile: 'FROM scratch\n',
   }
   /** @type {string[]} */
   const bodies = []
