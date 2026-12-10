@@ -672,6 +672,51 @@
     },
     {
       "schemaVersion": 1,
+      "id": "container-build-logs",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs",
+          "fields": [
+            "logs[].attempt",
+            "logs[].bytes",
+            "logs[].createdAt",
+            "logs[].stage",
+            "logs[].truncated"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerBuildLogs.e2e.test.ts reads the stage summaries after the trusted runner wrote prepare and build captures for a queued build, asserting attempt, stage, byte count, timestamp and the preserved truncated flag. apps/plane/src/authz.e2e.test.ts pins the read boundary for another team, viewers, worker tokens and non-container keys."
+        },
+        {
+          "operation": "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}",
+          "method": "GET",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/logs/{attempt}/{stage}",
+          "fields": [
+            "log.attempt",
+            "log.bytes",
+            "log.createdAt",
+            "log.stage",
+            "log.stderr",
+            "log.stdout",
+            "log.truncated"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "apps/plane/src/containerBuildLogs.e2e.test.ts reads one capture through the public container route and asserts the stored stdout/stderr, the preserved truncated flag and that the push credential was already redacted by the runner write path. A missing attempt/stage pair and a deployment without a build are 404."
+        }
+      ],
+      "file": "container-build-logs.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "container-build-quotas",
       "version": 1,
       "owner": "containers",
@@ -246919,6 +246964,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "94682e73a09e0c3bd990f7c9c7515ffc5681eb2631468771868426d6a7be00c3",
-  "planDigest": "d1269ab01be9eae7edbe786fd9b588167dd6c7ee2e209121d41547bfa8bb91e3"
+  "definitionsDigest": "cf14c495da13da317b1ce7c226c1392412c03d42e346c664508996f5600d3bb8",
+  "planDigest": "4984ab3b685bdefd6b77bc1ce8f3f49defa3a9941b67facf540f26450478995a"
 }
