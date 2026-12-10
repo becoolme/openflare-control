@@ -28,6 +28,13 @@ export const systemClock = {
 export const CANCELED_ERROR_CODE = 'CANCELED'
 
 /**
+ * Exact machine code a build runner reports when the plane asks it to stop
+ * because a newer build for the same app superseded this one. The terminal
+ * plane mutation stays authoritative; the runner only proves it stopped.
+ */
+export const SUPERSEDED_ERROR_CODE = 'SUPERSEDED'
+
+/**
  * Runner-observed lease/ownership loss. Distinct from the plane's own
  * RUNNER_LEASE_EXPIRED reconciliation code: this is the runner fencing itself
  * because it can no longer prove lease ownership.
@@ -60,6 +67,9 @@ export function isDefiniteHeartbeatRejection(error) {
  * - `cancelRequestedAt` observed in any heartbeat/state response aborts the
  *   job's shared AbortController, so in-flight child processes are terminated
  *   promptly instead of running to completion.
+ * - `supersedeRequested` observed in any heartbeat/state response aborts the
+ *   same way. Build queues use it when a newer build for the same app must
+ *   replace work that is already running.
  * - A definite heartbeat rejection (ownership mismatch, expired lease,
  *   no-longer-executing job, auth failure) declares the lease lost and aborts
  *   the work: continuing could race a replacement claim by another runner.
@@ -88,6 +98,7 @@ export class LeaseSupervisor {
    *   abortController: AbortController,
    *   logger: { info(message: string): void, warn(message: string): void, error(message: string): void },
    *   clock?: RunnerClock,
+   *   jobLabel?: string,
    * }} options
    */
   constructor(options) {
@@ -99,8 +110,11 @@ export class LeaseSupervisor {
     this.abortController = options.abortController
     this.logger = options.logger
     this.clock = options.clock ?? systemClock
+    this.jobLabel = options.jobLabel ?? 'deployment'
     /** @type {string | null} ISO timestamp of the first observed cancellation request */
     this.cancelRequestedAt = null
+    /** @type {string | null} ISO timestamp of the first observed supersede request */
+    this.supersedeRequestedAt = null
     /** @type {number | null} epoch milliseconds of the last known lease deadline */
     this.leaseExpiresAtMs = null
     /** @type {{ reason: 'rejected' | 'deadline', message: string } | null} */
@@ -130,7 +144,24 @@ export class LeaseSupervisor {
     const cancel = record.cancelRequestedAt
     if (typeof cancel === 'string' && cancel !== '' && this.cancelRequestedAt === null) {
       this.cancelRequestedAt = cancel
-      this.logger.warn(`deployment ${this.jobId}: cancellation requested by operator`)
+      this.logger.warn(`${this.jobLabel} ${this.jobId}: cancellation requested by operator`)
+      this.abortController.abort()
+    } else if (record.cancelRequested === true && this.cancelRequestedAt === null) {
+      // The build queue reports cancellation as a boolean rather than a
+      // timestamp. The exact time is owned by the plane; the runner only needs
+      // proof that the request was observed.
+      this.cancelRequestedAt = 'requested'
+      this.logger.warn(`${this.jobLabel} ${this.jobId}: cancellation requested by operator`)
+      this.abortController.abort()
+    }
+    const supersede = record.supersedeRequestedAt
+    if (typeof supersede === 'string' && supersede !== '' && this.supersedeRequestedAt === null) {
+      this.supersedeRequestedAt = supersede
+      this.logger.warn(`${this.jobLabel} ${this.jobId}: superseded by a newer build`)
+      this.abortController.abort()
+    } else if (record.supersedeRequested === true && this.supersedeRequestedAt === null) {
+      this.supersedeRequestedAt = 'requested'
+      this.logger.warn(`${this.jobLabel} ${this.jobId}: superseded by a newer build`)
       this.abortController.abort()
     }
   }
@@ -172,7 +203,7 @@ export class LeaseSupervisor {
     try {
       const job = await this.planeClient.heartbeatJob(this.jobId, this.runnerId)
       if (this.transientFailures > 0) {
-        this.logger.info(`deployment ${this.jobId}: heartbeat recovered`)
+        this.logger.info(`${this.jobLabel} ${this.jobId}: heartbeat recovered`)
       }
       this.transientFailures = 0
       this.observe(job)
@@ -196,7 +227,7 @@ export class LeaseSupervisor {
       this.transientFailures += 1
       const detail =
         error instanceof Error ? conciseText(error.message, 200) : 'unknown heartbeat error'
-      this.logger.warn(`deployment ${this.jobId}: transient heartbeat failure: ${detail}`)
+      this.logger.warn(`${this.jobLabel} ${this.jobId}: transient heartbeat failure: ${detail}`)
       return
     }
     const reason = definite ? 'rejected' : 'deadline'
@@ -204,7 +235,7 @@ export class LeaseSupervisor {
       ? 'plane rejected the lease heartbeat; ownership is no longer provable'
       : 'plane unreachable and the execution lease deadline passed; ownership is no longer provable'
     this.leaseLost = { reason, message }
-    this.logger.error(`deployment ${this.jobId}: ${message}`)
+    this.logger.error(`${this.jobLabel} ${this.jobId}: ${message}`)
     this.abortController.abort()
   }
 
@@ -230,7 +261,14 @@ export class LeaseSupervisor {
    */
   assertActive(step) {
     if (this.cancelRequestedAt !== null) {
-      throw new RunnerError(CANCELED_ERROR_CODE, 'deployment canceled by operator', { step })
+      throw new RunnerError(CANCELED_ERROR_CODE, `${this.jobLabel} canceled by operator`, { step })
+    }
+    if (this.supersedeRequestedAt !== null) {
+      throw new RunnerError(
+        SUPERSEDED_ERROR_CODE,
+        `${this.jobLabel} was superseded by a newer build`,
+        { step }
+      )
     }
     if (!this.leaseLost && this.deadlineWithinMargin()) {
       this.leaseLost = {
@@ -238,7 +276,7 @@ export class LeaseSupervisor {
         message:
           'execution lease deadline entered the safety margin without renewal; ownership is no longer provable',
       }
-      this.logger.error(`deployment ${this.jobId}: ${this.leaseLost.message}`)
+      this.logger.error(`${this.jobLabel} ${this.jobId}: ${this.leaseLost.message}`)
       this.abortController.abort()
     }
     if (this.leaseLost) {

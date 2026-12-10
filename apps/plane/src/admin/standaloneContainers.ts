@@ -55,6 +55,10 @@ import { scheduleContainerTlsAudit } from '../containerTlsAudit.js'
 import { takePreDeployBackups, type PreDeployBackupResult } from '../preDeployBackups.js'
 import type { Series } from '../metrics/types.js'
 import {
+  emitImageBuildTerminals,
+  type ImageBuildTerminalMetricInput,
+} from '../metrics/imageBuilds.js'
+import {
   CONTAINER_VOLUME_RETENTION_MS,
   type ContainerSpec,
   type CreateContainerInput,
@@ -1145,9 +1149,18 @@ export async function enqueueContainerBuild(
       `update plane_image_builds
           set status='SUPERSEDED', finished_at=now(), updated_at=now()
         where container_id=$1 and status='QUEUED'
-        returning build_id, deployment_id`,
+        returning build_id, deployment_id, cell_id, strategy, created_at, claimed_at`,
       [containerId]
     )
+    // Collected now, emitted after commit: a quota refusal below rolls the
+    // supersede back with the rest of the transaction.
+    const supersededTerminals: ImageBuildTerminalMetricInput[] = superseded.rows.map((build) => ({
+      cellId: s(build.cell_id),
+      strategy: s(build.strategy),
+      state: 'SUPERSEDED',
+      createdAtMs: new Date(String(build.created_at)).getTime(),
+      claimedAtMs: build.claimed_at == null ? null : new Date(String(build.claimed_at)).getTime(),
+    }))
     const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
     if (supersededDeploymentIds.length > 0) {
       await client.query(
@@ -1258,6 +1271,7 @@ export async function enqueueContainerBuild(
       replayed: false,
     }
     await client.query('commit')
+    emitImageBuildTerminals(deps.metrics, supersededTerminals)
     return outcome
   } catch (error) {
     await client.query('rollback').catch(() => undefined)
