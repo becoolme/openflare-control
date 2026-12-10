@@ -62,6 +62,12 @@ import {
   type ImageBuildTerminalMetricInput,
 } from '../metrics/imageBuilds.js'
 import {
+  attemptView,
+  cancelImageBuildWithClient,
+  insertBuildEvent,
+  lockImageBuildRow,
+} from '../imageBuilds.js'
+import {
   CONTAINER_VOLUME_RETENTION_MS,
   type ContainerSpec,
   type CreateContainerInput,
@@ -1265,6 +1271,13 @@ export async function enqueueContainerBuild(
       claimedAtMs: build.claimed_at == null ? null : new Date(String(build.claimed_at)).getTime(),
     }))
     const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
+    const runningSuperseded = await client.query(
+      `select build_id, deployment_id, status
+         from plane_image_builds
+        where container_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
+        order by created_at, build_id`,
+      [containerId]
+    )
     if (supersededDeploymentIds.length > 0) {
       await client.query(
         `update plane_container_deployments
@@ -1348,6 +1361,17 @@ export async function enqueueContainerBuild(
         returning *`,
       [deploymentId, buildId]
     )
+    for (const running of runningSuperseded.rows as Row[]) {
+      await insertBuildEvent(client, s(running.build_id), {
+        state: s(running.status),
+        step: 'supersede',
+        message: 'newer build enqueued; runner is requested to abort this build',
+        metadata: {
+          supersededByBuildId: buildId,
+          supersededByDeploymentId: deploymentId,
+        },
+      })
+    }
     const uploadRowsUpdated = await client.query(
       `update plane_container_uploads
           set used_at=now(),
@@ -1384,6 +1408,7 @@ export async function enqueueContainerBuild(
         target: input.target,
         buildArgCount: Object.keys(input.buildArgs).length,
         supersededBuildIds: superseded.rows.map((build) => s(build.build_id)),
+        supersedeRequestedBuildIds: runningSuperseded.rows.map((build) => s(build.build_id)),
         ...(input.sourceKind === 'github'
           ? { sourceKind: 'github', commitSha: input.sourceCommit }
           : {}),
@@ -2250,6 +2275,153 @@ export function registerStandaloneContainers(app: Hono, deps: AdminDeps): void {
     }
     return c.json({ data: await deployFromPatch(c, 'DEPLOY', 'container.deploy', body) }, 201)
   })
+
+  async function cancelDeploymentBuild(c: Context) {
+    const {
+      cellId: cell,
+      teamId: team,
+      name,
+      deploymentId,
+    } = c.req.param() as {
+      cellId: string
+      teamId: string
+      name: string
+      deploymentId: string
+    }
+    const client = await deps.pool.connect()
+    const terminal: ImageBuildTerminalMetricInput[] = []
+    let inTransaction = false
+    try {
+      await client.query('begin')
+      inTransaction = true
+      await containerLock(team, cell, name)(client)
+      const container = await loadContainer(client, team, cell, name, true)
+      const deploymentRows = await client.query(
+        `select * from plane_container_deployments
+          where deployment_id=$1 and container_id=$2
+          for update`,
+        [deploymentId, container.container_id]
+      )
+      const deployment = deploymentRows.rows[0] as Row | undefined
+      if (!deployment) {
+        throw new OfControlError(404, 'Deployment not found', 'OF_DEPLOYMENT_NOT_FOUND')
+      }
+      const buildId = deployment.build_id == null ? null : s(deployment.build_id)
+      if (!buildId) {
+        throw new OfControlError(404, 'Deployment has no linked image build', 'OF_BUILD_NOT_FOUND')
+      }
+      const build = await lockImageBuildRow(client, buildId, terminal)
+      if (s(build.deployment_id) !== deploymentId) {
+        throw new OfControlError(404, 'Deployment has no linked image build', 'OF_BUILD_NOT_FOUND')
+      }
+      const status = s(build.status)
+      if (['SUCCEEDED', 'FAILED', 'CANCELED', 'SUPERSEDED'].includes(status)) {
+        throw new OfControlError(
+          409,
+          status === 'SUCCEEDED'
+            ? 'Build activation already committed; roll back instead'
+            : `cannot cancel build in terminal state ${status}`,
+          'OF_BUILD_TERMINAL'
+        )
+      }
+
+      let outcome: 'CANCELED' | 'CANCEL_REQUESTED'
+      if (status === 'QUEUED') {
+        const canceled = await cancelImageBuildWithClient(
+          client,
+          build,
+          {
+            errorMessage: 'canceled by operator',
+            step: 'cancel',
+            message: 'canceled by operator',
+            metadata: { deploymentId },
+            fromStatuses: ['QUEUED'],
+          },
+          terminal
+        )
+        if (!canceled) {
+          throw new OfControlError(409, 'Build is no longer queued', 'OF_BUILD_STATE_INVALID')
+        }
+        outcome = 'CANCELED'
+      } else {
+        if (build.cancel_requested_at == null) {
+          await client.query(
+            `update plane_image_builds
+                set cancel_requested_at=now(), updated_at=now()
+              where build_id=$1`,
+            [buildId]
+          )
+          await insertBuildEvent(client, buildId, {
+            state: status,
+            step: 'cancel',
+            message: 'cancellation requested; waiting for the runner to reach a terminal outcome',
+            metadata: {
+              deploymentId,
+              runnerId: build.runner_id == null ? null : s(build.runner_id),
+            },
+          })
+        }
+        outcome = 'CANCEL_REQUESTED'
+      }
+
+      const updatedBuildRows = await client.query(
+        'select * from plane_image_builds where build_id=$1',
+        [buildId]
+      )
+      const updatedDeploymentRows = await client.query(
+        'select * from plane_container_deployments where deployment_id=$1',
+        [deploymentId]
+      )
+      const updatedBuild = updatedBuildRows.rows[0] as Row
+      const updatedDeployment = updatedDeploymentRows.rows[0] as Row
+      await writeAudit(client, c, {
+        teamId: team,
+        action: 'container.build.cancel',
+        targetKind: 'container.build',
+        targetId: buildId,
+        detail: {
+          containerId: s(container.container_id),
+          containerName: name,
+          deploymentId,
+          buildId,
+          outcome,
+          sha256: s(updatedBuild.source_ref),
+          strategy: s(updatedBuild.strategy),
+          status: s(updatedBuild.status),
+        },
+      })
+      const job = await attemptView(client, updatedBuild)
+      await client.query('commit')
+      inTransaction = false
+      emitImageBuildTerminals(deps.metrics, terminal)
+      const activeId =
+        container.active_deployment_id == null ? null : s(container.active_deployment_id)
+      return c.json(
+        {
+          data: {
+            outcome,
+            deployment: mapDeployment(updatedDeployment, activeId),
+            build: {
+              buildId: job.buildId,
+              deploymentId: job.deploymentId,
+              status: job.status,
+              attempt: job.attempt,
+              cancelRequested: job.cancelRequested,
+              supersedeRequested: job.supersedeRequested,
+            },
+          },
+        },
+        202
+      )
+    } catch (error) {
+      if (inTransaction) await client.query('rollback').catch(() => undefined)
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+
+  app.post(`${base}/:name/deployments/:deploymentId/cancel`, cancelDeploymentBuild)
 
   app.get(`${base}/:name/deployments`, async (c) => {
     const { cellId: cell, teamId: team, name } = c.req.param()

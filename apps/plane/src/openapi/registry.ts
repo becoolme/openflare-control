@@ -1052,6 +1052,36 @@ export const ContainerDeployment = named(
   })
 )
 
+export const ContainerBuildCancellation = named(
+  'ContainerBuildCancellation',
+  z.looseObject({
+    outcome: z
+      .enum(['CANCELED', 'CANCEL_REQUESTED'])
+      .describe(
+        'CANCELED when a queued build became terminal atomically; CANCEL_REQUESTED when a running build was signaled for runner acknowledgment.'
+      ),
+    deployment: ContainerDeployment,
+    build: z.looseObject({
+      buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
+      deploymentId: z.string(),
+      status: z.enum([
+        'QUEUED',
+        'PREPARING',
+        'BUILDING',
+        'PUSHING',
+        'SUCCEEDED',
+        'FAILED',
+        'CANCELED',
+        'SUPERSEDED',
+      ]),
+      attempt: z.number().int().nonnegative(),
+      cancelRequested: z.boolean(),
+      supersedeRequested: z.boolean(),
+    }),
+  }),
+  'Result of a user cancellation request for a build-backed container deployment.'
+)
+
 /** Deployment view used by the deployment list and upload-deploy responses:
  * the same deployment plus its linked image build (strategy, framework,
  * template id, detection evidence and overrides), or `null` for image
@@ -2821,6 +2851,13 @@ export const contracts: Record<string, OperationContract> = {
     description:
       'Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.',
     response: z.looseObject({ deployments: z.array(ContainerDeploymentWithBuild) }),
+  },
+  [`POST ${C}/:name/deployments/:deploymentId/cancel`]: {
+    summary: 'Cancel a build-backed container deployment',
+    description:
+      'Returns 202 after recording cancellation. A queued build becomes CANCELED atomically; a running build keeps its state with `cancelRequested: true` until the owning runner reports the CANCELED terminal state. Once activation committed the route returns 409 OF_BUILD_TERMINAL and rollback is the recovery path. The route remains available while the plane image-build flag is off so an operator can explicitly cancel a running build.',
+    status: 202,
+    response: ContainerBuildCancellation,
   },
   [`GET ${C}/:name/build-environment`]: {
     summary: 'Get the sealed container build environment',

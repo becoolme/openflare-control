@@ -12967,6 +12967,90 @@
         "x-openflare-typed": true
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/cancel": {
+      "post": {
+        "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deployments_by_deploymentId_cancel",
+        "summary": "Cancel a build-backed container deployment",
+        "description": "Returns 202 after recording cancellation. A queued build becomes CANCELED atomically; a running build keeps its state with `cancelRequested: true` until the owning runner reports the CANCELED terminal state. Once activation committed the route returns 409 OF_BUILD_TERMINAL and rollback is the recovery path. The route remains available while the plane image-build flag is off so an operator can explicitly cancel a running build.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deploymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/ContainerBuildCancellation"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_containers_by_name_deployments_by_deploymentId_dockerfile",
@@ -33064,6 +33148,71 @@
           "expiresAt"
         ],
         "description": "A queued or running image build. The response shape is currently returned when the build is enqueued."
+      },
+      "ContainerBuildCancellation": {
+        "type": "object",
+        "properties": {
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "CANCELED",
+              "CANCEL_REQUESTED"
+            ]
+          },
+          "deployment": {
+            "$ref": "#/components/schemas/ContainerDeployment"
+          },
+          "build": {
+            "type": "object",
+            "properties": {
+              "buildId": {
+                "type": "string",
+                "pattern": "^bld_[0-9a-f]{24}$"
+              },
+              "deploymentId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "QUEUED",
+                  "PREPARING",
+                  "BUILDING",
+                  "PUSHING",
+                  "SUCCEEDED",
+                  "FAILED",
+                  "CANCELED",
+                  "SUPERSEDED"
+                ]
+              },
+              "attempt": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "cancelRequested": {
+                "type": "boolean"
+              },
+              "supersedeRequested": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "buildId",
+              "deploymentId",
+              "status",
+              "attempt",
+              "cancelRequested",
+              "supersedeRequested"
+            ]
+          }
+        },
+        "required": [
+          "outcome",
+          "deployment",
+          "build"
+        ],
+        "description": "Result of a user cancellation request for a build-backed container deployment."
       },
       "ContainerBuildEnvironment": {
         "type": "object",

@@ -1135,6 +1135,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/cancel",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/domains",
           "schema": null,
           "typed": false
@@ -1309,6 +1314,11 @@
           "repo": "control",
           "id": "compose-import-typed",
           "source": "contract/definitions/compose-import-typed.v1.json"
+        },
+        {
+          "repo": "control",
+          "id": "container-build-cancellation",
+          "source": "contract/definitions/container-build-cancellation.v1.json"
         },
         {
           "repo": "control",

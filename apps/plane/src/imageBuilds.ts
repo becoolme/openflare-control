@@ -6,6 +6,7 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import { insertAuditEvent } from './audit.js'
 import { IMAGE_BUILD_STAGE_LOG_BYTES } from 'openflare-runner-core'
 import {
   APP_BUILD_STRATEGY_VERSION,
@@ -671,6 +672,140 @@ export async function insertBuildEvent(
 export interface ImageBuildLeaseExpiryResult {
   requeuedBuildIds: string[]
   failedBuildIds: string[]
+  canceledBuildIds: string[]
+  supersededBuildIds: string[]
+}
+
+type TerminalBuildStatus = 'FAILED' | 'CANCELED' | 'SUPERSEDED'
+
+async function terminalBuildWithClient(
+  client: PoolClient,
+  row: SqlRow,
+  input: {
+    status: TerminalBuildStatus
+    errorCode: string
+    errorMessage: string | null
+    step?: string
+    message?: string | null
+    metadata?: JsonObject
+    /** Statuses the build may leave; defaults to the leased states. */
+    fromStatuses?: readonly string[]
+    /** Exact attempt secrets the failure notification payload must redact. */
+    secrets?: readonly (string | null | undefined)[]
+  },
+  terminal?: TerminalCollector
+): Promise<boolean> {
+  const updated = await client.query(
+    `update plane_image_builds
+        set status=$5, error_code=$2, error_message=$3,
+            cancel_requested_at=case
+              when $5='CANCELED' then coalesce(cancel_requested_at, now())
+              else cancel_requested_at
+            end,
+            finished_at=now(), lease_expires_at=null, updated_at=now()
+      where build_id=$1 and status = any($4::text[])
+      returning build_id`,
+    [
+      text(row.build_id),
+      input.errorCode,
+      input.errorMessage,
+      [...(input.fromStatuses ?? ['PREPARING', 'BUILDING', 'PUSHING'])],
+      input.status,
+    ]
+  )
+  if ((updated.rowCount ?? 0) === 0) return false
+  await client.query(
+    `update plane_container_deployments
+        set status=$5, error_code=$2, error_message=$3,
+            spec=coalesce(spec, (
+              select active.spec
+                from plane_containers owner
+                join plane_container_deployments active
+                  on active.deployment_id=owner.active_deployment_id
+               where owner.container_id=$4
+            )),
+            finished_at=coalesce(finished_at, now())
+      where deployment_id=$1 and status='BUILDING'`,
+    [
+      text(row.deployment_id),
+      input.errorCode,
+      input.errorMessage,
+      text(row.container_id),
+      input.status,
+    ]
+  )
+  await client.query(
+    `update plane_containers c
+        set status='ERROR', updated_at=now()
+      where c.container_id=$1 and c.status='BUILDING'
+        and not exists (
+          select 1 from plane_image_builds pending
+           where pending.container_id=c.container_id
+             and pending.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+        )`,
+    [text(row.container_id)]
+  )
+  const metadata = { errorCode: input.errorCode, ...(input.metadata ?? {}) }
+  assertEventMetadataSize(metadata)
+  await insertBuildEvent(client, text(row.build_id), {
+    state: input.status,
+    step: input.step ?? 'fail',
+    message: input.message ?? input.errorMessage,
+    metadata,
+  })
+  // Only a real failure notifies the team: a canceled or superseded build
+  // ended because someone asked for it.
+  if (input.status === 'FAILED') {
+    await enqueueImageBuildFailedNotification(client, {
+      teamId: text(row.team_id),
+      cellId: text(row.cell_id),
+      containerId: text(row.container_id),
+      containerName: nullableText(row.container_name),
+      deploymentId: text(row.deployment_id),
+      buildId: text(row.build_id),
+      attempt: Number(row.attempt_count),
+      errorCode: input.errorCode,
+      errorMessage: input.errorMessage,
+      secrets: input.secrets,
+    })
+  }
+  terminal?.push({
+    cellId: text(row.cell_id),
+    strategy: text(row.strategy),
+    state: input.status,
+    errorCode: input.errorCode,
+    createdAtMs: timestampMs(row.created_at),
+    claimedAtMs: timestampMs(row.claimed_at),
+  })
+  return true
+}
+
+export async function cancelImageBuildWithClient(
+  client: PoolClient,
+  row: SqlRow,
+  input: {
+    errorMessage?: string | null
+    step?: string
+    message?: string | null
+    metadata?: JsonObject
+    fromStatuses?: readonly string[]
+  } = {},
+  terminal?: TerminalCollector
+): Promise<boolean> {
+  return terminalBuildWithClient(
+    client,
+    row,
+    {
+      status: 'CANCELED',
+      errorCode: 'CANCELED',
+      errorMessage: input.errorMessage ?? 'canceled by operator',
+      step: input.step ?? 'cancel',
+      message: input.message ?? input.errorMessage ?? 'canceled by operator',
+      metadata: input.metadata,
+      fromStatuses: input.fromStatuses,
+    },
+    terminal
+  )
 }
 
 async function failBuildWithClient(
@@ -689,69 +824,7 @@ async function failBuildWithClient(
   },
   terminal?: TerminalCollector
 ): Promise<boolean> {
-  const updated = await client.query(
-    `update plane_image_builds
-        set status='FAILED', error_code=$2, error_message=$3,
-            finished_at=now(), lease_expires_at=null, updated_at=now()
-      where build_id=$1 and status = any($4::text[])
-      returning build_id`,
-    [
-      text(row.build_id),
-      input.errorCode,
-      input.errorMessage,
-      [...(input.fromStatuses ?? ['PREPARING', 'BUILDING', 'PUSHING'])],
-    ]
-  )
-  if ((updated.rowCount ?? 0) === 0) return false
-  await client.query(
-    `update plane_container_deployments
-        set status='FAILED', error_code=$2, error_message=$3,
-            spec=coalesce(spec, (
-              select active.spec
-                from plane_containers owner
-                join plane_container_deployments active
-                  on active.deployment_id=owner.active_deployment_id
-               where owner.container_id=$4
-            )),
-            finished_at=coalesce(finished_at, now())
-      where deployment_id=$1 and status='BUILDING'`,
-    [text(row.deployment_id), input.errorCode, input.errorMessage, text(row.container_id)]
-  )
-  await client.query(
-    `update plane_containers
-        set status='ERROR', updated_at=now()
-      where container_id=$1 and status='BUILDING'`,
-    [text(row.container_id)]
-  )
-  const metadata = { errorCode: input.errorCode, ...(input.metadata ?? {}) }
-  assertEventMetadataSize(metadata)
-  await insertBuildEvent(client, text(row.build_id), {
-    state: 'FAILED',
-    step: input.step ?? 'fail',
-    message: input.message ?? input.errorMessage,
-    metadata,
-  })
-  await enqueueImageBuildFailedNotification(client, {
-    teamId: text(row.team_id),
-    cellId: text(row.cell_id),
-    containerId: text(row.container_id),
-    containerName: nullableText(row.container_name),
-    deploymentId: text(row.deployment_id),
-    buildId: text(row.build_id),
-    attempt: Number(row.attempt_count),
-    errorCode: input.errorCode,
-    errorMessage: input.errorMessage,
-    secrets: input.secrets,
-  })
-  terminal?.push({
-    cellId: text(row.cell_id),
-    strategy: text(row.strategy),
-    state: 'FAILED',
-    errorCode: input.errorCode,
-    createdAtMs: timestampMs(row.created_at),
-    claimedAtMs: timestampMs(row.claimed_at),
-  })
-  return true
+  return terminalBuildWithClient(client, row, { ...input, status: 'FAILED' }, terminal)
 }
 
 /**
@@ -766,8 +839,8 @@ export async function expireImageBuildLeasesWithClient(
 ): Promise<ImageBuildLeaseExpiryResult> {
   const candidates = await client.query(
     `select b.build_id, b.deployment_id, b.container_id, b.team_id, b.cell_id, b.strategy,
-            b.created_at, b.claimed_at, b.status, b.attempt_count,
-            c.name as container_name
+            b.created_at, b.claimed_at, b.status, b.attempt_count, b.cancel_requested_at,
+            b.enqueue_seq, c.name as container_name
        from plane_image_builds b
        join plane_containers c on c.container_id=b.container_id
       where b.status in ('PREPARING','BUILDING','PUSHING')
@@ -777,10 +850,42 @@ export async function expireImageBuildLeasesWithClient(
       limit 500
       for update of b skip locked`
   )
-  const result: ImageBuildLeaseExpiryResult = { requeuedBuildIds: [], failedBuildIds: [] }
+  const result: ImageBuildLeaseExpiryResult = {
+    requeuedBuildIds: [],
+    failedBuildIds: [],
+    canceledBuildIds: [],
+    supersededBuildIds: [],
+  }
   for (const row of candidates.rows as SqlRow[]) {
     const buildId = text(row.build_id)
     const attempt = Number(row.attempt_count)
+    const superseded = await supersedeRequested(client, row)
+    if (row.cancel_requested_at != null || superseded) {
+      const state = row.cancel_requested_at != null ? 'CANCELED' : 'SUPERSEDED'
+      if (
+        await terminalBuildWithClient(
+          client,
+          row,
+          {
+            status: state,
+            errorCode: state,
+            errorMessage:
+              state === 'CANCELED' ? 'canceled by operator' : 'build superseded by a newer build',
+            step: 'lease-expiry',
+            message:
+              state === 'CANCELED'
+                ? 'canceled build reached lease expiry without a runner terminal report'
+                : 'superseded build reached lease expiry without a runner terminal report',
+            metadata: { expiredAttempt: attempt },
+          },
+          terminal
+        )
+      ) {
+        if (state === 'CANCELED') result.canceledBuildIds.push(buildId)
+        else result.supersededBuildIds.push(buildId)
+      }
+      continue
+    }
     if (attempt < IMAGE_BUILD_MAX_ATTEMPTS) {
       const requeued = await client.query(
         `update plane_image_builds
@@ -830,6 +935,66 @@ export async function expireImageBuildLeases(
   const result = await inTransaction(pool, (client) =>
     expireImageBuildLeasesWithClient(client, terminal)
   )
+  emitImageBuildTerminals(options.metrics, terminal)
+  return result
+}
+
+export interface ImageBuildQueueCancellationResult {
+  canceledBuildIds: string[]
+}
+
+export async function cancelQueuedImageBuilds(
+  pool: Pool,
+  options: { metrics?: ImageBuildMetricsSink; reason?: string } = {}
+): Promise<ImageBuildQueueCancellationResult> {
+  const terminal: TerminalCollector = []
+  const result = await inTransaction(pool, async (client) => {
+    const selected = await client.query(
+      `select b.*, c.name as container_name
+         from plane_image_builds b
+         join plane_containers c on c.container_id=b.container_id
+        where b.status='QUEUED'
+        order by b.enqueue_seq
+        limit 500
+        for update of b skip locked`
+    )
+    const canceledBuildIds: string[] = []
+    for (const row of selected.rows as SqlRow[]) {
+      const canceled = await cancelImageBuildWithClient(
+        client,
+        row,
+        {
+          errorMessage: 'image builds are disabled on this control plane',
+          step: 'feature-disabled',
+          message: 'queued build canceled because image builds are disabled',
+          metadata: { reason: options.reason ?? 'image-builds-disabled' },
+          fromStatuses: ['QUEUED'],
+        },
+        terminal
+      )
+      if (!canceled) continue
+      canceledBuildIds.push(text(row.build_id))
+      await insertAuditEvent(client, {
+        actorKind: 'system',
+        actorId: 'image-builds-disabled',
+        teamId: text(row.team_id),
+        action: 'container.build.cancel',
+        resourceKind: 'container.build',
+        resourceId: text(row.build_id),
+        details: {
+          containerId: text(row.container_id),
+          containerName: text(row.container_name),
+          deploymentId: text(row.deployment_id),
+          buildId: text(row.build_id),
+          sha256: text(row.source_ref),
+          strategy: text(row.strategy),
+          outcome: 'CANCELED',
+          reason: options.reason ?? 'image-builds-disabled',
+        },
+      })
+    }
+    return { canceledBuildIds }
+  })
   emitImageBuildTerminals(options.metrics, terminal)
   return result
 }
@@ -896,16 +1061,15 @@ export async function lockImageBuildAttempt(
   return row
 }
 
-async function supersedeRequested(client: PoolClient, row: SqlRow): Promise<boolean> {
+export async function supersedeRequested(client: PoolClient, row: SqlRow): Promise<boolean> {
   const newer = await client.query(
     `select 1
        from plane_image_builds newer
       where newer.container_id=$1
         and newer.build_id <> $2
-        and newer.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
-        and (newer.created_at > $3 or (newer.created_at = $3 and newer.build_id > $2))
+        and newer.enqueue_seq > $3
       limit 1`,
-    [text(row.container_id), text(row.build_id), row.created_at]
+    [text(row.container_id), text(row.build_id), Number(row.enqueue_seq)]
   )
   return (newer.rowCount ?? 0) > 0
 }
@@ -966,7 +1130,7 @@ function runnableImageBuildsSql(forTeam: boolean, forBuild = false): string {
       )
       ${forTeam ? 'and b.team_id=$3' : ''}
       ${forBuild ? 'and b.build_id=$4' : ''}
-    order by b.created_at asc, b.build_id asc`
+    order by b.enqueue_seq asc`
 }
 
 interface ImageBuildClaimCandidate {
@@ -1579,9 +1743,8 @@ export interface ImageBuildFailInput extends ImageBuildMutationInput {
   metadata?: JsonObject
 }
 
-/** Terminal runner-reported failure. The pending deployment becomes FAILED and
- * a first-build container in BUILDING becomes ERROR; activation is deliberately
- * untouched, so the previous deployment keeps serving. */
+/** Terminal runner report. Activation is deliberately untouched, so the
+ * previous deployment keeps serving. */
 export async function failImageBuild(
   pool: Pool,
   buildId: string,
@@ -1600,14 +1763,42 @@ export async function failImageBuild(
       input.attempt,
       terminal
     )
-    const failed = await failBuildWithClient(
+    let terminalStatus: TerminalBuildStatus = 'FAILED'
+    if (input.errorCode === 'CANCELED') {
+      if (row.cancel_requested_at == null) {
+        throw new OfControlError(
+          409,
+          'Build cancellation was not requested',
+          'OF_BUILD_CANCEL_NOT_REQUESTED'
+        )
+      }
+      terminalStatus = 'CANCELED'
+    } else if (input.errorCode === 'SUPERSEDED') {
+      if (!(await supersedeRequested(client, row))) {
+        throw new OfControlError(
+          409,
+          'Build supersede was not requested',
+          'OF_BUILD_SUPERSEDE_NOT_REQUESTED'
+        )
+      }
+      terminalStatus = 'SUPERSEDED'
+    }
+    const errorMessage =
+      input.errorMessage ??
+      (terminalStatus === 'CANCELED'
+        ? 'canceled by operator'
+        : terminalStatus === 'SUPERSEDED'
+          ? 'build superseded by a newer build'
+          : null)
+    const failed = await terminalBuildWithClient(
       client,
       row,
       {
+        status: terminalStatus,
         errorCode: input.errorCode,
-        errorMessage: input.errorMessage,
+        errorMessage,
         step: input.step ?? 'runner-report',
-        message: input.message ?? input.errorMessage,
+        message: input.message ?? errorMessage,
         metadata: { ...(input.metadata ?? {}), attempt: input.attempt },
         secrets: options.notificationSecrets,
       },

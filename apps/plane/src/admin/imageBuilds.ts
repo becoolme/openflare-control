@@ -170,11 +170,11 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
   app.use('/api/internal/image-builds/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
     requireBuildRunner(c, deps)
-    assertImageBuildsEnabled(deps)
     await next()
   })
 
   app.post('/api/internal/image-builds/jobs/claim', async (c) => {
+    assertImageBuildsEnabled(deps)
     const body = parse(claimBody, await readJson(c, 16 * 1024))
     const job = await claimNextImageBuild(deps.pool, body.runnerId, {
       leaseMs: deps.imageBuilds?.leaseMs,

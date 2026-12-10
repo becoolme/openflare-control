@@ -278,7 +278,10 @@ grace period to finish, and otherwise calls `release`: the attempt returns
 to `QUEUED` under the same budget (releasing the final attempt fails it with
 `BUILD_LEASE_EXPIRED`), so a routine restart never fails a user's build. If
 the release cannot reach the plane, the lease expires and requeues from
-there instead.
+there instead. The terminal report endpoint accepts `CANCELED` only when
+`cancel_requested_at` is set and `SUPERSEDED` only when a newer build exists
+for the same app; an unrequested cancellation or supersede report is a typed
+`409`, not a terminal state the runner can invent.
 
 Stage logs, state reports and failures are redacted with the attempt's build
 secrets and registry push credentials. That material is re-derived from
@@ -298,10 +301,15 @@ value the claim delivered.
 2. Resolves the manifest with the team's read credential and requires the
    reported digest to match the manifest digest. A missing manifest, a tag that
    moved, or an authentication failure is a failed build, not a success.
-3. In one transaction, writes the digest spec, marks the deployment `ACTIVE`,
-   points `plane_containers.active_deployment_id` at it, records the audit event
-   and publishes the cell revision.
-4. Leaves the previous active deployment untouched if any step fails. The
+3. Inside the activation transaction, after the idempotent-replay and attempt
+   fencing checks, refuses activation when cancellation was requested or a
+   newer build exists. That check is serialized with the user-cancel and
+   enqueue transactions by the per-container lock, so a concurrent
+   cancel/supersede cannot race the activation commit.
+4. In the same transaction, writes the digest spec, marks the deployment
+   `ACTIVE`, points `plane_containers.active_deployment_id` at it, records the
+   audit event and publishes the cell revision.
+5. Leaves the previous active deployment untouched if any step fails. The
    runner may retry `complete`; a retry after a successful activation returns
    the existing result instead of publishing again.
 
@@ -593,14 +601,22 @@ Rollback keeps working without a rebuild:
 
 - Enqueueing a build for an app marks older `QUEUED` builds for the same app
   `SUPERSEDED` in the same transaction.
-- A `BUILDING` build is not silently killed by a new enqueue. The new build is
-  queued; the plane sets a supersede intent on the older build. The runner sees
-  it on the next heartbeat, aborts, and reports `SUPERSEDED`. The older
-  deployment never activates.
-- A user cancel sets `cancel_requested_at`, returns `202`, and keeps the
-  previous deployment running. The runner aborts within one heartbeat interval.
-  A build that has already completed activation cannot be canceled; the caller
-  gets a `409` and can roll back instead.
+- A claimed `PREPARING`, `BUILDING` or `PUSHING` build is not silently killed
+  by a new enqueue. The new build is queued; because a newer build row exists,
+  the older attempt's heartbeat returns `supersedeRequested: true`. The runner
+  aborts and reports `SUPERSEDED`. The older deployment never activates, even
+  if the runner attempts `complete` first or the replacement later fails.
+- `POST .../containers/{name}/deployments/{deploymentId}/cancel` cancels the
+  build linked to a build-backed deployment. A `QUEUED` build becomes terminal
+  `CANCELED` atomically. A claimed build keeps its current state, gets
+  `cancel_requested_at`, and returns `202` with outcome `CANCEL_REQUESTED`; the
+  runner sees `cancelRequested: true` on the next heartbeat, aborts, and
+  reports `CANCELED`. If the runner disappears, lease expiry makes the outcome
+  terminal instead of leaving the deployment running forever.
+- The cancel route stays available while `PLANE_IMAGE_BUILDS` is off so an
+  operator can explicitly cancel a running build. A build that has already
+  completed activation cannot be canceled; the caller gets
+  `409 OF_BUILD_TERMINAL` and can roll back instead.
 - A canceled or failed build leaves the upload context until its TTL so the
   user can inspect logs and retry without re-uploading.
 
@@ -1023,9 +1039,12 @@ Implementation must update all of the following in the same change as the code:
 - The all-in-one composition adds the registry and build-runner under a
   `builds` profile. Enabling the profile requires the registry hostname, TLS
   material, the builder token and a registry volume.
-- Disabling the flag cancels queued builds and stops claiming new ones. Running
-  builds are allowed to finish or are canceled explicitly; the previous
-  deployment keeps serving.
+- Disabling the flag cancels queued builds at plane startup and in the job
+  sweeper, and stops claiming new ones. The upload, upload-deploy and claim
+  endpoints are closed in that state, while attempt-fenced heartbeat, state,
+  context, log, completion and terminal-report endpoints remain available so a
+  running build can finish or be canceled explicitly; the previous deployment
+  keeps serving.
 - Existing image deployments, rollbacks, domains, volumes, secrets and
   registry credentials are unaffected.
 - An upgrade that enables builds must not reuse the release-image registry

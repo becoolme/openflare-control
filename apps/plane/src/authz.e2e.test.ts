@@ -445,6 +445,28 @@ maybe('authorization negative matrix e2e', () => {
     })
   })
 
+  describe('container build cancellation: containers authorization boundary', () => {
+    it('rejects other-team members, viewers and non-write keys before cancellation', async () => {
+      const path =
+        `/api/v1/cells/${CELL}/teams/authz-a/containers/buildapp/` +
+        'deployments/dep_00000000000000000000/cancel'
+      for (const [who, auth] of [
+        ['deployer-b', deployerB],
+        ['viewer-a', viewerA],
+        ['containers-read-key', await key(['containers:read'])],
+        ['workers-write-key', await key(['workers:write'])],
+      ] as [string, Headers][]) {
+        const res = await call('POST', path, auth, {})
+        expect(res.status, who).toBe(403)
+      }
+
+      const writeKey = await key(['containers:write'])
+      const res = await call('POST', path, writeKey, {})
+      expect(res.status).toBe(404)
+      expect(res.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+    })
+  })
+
   describe('container upload detection preview: same authorization as upload', () => {
     const path = (team: string) =>
       `/api/v1/cells/${CELL}/teams/${team}/containers/buildapp/uploads/` +
