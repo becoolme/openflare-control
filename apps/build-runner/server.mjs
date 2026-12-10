@@ -25,10 +25,28 @@ try {
   // is stale at startup (§12.4).
   await workspaceManager.cleanupStale()
 
+  const executor = new BuildKitExecutor({ redactor })
+  try {
+    const sweep = await executor.sweepOrphanedDaemons({ runnerId: config.runnerId })
+    logger.info(
+      `orphaned BuildKit daemon sweep removed ${sweep.removed.length} of ${sweep.listed} container(s); ` +
+        `skipped ${sweep.skipped} active and failed ${sweep.failed.length}`
+    )
+    if (sweep.failed.length > 0) {
+      logger.warn(
+        `${sweep.failed.length} orphaned BuildKit daemon container(s) could not be removed`
+      )
+    }
+  } catch (error) {
+    logger.warn(
+      `orphaned BuildKit daemon sweep failed (non-fatal): ${conciseText(error instanceof Error ? error.message : error, 300)}`
+    )
+  }
+
   const service = new BuildRunnerService({
     config,
     planeClient,
-    executor: new BuildKitExecutor({ redactor }),
+    executor,
     contextExtractor: new BuildContextExtractor(),
     workspaceManager,
     redactor,

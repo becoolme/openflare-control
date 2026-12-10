@@ -1953,6 +1953,129 @@ test_dotenv_secret_preservation() {
   expect_failure_with 'E_ENV_FILE' collect_or_generate_secrets || return 1
 }
 
+test_release_generated_secrets_from_manifest() {
+  test_begin 'release generatedSecrets drive fresh-install generation by length and profile'
+  set_valid_inputs
+  use_isolated_install_paths generated-secrets
+  mkdir -p "$OPENFLARE_INSTALL_DIR/apps/updater" "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json" <<'EOF'
+{
+  "schemaVersion": 1,
+  "generatedSecrets": [
+    { "key": "OF_FEATURE_TOKEN", "length": 64 },
+    { "key": "OF_UPDATE_ONLY_TOKEN", "length": 48, "profiles": ["update"] },
+    { "key": "OF_GIT_ONLY_TOKEN", "length": 32, "profiles": ["gitdeploy"] }
+  ]
+}
+EOF
+
+  collect_or_generate_secrets
+  local content feature update git_value
+  content=$(render_env_content)
+  feature=$(printf '%s\n' "$content" | sed -n 's/^OF_FEATURE_TOKEN=//p')
+  update=$(printf '%s\n' "$content" | sed -n 's/^OF_UPDATE_ONLY_TOKEN=//p')
+  git_value=$(printf '%s\n' "$content" | sed -n 's/^OF_GIT_ONLY_TOKEN=//p')
+  assert_eq 64 "${#feature}" 'unconditional generated secret uses declared length' || return 1
+  [[ $feature =~ ^[0-9a-f]{64}$ ]] || { test_fail 'generated secret is not lowercase hex'; return 1; }
+  assert_eq '' "$update" 'inactive update profile does not generate its secret' || return 1
+  assert_eq '' "$git_value" 'inactive gitdeploy profile does not generate its secret' || return 1
+
+  # Persisting the rendered env and rerunning must preserve the exact value.
+  printf '%s\n' "$content" >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets
+  local after
+  after=$(render_env_content)
+  assert_eq "$feature" "$(printf '%s\n' "$after" | sed -n 's/^OF_FEATURE_TOKEN=//p')" \
+    'existing generated secret is never rotated' || return 1
+
+  # Add-only preserves an operator value even when it predates the declared
+  # length; the installer must not treat an upgrade as an opportunity to
+  # replace it.
+  printf 'OF_FEATURE_TOKEN=operator-value\n' >"$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets
+  after=$(render_env_content)
+  assert_eq 'operator-value' "$(printf '%s\n' "$after" | sed -n 's/^OF_FEATURE_TOKEN=//p')" \
+    'short existing assignment is preserved instead of being padded or rotated' || return 1
+  feature='operator-value'
+  printf '%s\n' "$after" >"$OPENFLARE_ENV_FILE"
+
+  # Enabling a gated profile adds only that profile's missing key; the
+  # already-generated unconditional key stays stable.
+  OPENFLARE_ENABLE_UPDATER=1
+  collect_or_generate_secrets
+  after=$(render_env_content)
+  update=$(printf '%s\n' "$after" | sed -n 's/^OF_UPDATE_ONLY_TOKEN=//p')
+  assert_eq 48 "${#update}" 'newly active profile generates its declared length' || return 1
+  [[ $update =~ ^[0-9a-f]{48}$ ]] || { test_fail 'profile secret is not lowercase hex'; return 1; }
+  assert_eq "$feature" "$(printf '%s\n' "$after" | sed -n 's/^OF_FEATURE_TOKEN=//p')" \
+    'enabling a profile does not rotate another generated secret' || return 1
+  assert_eq '' "$(printf '%s\n' "$after" | sed -n 's/^OF_GIT_ONLY_TOKEN=//p')" \
+    'still-inactive profile stays absent' || return 1
+  validate_rendered_env_or_die "$after" || return 1
+}
+
+test_release_generated_secret_overrides_builtin_length() {
+  test_begin 'a manifest declaration controls the length of a built-in generated secret'
+  set_valid_inputs
+  use_isolated_install_paths generated-secrets-builtin
+  mkdir -p "$OPENFLARE_INSTALL_DIR/apps/updater" "$OPENFLARE_CONFIG_ROOT"
+  cat >"$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json" <<'EOF'
+{
+  "schemaVersion": 1,
+  "generatedSecrets": [{ "key": "POSTGRES_PASSWORD", "length": 64 }]
+}
+EOF
+
+  collect_or_generate_secrets
+  assert_eq 64 "${#SECRET_POSTGRES_PASSWORD}" 'built-in secret follows the declared manifest length' || return 1
+  [[ $SECRET_POSTGRES_PASSWORD =~ ^[0-9a-f]{64}$ ]] || {
+    test_fail 'built-in generated secret is not lowercase hex'
+    return 1
+  }
+
+  printf 'POSTGRES_PASSWORD=%s\n' "$SECRET_POSTGRES_PASSWORD" >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  collect_or_generate_secrets
+  assert_eq "$SECRET_POSTGRES_PASSWORD" \
+    "$(sed -n 's/^POSTGRES_PASSWORD=//p' "$OPENFLARE_ENV_FILE")" \
+    'declared built-in secret is preserved rather than rotated' || return 1
+}
+
+test_release_generated_secrets_fail_closed() {
+  test_begin 'malformed or unsafe generatedSecrets stop the install instead of diverging'
+  set_valid_inputs
+  use_isolated_install_paths generated-secrets-invalid
+  mkdir -p "$OPENFLARE_INSTALL_DIR/apps/updater" "$OPENFLARE_CONFIG_ROOT"
+  local manifest="$OPENFLARE_INSTALL_DIR/apps/updater/release-requirements.json"
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_ODD_TOKEN","length":33}]}\n' >"$manifest"
+  expect_failure_with 'even integer between 32 and 512' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,\n' >"$manifest"
+  expect_failure_with 'not valid JSON' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":{}}\n' >"$manifest"
+  expect_failure_with 'generatedSecrets must be an array' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_FEATURE_TOKEN","length":64,"future":true}]}\n' >"$manifest"
+  expect_failure_with 'unknown field: future' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_FEATURE_TOKEN","length":32},{"key":"OF_FEATURE_TOKEN","length":64}]}\n' >"$manifest"
+  expect_failure_with 'duplicate generatedSecrets key' collect_or_generate_secrets || return 1
+
+  printf '{"schemaVersion":1,"requiredEnv":[{"key":"OF_PRIMARY_TOKEN","aliases":["OF_LEGACY_TOKEN"]}],"generatedSecrets":[{"key":"OF_LEGACY_TOKEN","length":64}]}\n' >"$manifest"
+  expect_failure_with 'must not be a requiredEnv alias' collect_or_generate_secrets || return 1
+
+  # Add-only includes an explicit empty assignment: it is never replaced, so
+  # the install fails on the operator-provided value instead of rotating it.
+  printf '{"schemaVersion":1,"generatedSecrets":[{"key":"OF_FEATURE_TOKEN","length":64}]}\n' >"$manifest"
+  printf 'OF_FEATURE_TOKEN=\n' >"$OPENFLARE_ENV_FILE"
+  chmod 600 "$OPENFLARE_ENV_FILE"
+  expect_failure_with 'OF_FEATURE_TOKEN is empty' collect_or_generate_secrets || return 1
+  assert_file_line "$OPENFLARE_ENV_FILE" 'OF_FEATURE_TOKEN=' || return 1
+}
+
 test_reconfigure_fallback_and_precedence() {
   test_begin 'reconfigure reads non-secret state without overriding explicit input'
   set_valid_inputs
@@ -7749,6 +7872,9 @@ main() {
   test_restore_verifies_archive_checksum
   test_atomic_writes
   test_dotenv_secret_preservation
+  test_release_generated_secrets_from_manifest
+  test_release_generated_secret_overrides_builtin_length
+  test_release_generated_secrets_fail_closed
   test_containers_inputs_env_and_compose
   test_standalone_trust_preflight
   test_trust_tightening_preflight_leaves_env_untouched

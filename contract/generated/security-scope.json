@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 172,
+  "scopedTeamRouteCount": 174,
   "scopedRoutes": [
     {
       "method": "DELETE",
@@ -427,6 +427,22 @@
         "cellId",
         "teamId",
         "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations",
+      "scopes": [
+        "cellId",
+        "teamId"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog",
+      "scopes": [
+        "cellId",
+        "teamId"
       ]
     },
     {

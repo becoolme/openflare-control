@@ -16790,6 +16790,237 @@
         "x-openflare-typed": false
       }
     },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_git_deploy_installations",
+        "summary": "List GitHub App installations usable by the team for an app source",
+        "description": "Returns ACTIVE installations the team may bind under the first-team claim rule: an installation no other team binds, or one this team already binds. The response carries only the public installation account fields, never secret references or secret values. Paged by `page` (100 per page); `nextPage` is the following page or null.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "installations": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/GitSourceInstallation"
+                          }
+                        },
+                        "nextPage": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "installations",
+                        "nextPage"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/containers/git-deploy/installations/{installationId}/catalog": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_containers_git_deploy_installations_by_installationId_catalog",
+        "summary": "List repositories or branches of a team-usable GitHub App installation",
+        "description": "Without `repositoryId`, returns the repositories the installation can reach; with it, that repository's branches. Both lists are read through the installation token by the trusted runner catalog and paged by `page` (100 per page). An installation another team has claimed is `403 OF_GIT_INSTALLATION_NOT_OWNED`.",
+        "tags": [
+          "cells",
+          "teams",
+          "containers",
+          "git-deploy"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "installationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          {
+            "name": "repositoryId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "repositories": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/GitSourceRepository"
+                          }
+                        },
+                        "branches": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/GitSourceBranch"
+                          }
+                        },
+                        "nextPage": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "exclusiveMinimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "nextPage"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "containers:write"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "containers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
     "/api/v1/cells/{cellId}/teams/{teamId}/flagship/apps": {
       "get": {
         "operationId": "get_cells_by_cellId_teams_by_teamId_flagship_apps",
@@ -36314,6 +36545,69 @@
           "commitSha"
         ],
         "description": "Clone-free build detection for one GitHub branch and root directory. The plan is advisory; build-time detection is authoritative."
+      },
+      "GitSourceBranch": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "sha": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "sha"
+        ]
+      },
+      "GitSourceInstallation": {
+        "type": "object",
+        "properties": {
+          "installationId": {
+            "type": "string"
+          },
+          "appId": {
+            "type": "string"
+          },
+          "accountLogin": {
+            "type": "string"
+          },
+          "accountType": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "installationId",
+          "appId",
+          "accountLogin",
+          "accountType",
+          "status"
+        ]
+      },
+      "GitSourceRepository": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "name": {
+            "type": "string"
+          },
+          "defaultBranch": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "defaultBranch"
+        ]
       },
       "Hyperdrive": {
         "type": "object",

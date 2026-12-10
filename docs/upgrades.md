@@ -219,6 +219,13 @@ Semantics:
   plus inference from already-running optional containers for legacy CLI-only
   `--profile` use. Unknown future profiles present in the env file are carried
   through unchanged.
+- The one-click installer reads `generatedSecrets` from the checked-out release
+  manifest and generates each missing key with its declared length when the
+  entry's profiles are active. Generation is add-only: an existing assignment,
+  including an explicitly empty one, is never overwritten. This keeps a fresh
+  install aligned with the updater's add-only backfill after an upgrade; the
+  installer validates the same key, length and profile rules as the updater so
+  the two paths cannot disagree about a shared secret.
 
 Before backup or checkout, the updater fetches the target tag and reads the
 manifest directly with `git show refs/tags/<target>:apps/updater/release-requirements.json`.

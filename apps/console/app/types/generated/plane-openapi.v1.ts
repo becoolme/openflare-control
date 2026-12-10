@@ -1017,6 +1017,25 @@ export type GitDetectionPreview = {
   commitSha: string
 }
 
+export type GitSourceBranch = {
+  name: string
+  sha: string
+}
+
+export type GitSourceInstallation = {
+  installationId: string
+  appId: string
+  accountLogin: string
+  accountType: string
+  status: string
+}
+
+export type GitSourceRepository = {
+  id: number
+  name: string
+  defaultBranch: string
+}
+
 export type Hyperdrive = {
   hyperdrive_id: string
   team_id: string
