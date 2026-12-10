@@ -456,6 +456,49 @@ Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
 keys and a `containers:read` key on `PUT` get 403; a read key reaches the
 handler on `GET`) and `appPreviews.e2e.test.ts`.
 
+## Standalone app GitHub source settings
+
+`GET`, `PUT` and `DELETE
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/git-deploy/binding`
+sit under the `containers` API-key resource: reads need `containers:read` or
+`containers:write`; connect/replace and disconnect need `containers:write`.
+Members follow the existing container rule: any team grant reads, and a
+`deployer` writes only when the team sets `allowMemberContainerDeploy`. Worker
+tokens and non-container keys are refused.
+
+The `PUT` body is a strict app-source draft: `installationId`, `repository`,
+`branch`, `rootDirectory`, `watchPaths`, `strategy`, `dockerfilePath`,
+`buildTarget`, `buildArgs` and `overrides`. There is deliberately no
+environment or secret field; sealed build variables stay on the container
+`build-environment` route and are reused by the image build. A build argument
+whose name collides with a sealed build-secret name is
+`400 OF_BUILD_ARG_SECRET_COLLISION`. Overrides are validated with the
+`openflare-app-build` rules (`400 OF_BUILD_OVERRIDES_INVALID`). App binding
+creation is refused with `409 OF_IMAGE_BUILDS_DISABLED` while image builds are
+off; reading and disconnecting stay available.
+
+An installation is installation-wide, so the team URL is not by itself
+authorization. The first team to bind an installation claims it; another team
+is refused with `403 OF_GIT_INSTALLATION_NOT_OWNED`. A repository whose owner
+does not match the installation account is
+`403 OF_GIT_REPOSITORY_NOT_OWNED`. An unknown container is
+`404 OF_CONTAINER_NOT_FOUND`, an unknown installation
+`404 OF_GITHUB_INSTALLATION_NOT_FOUND`, an inactive installation
+`409 OF_GITHUB_INSTALLATION_INACTIVE`, and a repository/branch/root already
+bound elsewhere is `409 OF_GIT_BINDING_CONFLICT`.
+
+`DELETE` sets `status='DISABLED'` and keeps the binding row, app name, domains,
+variables, volumes and sealed build environment. It is idempotent and stays
+available while image builds are off. Successful calls are audited as
+`container.git.bind` and `container.git.disable` with the container, repository,
+branch and root directory; secret values never enter audit details.
+
+Pinned by `authz.e2e.test.ts` (other-team members, worker tokens, non-container
+keys and a read key on `PUT`/`DELETE` get 403; a read key reaches the handler
+on `GET`) and `appGitSources.e2e.test.ts` (connect/read/replace/disconnect
+round-trip, ownership and repository refusals, secret collision, flag-off
+behavior, audit events and unchanged app configuration).
+
 ## Git detection preview
 
 `GET /api/v1/cells/:cellId/teams/:teamId/git-deploy/detection-preview` sits
