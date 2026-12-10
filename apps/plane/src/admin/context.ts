@@ -394,7 +394,11 @@ async function acquireAdvisoryLock(
   if (tried.rows[0]?.locked === true) return
   if (deadline === undefined) {
     // Unbounded here, but a pool-wide PLANE_DB_LOCK_TIMEOUT_MS still applies.
-    await client.query('select pg_advisory_lock(hashtextextended($1, 0))', [key]).catch(busyOrThrow)
+    await client
+      .query('select pg_advisory_lock(hashtextextended($1, 0))', [key])
+      .catch((error: unknown) => {
+        throw lockWaitError(error)
+      })
     return
   }
   const remainingMs = Math.ceil(deadline - Date.now())
@@ -406,14 +410,14 @@ async function acquireAdvisoryLock(
     await client.query('commit')
   } catch (error) {
     await client.query('rollback')
-    busyOrThrow(error)
+    throw lockWaitError(error)
   }
 }
 
-function busyOrThrow(error: unknown): never {
+function lockWaitError(error: unknown): unknown {
   // 55P03 lock_not_available: the wait hit lock_timeout; nothing was acquired.
-  if ((error as { code?: unknown } | null)?.code === '55P03') throw advisoryLockBusy()
-  throw error
+  if ((error as { code?: unknown } | null)?.code === '55P03') return advisoryLockBusy()
+  return error
 }
 
 /** Resource creates must not accept a team that doesn't exist — orphan rows
