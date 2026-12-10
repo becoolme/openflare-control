@@ -611,8 +611,10 @@ caveats:
   data recovery tool, not an availability mechanism: the correct posture is
   that upgrades are operator-triggered maintenance events.
 
-Existing installations can add only the new updater key without rotating the
-secrets that encrypt plane state:
+Existing installations can add only the missing keys (the updater key, the
+traffic analytics token, and similar optional secrets) without rotating the
+secrets that encrypt plane state. An in-panel update never generates secrets,
+so traffic analytics stays off on an older `.env` until this is run:
 
 ```sh
 node scripts/all-in-one-setup.mjs --upgrade-env

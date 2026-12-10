@@ -49,6 +49,7 @@ function writeFixtureEnv() {
       'OF_R2_BINDING_ACCESS_KEY=fixture-r2-binding-access',
       'OF_R2_BINDING_SECRET_KEY=fixture-r2-binding-secret',
       'OF_CACHE_PURGE_TOKEN=fixture-purge-token',
+      'OF_TRAFFIC_ANALYTICS_TOKEN=fixture-traffic-token',
       'OF_R2_BUCKET=of-r2',
       '',
     ].join('\n')

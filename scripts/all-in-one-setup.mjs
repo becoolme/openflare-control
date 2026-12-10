@@ -93,6 +93,10 @@ if (existsSync(target) && !force) {
       additions.push(`${key}=${randomBytes(key.endsWith('ACCESS_KEY') ? 16 : 32).toString('hex')}`)
     }
   }
+  if (!hasActive('OF_TRAFFIC_ANALYTICS_TOKEN')) {
+    additions.push('', '# Added by --upgrade-env for the traffic analytics collector.')
+    additions.push(`OF_TRAFFIC_ANALYTICS_TOKEN=${randomBytes(32).toString('hex')}`)
+  }
   if (!hasActive('OPENFLARE_CONFIG_ROOT')) {
     additions.push('', '# Added by --upgrade-env for the file-backed database_url secret.')
     additions.push(`OPENFLARE_CONFIG_ROOT=${configRoot}`)
@@ -135,6 +139,7 @@ const lines = [
   `OPENFLARE_UPDATER_TOKEN=${hex(32)}`,
   `PLANE_BACKUP_TOKEN=${hex(32)}`,
   `OF_CACHE_PURGE_TOKEN=${hex(32)}`,
+  `OF_TRAFFIC_ANALYTICS_TOKEN=${hex(32)}`,
   `OF_R2_ACCESS_KEY=${hex(16)}`,
   `OF_R2_SECRET_KEY=${hex(32)}`,
   `OF_R2_BINDING_ACCESS_KEY=${hex(16)}`,

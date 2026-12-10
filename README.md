@@ -224,6 +224,11 @@ already wired in both forms. `scripts/of-k8s-check.mjs`
 (`cacheUpperFailures`) fails the Kubernetes render when the pair is
 half-wired; the all-in-one e2e opts in for the source build.
 
+Per-hostname traffic analytics use the same shape: `[traffic_analytics]` in
+`cell-controller.toml` plus `OF_TRAFFIC_ANALYTICS_TOKEN` on both the of-host
+and cell-controller containers (of-secrets key `traffic-analytics-token`).
+An empty token leaves analytics off; `--upgrade-env` backfills it.
+
 ## Deploy a worker
 
 ```sh
