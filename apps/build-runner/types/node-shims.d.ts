@@ -5,13 +5,14 @@
  */
 
 declare class Buffer extends Uint8Array {
-  static from(data: string | Uint8Array, encoding?: string): Buffer
+  static from(data: string | Uint8Array | readonly number[], encoding?: string): Buffer
   static concat(chunks: readonly Uint8Array[]): Buffer
   static byteLength(data: string, encoding?: string): number
-  static alloc(size: number): Buffer
+  static alloc(size: number, fill?: number): Buffer
   static isBuffer(data: unknown): data is Buffer
   copy(target: Uint8Array, targetStart?: number, sourceStart?: number, sourceEnd?: number): number
   equals(other: Uint8Array): boolean
+  subarray(start?: number, end?: number): Buffer
   toString(encoding?: string): string
 }
 
@@ -35,6 +36,11 @@ declare module 'node:fs' {
 }
 
 declare module 'node:fs/promises' {
+  export interface FileHandle {
+    write(data: Uint8Array): Promise<unknown>
+    close(): Promise<void>
+  }
+  export function open(path: string, flags: string, mode?: number): Promise<FileHandle>
   export function chmod(path: string, mode: number): Promise<void>
   export function lstat(path: string): Promise<{
     isDirectory(): boolean
@@ -96,6 +102,14 @@ declare module 'node:stream' {
         callback: (error?: Error | null, data?: Uint8Array) => void
       ) => void
     })
+    destroy(error?: Error): void
+  }
+  export class Readable {
+    static from(iterable: AsyncIterable<Uint8Array> | Iterable<Uint8Array>): Readable
+  }
+  export class PassThrough {
+    [Symbol.asyncIterator](): AsyncIterator<Buffer>
+    destroy(error?: Error): void
   }
 }
 
@@ -104,7 +118,10 @@ declare module 'node:stream/promises' {
 }
 
 declare module 'node:zlib' {
+  import type { Transform } from 'node:stream'
   export function createGzip(options?: { level?: number; mtime?: number }): unknown
+  export function createGunzip(): Transform
+  export function gzipSync(data: Uint8Array, options?: { level?: number; mtime?: number }): Buffer
   export function gunzipSync(data: Uint8Array): Buffer
 }
 
@@ -267,7 +284,8 @@ declare module 'node:assert/strict' {
     ): void
     rejects(
       body: Promise<unknown> | (() => Promise<unknown>),
-      pattern?: RegExp | ((error: unknown) => boolean)
+      pattern?: RegExp | ((error: unknown) => boolean),
+      message?: string
     ): Promise<void>
     fail(message?: string): never
   }

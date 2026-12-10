@@ -88,11 +88,15 @@ export class FakePlaneClient {
    * @param {{
    *   claim?: unknown,
    *   heartbeat?: (buildId: string, runnerId: string, attempt: number) => Promise<Record<string, unknown>>,
+   *   context?: import('../lib/context.mjs').ContextDownload,
    * }} [options]
    */
   constructor(options = {}) {
     this.claim = options.claim ?? null
     this.heartbeat = options.heartbeat ?? (async () => leaseView())
+    this.context = options.context ?? null
+    /** @type {string[]} */
+    this.contextDownloads = []
     /** @type {string[]} */
     this.claimCalls = []
     /** @type {number} */
@@ -114,6 +118,20 @@ export class FakePlaneClient {
   async claimBuild(runnerId) {
     this.claimCalls.push(runnerId)
     return /** @type {Record<string, unknown> | null} */ (this.claim)
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {number} attempt
+   * @param {AbortSignal} signal
+   * @returns {Promise<import('../lib/context.mjs').ContextDownload>}
+   */
+  async downloadContext(buildId, runnerId, attempt, signal) {
+    if (signal.aborted) throw new Error('context download aborted')
+    this.contextDownloads.push(buildId)
+    if (this.context === null) throw new Error('fake plane has no build context')
+    return this.context
   }
 
   /**

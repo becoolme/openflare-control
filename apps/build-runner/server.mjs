@@ -1,5 +1,6 @@
 import { Redactor, WorkspaceManager, conciseText } from 'openflare-runner-core'
 import { loadConfig } from './lib/config.mjs'
+import { BuildContextExtractor } from './lib/context.mjs'
 import { FakeBuildExecutor } from './lib/executor.mjs'
 import { createConsoleLogger } from './lib/logger.mjs'
 import { PlaneClient } from './lib/planeClient.mjs'
@@ -28,6 +29,7 @@ try {
     config,
     planeClient,
     executor: new FakeBuildExecutor(),
+    contextExtractor: new BuildContextExtractor(),
     workspaceManager,
     redactor,
     logger,

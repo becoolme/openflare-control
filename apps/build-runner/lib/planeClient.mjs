@@ -193,6 +193,105 @@ export class PlaneClient {
   }
 
   /**
+   * Stream the compressed build context for a claimed attempt. The runner
+   * identity and attempt travel in headers so the response body stays a plain
+   * gzip stream. The plane advertises the pinned digest and length; the
+   * extractor re-verifies both against the claim while it writes files.
+   *
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {number} attempt
+   * @param {AbortSignal} signal
+   * @returns {Promise<{ stream: AsyncIterable<Uint8Array>, sha256: string | null, bytes: number | null, close: () => void }>}
+   */
+  async downloadContext(buildId, runnerId, attempt, signal) {
+    const controller = new AbortController()
+    let externallyAborted = false
+    const onExternalAbort = () => {
+      externallyAborted = true
+      controller.abort()
+    }
+    if (signal.aborted) {
+      externallyAborted = true
+      controller.abort()
+    } else {
+      signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs)
+    const stopListening = () => signal.removeEventListener('abort', onExternalAbort)
+
+    let response
+    try {
+      response = await this.fetchImpl(
+        `${this.baseUrl}/api/internal/image-builds/jobs/${encodeURIComponent(buildId)}/context`,
+        {
+          method: 'GET',
+          headers: {
+            accept: 'application/gzip',
+            authorization: `Bearer ${this.token}`,
+            'user-agent': 'openflare-build-runner',
+            'x-openflare-runner-id': runnerId,
+            'x-openflare-build-attempt': String(attempt),
+          },
+          signal: controller.signal,
+        }
+      )
+    } catch (cause) {
+      clearTimeout(timeout)
+      stopListening()
+      throw new PlaneApiError(
+        0,
+        externallyAborted
+          ? 'plane context download aborted by runner'
+          : 'plane context download failed',
+        { cause, step: 'prepare' }
+      )
+    }
+    // The timeout bounds the response headers only; the body is an unbounded
+    // stream guarded by the caller signal and the extracted-byte cap.
+    clearTimeout(timeout)
+
+    if (!response.ok) {
+      let payload = null
+      try {
+        payload = await readBoundedResponseJson(response, 4 * 1024 * 1024, 'plane response')
+      } catch {
+        payload = null
+      }
+      stopListening()
+      throw planeErrorForResponse(response.status, payload, 'prepare')
+    }
+    if (response.body === null) {
+      stopListening()
+      throw new PlaneApiError(0, 'plane returned an empty build context', { step: 'prepare' })
+    }
+
+    const advertisedSha = response.headers.get('x-openflare-context-sha256')
+    const advertisedLength = response.headers.get('content-length')
+    const bytes =
+      advertisedLength !== null && /^[0-9]+$/.test(advertisedLength)
+        ? Number(advertisedLength)
+        : null
+    const body = /** @type {AsyncIterable<Uint8Array>} */ (/** @type {unknown} */ (response.body))
+    const stream = (async function* () {
+      try {
+        for await (const chunk of body) yield chunk
+      } finally {
+        stopListening()
+      }
+    })()
+    return {
+      stream,
+      sha256: advertisedSha !== null && /^[0-9a-f]{64}$/.test(advertisedSha) ? advertisedSha : null,
+      bytes: bytes !== null && Number.isSafeInteger(bytes) ? bytes : null,
+      close: () => {
+        stopListening()
+        controller.abort()
+      },
+    }
+  }
+
+  /**
    * @param {string} buildId
    * @param {string} runnerId
    * @param {number} attempt
