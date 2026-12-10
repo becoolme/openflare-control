@@ -327,12 +327,24 @@ the only client.**
 - On hosts with `runsc`, the BuildKit container uses `runsc`; otherwise it uses
   the host runtime with rootless user namespaces. A build that cannot run
   rootless fails closed instead of falling back to a root daemon.
+- All capabilities are dropped except `SETUID`/`SETGID`. Those two are part of
+  the container engine's default capability set and are required by the
+  sandbox mechanism itself: without them the setuid `newuidmap`/`newgidmap`
+  helpers cannot execute, so rootlesskit cannot establish the subordinate
+  uid/gid map that keeps every build step unprivileged on the host. No other
+  capability is granted, and `no-new-privileges` is deliberately not set for
+  the same reason.
 - Build steps never see the host Docker socket, the runner token, the plane
-  token or the registry push credential. The runner talks to BuildKit over a
-  private Unix socket or a loopback-only gRPC endpoint created for the job.
-- The context directory is mounted read-only into BuildKit. The output is
-  pushed directly from BuildKit; the runner does not write an image tarball to
-  the host filesystem.
+  token or the registry push credential. The runner talks to BuildKit through
+  the container engine's stdio connection helper (`docker exec` into the
+  per-build container), so the daemon exposes neither a host socket nor a
+  network listener.
+- The daemon container has no host mounts at all. The context, the Dockerfile
+  and the secret files are streamed through the BuildKit session from the
+  trusted runner side instead of mounting the context directory read-only,
+  so even a daemon-level compromise has no host path to escape through. The
+  output is pushed directly from BuildKit; the runner does not write an image
+  tarball to the host filesystem.
 
 A future image can swap BuildKit for another OCI builder as long as the same
 job boundary and result shape are preserved.

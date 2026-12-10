@@ -8,6 +8,7 @@ import {
   parseRequirements,
   readReleaseFixture,
   requirementsEnvKeys,
+  generatedSecretKeys,
   upgradeEnvKeys,
   validateReleaseFixture,
 } from '../upgrade/fixture.mjs'
@@ -76,6 +77,8 @@ test('compose env extraction sees nested interpolation and requirements keys', (
   const all = upgradeEnvKeys(manifest, COMPOSE)
   for (const key of ['INNER', 'NESTED', 'OPENFLARE_IMAGE_TAG', 'OPENFLARE_WORKER_BASE_DOMAIN'])
     assert.ok(all.includes(key), `missing ${key}`)
+  assert.deepEqual(generatedSecretKeys(manifest), ['OF_GENERATED_TOKEN'])
+  assert.ok(all.includes('OF_GENERATED_TOKEN'), 'generated secret key is part of the env contract')
 })
 
 test('env template covers the release contract and materializes without leftovers', () => {

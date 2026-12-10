@@ -48,6 +48,13 @@ export interface AdminDeps {
       hostname — a fresh worker is browsable with zero extra steps. */
   resolveHostnameTxt?: (name: string) => Promise<string[][]>
   defaultWorkerDomain?: string
+  /** Domain Connect signing identity. Absent: one-click DNS setup is not
+      offered and the console keeps the manual TXT/CNAME guidance. */
+  domainConnect?: {
+    config: import('../domainConnect.js').DomainConnectConfig
+    /** Test-only transport override. Production uses a pinned HTTPS GET. */
+    http?: import('../domainConnect.js').DomainConnectHttp
+  }
   /** Zone pull request previews are served under (`pr-<n>--<worker>.<zone>`).
       Defaults to `defaultWorkerDomain`; undefined disables preview creation. */
   previewDomain?: string

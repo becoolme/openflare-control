@@ -12168,7 +12168,7 @@
       "put": {
         "operationId": "put_cells_by_cellId_teams_by_teamId_containers_by_name_build_environment",
         "summary": "Set the sealed container build environment",
-        "description": "Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited.",
+        "description": "Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited. This write does not compare names with future per-build public arguments; the `OF_BUILD_ARG_SECRET_COLLISION` check runs when a build is enqueued.",
         "tags": [
           "cells",
           "teams",
@@ -12494,7 +12494,7 @@
       "post": {
         "operationId": "post_cells_by_cellId_teams_by_teamId_containers_by_name_deployments",
         "summary": "Deploy a container from an image or enqueue an upload-backed build",
-        "description": "Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. `source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides (framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the resolved strategy, detection and rendered Dockerfile; all are exposed on the build and on each deployment (`build`).",
+        "description": "Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. Public `source.buildArgs` values can appear in image metadata and must never contain secrets. A key that names a sealed build secret is rejected during this enqueue with `400 OF_BUILD_ARG_SECRET_COLLISION` before any deployment or build row is created. The build-environment write cannot perform that check because build arguments arrive with each deployment; if a matching secret is added while a build is queued, the queued build fails at claim with the same error code. `source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides (framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the resolved strategy, detection and rendered Dockerfile; all are exposed on the build and on each deployment (`build`).",
         "tags": [
           "cells",
           "teams",
@@ -21566,6 +21566,117 @@
         ],
         "x-openflare-scope": [
           "workers:write"
+        ],
+        "x-openflare-scope-check": "scope",
+        "x-openflare-typed": true
+      }
+    },
+    "/api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/hostnames/{hostname}/domain-connect": {
+      "get": {
+        "operationId": "get_cells_by_cellId_teams_by_teamId_workers_by_name_hostnames_by_hostname_domain_connect",
+        "summary": "Discover one-click Domain Connect setup for a pending hostname",
+        "description": "Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.",
+        "tags": [
+          "cells",
+          "teams",
+          "workers"
+        ],
+        "parameters": [
+          {
+            "name": "cellId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "hostname",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "supported": {
+                          "type": "boolean"
+                        },
+                        "applyUrl": {
+                          "type": "string"
+                        },
+                        "providerName": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string",
+                          "enum": [
+                            "not_configured",
+                            "no_domain_connect",
+                            "no_synchronous_flow",
+                            "template_not_supported",
+                            "apex_not_supported",
+                            "no_cname_target",
+                            "verification_expired",
+                            "unavailable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "supported"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/Error"
+          }
+        },
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "apiKey": [
+              "workers:read"
+            ]
+          }
+        ],
+        "x-openflare-scope": [
+          "workers:read"
         ],
         "x-openflare-scope-check": "scope",
         "x-openflare-typed": true
