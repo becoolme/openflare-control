@@ -192,4 +192,27 @@ maybe('retention e2e', () => {
 
     expect((await call('DELETE', `/api/v1/cells/${cell}`)).status).toBe(200)
   })
+
+  it('prunes more than the old 100k-per-pass cap of expired logs in one pass', async () => {
+    const worker = `bulk-${suffix}`
+    const total = 120_000
+    await pool.query(
+      `insert into plane_logs (cell_id, worker_id, seq, ts_ms, created_at)
+       select $1, $2, g, 1, now() - interval '40 days'
+         from generate_series(1, $3::int) as g`,
+      [cell, worker, total]
+    )
+    const pruned = await call('POST', '/api/v1/maintenance/prune', {
+      logRetentionDays: 7,
+      opsRetentionDays: 30,
+      keepPerCell: 20,
+    })
+    expect(pruned.status).toBe(200)
+    expect(pruned.body.data.logsDeleted).toBeGreaterThanOrEqual(total)
+    const remaining = await pool.query(
+      'select count(*)::int as n from plane_logs where worker_id=$1',
+      [worker]
+    )
+    expect(remaining.rows[0].n).toBe(0)
+  }, 60_000)
 })
