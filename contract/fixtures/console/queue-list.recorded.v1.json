@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "operation": "GET /api/v1/cells/{cellId}/queues?teamId=...",
   "source": "real Plane through real Console authenticated proxy",
-  "recordedAt": "2026-12-10T14:01:46.192Z",
+  "recordedAt": "2026-12-08T05:42:51.553Z",
   "redaction": "test fixture identifiers are synthetic e2e values; secrets are absent by contract",
   "response": {
     "status": 200,
@@ -10,16 +10,16 @@
       "data": {
         "queues": [
           {
-            "queue_id": "b5afadc8d469228afef8144460",
-            "team_id": "ce2e-team-2b2dfe",
-            "cluster_id": "ce2e-2b2dfe",
+            "queue_id": "bda002c6c70a06c9ec43c31ead",
+            "team_id": "ce2e-team-4e90b8",
+            "cluster_id": "ce2e-4e90b8",
             "name": "e2e-queue",
             "delivery_delay_seconds": null,
             "http_pull": false,
             "http_max_retries": 3,
             "http_dead_letter_queue": null,
             "http_dead_letter_queue_id": null,
-            "created_at": "2026-12-10T14:01:46.177Z"
+            "created_at": "2026-12-08T05:42:50.473Z"
           }
         ]
       }

@@ -2630,7 +2630,7 @@ export const contracts: Record<string, OperationContract> = {
   [`PUT ${C}/:name/git-deploy/binding`]: {
     summary: 'Connect a standalone app to a GitHub repository',
     description:
-      'Creates or replaces the app target binding. Repository, branch, root directory, build strategy, Dockerfile path, Dockerfile stage, public build arguments, app-build overrides and watch paths are stored. Build secrets stay on the container build environment. An installation already owned by another team, or a repository outside the installation account, is refused. Returns 201 on create and 200 on replace.',
+      'Creates or replaces the app target binding. Repository, branch, root directory, build strategy, Dockerfile path, Dockerfile stage, public build arguments, app-build overrides and watch paths are stored. Build secrets stay on the container build environment. An installation already owned by another team, or a repository outside the installation account, is refused. GitHub is asked whether the installation can read the repository and whether the branch exists before the binding is stored. Returns 201 on create and 200 on replace.',
     body: appGitBindingInput,
     response: z.looseObject({ binding: AppGitBinding }),
   },

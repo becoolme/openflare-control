@@ -44,8 +44,10 @@ import {
 } from '../gitDeployments.js'
 import { requireGitRunner } from '../gitRunnerAuth.js'
 import { GIT_PROVIDER_IDS, getGitProvider, isGitProviderId } from '../gitProviders/index.js'
-import { assertGitHubRepositoryBinding } from '../gitProviders/githubBinding.js'
-import { readSecretReference } from '../gitPushChangedFiles.js'
+import {
+  githubCredentialsUnavailable,
+  verifyGitHubBindingRepository,
+} from './githubBindingCheck.js'
 import { registerGitConnections } from './gitConnections.js'
 import { registerGitPreviews } from './gitPreviews.js'
 import { registerAppGitSources } from './appGitSources.js'
@@ -202,39 +204,16 @@ async function verifyBindingRepository(
 ): Promise<void> {
   if (body.provider !== 'github' || body.status === 'DISABLED') return
   if (!scope.github || body.installationId === undefined) {
-    throw new OfControlError(
-      503,
-      'GitHub App credentials are unavailable',
-      'OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE'
-    )
+    throw githubCredentialsUnavailable()
   }
-  let privateKey: string
-  try {
-    privateKey = (deps.gitBinding?.readSecretReference ?? readSecretReference)(
-      scope.github.privateKeySecretRef
-    )
-  } catch {
-    throw new OfControlError(
-      503,
-      'GitHub App credentials are unavailable',
-      'OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE'
-    )
-  }
-  await assertGitHubRepositoryBinding(
-    {
-      appId: scope.github.appId,
-      privateKey,
-      installationId: body.installationId,
-      owner: repository.owner,
-      name: repository.name,
-      branch: body.branch,
-      ...(deps.gitBinding?.githubApiBaseUrl
-        ? { apiBaseUrl: deps.gitBinding.githubApiBaseUrl }
-        : {}),
-      ...(deps.gitBinding?.now ? { now: deps.gitBinding.now } : {}),
-    },
-    deps.gitBinding
-  )
+  await verifyGitHubBindingRepository(deps, {
+    installationId: body.installationId,
+    appId: scope.github.appId,
+    privateKeySecretRef: scope.github.privateKeySecretRef,
+    owner: repository.owner,
+    name: repository.name,
+    branch: body.branch,
+  })
 }
 
 const claimBody = z.object({ runnerId }).strict()
