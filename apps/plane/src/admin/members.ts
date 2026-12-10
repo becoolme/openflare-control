@@ -187,11 +187,19 @@ export async function authorizeMemberRoute(
     ) ?? url.pathname.match(/^\/api\/v1\/teams\/([a-z0-9-]+)\/registry-credentials(?:\/[^]*)?$/)
   if (containerPath) {
     // Upload detection preview has the upload's write authorization even
-    // though it is a GET: it exposes source-derived build metadata.
+    // though it is a GET: it exposes source-derived build metadata. App
+    // GitHub source discovery (installations, repositories, branches) is the
+    // same kind of read: it is derived through the installation token while
+    // preparing a binding write, so it needs the deploy authorization too.
     const uploadDetection =
       /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/[a-z0-9-]+\/containers\/[^/]+\/uploads\/[^/]+\/detection-preview$/.test(
         url.pathname
       )
+    const sourceDiscovery =
+      /^\/api\/v1\/cells\/[a-z0-9-]+\/teams\/[a-z0-9-]+\/containers\/git-deploy\/installations(?:\/[0-9]+\/catalog)?$/.test(
+        url.pathname
+      )
+    const writeLikeRead = uploadDetection || sourceDiscovery
     const [grant] = await rows(
       deps,
       `select m.role, t.allow_member_container_deploy as allowed
@@ -201,7 +209,7 @@ export async function authorizeMemberRoute(
     )
     if (
       grant &&
-      ((read && !uploadDetection) || (grant.role === 'deployer' && grant.allowed === true))
+      ((read && !writeLikeRead) || (grant.role === 'deployer' && grant.allowed === true))
     )
       return
     throw new OfControlError(403, 'Membership does not grant this operation')
