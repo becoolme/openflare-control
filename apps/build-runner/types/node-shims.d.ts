@@ -46,6 +46,12 @@ declare module 'node:fs/promises' {
   export function open(path: string, flags: string, mode?: number): Promise<FileHandle>
   export function rename(oldPath: string, newPath: string): Promise<void>
   export function chmod(path: string, mode: number): Promise<void>
+  export interface Dirent {
+    name: string
+    isDirectory(): boolean
+    isFile(): boolean
+    isSymbolicLink(): boolean
+  }
   export function lstat(path: string): Promise<{
     isDirectory(): boolean
     isFile(): boolean
@@ -53,6 +59,9 @@ declare module 'node:fs/promises' {
     uid: number
     mode: number
     size: number
+    dev: number
+    ino: number
+    blocks?: number
   }>
   export function mkdir(
     path: string,
@@ -60,12 +69,7 @@ declare module 'node:fs/promises' {
   ): Promise<unknown>
   export function mkdtemp(prefix: string): Promise<string>
   export function readdir(path: string): Promise<string[]>
-  export function readdir(
-    path: string,
-    options: { withFileTypes: true }
-  ): Promise<
-    { name: string; isDirectory(): boolean; isFile(): boolean; isSymbolicLink(): boolean }[]
-  >
+  export function readdir(path: string, options: { withFileTypes: true }): Promise<Dirent[]>
   export function lchown(path: string, uid: number, gid: number): Promise<void>
   export function readFile(path: string, encoding: 'utf8'): Promise<string>
   export function readFile(path: string): Promise<Buffer>
