@@ -16,6 +16,7 @@ import {
   heartbeatImageBuild,
   lockImageBuildContext,
   recordImageBuildStageLog,
+  releaseImageBuild,
   transitionImageBuildState,
   type ImageBuildClaim,
 } from '../imageBuilds.js'
@@ -155,11 +156,12 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
       attemptSecrets.delete(oldest)
     }
   }
+  const attemptSecretValues = (build: string, attemptNumber: number) => [
+    deps.buildRunnerToken,
+    ...(attemptSecrets.get(`${build}:${attemptNumber}`) ?? []),
+  ]
   const redactorFor = (build: string, attemptNumber: number): Redactor =>
-    new Redactor([
-      deps.buildRunnerToken,
-      ...(attemptSecrets.get(`${build}:${attemptNumber}`) ?? []),
-    ])
+    new Redactor(attemptSecretValues(build, attemptNumber))
 
   app.use('/api/internal/image-builds/*', async (c, next) => {
     c.header('Cache-Control', 'no-store')
@@ -307,6 +309,14 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
     return c.json({ data: written })
   })
 
+  app.post('/api/internal/image-builds/jobs/:buildId/release', async (c) => {
+    const id = parse(buildId, c.req.param('buildId'))
+    const body = parse(attemptBody, await readJson(c, 16 * 1024))
+    const job = await releaseImageBuild(deps.pool, id, body, { metrics: deps.metrics })
+    attemptSecrets.delete(`${id}:${body.attempt}`)
+    return c.json({ data: { job } })
+  })
+
   app.post('/api/internal/image-builds/jobs/:buildId/fail', async (c) => {
     const id = parse(buildId, c.req.param('buildId'))
     const body = parse(failBody, await readJson(c, 64 * 1024))
@@ -323,7 +333,7 @@ export function registerImageBuilds(app: Hono, deps: AdminDeps): void {
         message: body.message == null ? errorMessage : redactor.redact(body.message).slice(0, 2048),
         metadata: boundedRedactedMetadata(body.metadata, redactor),
       },
-      { metrics: deps.metrics }
+      { metrics: deps.metrics, notificationSecrets: attemptSecretValues(id, body.attempt) }
     )
     attemptSecrets.delete(`${id}:${body.attempt}`)
     return c.json({ data: { job } })

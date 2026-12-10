@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
 import { readEnvValues, readEnvValue } from './envFile.mjs'
@@ -113,7 +114,12 @@ function validateScriptPath(value, source) {
  *    when — { key, in } makes the requirement conditional on another required
  *      key's active value, e.g. trusted proxy CIDRs only for proxied/mixed
  *      edge modes. The condition key must itself be required, or an absent
- *      condition could silently disable the check. */
+ *      condition could silently disable the check.
+ *  Schema v1 optional top-level extension, additive only:
+ *    generatedSecrets — env keys the updater may fill with a fresh random hex
+ *      value of the declared length when no active value exists. Generation is
+ *      add-only: an active assignment, including an explicit empty one, is
+ *      never overwritten. */
 export function parseReleaseRequirements(text, source = RELEASE_REQUIREMENTS_PATH) {
   let raw
   try {
@@ -122,7 +128,12 @@ export function parseReleaseRequirements(text, source = RELEASE_REQUIREMENTS_PAT
     fail(source, `invalid JSON (${error instanceof Error ? error.message : String(error)})`)
   }
   if (!plainObject(raw)) fail(source, 'manifest must be a JSON object')
-  exactKeys(raw, ['schemaVersion', 'requiredEnv', 'requiredFiles', 'reconcile'], source, 'manifest')
+  exactKeys(
+    raw,
+    ['schemaVersion', 'requiredEnv', 'generatedSecrets', 'requiredFiles', 'reconcile'],
+    source,
+    'manifest'
+  )
   if (raw.schemaVersion !== 1) fail(source, 'schemaVersion must be 1')
 
   const requiredEnv = []
@@ -180,6 +191,48 @@ export function parseReleaseRequirements(text, source = RELEASE_REQUIREMENTS_PAT
     }
   }
 
+  const generatedSecrets = []
+  if (raw.generatedSecrets !== undefined && !Array.isArray(raw.generatedSecrets)) {
+    fail(source, 'generatedSecrets must be an array')
+  }
+  const seenGenerated = new Set()
+  for (const [index, entry] of (raw.generatedSecrets ?? []).entries()) {
+    const what = `generatedSecrets[${index}]`
+    if (!plainObject(entry)) fail(source, `${what} must be an object`)
+    exactKeys(entry, ['key', 'length', 'profiles'], source, what)
+    if (typeof entry.key !== 'string' || !keyRe.test(entry.key)) {
+      fail(source, `${what}.key must be an upper-case environment key`)
+    }
+    if (seenGenerated.has(entry.key)) fail(source, `duplicate generatedSecrets key ${entry.key}`)
+    seenGenerated.add(entry.key)
+    if (
+      typeof entry.length !== 'number' ||
+      !Number.isInteger(entry.length) ||
+      entry.length < 32 ||
+      entry.length > 512 ||
+      entry.length % 2 !== 0
+    ) {
+      fail(source, `${what}.length must be an even integer between 32 and 512`)
+    }
+    generatedSecrets.push({
+      key: entry.key,
+      length: entry.length,
+      profiles: parseProfiles(entry.profiles, source, what),
+    })
+  }
+  // Generation must not create an aliased-env disagreement: the generated key
+  // may be the primary key of a required entry (the normal new-secret case)
+  // or an optional non-required key, but it may not be the legacy alias of a
+  // different primary key.
+  for (const [index, entry] of generatedSecrets.entries()) {
+    if (seenAliases.has(entry.key)) {
+      fail(
+        source,
+        `generatedSecrets[${index}].key ${entry.key} must not be a requiredEnv alias; generate the primary key instead`
+      )
+    }
+  }
+
   const requiredFiles = []
   if (raw.requiredFiles !== undefined && !Array.isArray(raw.requiredFiles)) {
     fail(source, 'requiredFiles must be an array')
@@ -218,7 +271,7 @@ export function parseReleaseRequirements(text, source = RELEASE_REQUIREMENTS_PAT
     reconcile = { script, required: raw.reconcile.required === true }
   }
 
-  return { schemaVersion: 1, requiredEnv, requiredFiles, reconcile }
+  return { schemaVersion: 1, requiredEnv, generatedSecrets, requiredFiles, reconcile }
 }
 
 /** Read the requirements manifest directly from a target tag without checking
@@ -259,6 +312,55 @@ function appliesToCondition(entry, envText) {
   if (!entry.when) return true
   const value = readEnvValue(envText, entry.when.key)
   return value !== null && entry.when.in.includes(value)
+}
+
+function appendEnvLine(text, key, value) {
+  const prefix = text.length === 0 ? '' : text.endsWith('\n') ? text : `${text}\n`
+  return `${prefix}${key}=${value}\n`
+}
+
+/** Generated-secret entries that are absent from the active dotenv surface.
+ *  Presence is deliberately broader than the generated key itself when the
+ *  key is a required-env primary with aliases: any active alias already
+ *  satisfies the operator-visible configuration group, so adding an
+ *  independent random primary value would create the very disagreement the
+ *  requirement evaluator is meant to reject. Explicit empty assignments count
+ *  as presence; they are operator state and are never overwritten. */
+export function planGeneratedSecrets(manifest, envText, { activeProfiles = [] } = {}) {
+  const requiredByKey = new Map((manifest?.requiredEnv ?? []).map((entry) => [entry.key, entry]))
+  const additions = []
+  for (const entry of manifest?.generatedSecrets ?? []) {
+    if (!appliesToProfiles(entry, activeProfiles)) continue
+    const required = requiredByKey.get(entry.key)
+    const groupKeys = [entry.key, ...(required?.aliases ?? [])]
+    const present = groupKeys.some((key) => readEnvValues(envText, key).length > 0)
+    if (!present) additions.push(entry)
+  }
+  return additions
+}
+
+function randomHex(length, randomBytesImpl) {
+  return randomBytesImpl(Math.ceil(length / 2))
+    .toString('hex')
+    .slice(0, length)
+}
+
+/** Return env text with newly generated secrets appended. Only keys selected
+ *  by planGeneratedSecrets are written, and each value is a fresh lowercase
+ *  hex string of exactly the declared length. The returned `added` list carries
+ *  key names and lengths only — never values — so it is safe to log. */
+export function provisionGeneratedSecrets(
+  envText,
+  manifest,
+  { activeProfiles = [], randomBytesImpl = randomBytes } = {}
+) {
+  let text = envText
+  const added = []
+  for (const entry of planGeneratedSecrets(manifest, envText, { activeProfiles })) {
+    text = appendEnvLine(text, entry.key, randomHex(entry.length, randomBytesImpl))
+    added.push({ key: entry.key, length: entry.length })
+  }
+  return { text, added }
 }
 
 function problem(kind, message, details = {}) {

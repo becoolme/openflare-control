@@ -5,12 +5,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   CANCELED_ERROR_CODE,
+  GIT_STAGE_LOG_BYTES,
+  IMAGE_BUILD_STAGE_LOG_BYTES,
   isDefiniteHeartbeatRejection,
   isValidRootDirectory,
   LeaseSupervisor,
   PlaneApiError,
   Redactor,
   SpawnProcessRunner,
+  STAGE_LOG_TRUNCATION_MARKER,
   stageCapture,
   SUPERSEDED_ERROR_CODE,
   validateArtifactDeploymentResult,
@@ -198,4 +201,69 @@ test('stage captures redact registered and build-secret material before storage'
   assert.equal(capture.stdout.includes('ordinary output'), true)
   assert.equal(capture.stderr, 'stderr clean')
   assert.equal(capture.truncated, false)
+})
+
+test('stage captures truncate to the shared plane limits with a marker inside the budget', () => {
+  const redactor = new Redactor()
+  assert.equal(IMAGE_BUILD_STAGE_LOG_BYTES, 2 * 1024 * 1024)
+  assert.equal(GIT_STAGE_LOG_BYTES, 4 * 1024 * 1024)
+
+  // Default limit is the image-build plane cap.
+  const oversized = stageCapture(
+    {
+      stdout: 'x'.repeat(IMAGE_BUILD_STAGE_LOG_BYTES + 4096),
+      stderr: 'y'.repeat(4096),
+      outputTruncated: false,
+    },
+    [],
+    redactor
+  )
+  const stored = Buffer.byteLength(oversized.stdout) + Buffer.byteLength(oversized.stderr)
+  assert.ok(stored <= IMAGE_BUILD_STAGE_LOG_BYTES)
+  assert.equal(oversized.truncated, true)
+  assert.equal(oversized.stdout.endsWith(STAGE_LOG_TRUNCATION_MARKER), true)
+
+  // An explicit smaller limit keeps the marker in the output stream when
+  // stderr carried nothing.
+  const small = stageCapture(
+    { stdout: 'a'.repeat(200), stderr: '', outputTruncated: false },
+    [],
+    redactor,
+    128
+  )
+  assert.ok(Buffer.byteLength(small.stdout) + Buffer.byteLength(small.stderr) <= 128)
+  assert.equal(small.truncated, true)
+  assert.equal(small.stdout.includes('[truncated'), true)
+  assert.equal(small.stdout.startsWith('aaaa'), true)
+
+  // When stderr is the stream the limit cuts, the marker lands there.
+  const stderrCut = stageCapture(
+    { stdout: 'out', stderr: 'e'.repeat(500), outputTruncated: false },
+    [],
+    redactor,
+    128
+  )
+  assert.ok(Buffer.byteLength(stderrCut.stdout) + Buffer.byteLength(stderrCut.stderr) <= 128)
+  assert.equal(stderrCut.truncated, true)
+  assert.equal(stderrCut.stderr.endsWith(STAGE_LOG_TRUNCATION_MARKER), true)
+  assert.equal(stderrCut.stdout, 'out')
+
+  // A capture exactly at the limit is kept whole, without a marker.
+  const exact = stageCapture(
+    { stdout: 'a'.repeat(60), stderr: 'b'.repeat(68), outputTruncated: false },
+    [],
+    redactor,
+    128
+  )
+  assert.deepEqual(exact, { stdout: 'a'.repeat(60), stderr: 'b'.repeat(68), truncated: false })
+
+  // A limit too small for the marker truncates without exceeding it.
+  const tiny = stageCapture(
+    { stdout: 'a'.repeat(100), stderr: '', outputTruncated: false },
+    [],
+    redactor,
+    8
+  )
+  assert.ok(Buffer.byteLength(tiny.stdout) <= 8)
+  assert.equal(tiny.truncated, true)
 })

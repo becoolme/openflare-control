@@ -694,6 +694,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       [`PUT ${CONTAINER}/rollback-settings`],
     ],
     [
+      'containers.git.bind',
+      'medium',
+      'Connect a container to a git repository',
+      [`PUT ${CONTAINER}/git-deploy/binding`],
+    ],
+    [
+      'containers.git.disable',
+      'medium',
+      'Disconnect a container from its git repository',
+      [`DELETE ${CONTAINER}/git-deploy/binding`],
+    ],
+    [
       'containers.git.preview_settings.set',
       'medium',
       'Change standalone app preview settings',

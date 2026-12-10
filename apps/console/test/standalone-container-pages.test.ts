@@ -117,6 +117,15 @@ function mountPage(page: Component) {
       global: {
         components: {
           ContainerSpecForm,
+          ContainerBuildSettings: defineComponent({
+            props: { apiPath: String, teamId: String },
+            setup: (props) => () =>
+              h('div', {
+                'data-container-build-settings': '',
+                'data-api-path': props.apiPath,
+                'data-team-id': props.teamId,
+              }),
+          }),
           ComposeImportReview: defineComponent({
             props: { cell: String, team: String },
             setup: () => () => h('div', { 'data-compose-review-stub': '' }),
@@ -539,6 +548,17 @@ describe('public TCP access card', () => {
 })
 
 describe('standalone container settings', () => {
+  it('shows the build environment section for this app', async () => {
+    api.mockResolvedValue({ volumes: [] })
+    const w = mountPage(SettingsPage)
+    await flushPromises()
+    const section = w.get('[data-container-build-settings]')
+    expect(section.attributes('data-api-path')).toBe(
+      '/api/v1/cells/cell-1/teams/team-1/containers/api'
+    )
+    expect(section.attributes('data-team-id')).toBe('team-1')
+  })
+
   async function openDelete() {
     api.mockResolvedValue({ volumes: [] })
     const w = mountPage(SettingsPage)
