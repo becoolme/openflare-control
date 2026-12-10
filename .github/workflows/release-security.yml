@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - id: contract-quality
         run: echo "sha=$(cat OPENFLARE_CONTRACT_REV)" >> "$GITHUB_OUTPUT"
       - uses: pnpm/action-setup@v5
@@ -49,7 +49,7 @@ jobs:
       # The counters' sensitivity lane reads the structural replay report, so
       # materialize the pinned Runtime and run the contract matrix first, as
       # ci.yml's quality job does.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           repository: becoolme/openflare
           path: openflare
@@ -70,7 +70,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v5
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
@@ -104,7 +104,7 @@ jobs:
     env:
       DATABASE_URL: postgresql://of:of@127.0.0.1:5432/openflare_plane_test
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v5
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
@@ -183,7 +183,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v5
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
