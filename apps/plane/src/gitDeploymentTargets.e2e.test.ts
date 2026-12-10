@@ -178,6 +178,14 @@ maybe('git repository binding target generalization', () => {
         })
       ).rejects.toMatchObject({ code: '23505' })
 
+      // App-only build settings cannot be attached to a Worker binding.
+      await expect(
+        pool.query(
+          `update plane_git_repositories set dockerfile_path='Dockerfile' where binding_id=$1`,
+          [workerBindingId]
+        )
+      ).rejects.toMatchObject({ code: '23514' })
+
       const appRow = await pool.query('select * from plane_git_repositories where binding_id=$1', [
         gitBindingId('4'),
       ])
