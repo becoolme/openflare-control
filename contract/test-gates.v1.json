@@ -267,6 +267,12 @@
       "reason": "requires a real isolated Postgres database because the migration management API preflight, caller-key resume and state transitions are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/containerMigrationTarget.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because target-cell shadow projection, per-cell runtime status keys and driver step resumption are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/containers.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
@@ -525,10 +531,22 @@
       "reason": "requires a real isolated Postgres database because upload idempotency, advisory-lock quota enforcement and TTL deletion are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
+      "file": "apps/plane/src/containerBuildLogs.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because deployment/build log linkage and container scoping are SQL join and constraint semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
       "file": "apps/plane/src/imageBuilds.e2e.test.ts",
       "owner": "control-plane",
       "environment": "scratch-postgres",
       "reason": "requires a real isolated Postgres database because SKIP LOCKED claiming, lease fencing and the one-active-build index are SQL transaction semantics; run with DATABASE_URL in CI or a disposable local container"
+    },
+    {
+      "file": "apps/plane/src/containerBuildEnvironment.e2e.test.ts",
+      "owner": "control-plane",
+      "environment": "scratch-postgres",
+      "reason": "requires a real isolated Postgres database because sealed build-environment revision checks, row-locked updates, enqueue collision refusal and SQL claim decryption are transaction semantics; run with DATABASE_URL in CI or a disposable local container"
     },
     {
       "file": "apps/plane/src/containerGitBuilds.e2e.test.ts",

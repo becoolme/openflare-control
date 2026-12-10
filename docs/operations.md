@@ -480,6 +480,31 @@ from the documented default but never raised:
 | `PLANE_BUILD_OUTPUT_LIMIT_BYTES` | `2097152`    |
 | `PLANE_BUILD_MAX_IMAGE_BYTES`    | `5368709120` |
 
+### Image build runner service
+
+`apps/build-runner` is the separate pull-model executor described in
+[image-build-pipeline.md](image-build-pipeline.md#31-runner-placement). The
+current service skeleton claims queued builds, supervises the lease, aborts on
+cancel or supersede, stores redacted stage captures and reports terminal
+failures. It ships with a fake executor and is not part of a compose profile
+until the rootless BuildKit executor and the first-party registry land.
+
+- `BUILD_RUNNER_TOKEN` or `BUILD_RUNNER_TOKEN_FILE`: the dedicated plane
+  credential used for `/api/internal/image-builds`. There is no admin or
+  git-runner fallback.
+- `BUILD_RUNNER_PLANE_URL` (default `PLANE_URL`, then `http://plane:8787`):
+  plane base URL.
+- `BUILD_RUNNER_ID` (default derived from the host and process id): runner
+  identity written to every claim mutation.
+- `BUILD_RUNNER_WORKSPACE_ROOT` (default a private temporary directory):
+  per-attempt workspace root. It must be a dedicated directory, never
+  `/opt/openflare`, `/var/lib/openflare` or the Docker socket path.
+- `BUILD_RUNNER_HEARTBEAT_INTERVAL_MS` (default `10000`): runner ceiling for
+  the heartbeat cadence. The plane's claim value wins when it is shorter.
+- `BUILD_RUNNER_POLL_INTERVAL_MS` (default `2000`), and
+  `BUILD_RUNNER_PLANE_TIMEOUT_MS` (default `10000`): claim backoff and plane
+  request timeout.
+
 ## Cutting a release
 
 1. Land the changes on `main` in the final PR: bump `packages/control`'s
@@ -758,6 +783,14 @@ idempotent and checks the row's state before it writes. Overlapping sweeps,
 whether from several plane replicas or a sweep racing a claim, are harmless.
 The sweeper logs a line only when it changes a row, and it logs failures and
 retries them on the next tick.
+
+Container cross-cell migration deployment and verification have a separate
+idempotent reconciler because their evidence arrives through target-cell
+publications, runtime status pushes, and mediated exec acknowledgements. The
+plane scans active migrations in `deploying` or `verifying` every
+`PLANE_CONTAINER_MIGRATION_RECONCILE_MS` (default `5000`, bounded to one
+minute; `0` disables the periodic scan). Earlier saga states and cutover are
+not advanced by this reconciler unless their own executor slice is installed.
 
 | Job (owner)                                   | States                                                                                                                           | Timeouts / reclaim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Pinned by                                                                                                                                                                          |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -1,0 +1,239 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { Redactor } from 'openflare-runner-core'
+import { BuildContextExtractor } from '../lib/context.mjs'
+import { FakeBuildExecutor } from '../lib/executor.mjs'
+import { BuildRunnerService } from '../lib/runner.mjs'
+import {
+  BUILD_SECRET,
+  buildClaim,
+  config,
+  FakePlaneClient,
+  FakeWorkspaceManager,
+  muteLogger,
+  PUSH_PASSWORD,
+  RUNNER_ID,
+} from './helpers.mjs'
+import { gzipContext, tar, tarEntry } from './tarFixtures.mjs'
+
+/** @param {Buffer} data */
+function sha256(data) {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+/**
+ * @param {{
+ *   claim?: unknown,
+ *   config?: Partial<import('../lib/config.mjs').BuildRunnerConfig>,
+ *   executor?: import('../lib/executor.mjs').BuildExecutor,
+ *   context?: import('../lib/context.mjs').ContextDownload,
+ *   contextExtractor?: import('../lib/context.mjs').BuildContextExtractor,
+ * }} [options]
+ */
+function service(options = {}) {
+  /** @type {string[]} */
+  const messages = []
+  const redactor = new Redactor()
+  const plane = new FakePlaneClient({
+    claim: 'claim' in options ? options.claim : buildClaim(),
+    context: options.context,
+  })
+  const workspaces = new FakeWorkspaceManager()
+  const runner = new BuildRunnerService({
+    config: config(options.config),
+    planeClient: plane,
+    executor: options.executor ?? new FakeBuildExecutor(),
+    contextExtractor: options.contextExtractor,
+    workspaceManager: workspaces,
+    redactor,
+    logger: muteLogger(messages),
+    sleep: async () => {},
+  })
+  return { messages, plane, redactor, runner, workspaces }
+}
+
+test('a claimed build records stages, reports a terminal failure and cleans up', async () => {
+  const { messages, plane, redactor, runner, workspaces } = service()
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_EXECUTOR_UNAVAILABLE')
+  assert.equal(result.failureReported, true)
+  assert.deepEqual(
+    plane.transitions.map((entry) => entry.state),
+    ['BUILDING', 'PUSHING']
+  )
+  assert.deepEqual(
+    plane.stageLogs.map((entry) => entry.stage),
+    ['prepare', 'build', 'push']
+  )
+  assert.equal(plane.stageLogs[0].data.runnerId, RUNNER_ID)
+  assert.equal(plane.stageLogs[0].data.attempt, 1)
+  assert.equal(plane.failures.length, 1)
+  assert.equal(plane.failures[0].failure.errorCode, 'BUILD_EXECUTOR_UNAVAILABLE')
+  assert.deepEqual(workspaces.created, [buildClaim().deploymentId])
+  assert.deepEqual(workspaces.cleaned, [buildClaim().deploymentId])
+  // Per-build secrets are dropped from the long-lived redactor.
+  assert.equal(redactor.containsRegisteredSecret(BUILD_SECRET), false)
+  assert.equal(redactor.containsRegisteredSecret(PUSH_PASSWORD), false)
+  assert.equal(
+    messages.some((message) => message.includes(BUILD_SECRET)),
+    false
+  )
+})
+
+test('stage logs and failure reports never carry a build or push secret', async () => {
+  const executor = new FakeBuildExecutor({
+    mode: 'fail',
+    errorCode: 'BUILD_COMMAND_FAILED',
+    errorMessage: `build failed with ${BUILD_SECRET} and ${PUSH_PASSWORD}`,
+    buildOutput: `NPM_TOKEN=${BUILD_SECRET}`,
+    pushOutput: `registry password ${PUSH_PASSWORD}`,
+  })
+  const { messages, plane, runner } = service({ executor })
+
+  await runner.runOnce()
+
+  const serializedLogs = JSON.stringify(plane.stageLogs)
+  const serializedFailure = JSON.stringify(plane.failures)
+  for (const secret of [BUILD_SECRET, PUSH_PASSWORD]) {
+    assert.equal(serializedLogs.includes(secret), false)
+    assert.equal(serializedFailure.includes(secret), false)
+    assert.equal(messages.join('\n').includes(secret), false)
+  }
+  assert.equal(serializedLogs.includes('[redacted]'), true)
+  assert.equal(serializedFailure.includes('[redacted]'), true)
+})
+
+test('a claim with missing limits is refused before any workspace or executor work', async () => {
+  let executed = false
+  const executor = {
+    async execute() {
+      executed = true
+      throw new Error('must not run')
+    },
+  }
+  const { plane, runner, workspaces } = service({
+    claim: buildClaim({ limits: undefined }),
+    executor,
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_LIMITS_INVALID')
+  assert.equal(result.failureReported, true)
+  assert.equal(executed, false)
+  assert.deepEqual(workspaces.created, [])
+  assert.deepEqual(plane.transitions, [])
+  assert.equal(plane.failures.length, 1)
+})
+
+test('a successful fake build fails closed until the complete endpoint exists', async () => {
+  const { plane, runner, workspaces } = service({
+    executor: new FakeBuildExecutor({ mode: 'succeed' }),
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_COMPLETE_UNAVAILABLE')
+  assert.equal(plane.failures.length, 1)
+  assert.equal(plane.failures[0].failure.metadata?.digest, `sha256:${'0'.repeat(64)}`)
+  assert.deepEqual(workspaces.cleaned, [buildClaim().deploymentId])
+})
+
+test('runOnce stays idle when the plane has no claim', async () => {
+  const { runner, workspaces } = service({ claim: null })
+  const result = await runner.runOnce()
+  assert.deepEqual(result, { claimed: false })
+  assert.deepEqual(workspaces.created, [])
+})
+
+test('a malicious context fails in PREPARING before the build starts', async () => {
+  let executed = false
+  const executor = {
+    async execute() {
+      executed = true
+      throw new Error('must not run')
+    },
+  }
+  const archive = gzipContext(tar([tarEntry({ name: '../escape.txt' }, Buffer.from('x'))]))
+  const claim = buildClaim({
+    context: {
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  })
+  const { plane, runner, workspaces } = service({
+    claim,
+    executor,
+    contextExtractor: new BuildContextExtractor(),
+    context: {
+      stream: (async function* () {
+        yield archive
+      })(),
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+    },
+  })
+
+  const result = await runner.runOnce()
+
+  assert.equal(result.outcome, 'failed')
+  assert.equal(result.errorCode, 'BUILD_CONTEXT_INVALID')
+  assert.equal(executed, false)
+  assert.deepEqual(plane.transitions, [])
+  assert.deepEqual(workspaces.cleaned, [claim.deploymentId])
+  assert.equal(plane.failures.length, 1)
+  assert.equal(plane.failures[0].failure.errorCode, 'BUILD_CONTEXT_INVALID')
+})
+
+test('a verified context is extracted into the workspace before BUILDING', async () => {
+  const dockerfile = Buffer.from('FROM scratch\n')
+  const archive = gzipContext(tar([tarEntry({ name: 'Dockerfile' }, dockerfile)]))
+  const claim = buildClaim({
+    context: {
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  })
+  /** @type {string | null} */
+  let seen = null
+  const executor = {
+    /** @param {import('../lib/executor.mjs').BuildExecutorInput} input */
+    async execute(input) {
+      seen = await readFile(join(input.workspace.repoDir, 'Dockerfile'), 'utf8')
+      throw new Error('stop after prepare')
+    },
+  }
+  const { plane, runner, workspaces } = service({
+    claim,
+    executor,
+    contextExtractor: new BuildContextExtractor(),
+    context: {
+      stream: (async function* () {
+        yield archive
+      })(),
+      sha256: sha256(archive),
+      bytes: archive.byteLength,
+    },
+  })
+
+  await runner.runOnce()
+
+  assert.equal(seen, 'FROM scratch\n')
+  assert.deepEqual(
+    plane.transitions.map((entry) => entry.state),
+    ['BUILDING']
+  )
+  assert.equal(plane.stageLogs[0].stage, 'prepare')
+  assert.match(String(plane.stageLogs[0].data.stdout), /extracted 13 bytes in 1 entries/)
+  assert.deepEqual(workspaces.cleaned, [claim.deploymentId])
+})

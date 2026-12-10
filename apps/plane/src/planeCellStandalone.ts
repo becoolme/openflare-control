@@ -8,6 +8,11 @@ import {
   type OfStandaloneState,
 } from 'openflare-control'
 import { CONTAINER_TOMBSTONE_RETENTION_MS, type ContainerSpec } from './containerSpec.js'
+import {
+  CONTAINER_MIGRATION_TARGET_SHADOW_STATES,
+  parseMigrationEnvSecretMeta,
+  type ContainerMigrationEnvSecretMeta,
+} from './containerMigrationShadow.js'
 import type { Row } from './storeRows.js'
 
 async function queryRows(client: PoolClient, sql: string, params: unknown[] = []): Promise<Row[]> {
@@ -94,8 +99,74 @@ export async function planeCellStandaloneState(
       order by c.container_id`,
     [clusterId]
   )
+  // Migration target shadows use the same container id while canonical
+  // placement still names the source cell. They are deliberately missing
+  // routes/public TCP before cutover; their env secret key metadata comes
+  // from the migration row so this projection never decrypts the sealed
+  // snapshot merely to build secret references.
+  const shadows = await queryRows(
+    client,
+    `select c.container_id, c.team_id, c.environment_id, c.name,
+            mig.deployment_id, mig.env_secret_meta, d.spec, d.status as deployment_status,
+            d.freeze_state, e.egress_mode
+       from plane_container_migrations mig
+       join plane_containers c on c.container_id=mig.container_id
+       join plane_project_environments e on e.environment_id=c.environment_id
+       left join plane_container_deployments d
+         on d.deployment_id=mig.deployment_id and d.container_id=mig.container_id
+      where mig.target_cell_id=$1 and mig.state = any($2::text[])
+        and c.cluster_id <> $1 and c.deleted_at is null and c.status='ACTIVE'
+      order by c.container_id`,
+    [clusterId, [...CONTAINER_MIGRATION_TARGET_SHADOW_STATES]]
+  )
+  type Entry = {
+    row: Row
+    deploymentId: string
+    spec: ContainerSpec
+    shadow: boolean
+    secretMeta: ContainerMigrationEnvSecretMeta | null
+  }
+  const entries: Entry[] = live.map((row) => ({
+    row,
+    deploymentId: String(row.active_deployment_id),
+    spec: row.spec as ContainerSpec,
+    shadow: false,
+    secretMeta: null,
+  }))
+  for (const row of shadows) {
+    if (row.spec == null)
+      throw new OfControlError(
+        409,
+        'Migration target shadow cannot render because its frozen deployment is missing',
+        'OF_CONTAINER_MIGRATION_SHADOW_DEPLOYMENT_MISSING'
+      )
+    if (
+      !['ACTIVE', 'SUPERSEDED'].includes(String(row.deployment_status ?? 'ACTIVE')) ||
+      String(row.freeze_state) !== 'frozen'
+    ) {
+      throw new OfControlError(
+        409,
+        'Migration target shadow cannot render because its frozen deployment is no longer deployable',
+        'OF_CONTAINER_MIGRATION_SHADOW_DEPLOYMENT_INACTIVE'
+      )
+    }
+    const secretMeta = parseMigrationEnvSecretMeta(row.env_secret_meta)
+    if (!secretMeta)
+      throw new OfControlError(
+        409,
+        'Migration target shadow cannot render because its frozen environment metadata is missing or invalid',
+        'OF_CONTAINER_MIGRATION_SHADOW_ENV_INVALID'
+      )
+    entries.push({
+      row,
+      deploymentId: String(row.deployment_id),
+      spec: row.spec as ContainerSpec,
+      shadow: true,
+      secretMeta,
+    })
+  }
   const caps = await planeCellStandaloneCapabilities(client, clusterId)
-  if ((live.length || tombstones.length) && caps?.standaloneContainers !== true)
+  if ((entries.length || tombstones.length) && caps?.standaloneContainers !== true)
     throw new OfControlError(
       409,
       'Cell lacks capability: standaloneContainers',
@@ -103,14 +174,15 @@ export async function planeCellStandaloneState(
     )
   if (
     caps?.containerTcpPorts !== true &&
-    live.some((r) => (r.spec as ContainerSpec).ports.some((p) => p.protocol === 'tcp'))
+    entries.some((entry) => entry.spec.ports.some((p) => p.protocol === 'tcp'))
   )
     throw new OfControlError(
       409,
       'Cell lacks capability: containerTcpPorts',
       'container_tcp_ports_unsupported'
     )
-  const ids = live.map((r) => String(r.container_id))
+  const ids = entries.map((entry) => String(entry.row.container_id))
+  const liveIds = live.map((r) => String(r.container_id))
   // Public TCP exposures render only while the cell serves them and the
   // allocated port is still inside its pool; otherwise they are SUSPENDED
   // (kept, shown in the API) without failing the publication.
@@ -122,7 +194,7 @@ export async function planeCellStandaloneState(
           where cluster_id=$1 and released_at is null and container_id = any($2::text[])
             and host_port between $3 and $4
           order by container_id, port_name`,
-        [clusterId, ids, publicTcpPool.portRange[0], publicTcpPool.portRange[1]]
+        [clusterId, liveIds, publicTcpPool.portRange[0], publicTcpPool.portRange[1]]
       )
     : []
   // Sequential: `this` runs on one transaction client.
@@ -130,14 +202,14 @@ export async function planeCellStandaloneState(
     client,
     `select container_id, key, as_file from plane_container_secrets
       where container_id = any($1::text[]) order by container_id, key`,
-    [ids]
+    [liveIds]
   )
   const routeRows = await queryRows(
     client,
     `select container_id, hostname, container_port from plane_hostnames
       where container_id = any($1::text[]) and status='VERIFIED' and route_enabled
       order by hostname`,
-    [ids]
+    [liveIds]
   )
   const volumeRows = await queryRows(
     client,
@@ -162,7 +234,8 @@ export async function planeCellStandaloneState(
     { tenantId: string; networkId: string; egress: 'internet' | 'none' }
   >()
   const containers: OfStandaloneContainerView[] = []
-  for (const row of live) {
+  for (const entry of entries) {
+    const row = entry.row
     const id = String(row.container_id)
     const tenantId = String(row.team_id)
     const networkId = String(row.environment_id)
@@ -171,41 +244,55 @@ export async function planeCellStandaloneState(
       networkId,
       egress: row.egress_mode === 'none' ? 'none' : 'internet',
     })
-    const spec = row.spec as ContainerSpec
+    const spec = entry.spec
     const volumeIds = new Map(
       (volumesBy.get(id) ?? []).map((v) => [String(v.name), String(v.volume_id)])
     )
+    if (entry.shadow && spec.volumes.some((volume) => !volumeIds.has(volume.name)))
+      throw new OfControlError(
+        409,
+        'Migration target shadow cannot render because a frozen volume row is missing',
+        'OF_CONTAINER_MIGRATION_SHADOW_VOLUME_MISSING'
+      )
     const tcpPortNames = new Set(spec.ports.filter((p) => p.protocol === 'tcp').map((p) => p.name))
-    const publicTcp = (publicPortsBy.get(id) ?? [])
-      .filter((r) => tcpPortNames.has(String(r.port_name)))
-      .map((r) => ({
-        portName: String(r.port_name),
-        hostPort: Number(r.host_port),
-        allowCidrs: (r.allow_cidrs as string[]) ?? [],
-      }))
+    const publicTcp = entry.shadow
+      ? []
+      : (publicPortsBy.get(id) ?? [])
+          .filter((r) => tcpPortNames.has(String(r.port_name)))
+          .map((r) => ({
+            portName: String(r.port_name),
+            hostPort: Number(r.host_port),
+            allowCidrs: (r.allow_cidrs as string[]) ?? [],
+          }))
+    const secretEnv = entry.shadow
+      ? (entry.secretMeta?.secrets ?? []).map((secret) => ({
+          name: secret.name,
+          secretRef: `ctrsec:${id}:${secret.name}`,
+          ...(secret.asFile ? { asFile: true } : {}),
+        }))
+      : (secretsBy.get(id) ?? []).map((sec) => ({
+          name: String(sec.key),
+          secretRef: `ctrsec:${id}:${String(sec.key)}`,
+          ...(sec.as_file === true ? { asFile: true } : {}),
+        }))
     containers.push({
       tenantId,
       containerId: id,
       name: String(row.name),
       networkId,
-      deploymentId: String(row.active_deployment_id),
+      deploymentId: entry.deploymentId,
       image: spec.image,
       ...(spec.imageCredentialRef ? { imageCredentialRef: spec.imageCredentialRef } : {}),
       ...(spec.command?.length ? { command: spec.command } : {}),
       ...(spec.args?.length ? { args: spec.args } : {}),
-      env: [
-        ...spec.env.map((e) => ({ name: e.name, value: e.value })),
-        ...(secretsBy.get(id) ?? []).map((sec) => ({
-          name: String(sec.key),
-          secretRef: `ctrsec:${id}:${String(sec.key)}`,
-          ...(sec.as_file === true ? { asFile: true } : {}),
-        })),
-      ],
+      env: [...spec.env.map((e) => ({ name: e.name, value: e.value })), ...secretEnv],
       ports: spec.ports,
-      routes: (routesBy.get(id) ?? []).map((r) => ({
-        hostname: String(r.hostname),
-        portName: String(r.container_port),
-      })),
+      routes: entry.shadow
+        ? []
+        : (routesBy.get(id) ?? []).map((r) => ({
+            hostname: String(r.hostname),
+            portName: String(r.container_port),
+          })),
       ...(publicTcp.length ? { publicTcp } : {}),
       instance: spec.instance,
       replicas: spec.replicas,

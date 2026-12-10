@@ -568,16 +568,25 @@ requeued once; an expired second lease fails the pending deployment with
 
 Stage captures are bounded to 2 MiB per `(build, attempt, stage)`, redacted with
 the attempt's memory-only push/build-secret values plus the plane credential
-patterns, and are immutable once written. Completion accepts only the exact
-team repository and `build-<buildId>` tag, verifies the tag manifest through
-the injected verifier and team read credential, and either fails the build or
-atomically activates the digest deployment and publishes the cell revision.
-Successful completion is audited as `container.build.complete`; terminal runner
-failure is audited as `container.build.fail`. Both use the internal system
-actor `image-build-runner`. High-volume claim, heartbeat, state, context and
-log plumbing is not audited per request, but credential failures are
-rate-limited audit events. The behavior and negative credential matrix are
-pinned by `imageBuilds.e2e.test.ts` and `imageBuilds.test.ts`.
+patterns, and are immutable once written. The claim payload also carries the
+build's requested strategy preference (`auto`, `dockerfile` or `generated`),
+the validated app-build overrides stored at enqueue, and any resolution an
+earlier attempt already reported. The state endpoint accepts the runner's
+resolved strategy (`dockerfile` or `generated`), a bounded detection result
+(16 KiB stored JSON) and the rendered effective Dockerfile (256 KiB cap);
+both are redacted with the attempt's memory-only credential material before
+storage, and malformed or oversized values are refused with typed
+`400 OF_BUILD_DETECTION_INVALID` / `413 OF_BUILD_*_TOO_LARGE` errors without
+mutating the build. Completion accepts only the exact team repository and
+`build-<buildId>` tag, verifies the tag manifest through the injected verifier
+and team read credential, and either fails the build or atomically activates
+the digest deployment and publishes the cell revision. Successful completion
+is audited as `container.build.complete`; terminal runner failure is audited
+as `container.build.fail`. Both use the internal system actor
+`image-build-runner`. High-volume claim, heartbeat, state, context and log
+plumbing is not audited per request, but credential failures are rate-limited
+audit events. The behavior and negative credential matrix are pinned by
+`imageBuilds.e2e.test.ts` and `imageBuilds.test.ts`.
 
 ## Upload-backed container deployments
 
@@ -599,6 +608,77 @@ capability before any build row is written. A successful enqueue is audited as
 supersede metadata. Negative authorization cases are pinned by
 `authz.e2e.test.ts`; enqueue behavior is pinned by
 `containerUploads.e2e.test.ts`.
+
+The source may also carry `strategy` (`auto` by default, `dockerfile` or
+`generated`) and app-build `overrides` (framework, install/build/start
+commands, output directory, port, runtime version). Overrides are validated
+with the `openflare-app-build` package validator before anything is queued;
+invalid values return `400 OF_BUILD_OVERRIDES_INVALID` with the package
+validator's message. The normalized overrides and any requested framework are
+stored on the build row and echoed in the enqueue response and in each
+deployment's linked `build` summary; override command values are never
+written to the audit event (only the field names are).
+
+## Effective Dockerfile download
+
+`GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/deployments/{deploymentId}/dockerfile`
+serves the exact Dockerfile bytes the runner reported for one build-backed
+deployment (`text/plain` attachment, `no-store`). It follows the container
+read boundary like the deployment list and build logs: API keys need
+`containers:read` or `containers:write`, members need any grant on the team
+in the URL (viewers included), and worker tokens are not admitted. An unknown
+deployment is `404 OF_DEPLOYMENT_NOT_FOUND`; a deployment whose build has not
+reported an effective Dockerfile yet is
+`404 OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND`. Pinned by
+`imageBuilds.e2e.test.ts` and `authz.e2e.test.ts`.
+
+## Container sealed build environment
+
+`GET`, `PUT` and `DELETE
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment[/:variableName]`
+sit under the `containers` API-key resource like every other container route:
+reads need `containers:read` or `containers:write`, and the `PUT`/`DELETE`
+mutations need `containers:write`. Members use the same container allow-list:
+any grant of the URL team reads, and only a `deployer` with
+`allow_member_container_deploy` enabled writes. Members of another team,
+worker tokens and non-container keys are refused.
+`containers.build_environment.set` and `containers.build_environment.delete`
+are the step-up actions for the mutations.
+
+The stored value is the per-app build environment sealed with
+`SecretsCipher` on the container row, reusing the Worker git build
+environment shape: reads return secret names only (`{name, secret: true}`)
+and non-secret values, an omitted secret value on write keeps the stored
+one, and writes are revision-checked with `If-Match`. Secret values never
+appear in API responses, on a `plane_image_builds` job row, in stage logs or
+in audit events; the build-runner claim is the only place a value is
+decrypted, into its memory-only `buildEnvironment` block, and stage-log
+redaction keys off those claimed values. A build argument whose name
+collides with a sealed secret name is refused with
+`400 OF_BUILD_ARG_SECRET_COLLISION` before any build is superseded or
+inserted. Pinned by `authz.e2e.test.ts` and
+`containerBuildEnvironment.e2e.test.ts`.
+
+## Container build logs
+
+`GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs`
+and the detail route
+`.../deployments/:deploymentId/logs/:attempt/:stage` sit under the `containers`
+API-key resource: both need `containers:read` or `containers:write`. Members
+reach them through the same container allow-list as the deployment list: any
+grant reads, and a member of another team, a worker token and a non-container
+key are refused. The deployment id is resolved only inside the container named
+in the URL, so another team's, cell's or container's deployment answers
+`404 OF_DEPLOYMENT_NOT_FOUND` without confirming that it exists. A deployment
+without a linked image build answers `404 OF_BUILD_NOT_FOUND`.
+
+The detail route returns only the stored capture, which the trusted runner
+write path already redacted, plus its `truncated` flag; the build context,
+secret values and push credentials are never included. Build logs can contain
+tenant code output, so the routes are never public and keep the plane's
+`Cache-Control: no-store`. Stage rows are deleted with their build row, so log
+retention follows the build-retention policy. Pinned by
+`containerBuildLogs.e2e.test.ts` and `authz.e2e.test.ts`.
 
 ## Container upload detection preview
 

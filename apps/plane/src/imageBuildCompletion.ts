@@ -34,7 +34,9 @@ import {
   type ImageBuildMutationInput,
   type ImageBuildReadCredentialProvider,
   type ImageBuildRegistryCredentials,
+  type TerminalCollector,
 } from './imageBuilds.js'
+import { emitImageBuildTerminals } from './metrics/imageBuilds.js'
 import { publishCellInTransaction } from './publish.js'
 import { runPlaneCellClientTransaction } from './store.js'
 
@@ -361,6 +363,12 @@ async function secretValues(
   }))
 }
 
+function timestampMs(value: unknown): number | null {
+  if (value == null) return null
+  const ms = value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
 async function activateImageBuild(
   deps: AdminDeps,
   c: Context,
@@ -368,14 +376,17 @@ async function activateImageBuild(
   input: ImageBuildCompleteInput,
   reference: ImageBuildCompletionReference
 ): Promise<ImageBuildCompleteResult> {
-  return runPlaneCellClientTransaction(
+  // Terminal transitions are emitted only after the cell transaction commits,
+  // so a rolled-back activation never counts as a success.
+  const terminal: TerminalCollector = []
+  const result = await runPlaneCellClientTransaction(
     deps.pool,
     coordinates.cellId,
     async (tx, client) => {
       // The row lock is the first container-specific lock inside this cell
       // transaction; the compatible advisory lock was already taken before the
       // cell lock by the transaction wrapper.
-      const lockedBuild = await lockImageBuildRow(client, input.buildId)
+      const lockedBuild = await lockImageBuildRow(client, input.buildId, terminal)
       const replay = await completedResult(client, input, reference)
       if (replay) return replay
       assertImageBuildAttemptOwnership(lockedBuild, input.runnerId, input.attempt)
@@ -478,6 +489,13 @@ async function activateImageBuild(
       )
       const updatedBuild = buildRows.rows[0] as SqlRow | undefined
       if (!updatedBuild) throw buildAttemptFenceError()
+      terminal.push({
+        cellId: coordinates.cellId,
+        strategy: text(updatedBuild.strategy),
+        state: 'SUCCEEDED',
+        createdAtMs: timestampMs(updatedBuild.created_at),
+        claimedAtMs: timestampMs(updatedBuild.claimed_at),
+      })
 
       await insertBuildEvent(client, input.buildId, {
         state: 'SUCCEEDED',
@@ -542,6 +560,8 @@ async function activateImageBuild(
       ),
     }
   )
+  emitImageBuildTerminals(deps.metrics, terminal)
+  return result
 }
 
 /** Complete one fenced build attempt. Malformed completion coordinates are
@@ -587,15 +607,20 @@ export async function completeImageBuild(
   } catch (error) {
     const failure = asVerificationError(error)
     try {
-      await failImageBuild(deps.pool, input.buildId, {
-        runnerId: input.runnerId,
-        attempt: input.attempt,
-        errorCode: failure.buildErrorCode,
-        errorMessage: failure.message.slice(0, 2048),
-        step: 'manifest-verification',
-        message: failure.message.slice(0, 2048),
-        metadata: { attempt: input.attempt, reason: 'manifest-verification' },
-      })
+      await failImageBuild(
+        deps.pool,
+        input.buildId,
+        {
+          runnerId: input.runnerId,
+          attempt: input.attempt,
+          errorCode: failure.buildErrorCode,
+          errorMessage: failure.message.slice(0, 2048),
+          step: 'manifest-verification',
+          message: failure.message.slice(0, 2048),
+          metadata: { attempt: input.attempt, reason: 'manifest-verification' },
+        },
+        { metrics: deps.metrics }
+      )
     } catch (failureError) {
       // A concurrent exact completion may have activated while this verifier
       // was failing. In that race the durable successful result wins; a stale

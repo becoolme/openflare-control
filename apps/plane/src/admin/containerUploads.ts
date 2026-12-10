@@ -23,6 +23,11 @@ import type { Context } from 'hono'
 import type { AuditActor } from '../audit.js'
 import { type AdminDeps, iso, parse, requireTeam, s, withAdvisoryLocks } from './context.js'
 import { writeAudit } from './standaloneContainers.js'
+import {
+  emitImageBuildMetrics,
+  imageBuildUploadPoints,
+  imageBuildUploadsExpiredPoints,
+} from '../metrics/imageBuilds.js'
 
 const newUploadId = () => 'upl_' + randomBytes(12).toString('hex')
 
@@ -157,6 +162,7 @@ export async function storeContainerUpload(
   const settings = uploadSettings(deps)
   const uploadId = newUploadId()
   const cleanup = new Set<string>()
+  let expiredReplaced = 0
   let row: UploadRow | null = null
   let stored: { sha256: string; bytes: number } | null = null
   let keepStored = false
@@ -184,6 +190,7 @@ export async function storeContainerUpload(
       try {
         for (const expired of await expiredReadyUploads(client, team, cell, name, digest)) {
           cleanup.add(s(expired.storage_key))
+          expiredReplaced++
         }
         const existing = await client.query(
           `select upload_id, sha256, bytes, expires_at, storage_key
@@ -239,6 +246,12 @@ export async function storeContainerUpload(
   if (!row || !stored) throw new OfControlError(500, 'Container upload did not round-trip')
   if (!keepStored) await store.delete(uploadId)
   for (const key of cleanup) await store.delete(key)
+  // The upload row committed above; count its bytes once (an idempotent
+  // replay stored nothing new) plus any expired same-digest rows replaced.
+  emitImageBuildMetrics(deps.metrics, [
+    ...(keepStored ? imageBuildUploadPoints(cell, stored.bytes, Date.now()) : []),
+    ...imageBuildUploadsExpiredPoints(cell, expiredReplaced, Date.now()),
+  ])
   return row
 }
 

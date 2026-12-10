@@ -251,8 +251,15 @@ maybe('container git build contexts e2e', () => {
     expect(result.status).toBe(202)
     expect(result.body.data).toMatchObject({
       status: 'QUEUED',
-      strategy: 'dockerfile',
-      strategyVersion: 'dockerfile-v1',
+      // The handoff sent no strategy: queued for runner resolution (`auto`).
+      strategy: 'auto',
+      strategyVersion: 'auto-v1',
+      strategyPreference: 'auto',
+      framework: null,
+      templateId: null,
+      detection: null,
+      evidence: [],
+      overrides: {},
       dockerfilePath: 'docker/Dockerfile.web',
       target: 'production',
       buildArgs: { NODE_ENV: 'production' },

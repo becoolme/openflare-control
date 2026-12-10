@@ -45,7 +45,15 @@ import {
   previewSettingsInput,
 } from '../admin/gitPreviews.js'
 import { gitDetectionPreviewQuery } from '../admin/gitDetectionPreview.js'
-import { gitDetectionPreviewResponse, uploadDetectionPreviewResponse } from '../appBuildSchemas.js'
+import {
+  appBuildDetectionSchema,
+  appBuildFrameworkSchema,
+  appBuildOverridesSchema,
+  appBuildStrategyPreferenceSchema,
+  gitDetectionPreviewResponse,
+  uploadDetectionPreviewResponse,
+} from '../appBuildSchemas.js'
+import { containerBuildEnvironmentInput } from '../admin/containerBuildEnvironment.js'
 import {
   createNotificationChannelInput,
   patchNotificationChannelInput,
@@ -866,8 +874,23 @@ export const ContainerUpload = named(
   'A short-lived compressed build-context upload. Context bytes are never returned.'
 )
 
-export const ContainerBuild = named(
-  'ContainerBuild',
+export const ContainerBuildEnvironment = named(
+  'ContainerBuildEnvironment',
+  z.looseObject({
+    revision: z.string(),
+    variables: z.array(
+      z.looseObject({
+        name: z.string(),
+        secret: z.boolean(),
+        value: z.string().optional(),
+      })
+    ),
+  }),
+  'Per-app sealed build environment. Secret entries carry only their name and `secret: true`; their values are never returned.'
+)
+
+export const ContainerBuildSummary = named(
+  'ContainerBuildSummary',
   z.looseObject({
     buildId: z.string().regex(/^bld_[0-9a-f]{24}$/),
     status: z.enum([
@@ -880,8 +903,31 @@ export const ContainerBuild = named(
       'CANCELED',
       'SUPERSEDED',
     ]),
-    strategy: z.string(),
+    strategy: appBuildStrategyPreferenceSchema.describe(
+      'Resolved strategy once the runner reports it; `auto` while an auto build is queued or running.'
+    ),
     strategyVersion: z.string(),
+    strategyPreference: appBuildStrategyPreferenceSchema.describe(
+      'Strategy requested at enqueue (`auto`, `dockerfile` or `generated`).'
+    ),
+    framework: appBuildFrameworkSchema
+      .nullable()
+      .describe('Detected or override framework; null until known.'),
+    templateId: z
+      .string()
+      .nullable()
+      .describe(
+        'Generated-Dockerfile template id reported by the runner; null for dockerfile builds.'
+      ),
+    detection: appBuildDetectionSchema
+      .nullable()
+      .describe('Bounded detection evidence reported by the runner; null until reported.'),
+    evidence: z
+      .array(z.string())
+      .describe('Detection evidence strings; empty until the runner reports detection.'),
+    overrides: appBuildOverridesSchema.describe(
+      'Validated app-build overrides stored at enqueue (empty object when none were supplied).'
+    ),
     dockerfilePath: z.string(),
     target: z.string().nullable(),
     buildArgs: z.record(z.string(), z.string()),
@@ -893,9 +939,42 @@ export const ContainerBuild = named(
       .nullable()
       .describe('Exact commit the context was packed from; set only for github builds.'),
     sourceBytes: z.number().int().nonnegative(),
+  }),
+  'An image build with its requested strategy, validated overrides and runner-reported detection. The effective Dockerfile is served by the deployment dockerfile download route, never inline.'
+)
+
+export const ContainerBuild = named(
+  'ContainerBuild',
+  ContainerBuildSummary.extend({
     expiresAt: z.string().describe('Expiry of the referenced build-context upload.'),
   }),
   'A queued or running image build. The response shape is currently returned when the build is enqueued.'
+)
+
+export const ContainerBuildStageLogSummary = named(
+  'ContainerBuildStageLogSummary',
+  z.looseObject({
+    attempt: z.number().int().positive(),
+    stage: z.enum(['prepare', 'build', 'push']),
+    truncated: z.boolean(),
+    bytes: z.number().int().nonnegative(),
+    createdAt: timestamp,
+  }),
+  'Summary of one retained, already-redacted image-build stage capture.'
+)
+
+export const ContainerBuildStageLog = named(
+  'ContainerBuildStageLog',
+  z.looseObject({
+    attempt: z.number().int().positive(),
+    stage: z.enum(['prepare', 'build', 'push']),
+    truncated: z.boolean(),
+    bytes: z.number().int().nonnegative(),
+    createdAt: timestamp,
+    stdout: z.string(),
+    stderr: z.string(),
+  }),
+  'One retained, already-redacted image-build stage capture.'
 )
 
 export const ContainerDeployment = named(
@@ -947,6 +1026,19 @@ export const ContainerDeployment = named(
         bytes: z.number().int().nullable(),
         sha256: z.string().nullable(),
       })
+    ),
+  })
+)
+
+/** Deployment view used by the deployment list and upload-deploy responses:
+ * the same deployment plus its linked image build (strategy, framework,
+ * template id, detection evidence and overrides), or `null` for image
+ * deployments. Other deployment responses keep the plain schema. */
+export const ContainerDeploymentWithBuild = named(
+  'ContainerDeploymentWithBuild',
+  ContainerDeployment.extend({
+    build: ContainerBuildSummary.nullable().describe(
+      'Linked image build with strategy, framework, template id, detection evidence and overrides; null for image deployments.'
     ),
   })
 )
@@ -2551,19 +2643,71 @@ export const contracts: Record<string, OperationContract> = {
   },
   [`GET ${C}/:name/deployments`]: {
     summary: 'List container deployments',
-    response: z.looseObject({ deployments: z.array(ContainerDeployment) }),
+    description:
+      'Each deployment carries its linked `build` summary (strategy, framework, template id, detection evidence, overrides) or `null` for image deployments.',
+    response: z.looseObject({ deployments: z.array(ContainerDeploymentWithBuild) }),
+  },
+  [`GET ${C}/:name/build-environment`]: {
+    summary: 'Get the sealed container build environment',
+    description:
+      'Lists the per-app build variables. Secret entries return only their name and `secret: true` — secret values are write-only and never returned. The response revision is the `If-Match` value for the next write.',
+    response: ContainerBuildEnvironment,
+  },
+  [`PUT ${C}/:name/build-environment`]: {
+    summary: 'Set the sealed container build environment',
+    description:
+      'Replaces the whole variable set and requires the current revision in `If-Match` (412 when stale). A secret entry that omits `value` keeps its stored value; an entry omitted from the array is deleted. Values are sealed with the plane secrets cipher and are never stored on a build job row, written to stage logs or audited.',
+    body: containerBuildEnvironmentInput,
+    response: ContainerBuildEnvironment,
+  },
+  [`DELETE ${C}/:name/build-environment/:variableName`]: {
+    summary: 'Delete one sealed container build variable',
+    description:
+      'Removes one build variable and requires the current revision in `If-Match` (412 when stale, 404 when the variable does not exist). The response carries the new revision and the remaining variables, with secret values omitted.',
+    response: z.looseObject({
+      revision: z.string(),
+      variables: z.array(
+        z.looseObject({
+          name: z.string(),
+          secret: z.boolean(),
+          value: z.string().optional(),
+        })
+      ),
+      name: z.string(),
+      deleted: z.boolean(),
+    }),
+  },
+  [`GET ${C}/:name/deployments/:deploymentId/logs`]: {
+    summary: 'List retained build-stage logs for a container deployment',
+    description:
+      'Returns stage summaries for the image build linked to the deployment. ' +
+      'A deployment without a build answers `404 OF_BUILD_NOT_FOUND`. Log access ' +
+      'uses the container read boundary and is never public.',
+    response: z.looseObject({ logs: z.array(ContainerBuildStageLogSummary) }),
+  },
+  [`GET ${C}/:name/deployments/:deploymentId/logs/:attempt/:stage`]: {
+    summary: 'Read one retained redacted build-stage capture',
+    description:
+      'Returns the stored stdout/stderr for one `(attempt, stage)` pair of the image ' +
+      'build linked to the deployment, plus the `truncated` capture flag. The text is ' +
+      'the already-redacted capture; the build context and secret values are never returned.',
+    response: z.looseObject({ log: ContainerBuildStageLog }),
   },
   [`POST ${C}/:name/deployments`]: {
     summary: 'Deploy a container from an image or enqueue an upload-backed build',
     description:
       'Exactly one of `image` or `source` is required. An image deployment activates immediately and returns 201. ' +
-      'An upload source creates a BUILDING deployment and a QUEUED dockerfile build without changing the active deployment, then returns 202.',
+      'An upload source creates a BUILDING deployment and a QUEUED build without changing the active deployment, then returns 202. ' +
+      '`source.strategy` is `auto` (default), `dockerfile` or `generated`; `source.overrides` carries the app-build overrides ' +
+      '(framework, install/build/start commands, output directory, port, runtime version) validated by the openflare-app-build ' +
+      'validator — invalid overrides return `400 OF_BUILD_OVERRIDES_INVALID`. The runner resolves `auto` builds and reports the ' +
+      'resolved strategy, detection and rendered Dockerfile; all are exposed on the build and on each deployment (`build`).',
     body: containerDeploymentInput,
     status: 201,
     alsoStatus: [202],
     response: z.looseObject({
       container: Container,
-      deployment: ContainerDeployment,
+      deployment: ContainerDeploymentWithBuild,
       build: ContainerBuild.optional(),
       revision,
     }),
@@ -2618,7 +2762,8 @@ export const contracts: Record<string, OperationContract> = {
       'Freezes the active deployment (409 `OF_CONTAINER_MIGRATION_DEPLOYMENT_NOT_FROZEN` for legacy or ' +
       'incomplete deployments) and preflights the target cell: it must exist, be ACTIVE, report the ' +
       '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
-      'when the container exposes ports), hold a registered edge endpoint when verified hostnames exist, ' +
+      'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
+      'registered edge endpoint when verified hostnames exist, ' +
       'and have no same-name container or source service-binding consumer. The same `callerKey` with the ' +
       'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
       'workload; step executors drive the persisted state machine separately.',

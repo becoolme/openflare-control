@@ -1,4 +1,7 @@
 import { DEFAULT_JOB_SWEEP_MS, startJobSweeper } from './jobSweeper.js'
+import { createPostgresContainerMigrationStore } from './containerMigrationStore.js'
+import { createContainerMigrationTargetExecutors } from './containerMigrationTarget.js'
+import { reconcileContainerMigrationTargetStepsOnce } from './containerMigrationReconciler.js'
 import { parseAgeRecipients } from './volumeBackups.js'
 import { serve } from '@hono/node-server'
 import { Pool } from 'pg'
@@ -24,6 +27,7 @@ import { sweepPreviews } from './gitPreviews.js'
 import { metricsDir, openMetrics } from './metrics/index.js'
 import { startMetricsRunner } from './metrics/runner.js'
 import { startHostSampler } from './metrics/hostSampler.js'
+import { startImageBuildQueueSampler } from './metrics/imageBuilds.js'
 import {
   alertConfigFromEnv,
   evaluateAlerts,
@@ -591,6 +595,14 @@ const hostSampler =
       })
     : undefined
 
+// Image-build queue gauges (depth and oldest-queued age per cell), sampled
+// from the queue table into the cell metrics bucket.
+const imageBuildQueueSampler = startImageBuildQueueSampler(pool, metrics, {
+  log: (msg, extra) =>
+    logPlaneEvent('error', msg, extra ? { details: extra as Record<string, unknown> } : {}),
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
+})
+
 if (retention.sweepMs > 0) {
   const timer = setInterval(() => {
     void runPlaneJob('retention-sweep', () =>
@@ -601,7 +613,8 @@ if (retention.sweepMs > 0) {
         assetStore,
         browserRunArtifactStore,
         d1TransferArtifactStore,
-        containerUploadStore
+        containerUploadStore,
+        { metrics }
       )
     )
   }, retention.sweepMs)
@@ -705,6 +718,53 @@ if (heartbeatMs > 0) {
   beat.unref()
 }
 
+// Container migration target deployment/verification. Only states with real
+// executors in this slice are scanned; earlier states must be composed by
+// their own implementation slices rather than advanced by a no-op. The
+// per-migration advisory and row locks make overlapping plane replicas safe.
+const containerMigrationReconcileMs = intEnv(
+  'PLANE_CONTAINER_MIGRATION_RECONCILE_MS',
+  5_000,
+  0,
+  60_000
+)
+if (containerMigrationReconcileMs > 0) {
+  const migrationStore = createPostgresContainerMigrationStore(pool)
+  const migrationExecutors = createContainerMigrationTargetExecutors({
+    pool,
+    store,
+    secrets,
+    signing,
+  })
+  let migrationScanRunning = false
+  const scan = (): Promise<void> =>
+    runPlaneJob('container-migration-reconcile', async () => {
+      if (migrationScanRunning) return
+      migrationScanRunning = true
+      try {
+        const report = await reconcileContainerMigrationTargetStepsOnce({
+          pool,
+          migrationStore,
+          executors: migrationExecutors,
+        })
+        if (report.scanned > 0 || report.errors.length > 0) {
+          logPlaneEvent(report.errors.length ? 'warn' : 'info', 'container migration reconcile', {
+            details: {
+              scanned: report.scanned,
+              outcomes: report.outcomes.map((outcome) => outcome.kind),
+              errors: report.errors,
+            },
+          })
+        }
+      } finally {
+        migrationScanRunning = false
+      }
+    }).then(() => undefined)
+  void scan()
+  const timer = setInterval(() => void scan(), containerMigrationReconcileMs)
+  timer.unref()
+}
+
 // B5 job sweeper: resolve jobs whose owner disappeared — expired git runner
 // leases, backup jobs whose runner stopped heartbeating, publications a cell
 // never acknowledged. The first pass runs immediately so jobs orphaned by a
@@ -713,6 +773,7 @@ if (heartbeatMs > 0) {
 const jobSweepMs = Number(process.env.PLANE_JOB_SWEEP_MS ?? DEFAULT_JOB_SWEEP_MS)
 const jobSweeper = startJobSweeper({
   pool,
+  metrics,
   intervalMs: Number.isFinite(jobSweepMs) && jobSweepMs > 0 ? jobSweepMs : 0,
   log: (msg) => logPlaneEvent('info', msg),
   reportError: (error) => reportError(error, { exporter: errorExporter }),
@@ -777,6 +838,7 @@ const shutdown = async (signal: string): Promise<void> => {
   })
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
+  imageBuildQueueSampler.stop()
   jobSweeper.stop()
   advisories.stop()
   await metricsRunner.stop()

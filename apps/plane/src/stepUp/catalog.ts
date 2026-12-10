@@ -699,6 +699,18 @@ const ENTRIES: Record<StepUpCategory, readonly Entry[]> = {
       'Change standalone app preview settings',
       [`PUT ${CONTAINER}/git-deploy/preview-settings`],
     ],
+    [
+      'containers.build_environment.set',
+      'medium',
+      'Set the sealed container build environment',
+      [`PUT ${CONTAINER}/build-environment`],
+    ],
+    [
+      'containers.build_environment.delete',
+      'medium',
+      'Delete a sealed container build variable',
+      [`DELETE ${CONTAINER}/build-environment/:variableName`],
+    ],
     ['containers.var.set', 'low', 'Set a container variable', [`PUT ${CONTAINER}/vars/:key`]],
     [
       'containers.var.delete',

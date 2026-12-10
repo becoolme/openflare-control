@@ -19,6 +19,11 @@ import { pruneBrowserRunArtifacts, type BrowserRunArtifactStore } from './browse
 import { pruneD1TransferArtifacts, type D1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { pruneTraffic, rollupTrafficDay } from './traffic/store.js'
 import { pruneContainerUploads, type ContainerUploadStore } from './containerUploadStore.js'
+import {
+  emitImageBuildMetrics,
+  imageBuildUploadsExpiredByCellPoints,
+  type ImageBuildMetricsSink,
+} from './metrics/imageBuilds.js'
 
 export interface RetentionConfig {
   logRetentionDays: number
@@ -186,7 +191,8 @@ export async function pruneRetention(
   assets?: AssetStore,
   browserArtifacts?: BrowserRunArtifactStore,
   d1TransferArtifacts?: D1TransferArtifactStore,
-  containerUploads?: ContainerUploadStore
+  containerUploads?: ContainerUploadStore,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<RetentionReport> {
   await pool.query('delete from plane_r2_mounts where temporary_until<=now()')
   // Dead console sessions carry no audit value of their own (sign-in,
@@ -332,7 +338,11 @@ export async function pruneRetention(
   )
   const containerUploadsResult = containerUploads
     ? await pruneContainerUploads(pool, containerUploads)
-    : { expiredUploads: 0, objectsDeleted: 0 }
+    : { expiredUploads: 0, objectsDeleted: 0, expiredByCell: {} }
+  emitImageBuildMetrics(
+    options.metrics,
+    imageBuildUploadsExpiredByCellPoints(containerUploadsResult.expiredByCell, Date.now())
+  )
   return {
     logsDeleted,
     gitStageLogsDeleted,

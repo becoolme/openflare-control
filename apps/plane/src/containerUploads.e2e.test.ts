@@ -539,6 +539,163 @@ maybe('container upload intake e2e', () => {
     expect(builds.rows[0].n).toBe(0)
   })
 
+  it('rejects invalid build overrides with the app-build validator messages', async () => {
+    const name = 'build-overrides-invalid'
+    await createContainer(name)
+    const uploaded = await upload(name, tarGz({ 'package.json': '{}' }))
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    const invalidOverrides: Record<string, unknown>[] = [
+      { framework: 'rails' },
+      { install: 'pnpm install\nnpm install' },
+      { build: 'x'.repeat(513) },
+      { start: 'node server.js\r\nrm -rf /' },
+      { outputDir: '../outside' },
+      { outputDir: '/absolute/out' },
+      { port: 0 },
+      { port: 70000 },
+      { port: 3000.5 },
+      { runtimeVersion: 'bad tag!' },
+    ]
+    for (const overrides of invalidOverrides) {
+      const res = await deployUpload(name, uploadId, { strategy: 'generated', overrides })
+      expect(res.status, JSON.stringify(overrides)).toBe(400)
+      expect(res.body.error.code).toBe('OF_BUILD_OVERRIDES_INVALID')
+      expect(res.body.error.message).toBeTruthy()
+    }
+    const badStrategy = await deployUpload(name, uploadId, { strategy: 'zero-config' })
+    expect(badStrategy.status).toBe(400)
+    const unknownField = await deployUpload(name, uploadId, {
+      strategy: 'generated',
+      overrides: { unknownField: 'x' },
+    })
+    expect(unknownField.status).toBe(400)
+
+    const builds = await pool.query(
+      `select count(*)::int as n from plane_image_builds b
+         join plane_containers c on c.container_id=b.container_id
+        where c.name=$1`,
+      [name]
+    )
+    expect(builds.rows[0].n).toBe(0)
+  })
+
+  it('stores strategy preference, framework and validated overrides on the build', async () => {
+    const name = 'build-strategy'
+    await createContainer(name)
+    const uploaded = await upload(
+      name,
+      tarGz({ 'package.json': JSON.stringify({ dependencies: { next: '^15.0.0' } }) })
+    )
+    expect(uploaded.status).toBe(201)
+    const uploadId = uploaded.body.data.uploadId
+
+    const generated = await deployUpload(name, uploadId, {
+      strategy: 'generated',
+      overrides: {
+        framework: 'next',
+        install: 'pnpm install --frozen-lockfile',
+        build: 'pnpm run build',
+        start: 'pnpm start',
+        outputDir: '.next',
+        port: 3000,
+        runtimeVersion: '22',
+      },
+    })
+    expect(generated.status).toBe(202)
+    expect(generated.body.data.build).toMatchObject({
+      strategy: 'generated',
+      strategyVersion: 'generated-v1',
+      strategyPreference: 'generated',
+      framework: 'next',
+      templateId: null,
+      detection: null,
+      evidence: [],
+      overrides: {
+        framework: 'next',
+        install: 'pnpm install --frozen-lockfile',
+        build: 'pnpm run build',
+        start: 'pnpm start',
+        outputDir: '.next',
+        port: 3000,
+        runtimeVersion: '22',
+      },
+    })
+    const buildId = generated.body.data.build.buildId
+    const stored = await pool.query(
+      `select strategy, strategy_version, strategy_preference, framework, template_id,
+              detection, build_overrides, effective_dockerfile
+         from plane_image_builds where build_id=$1`,
+      [buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      strategy: 'generated',
+      strategy_version: 'generated-v1',
+      strategy_preference: 'generated',
+      framework: 'next',
+      template_id: null,
+      detection: null,
+      effective_dockerfile: null,
+    })
+    expect(stored.rows[0].build_overrides).toMatchObject({ framework: 'next', port: 3000 })
+
+    // Audit names the override fields but never their values.
+    const audit = await pool.query(
+      'select details from plane_audit_events where action=$1 and resource_id=$2',
+      ['container.build.enqueue', buildId]
+    )
+    expect(audit.rows[0].details).toMatchObject({
+      strategy: 'generated',
+      strategyPreference: 'generated',
+      framework: 'next',
+      overrideFields: [
+        'framework',
+        'install',
+        'build',
+        'start',
+        'outputDir',
+        'port',
+        'runtimeVersion',
+      ],
+    })
+    expect(JSON.stringify(audit.rows[0].details)).not.toContain('pnpm install')
+
+    // The deployments list exposes the same build summary.
+    const list = await call(app, 'GET', `${base}/${name}/deployments`)
+    expect(list.status).toBe(200)
+    const listed = list.body.data.deployments.find(
+      (d: any) => d.deploymentId === generated.body.data.deployment.deploymentId
+    )
+    expect(listed.build).toMatchObject({
+      buildId,
+      strategy: 'generated',
+      strategyPreference: 'generated',
+      framework: 'next',
+      evidence: [],
+      overrides: { framework: 'next', port: 3000 },
+    })
+
+    // A pinned dockerfile build keeps the phase-1 shape.
+    const pinned = await deployUpload(name, uploadId, { strategy: 'dockerfile' })
+    expect(pinned.status).toBe(202)
+    expect(pinned.body.data.build).toMatchObject({
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      strategyPreference: 'dockerfile',
+      framework: null,
+      overrides: {},
+    })
+
+    // Leave no queued build behind for later quota-sensitive tests on this team.
+    await pool.query(
+      `update plane_image_builds b set status='SUPERSEDED', finished_at=now(), updated_at=now()
+         from plane_containers c
+        where c.container_id=b.container_id and c.name=$1 and b.status='QUEUED'`,
+      [name]
+    )
+  })
+
   it('enqueues a build without moving the active deployment, then supersedes queued builds', async () => {
     const name = 'build-demo'
     const created = await createContainer(name)
@@ -569,8 +726,15 @@ maybe('container upload intake e2e', () => {
     expect(first.body.data.build).toMatchObject({
       buildId: first.body.data.deployment.buildId,
       status: 'QUEUED',
-      strategy: 'dockerfile',
-      strategyVersion: 'dockerfile-v1',
+      // No strategy was sent: the build is queued for runner resolution.
+      strategy: 'auto',
+      strategyVersion: 'auto-v1',
+      strategyPreference: 'auto',
+      framework: null,
+      templateId: null,
+      detection: null,
+      evidence: [],
+      overrides: {},
       dockerfilePath: 'docker/Dockerfile.web',
       target: 'production',
       buildArgs: { NODE_ENV: 'production' },
@@ -578,6 +742,11 @@ maybe('container upload intake e2e', () => {
       sourceRef: sha,
       sourceCommit: null,
       sourceBytes: body.byteLength,
+    })
+    expect(first.body.data.deployment.build).toMatchObject({
+      buildId: first.body.data.deployment.buildId,
+      strategy: 'auto',
+      strategyPreference: 'auto',
     })
     expect(new Date(first.body.data.build.expiresAt).getTime()).toBeGreaterThan(Date.now())
 
@@ -597,8 +766,8 @@ maybe('container upload intake e2e', () => {
       spec: null,
       build_id: firstBuildId,
       build_status: 'QUEUED',
-      strategy: 'dockerfile',
-      strategy_version: 'dockerfile-v1',
+      strategy: 'auto',
+      strategy_version: 'auto-v1',
       dockerfile_path: 'docker/Dockerfile.web',
       target: 'production',
       build_args: { NODE_ENV: 'production' },
@@ -617,8 +786,10 @@ maybe('container upload intake e2e', () => {
       buildId: firstBuildId,
       uploadId,
       sha256: sha,
-      strategy: 'dockerfile',
-      strategyVersion: 'dockerfile-v1',
+      strategy: 'auto',
+      strategyVersion: 'auto-v1',
+      strategyPreference: 'auto',
+      overrideFields: [],
       dockerfilePath: 'docker/Dockerfile.web',
       buildArgCount: 1,
     })
@@ -646,6 +817,29 @@ maybe('container upload intake e2e', () => {
       [created.container.containerId]
     )
     expect(containerRow.rows[0].active_deployment_id).toBe(activeBefore)
+
+    // The superseded queued build and the stored upload emitted metrics.
+    const metricSum = (metric: string, match: Record<string, string>): number =>
+      testMetricsStore()
+        .query('cell', {
+          metric,
+          match,
+          from: Date.now() - 5 * 60_000,
+          to: Date.now() + 60_000,
+          step: 60_000,
+          agg: 'sum',
+        })
+        .flatMap((s) => s.points)
+        .reduce((total, p) => total + (p.v ?? 0), 0)
+    expect(
+      metricSum('image_build_terminal_total', {
+        cell,
+        // Superseded while queued, so the runner never resolved the strategy.
+        strategy: 'auto',
+        state: 'SUPERSEDED',
+      })
+    ).toBeGreaterThanOrEqual(1)
+    expect(metricSum('image_build_upload_bytes', { cell })).toBeGreaterThanOrEqual(body.byteLength)
   })
 
   it('serializes concurrent enqueues at the team concurrency boundary', async () => {

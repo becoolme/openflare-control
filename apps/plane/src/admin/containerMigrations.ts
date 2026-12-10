@@ -4,9 +4,10 @@
  * This slice exposes the operator surface of the persisted migration state
  * machine: create a `planned` migration from the active frozen deployment,
  * read one migration with its step evidence, request a pre-cutover rollback
- * and confirm cutover from `awaiting-cutover`. Real step executors (quiesce,
- * backup, restore, deploy, verify, placement) are a later slice; nothing
- * here drives a migration forward on its own.
+ * and confirm cutover from `awaiting-cutover`. Target deploy/verify executors
+ * run through the periodic migration reconciler; quiesce, backup, restore and
+ * placement cutover remain separate slices. Nothing in this management route
+ * itself drives a migration forward.
  *
  * Authorization is inherited from the container route template: API keys
  * need `containers:write` for the mutations and `containers:read` (or write)
@@ -47,6 +48,7 @@ import {
 import { ContainerMigrationTransitionError } from '../containerMigrationState.js'
 import type { ContainerSpec } from '../containerSpec.js'
 import { decryptEnvSnapshot, specWithFrozenEnv } from '../containerRollbackState.js'
+import { migrationEnvSecretMetaFromSnapshot } from '../containerMigrationShadow.js'
 
 export const createContainerMigrationInput = z
   .object({
@@ -268,6 +270,7 @@ async function frozenActiveDeployment(
   imageDigest: string
   specSha256: string
   envSnapshotId: string
+  envSecretMeta: ContainerMigrationJsonObject
   sourceCommit: string | null
   spec: ContainerSpec
 }> {
@@ -309,6 +312,9 @@ async function frozenActiveDeployment(
       specWithFrozenEnv(spec, snapshot) as unknown as ContainerMigrationJsonObject
     ),
     envSnapshotId: s(dep.env_snapshot_id),
+    envSecretMeta: migrationEnvSecretMetaFromSnapshot(
+      snapshot
+    ) as unknown as ContainerMigrationJsonObject,
     sourceCommit: dep.source_commit == null ? null : s(dep.source_commit),
     spec,
   }
@@ -358,6 +364,14 @@ async function checkTargetCell(
       409,
       'Target cell lacks capability: containerTcpPorts',
       'container_tcp_ports_unsupported'
+    )
+  // Volume payload verification uses the mediated fixed-template exec channel
+  // (never arbitrary shell). Containers without volumes need no exec capability.
+  if (spec.volumes.length > 0 && capabilities?.containerExec !== true)
+    throw new OfControlError(
+      409,
+      'Target cell lacks capability: containerExec',
+      'OF_CONTAINER_EXEC_UNSUPPORTED'
     )
   const publicPorts = await rows(
     deps,
@@ -532,6 +546,7 @@ export function registerContainerMigrations(app: Hono, deps: AdminDeps): void {
         imageDigest: frozen.imageDigest,
         specSha256: frozen.specSha256,
         envSnapshotId: frozen.envSnapshotId,
+        envSecretMeta: frozen.envSecretMeta,
         sourceCommit: frozen.sourceCommit,
         callerKey: body.callerKey,
         publicTcpPlan,

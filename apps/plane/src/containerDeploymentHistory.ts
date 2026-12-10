@@ -30,8 +30,8 @@ export async function pruneDeploymentHistory(
   const active =
     container?.active_deployment_id == null ? null : String(container.active_deployment_id)
   const deleted = await client.query(
-    `delete from plane_container_deployments
-      where container_id=$1 and status <> 'BUILDING' and deployment_id in (
+    `delete from plane_container_deployments dep
+      where dep.container_id=$1 and dep.status <> 'BUILDING' and dep.deployment_id in (
         select deployment_id from (
           select deployment_id,
                  row_number() over (order by created_at desc, deployment_id desc) as rn
@@ -40,6 +40,15 @@ export async function pruneDeploymentHistory(
              and status <> 'BUILDING'
         ) ranked
         where rn > $2
+      )
+      -- A non-terminal migration must always be able to deploy/verify the
+      -- exact frozen deployment it copied at plan time, even when newer
+      -- deployments would otherwise push it beyond the rollback window.
+      and not exists (
+        select 1 from plane_container_migrations mig
+         where mig.container_id=dep.container_id
+           and mig.deployment_id=dep.deployment_id
+           and mig.state not in ('done','rolled-back')
       )`,
     [containerId, keep, active]
   )

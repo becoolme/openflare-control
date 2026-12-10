@@ -13,6 +13,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { sampleImageBuildQueue } from './metrics/imageBuilds.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
 
@@ -154,7 +155,7 @@ maybe('internal image-build runner queue e2e', () => {
     return res.body.data
   }
 
-  async function uploadAndEnqueue(name: string) {
+  async function uploadAndEnqueue(name: string, source: Record<string, unknown> = {}) {
     const created = await createContainer(name)
     const bytes = contextBytes(name)
     const sha256 = createHash('sha256').update(bytes).digest('hex')
@@ -171,6 +172,8 @@ maybe('internal image-build runner queue e2e', () => {
         dockerfile: 'docker/Dockerfile.web',
         target: 'production',
         buildArgs: { NODE_ENV: 'production' },
+        strategy: 'dockerfile',
+        ...source,
       },
     })
     expect(deployed.status).toBe(202)
@@ -362,7 +365,10 @@ maybe('internal image-build runner queue e2e', () => {
       status: 'PREPARING',
       deploymentId: fixture.deployment.deploymentId,
       teamId: team,
+      projectId: expect.any(String),
+      environmentId: expect.any(String),
       cellId: cell,
+      containerId: fixture.created.container.containerId,
       containerName: 'runner-flow',
       strategy: 'dockerfile',
       strategyVersion: 'dockerfile-v1',
@@ -378,6 +384,8 @@ maybe('internal image-build runner queue e2e', () => {
         username: PUSH_USER,
         password: PUSH_PASSWORD,
       },
+      cachePolicy: { mode: 'off' },
+      protectedOwners: expect.any(Array),
       attempt: 1,
     })
     expect(new Date(job.context.expiresAt).getTime()).toBeGreaterThan(Date.now())
@@ -473,6 +481,43 @@ maybe('internal image-build runner queue e2e', () => {
     })
     expect(JSON.stringify(terminalAudit.rows[0].details)).not.toContain(PUSH_PASSWORD)
 
+    // The runner-reported failure emitted build metrics into the cell bucket;
+    // REGISTRY_PUSH_FAILED is not an allowlisted code, so it folds to `other`.
+    const buildMetricSum = (metric: string, match: Record<string, string>): number =>
+      testMetricsStore()
+        .query('cell', {
+          metric,
+          match,
+          from: Date.now() - 5 * 60_000,
+          to: Date.now() + 60_000,
+          step: 60_000,
+          agg: 'sum',
+        })
+        .flatMap((s) => s.points)
+        .reduce((total, p) => total + (p.v ?? 0), 0)
+    expect(
+      buildMetricSum('image_build_terminal_total', {
+        cell,
+        strategy: 'dockerfile',
+        state: 'FAILED',
+      })
+    ).toBeGreaterThanOrEqual(1)
+    expect(
+      buildMetricSum('image_build_failures_total', {
+        cell,
+        strategy: 'dockerfile',
+        state: 'FAILED',
+        error_code: 'other',
+      })
+    ).toBeGreaterThanOrEqual(1)
+    expect(
+      buildMetricSum('image_build_duration_seconds_count', {
+        cell,
+        strategy: 'dockerfile',
+        state: 'FAILED',
+      })
+    ).toBeGreaterThanOrEqual(1)
+
     const rows = await pool.query(
       `select b.status as build_status, b.error_code as build_error, b.error_message as build_message,
               d.status as deployment_status, d.error_code as deployment_error,
@@ -541,6 +586,19 @@ maybe('internal image-build runner queue e2e', () => {
       replayed: false,
     })
     expect(completed.body.data.job.status).toBe('SUCCEEDED')
+    // The committed activation counts as one SUCCEEDED terminal build.
+    const succeededTotal = testMetricsStore()
+      .query('cell', {
+        metric: 'image_build_terminal_total',
+        match: { cell, state: 'SUCCEEDED' },
+        from: Date.now() - 5 * 60_000,
+        to: Date.now() + 60_000,
+        step: 60_000,
+        agg: 'sum',
+      })
+      .flatMap((s) => s.points)
+      .reduce((total, p) => total + (p.v ?? 0), 0)
+    expect(succeededTotal).toBeGreaterThanOrEqual(1)
     const revision = completed.body.data.revision
     expect(typeof revision).toBe('number')
     expect(revision).toBeGreaterThan(before.max_revision)
@@ -1124,5 +1182,348 @@ maybe('internal image-build runner queue e2e', () => {
     )
     expect(skipped.status).toBe(409)
     expect(skipped.body.error.code).toBe('OF_BUILD_STATE_INVALID')
+  })
+
+  it('carries strategy and overrides in the claim and stores the reported resolution', async () => {
+    const fixture = await uploadAndEnqueue('generated-flow', {
+      strategy: 'generated',
+      overrides: {
+        framework: 'next',
+        install: 'pnpm install --frozen-lockfile',
+        build: 'pnpm run build',
+        start: 'pnpm start',
+        outputDir: '.next',
+        port: 3000,
+        runtimeVersion: '22',
+      },
+    })
+    expect(fixture.build).toMatchObject({
+      strategy: 'generated',
+      strategyVersion: 'generated-v1',
+      strategyPreference: 'generated',
+      framework: 'next',
+    })
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(fixture.build.buildId)
+    expect(job).toMatchObject({
+      strategy: 'generated',
+      strategyVersion: 'generated-v1',
+      strategyPreference: 'generated',
+      framework: 'next',
+      templateId: null,
+      detection: null,
+      effectiveDockerfile: null,
+      overrides: {
+        framework: 'next',
+        install: 'pnpm install --frozen-lockfile',
+        build: 'pnpm run build',
+        start: 'pnpm start',
+        outputDir: '.next',
+        port: 3000,
+        runtimeVersion: '22',
+      },
+    })
+
+    const deploymentPath = `${base}/generated-flow/deployments/${fixture.deployment.deploymentId}`
+    const tooEarly = await call(app, 'GET', `${deploymentPath}/dockerfile`)
+    expect(tooEarly.status).toBe(404)
+    expect(tooEarly.body.error.code).toBe('OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND')
+
+    // Oversized rendered Dockerfile is refused before anything is stored.
+    // Two-byte characters keep the JSON string under the zod character cap
+    // while exceeding the 256 KiB byte cap the core enforces.
+    const oversized = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'PREPARING',
+        effectiveDockerfile: 'é'.repeat(200 * 1024),
+      }
+    )
+    expect(oversized.status).toBe(413)
+    expect(oversized.body.error.code).toBe('OF_BUILD_EFFECTIVE_DOCKERFILE_TOO_LARGE')
+
+    // A detection with an out-of-range port is rejected by the core validator.
+    const badDetection = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'PREPARING',
+        detection: {
+          framework: 'next',
+          confidence: 'high',
+          evidence: ['package.json depends on next@^15'],
+          packageManager: 'pnpm',
+          packageManagerVersion: null,
+          runtimeVersion: '22',
+          install: 'pnpm install --frozen-lockfile',
+          build: 'pnpm run build',
+          start: 'pnpm start',
+          outputDir: '.next',
+          port: 99999,
+          templateId: 'next@1',
+          outputMode: 'standalone',
+          lockfile: 'pnpm-lock.yaml',
+          manifestFiles: ['package.json'],
+          hasPublicDir: false,
+        },
+      }
+    )
+    expect(badDetection.status).toBe(400)
+    expect(badDetection.body.error.code).toBe('OF_BUILD_DETECTION_INVALID')
+
+    const dockerfile = [
+      'FROM node:22-alpine AS build',
+      'RUN echo push-password-is-' + PUSH_PASSWORD,
+      'CMD ["node", "server.js"]',
+      '',
+    ].join('\n')
+    const detection = {
+      framework: 'next',
+      confidence: 'high',
+      evidence: ['package.json depends on next@^15', 'pnpm-lock.yaml present'],
+      packageManager: 'pnpm',
+      packageManagerVersion: null,
+      runtimeVersion: '22',
+      install: 'pnpm install --frozen-lockfile',
+      build: 'pnpm run build',
+      start: 'pnpm start',
+      outputDir: '.next',
+      port: 3000,
+      templateId: 'next@1',
+      outputMode: 'standalone',
+      lockfile: 'pnpm-lock.yaml',
+      manifestFiles: ['package.json', 'pnpm-lock.yaml'],
+      hasPublicDir: false,
+    }
+    const reported = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'BUILDING',
+        resolvedStrategy: 'generated',
+        detection,
+        effectiveDockerfile: dockerfile,
+      }
+    )
+    expect(reported.status).toBe(200)
+    expect(reported.body.data.job).toMatchObject({
+      status: 'BUILDING',
+      strategy: 'generated',
+      strategyVersion: 'generated-v1',
+      strategyPreference: 'generated',
+      framework: 'next',
+      templateId: 'next@1',
+      detection: { framework: 'next', templateId: 'next@1', port: 3000 },
+    })
+
+    const stored = await pool.query(
+      `select strategy, strategy_version, strategy_preference, framework, template_id,
+              detection, effective_dockerfile
+         from plane_image_builds where build_id=$1`,
+      [job.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      strategy: 'generated',
+      strategy_version: 'generated-v1',
+      strategy_preference: 'generated',
+      framework: 'next',
+      template_id: 'next@1',
+    })
+    expect(stored.rows[0].detection).toMatchObject({
+      framework: 'next',
+      evidence: ['package.json depends on next@^15', 'pnpm-lock.yaml present'],
+      templateId: 'next@1',
+    })
+    // The push credential is redacted out of the stored Dockerfile.
+    expect(stored.rows[0].effective_dockerfile).not.toContain(PUSH_PASSWORD)
+    expect(stored.rows[0].effective_dockerfile).toContain('[redacted]')
+
+    // Management APIs expose the resolution and serve the exact stored bytes.
+    const list = await call(app, 'GET', `${base}/generated-flow/deployments`)
+    expect(list.status).toBe(200)
+    const listed = list.body.data.deployments.find(
+      (d: any) => d.deploymentId === fixture.deployment.deploymentId
+    )
+    expect(listed.build).toMatchObject({
+      buildId: job.buildId,
+      strategy: 'generated',
+      framework: 'next',
+      templateId: 'next@1',
+      evidence: ['package.json depends on next@^15', 'pnpm-lock.yaml present'],
+      detection: { framework: 'next', port: 3000 },
+    })
+
+    const download = await app.request(`${deploymentPath}/dockerfile`, {
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+    })
+    expect(download.status).toBe(200)
+    expect(download.headers.get('content-type')).toContain('text/plain')
+    expect(download.headers.get('content-disposition')).toContain('attachment')
+    expect(download.headers.get('content-disposition')).toContain('Dockerfile')
+    const downloaded = await download.text()
+    expect(downloaded).toBe(stored.rows[0].effective_dockerfile)
+    expect(downloaded).not.toContain(PUSH_PASSWORD)
+
+    const missing = await call(
+      app,
+      'GET',
+      `${base}/generated-flow/deployments/dep_${'0'.repeat(20)}/dockerfile`
+    )
+    expect(missing.status).toBe(404)
+    expect(missing.body.error.code).toBe('OF_DEPLOYMENT_NOT_FOUND')
+  })
+
+  it('resolves an auto build from the runner report', async () => {
+    const fixture = await uploadAndEnqueue('auto-flow', { strategy: 'auto', overrides: {} })
+    expect(fixture.build).toMatchObject({
+      strategy: 'auto',
+      strategyVersion: 'auto-v1',
+      strategyPreference: 'auto',
+    })
+    const claimed = await claim()
+    const job = claimed.body.data.job
+    expect(job).toMatchObject({ strategy: 'auto', strategyPreference: 'auto', overrides: {} })
+
+    const reported = await runnerCall(
+      'POST',
+      `/api/internal/image-builds/jobs/${job.buildId}/state`,
+      {
+        runnerId: 'runner-one',
+        attempt: job.attempt,
+        state: 'BUILDING',
+        resolvedStrategy: 'dockerfile',
+        effectiveDockerfile: 'FROM scratch\n',
+      }
+    )
+    expect(reported.status).toBe(200)
+    expect(reported.body.data.job).toMatchObject({
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      strategyPreference: 'auto',
+    })
+    const stored = await pool.query(
+      'select strategy, strategy_version, strategy_preference, effective_dockerfile from plane_image_builds where build_id=$1',
+      [job.buildId]
+    )
+    expect(stored.rows[0]).toMatchObject({
+      strategy: 'dockerfile',
+      strategy_version: 'dockerfile-v1',
+      strategy_preference: 'auto',
+      effective_dockerfile: 'FROM scratch\n',
+    })
+  })
+
+  it('sends cache owner fields, the recorded cache policy and a bounded protected-owner snapshot', async () => {
+    const ownerOf = async (containerId: string) => {
+      const rows = await pool.query(
+        `select c.environment_id, e.project_id
+           from plane_containers c
+           join plane_project_environments e on e.environment_id=c.environment_id
+          where c.container_id=$1`,
+        [containerId]
+      )
+      expect(rows.rows).toHaveLength(1)
+      return {
+        teamId: team,
+        projectId: rows.rows[0].project_id,
+        environmentId: rows.rows[0].environment_id,
+        containerId,
+      }
+    }
+
+    const first = await uploadAndEnqueue('cache-owner-a')
+    const second = await uploadAndEnqueue('cache-owner-b')
+    const firstOwner = await ownerOf(first.created.container.containerId)
+    const secondOwner = await ownerOf(second.created.container.containerId)
+
+    const claimed = await claim()
+    expect(claimed.status).toBe(200)
+    const job = claimed.body.data.job
+    expect(job.buildId).toBe(first.build.buildId)
+    expect(job).toMatchObject({
+      teamId: team,
+      projectId: firstOwner.projectId,
+      environmentId: firstOwner.environmentId,
+      containerId: firstOwner.containerId,
+      cachePolicy: { mode: 'off' },
+    })
+
+    // The cache policy is recorded on the job row, not invented at claim time.
+    const stored = await pool.query(
+      'select cache_policy from plane_image_builds where build_id=$1',
+      [job.buildId]
+    )
+    expect(stored.rows[0].cache_policy).toEqual({ mode: 'off' })
+
+    // Both the claimed owner and the still-queued second owner are protected.
+    // Entries are identifier tuples only: no build-arg values, no push
+    // credential fields and no secret-derived values.
+    const owners = job.protectedOwners
+    expect(owners).toContainEqual(firstOwner)
+    expect(owners).toContainEqual(secondOwner)
+    expect(owners.length).toBeLessThanOrEqual(256)
+    const tuples = owners.map((owner: any) =>
+      JSON.stringify([owner.teamId, owner.projectId, owner.environmentId, owner.containerId])
+    )
+    expect(new Set(tuples).size).toBe(tuples.length)
+    for (const owner of owners) {
+      expect(Object.keys(owner).sort()).toEqual([
+        'containerId',
+        'environmentId',
+        'projectId',
+        'teamId',
+      ])
+    }
+    const snapshotJson = JSON.stringify(owners)
+    expect(snapshotJson).not.toContain(PUSH_PASSWORD)
+    expect(snapshotJson).not.toContain(PUSH_USER)
+    expect(snapshotJson).not.toContain('production')
+    expect(snapshotJson).not.toContain(REGISTRY)
+
+    // Once the first build is terminal its owner leaves the snapshot; the
+    // queued second build stays protected until it is claimed and finished.
+    const failed = await runnerCall('POST', `/api/internal/image-builds/jobs/${job.buildId}/fail`, {
+      runnerId: 'runner-one',
+      attempt: job.attempt,
+      errorCode: 'BUILD_FAILED',
+      errorMessage: 'cache snapshot fixture',
+    })
+    expect(failed.status).toBe(200)
+    const next = await claim(app, 'runner-two')
+    expect(next.status).toBe(200)
+    expect(next.body.data.job.buildId).toBe(second.build.buildId)
+    expect(next.body.data.job.protectedOwners).toContainEqual(secondOwner)
+    expect(next.body.data.job.protectedOwners).not.toContainEqual(firstOwner)
+  })
+
+  it('samples per-cell queue gauges from the queued builds', async () => {
+    await uploadAndEnqueue('queue-gauges')
+    const rows = await sampleImageBuildQueue(pool, testMetricsStore())
+    const mine = rows.find((row) => row.cellId === cell)
+    expect(mine?.depth).toBeGreaterThanOrEqual(1)
+    expect(mine?.oldestCreatedAtMs).not.toBeNull()
+
+    const series = testMetricsStore().query('cell', {
+      metric: 'image_build_queue_depth',
+      match: { cell },
+      from: Date.now() - 5 * 60_000,
+      to: Date.now() + 60_000,
+      step: 60_000,
+      agg: 'last',
+      groupBy: ['cell'],
+    })
+    expect(series).toHaveLength(1)
+    const values = series[0]?.points.map((p) => p.v).filter((v) => v !== null) ?? []
+    expect(values.at(-1)).toBeGreaterThanOrEqual(1)
   })
 })

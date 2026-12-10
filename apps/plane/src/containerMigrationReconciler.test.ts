@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import type { Pool } from 'pg'
+import { reconcileContainerMigrationTargetStepsOnce } from './containerMigrationReconciler.js'
+import type {
+  ContainerMigrationDriveOutcome,
+  ContainerMigrationStepExecutors,
+  ContainerMigrationStore,
+} from './containerMigrationDriver.js'
+
+const migrationStore = {} as ContainerMigrationStore
+const executors: Pick<ContainerMigrationStepExecutors, 'deploying' | 'verifying'> = {}
+
+function poolReturning(migrationIds: string[]): Pool {
+  return {
+    query: async (sql: string, params: unknown[]) => {
+      expect(sql).toContain("state in ('deploying','verifying')")
+      expect(params).toEqual([2])
+      return { rows: migrationIds.map((id) => ({ migration_id: id })) }
+    },
+  } as unknown as Pool
+}
+
+const pendingOutcome = (state: 'deploying' | 'verifying'): ContainerMigrationDriveOutcome => ({
+  kind: 'pending',
+  state,
+  stepKey: state,
+  attempt: 1,
+})
+
+describe('container migration target reconciler', () => {
+  it('drives the bounded deploying/verifying scan sequentially', async () => {
+    const calls: string[] = []
+    const drive: typeof import('./containerMigrationDriver.js').driveContainerMigrationOnce =
+      async (store, migrationId) => {
+        expect(store).toBe(migrationStore)
+        calls.push(migrationId)
+        return pendingOutcome('deploying')
+      }
+    const report = await reconcileContainerMigrationTargetStepsOnce({
+      pool: poolReturning(['mig_a', 'mig_b']),
+      migrationStore,
+      executors,
+      batchSize: 2,
+      drive,
+    })
+    expect(calls).toEqual(['mig_a', 'mig_b'])
+    expect(report.scanned).toBe(2)
+    expect(report.errors).toEqual([])
+    expect(report.outcomes).toEqual([pendingOutcome('deploying'), pendingOutcome('deploying')])
+  })
+
+  it('isolates one driver error and continues the batch', async () => {
+    const drive: typeof import('./containerMigrationDriver.js').driveContainerMigrationOnce =
+      async (_store, migrationId) => {
+        if (migrationId === 'mig_bad') throw new Error('database restarted')
+        return pendingOutcome('verifying')
+      }
+    const report = await reconcileContainerMigrationTargetStepsOnce({
+      pool: poolReturning(['mig_bad', 'mig_busy']),
+      migrationStore,
+      executors,
+      batchSize: 2,
+      drive,
+    })
+    expect(report.scanned).toBe(2)
+    expect(report.errors).toEqual([{ migrationId: 'mig_bad', message: 'database restarted' }])
+    expect(report.outcomes).toEqual([pendingOutcome('verifying')])
+  })
+})

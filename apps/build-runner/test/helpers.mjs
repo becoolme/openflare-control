@@ -1,0 +1,259 @@
+export const RUNNER_ID = 'build-runner-test'
+export const BUILD_ID = 'bld_0123456789abcdef01234567'
+export const DEPLOYMENT_ID = 'dep0123456789abcdef0123456'
+export const BUILD_SECRET = 'build-secret-0123456789abcdef'
+export const PUSH_PASSWORD = 'push-password-0123456789abcdef'
+
+/** @param {Partial<import('../lib/config.mjs').BuildRunnerConfig>} [overrides] */
+export function config(overrides = {}) {
+  return {
+    planeUrl: 'http://plane.test',
+    bearerToken: 'b'.repeat(32),
+    runnerId: RUNNER_ID,
+    pollIntervalMs: 10,
+    heartbeatIntervalMs: 1000,
+    leaseMarginMs: 100,
+    planeTimeoutMs: 1000,
+    workspaceRoot: '/tmp/openflare-build-runner-test',
+    ...overrides,
+  }
+}
+
+/**
+ * @param {Record<string, unknown>} [overrides]
+ * @returns {import('../lib/claim.mjs').BuildClaim}
+ */
+export function buildClaim(overrides = {}) {
+  return /** @type {import('../lib/claim.mjs').BuildClaim} */ (
+    /** @type {unknown} */ ({
+      buildId: BUILD_ID,
+      runnerId: RUNNER_ID,
+      status: 'PREPARING',
+      deploymentId: DEPLOYMENT_ID,
+      teamId: 'team-a',
+      cellId: 'cell-a',
+      containerName: 'api',
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      context: {
+        sha256: 'a'.repeat(64),
+        bytes: 4096,
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      },
+      dockerfile: 'Dockerfile',
+      target: null,
+      buildArgs: { NODE_ENV: 'production' },
+      buildEnvironment: [{ name: 'NPM_TOKEN', secret: true, value: BUILD_SECRET }],
+      push: {
+        registry: 'registry.example.test',
+        username: 'builder',
+        password: PUSH_PASSWORD,
+        repository: 'team-a/api',
+        tag: `build-${BUILD_ID}`,
+      },
+      limits: {
+        cpus: '2',
+        memory: '2g',
+        pidsLimit: 512,
+        diskMb: 10_240,
+        timeoutMs: 1_200_000,
+        outputLimitBytes: 2 * 1024 * 1024,
+        maxImageBytes: 5 * 1024 * 1024 * 1024,
+      },
+      attempt: 1,
+      leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      heartbeatIntervalMs: 1000,
+      ...overrides,
+    })
+  )
+}
+
+/** @param {Record<string, unknown>} [overrides] */
+export function leaseView(overrides = {}) {
+  return {
+    buildId: BUILD_ID,
+    runnerId: RUNNER_ID,
+    deploymentId: DEPLOYMENT_ID,
+    status: 'PREPARING',
+    attempt: 1,
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    cancelRequested: false,
+    supersedeRequested: false,
+    ...overrides,
+  }
+}
+
+export class FakePlaneClient {
+  /**
+   * @param {{
+   *   claim?: unknown,
+   *   heartbeat?: (buildId: string, runnerId: string, attempt: number) => Promise<Record<string, unknown>>,
+   *   context?: import('../lib/context.mjs').ContextDownload,
+   * }} [options]
+   */
+  constructor(options = {}) {
+    this.claim = options.claim ?? null
+    this.heartbeat = options.heartbeat ?? (async () => leaseView())
+    this.context = options.context ?? null
+    /** @type {string[]} */
+    this.contextDownloads = []
+    /** @type {string[]} */
+    this.claimCalls = []
+    /** @type {number} */
+    this.heartbeats = 0
+    /** @type {{ buildId: string, runnerId: string, attempt: number, state: string, patch: Record<string, unknown> }[]} */
+    this.transitions = []
+    /** @type {{ buildId: string, stage: string, data: Record<string, unknown> }[]} */
+    this.stageLogs = []
+    /** @type {{ buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> } }[]} */
+    this.failures = []
+    /** @type {Error | null} */
+    this.failError = null
+  }
+
+  /**
+   * @param {string} runnerId
+   * @returns {Promise<Record<string, unknown> | null>}
+   */
+  async claimBuild(runnerId) {
+    this.claimCalls.push(runnerId)
+    return /** @type {Record<string, unknown> | null} */ (this.claim)
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {number} attempt
+   * @param {AbortSignal} signal
+   * @returns {Promise<import('../lib/context.mjs').ContextDownload>}
+   */
+  async downloadContext(buildId, runnerId, attempt, signal) {
+    if (signal.aborted) throw new Error('context download aborted')
+    this.contextDownloads.push(buildId)
+    if (this.context === null) throw new Error('fake plane has no build context')
+    return this.context
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {number} attempt
+   */
+  async heartbeatBuild(buildId, runnerId, attempt) {
+    this.heartbeats += 1
+    return this.heartbeat(buildId, runnerId, attempt)
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {number} attempt
+   * @param {string} state
+   * @param {Record<string, unknown>} [patch]
+   */
+  async transitionBuild(buildId, runnerId, attempt, state, patch = {}) {
+    this.transitions.push({ buildId, runnerId, attempt, state, patch })
+    return leaseView({ status: state })
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} stage
+   * @param {Record<string, unknown>} data
+   */
+  async putStageLog(buildId, stage, data) {
+    this.stageLogs.push({ buildId, stage, data })
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {{ attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> }} failure
+   */
+  async failBuild(buildId, runnerId, failure) {
+    if (this.failError) throw this.failError
+    this.failures.push({ buildId, runnerId, failure })
+    return leaseView({ status: 'FAILED' })
+  }
+}
+
+export class FakeWorkspaceManager {
+  constructor() {
+    /** @type {string[]} */
+    this.created = []
+    /** @type {string[]} */
+    this.cleaned = []
+  }
+
+  /** @param {string} id */
+  async create(id) {
+    this.created.push(id)
+    return {
+      rootDir: `/tmp/fake-build-workspace/${id}`,
+      repoDir: `/tmp/fake-build-workspace/${id}/repo`,
+      artifactDir: `/tmp/fake-build-workspace/${id}/artifact`,
+      homeDir: `/tmp/fake-build-workspace/${id}/home`,
+      cleanup: async () => {
+        this.cleaned.push(id)
+      },
+    }
+  }
+}
+
+/** @param {string[]} [messages] */
+export function muteLogger(messages = []) {
+  return {
+    /** @param {string} message */
+    info: (message) => messages.push(message),
+    /** @param {string} message */
+    warn: (message) => messages.push(message),
+    /** @param {string} message */
+    error: (message) => messages.push(message),
+  }
+}
+
+export class BlockingExecutor {
+  /** @param {(() => void)} [onStart] */
+  constructor(onStart) {
+    this.started = false
+    this.aborted = false
+    this.completed = false
+    this.onStart = onStart
+  }
+
+  /**
+   * @param {import('../lib/executor.mjs').BuildExecutorInput} input
+   * @returns {Promise<import('../lib/executor.mjs').BuildSuccess>}
+   */
+  async execute(input) {
+    this.started = true
+    this.onStart?.()
+    input.assertActive('build')
+    await new Promise((_, reject) => {
+      const abort = () => {
+        this.aborted = true
+        reject(new Error('blocking executor aborted'))
+      }
+      if (input.signal.aborted) abort()
+      else input.signal.addEventListener('abort', abort, { once: true })
+    })
+    this.completed = true
+    return {
+      outcome: 'succeeded',
+      digest: `sha256:${'0'.repeat(64)}`,
+      image: 'registry.example.test/team-a/api:build',
+    }
+  }
+}
+
+export function deferred() {
+  /** @type {(value?: unknown) => void} */
+  let resolve = () => {}
+  /** @type {(reason?: unknown) => void} */
+  let reject = () => {}
+  const promise = new Promise((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}

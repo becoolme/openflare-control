@@ -7,12 +7,39 @@
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
 import {
+  APP_BUILD_STRATEGY_VERSION,
+  DOCKERFILE_STRATEGY_VERSION,
+  SUPPORTED_FRAMEWORKS,
+  SUPPORTED_PACKAGE_MANAGERS,
+  type AppBuildDetection,
+  type AppBuildOverrides,
+  type AppBuildStrategy,
+  type AppBuildStrategyPreference,
+  type AppConfidence,
+  type AppFramework,
+  type AppOutputMode,
+  type AppPackageManager,
+} from 'openflare-app-build'
+import {
   buildClaimLimits,
   DEFAULT_BUILD_LIMITS,
   type BuildClaimLimits,
   type BuildLimits,
 } from './buildLimits.js'
 import { DEFAULT_BUILD_CONCURRENCY, lockTeamBuildQuota } from './imageBuildQuotas.js'
+import {
+  readBuildEnvironment,
+  secretBuildVariableNames,
+  type BuildVariable,
+} from './gitBuildEnvironment.js'
+import type { SecretsCipher } from './secretsCipher.js'
+import {
+  emitImageBuildTerminals,
+  type ImageBuildMetricsSink,
+  type ImageBuildTerminalMetricInput,
+} from './metrics/imageBuilds.js'
+
+export type { ImageBuildMetricsSink } from './metrics/imageBuilds.js'
 
 export const IMAGE_BUILD_PROGRESS_STATUSES = ['PREPARING', 'BUILDING', 'PUSHING'] as const
 export type ImageBuildProgressStatus = (typeof IMAGE_BUILD_PROGRESS_STATUSES)[number]
@@ -31,6 +58,204 @@ export const IMAGE_BUILD_MAX_ATTEMPTS = 2
 export const DEFAULT_IMAGE_BUILD_LEASE_MS = 15 * 60_000
 export const IMAGE_BUILD_STAGE_LOG_BYTES = 2 * 1024 * 1024
 export const IMAGE_BUILD_METADATA_BYTES = 16 * 1024
+/** Byte cap for the runner-reported rendered Dockerfile (mirrors the column check). */
+export const IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES = 262144
+/** Byte cap for the stored detection JSON (evidence included). */
+export const IMAGE_BUILD_DETECTION_BYTES = 16 * 1024
+export const IMAGE_BUILD_MAX_EVIDENCE_ENTRIES = 32
+export const IMAGE_BUILD_MAX_EVIDENCE_BYTES = 512
+
+export const IMAGE_BUILD_STRATEGY_PREFERENCES = ['auto', 'dockerfile', 'generated'] as const
+export type ImageBuildStrategyPreference = AppBuildStrategyPreference
+export type ImageBuildResolvedStrategy = AppBuildStrategy
+
+/** Strategy version recorded while an `auto` build still awaits resolution. */
+export const AUTO_IMAGE_BUILD_STRATEGY_VERSION = 'auto-v1'
+
+export function imageBuildStrategyVersionForPreference(
+  preference: ImageBuildStrategyPreference
+): string {
+  if (preference === 'dockerfile') return DOCKERFILE_STRATEGY_VERSION
+  if (preference === 'generated') return APP_BUILD_STRATEGY_VERSION
+  return AUTO_IMAGE_BUILD_STRATEGY_VERSION
+}
+
+export function imageBuildStrategyVersionForResolved(strategy: ImageBuildResolvedStrategy): string {
+  return strategy === 'dockerfile' ? DOCKERFILE_STRATEGY_VERSION : APP_BUILD_STRATEGY_VERSION
+}
+
+function buildOverridesInvalid(message: string): OfControlError {
+  return new OfControlError(400, message, 'OF_BUILD_OVERRIDES_INVALID')
+}
+
+/** Validate one runner-reported effective Dockerfile against the storage cap. */
+export function normalizeEffectiveDockerfile(value: string): string {
+  if (value.includes('\0')) {
+    throw buildOverridesInvalid('effectiveDockerfile must not contain NUL bytes')
+  }
+  if (Buffer.byteLength(value, 'utf8') > IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES) {
+    throw new OfControlError(
+      413,
+      `effectiveDockerfile exceeds the ${IMAGE_BUILD_EFFECTIVE_DOCKERFILE_BYTES}-byte limit`,
+      'OF_BUILD_EFFECTIVE_DOCKERFILE_TOO_LARGE'
+    )
+  }
+  return value
+}
+
+function detectionInvalid(message: string): OfControlError {
+  return new OfControlError(400, message, 'OF_BUILD_DETECTION_INVALID')
+}
+
+// Validated here rather than left to the column check, so a malformed runner
+// report is a 400 OF_BUILD_DETECTION_INVALID instead of a constraint 500.
+function nullableDetectionTemplateId(value: unknown): string | null {
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'string' || !TEMPLATE_ID.test(value)) {
+    throw detectionInvalid('detection.templateId is invalid')
+  }
+  return value
+}
+
+/** Mirrors the `plane_image_builds_template_id_check` column constraint. */
+const TEMPLATE_ID = /^[A-Za-z0-9][A-Za-z0-9@._-]{0,127}$/
+
+const nullableDetectionString = (
+  value: unknown,
+  field: string,
+  maxBytes: number
+): string | null => {
+  if (value === null || value === undefined) return null
+  if (
+    typeof value !== 'string' ||
+    Buffer.byteLength(value, 'utf8') > maxBytes ||
+    value.includes('\0')
+  ) {
+    throw detectionInvalid(`detection.${field} is invalid`)
+  }
+  return value
+}
+
+/**
+ * Canonicalize one runner-reported detection result into the bounded shape the
+ * build row stores: known fields only, supported framework / package manager,
+ * bounded evidence and manifest lists, and a serialized size under the column
+ * cap. Anything else is a typed `400 OF_BUILD_DETECTION_INVALID`; an oversized
+ * payload is `413 OF_BUILD_DETECTION_TOO_LARGE`.
+ */
+export function normalizeImageBuildDetection(value: unknown): AppBuildDetection {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw detectionInvalid('detection must be an object')
+  }
+  const raw = value as Record<string, unknown>
+
+  let framework: AppFramework | null = null
+  if (raw.framework !== null && raw.framework !== undefined) {
+    if (
+      typeof raw.framework !== 'string' ||
+      !(SUPPORTED_FRAMEWORKS as readonly string[]).includes(raw.framework)
+    ) {
+      throw detectionInvalid(`Unsupported detected framework: ${String(raw.framework)}`)
+    }
+    framework = raw.framework as AppFramework
+  }
+
+  let confidence: AppConfidence = 'high'
+  if (raw.confidence !== undefined) {
+    if (raw.confidence !== 'high' && raw.confidence !== 'low') {
+      throw detectionInvalid('detection.confidence must be high or low')
+    }
+    confidence = raw.confidence
+  }
+
+  if (!Array.isArray(raw.evidence) || raw.evidence.length > IMAGE_BUILD_MAX_EVIDENCE_ENTRIES) {
+    throw detectionInvalid(
+      `detection.evidence must be an array of at most ${IMAGE_BUILD_MAX_EVIDENCE_ENTRIES} strings`
+    )
+  }
+  const evidence = raw.evidence.map((entry) => {
+    if (
+      typeof entry !== 'string' ||
+      Buffer.byteLength(entry, 'utf8') > IMAGE_BUILD_MAX_EVIDENCE_BYTES ||
+      entry.includes('\0')
+    ) {
+      throw detectionInvalid('detection.evidence entries are invalid')
+    }
+    return entry
+  })
+
+  let packageManager: AppPackageManager | null = null
+  if (raw.packageManager !== null && raw.packageManager !== undefined) {
+    if (
+      typeof raw.packageManager !== 'string' ||
+      !(SUPPORTED_PACKAGE_MANAGERS as readonly string[]).includes(raw.packageManager)
+    ) {
+      throw detectionInvalid(`Unsupported detected package manager: ${String(raw.packageManager)}`)
+    }
+    packageManager = raw.packageManager as AppPackageManager
+  }
+
+  let outputMode: AppOutputMode | null = null
+  if (raw.outputMode !== null && raw.outputMode !== undefined) {
+    if (!['standalone', 'server', 'node', 'static'].includes(String(raw.outputMode))) {
+      throw detectionInvalid(`Unsupported detected output mode: ${String(raw.outputMode)}`)
+    }
+    outputMode = raw.outputMode as AppOutputMode
+  }
+
+  let port: number | null = null
+  if (raw.port !== null && raw.port !== undefined) {
+    if (!Number.isInteger(raw.port) || (raw.port as number) < 1 || (raw.port as number) > 65535) {
+      throw detectionInvalid('detection.port must be an integer between 1 and 65535')
+    }
+    port = raw.port as number
+  }
+
+  if (!Array.isArray(raw.manifestFiles) || raw.manifestFiles.length > 32) {
+    throw detectionInvalid('detection.manifestFiles must be an array of at most 32 strings')
+  }
+  const manifestFiles = raw.manifestFiles.map((entry) => {
+    if (
+      typeof entry !== 'string' ||
+      Buffer.byteLength(entry, 'utf8') > 256 ||
+      entry.includes('\0')
+    ) {
+      throw detectionInvalid('detection.manifestFiles entries are invalid')
+    }
+    return entry
+  })
+
+  const detection: AppBuildDetection = {
+    framework,
+    confidence,
+    evidence,
+    packageManager,
+    packageManagerVersion: nullableDetectionString(
+      raw.packageManagerVersion,
+      'packageManagerVersion',
+      128
+    ),
+    runtimeVersion: nullableDetectionString(raw.runtimeVersion, 'runtimeVersion', 128),
+    install: nullableDetectionString(raw.install, 'install', 512),
+    build: nullableDetectionString(raw.build, 'build', 512),
+    start: nullableDetectionString(raw.start, 'start', 512),
+    outputDir: nullableDetectionString(raw.outputDir, 'outputDir', 256),
+    port,
+    templateId: nullableDetectionTemplateId(raw.templateId),
+    outputMode,
+    lockfile: nullableDetectionString(raw.lockfile, 'lockfile', 256),
+    manifestFiles,
+    hasPublicDir: raw.hasPublicDir === true,
+  }
+  if (Buffer.byteLength(JSON.stringify(detection), 'utf8') > IMAGE_BUILD_DETECTION_BYTES) {
+    throw new OfControlError(
+      413,
+      `detection exceeds the ${IMAGE_BUILD_DETECTION_BYTES}-byte limit`,
+      'OF_BUILD_DETECTION_TOO_LARGE'
+    )
+  }
+  return detection
+}
 export const BUILD_LEASE_EXPIRED_MESSAGE =
   'build runner lease expired before the attempt finished; the attempt was fenced'
 
@@ -41,6 +266,18 @@ const text = (value: unknown): string => String(value)
 const nullableText = (value: unknown): string | null => (value == null ? null : String(value))
 const timestamp = (value: unknown): string | null =>
   value == null ? null : new Date(String(value)).toISOString()
+const timestampMs = (value: unknown): number | null => {
+  if (value == null) return null
+  const ms = value instanceof Date ? value.getTime() : new Date(String(value)).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
+/**
+ * Terminal transitions a transaction has committed in waiting: filled while
+ * the transaction runs, emitted by the transaction owner only after commit,
+ * so a rollback never counts a transition that did not happen.
+ */
+export type TerminalCollector = ImageBuildTerminalMetricInput[]
 
 async function inTransaction<T>(pool: Pool, fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect()
@@ -106,16 +343,133 @@ export const defaultImageBuildPushCredentialProvider: ImageBuildPushCredentialPr
  * closed until the registry credential issuer (or a test) injects one. */
 export const defaultImageBuildReadCredentialProvider: ImageBuildReadCredentialProvider = () => null
 
+export const IMAGE_BUILD_CACHE_MODES = ['off', 'per-project'] as const
+export type ImageBuildCacheMode = (typeof IMAGE_BUILD_CACHE_MODES)[number]
+
+/**
+ * Cache policy recorded on the job row at enqueue and sent in the claim
+ * (build-cache design §12). Only the mode is carried: a runner that receives
+ * a claim without complete owner fields must treat the build as `off` and
+ * never invent an owner.
+ */
+export interface ImageBuildCachePolicy {
+  mode: ImageBuildCacheMode
+}
+
+/**
+ * Step 2 of the build-cache sequence (§15) records the policy on the job but
+ * keeps it `off` until the per-owner worker exists; the recording shape and
+ * the claim field are what later steps build on.
+ */
+export const DEFAULT_IMAGE_BUILD_CACHE_POLICY: ImageBuildCachePolicy = { mode: 'off' }
+
+/**
+ * Hard bound on the queued-owner snapshot returned with a claim (§8.4). The
+ * runner feeds the list to its eviction planner as queued owners, so the
+ * snapshot must stay small and deterministic even on a busy cell.
+ */
+export const IMAGE_BUILD_PROTECTED_OWNERS_LIMIT = 256
+
+/** The cache owner of one app build: identifiers only, never secrets (§4.1). */
+export interface ImageBuildCacheOwner {
+  teamId: string
+  projectId: string
+  environmentId: string
+  containerId: string
+}
+
+export interface ImageBuildCacheOwnerInput {
+  readonly teamId: string | null | undefined
+  readonly projectId: string | null | undefined
+  readonly environmentId: string | null | undefined
+  readonly containerId: string | null | undefined
+}
+
+function ownerPart(value: string | null | undefined): string | null {
+  return typeof value === 'string' && value.length > 0 && !value.includes('\0') ? value : null
+}
+
+/**
+ * Build one complete cache owner from identifier parts, or null when any part
+ * is missing. Only the four identifier fields are copied, so no other value
+ * (a build argument, a secret, a push credential) can ride along.
+ */
+export function imageBuildCacheOwner(
+  input: ImageBuildCacheOwnerInput
+): ImageBuildCacheOwner | null {
+  const teamId = ownerPart(input.teamId)
+  const projectId = ownerPart(input.projectId)
+  const environmentId = ownerPart(input.environmentId)
+  const containerId = ownerPart(input.containerId)
+  if (!teamId || !projectId || !environmentId || !containerId) return null
+  return { teamId, projectId, environmentId, containerId }
+}
+
+function compareCacheOwners(left: ImageBuildCacheOwner, right: ImageBuildCacheOwner): number {
+  for (const field of ['teamId', 'projectId', 'environmentId', 'containerId'] as const) {
+    if (left[field] !== right[field]) return left[field] < right[field] ? -1 : 1
+  }
+  return 0
+}
+
+/**
+ * Normalize a protected-owner snapshot: drop incomplete owners, deduplicate
+ * by owner tuple, sort by tuple and cap at the bound. The result contains
+ * identifier fields only, so it can never carry a secret-derived value.
+ */
+export function normalizeProtectedOwners(
+  owners: readonly ImageBuildCacheOwnerInput[],
+  limit: number = IMAGE_BUILD_PROTECTED_OWNERS_LIMIT
+): ImageBuildCacheOwner[] {
+  const cap = Number.isSafeInteger(limit) && limit > 0 ? limit : IMAGE_BUILD_PROTECTED_OWNERS_LIMIT
+  const seen = new Map<string, ImageBuildCacheOwner>()
+  for (const input of owners) {
+    const owner = input ? imageBuildCacheOwner(input) : null
+    if (!owner) continue
+    const key = JSON.stringify([
+      owner.teamId,
+      owner.projectId,
+      owner.environmentId,
+      owner.containerId,
+    ])
+    if (!seen.has(key)) seen.set(key, owner)
+  }
+  return [...seen.values()].sort(compareCacheOwners).slice(0, cap)
+}
+
+/**
+ * Read a recorded cache policy. Anything malformed fails safe to `off`: the
+ * cache is an optimization and must never break or silently widen a build.
+ */
+export function normalizeImageBuildCachePolicy(value: unknown): ImageBuildCachePolicy {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return { ...DEFAULT_IMAGE_BUILD_CACHE_POLICY }
+  }
+  const mode = (value as { mode?: unknown }).mode
+  return { mode: mode === 'per-project' ? 'per-project' : 'off' }
+}
+
 export interface ImageBuildClaim {
   buildId: string
   runnerId: string
   status: 'PREPARING'
   deploymentId: string
   teamId: string
+  /** Project of the container's environment; null when the container has no
+   * environment (legacy rows). A null owner id means cache mode `off`. */
+  projectId: string | null
+  environmentId: string | null
   cellId: string
+  containerId: string
   containerName: string
   strategy: string
   strategyVersion: string
+  strategyPreference: string
+  framework: string | null
+  templateId: string | null
+  detection: AppBuildDetection | null
+  effectiveDockerfile: string | null
+  overrides: AppBuildOverrides
   context: {
     sha256: string
     bytes: number
@@ -130,6 +484,14 @@ export interface ImageBuildClaim {
     tag: string
   }
   limits: BuildClaimLimits
+  /** Cache policy recorded on the job row (§12); `off` when the owner is incomplete. */
+  cachePolicy: ImageBuildCachePolicy
+  /**
+   * Bounded snapshot of the distinct cache owners with a queued or building
+   * build on the claimed build's cell (§8.4), including the claimed owner.
+   * Identifier tuples only: never build arguments, secrets or credentials.
+   */
+  protectedOwners: ImageBuildCacheOwner[]
   attempt: number
   leaseExpiresAt: string
   heartbeatIntervalMs: number
@@ -144,6 +506,12 @@ export interface ImageBuildAttemptView {
   leaseExpiresAt: string | null
   cancelRequested: boolean
   supersedeRequested: boolean
+  strategy: string
+  strategyVersion: string
+  strategyPreference: string
+  framework: string | null
+  templateId: string | null
+  detection: AppBuildDetection | null
 }
 
 function validCredentialText(value: unknown, maxBytes: number): value is string {
@@ -224,15 +592,23 @@ async function failBuildWithClient(
     step?: string
     message?: string | null
     metadata?: JsonObject
-  }
+    /** Statuses the build may be failed from; defaults to the leased states. */
+    fromStatuses?: readonly string[]
+  },
+  terminal?: TerminalCollector
 ): Promise<boolean> {
   const updated = await client.query(
     `update plane_image_builds
         set status='FAILED', error_code=$2, error_message=$3,
             finished_at=now(), lease_expires_at=null, updated_at=now()
-      where build_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
+      where build_id=$1 and status = any($4::text[])
       returning build_id`,
-    [text(row.build_id), input.errorCode, input.errorMessage]
+    [
+      text(row.build_id),
+      input.errorCode,
+      input.errorMessage,
+      [...(input.fromStatuses ?? ['PREPARING', 'BUILDING', 'PUSHING'])],
+    ]
   )
   if ((updated.rowCount ?? 0) === 0) return false
   await client.query(
@@ -263,6 +639,14 @@ async function failBuildWithClient(
     message: input.message ?? input.errorMessage,
     metadata,
   })
+  terminal?.push({
+    cellId: text(row.cell_id),
+    strategy: text(row.strategy),
+    state: 'FAILED',
+    errorCode: input.errorCode,
+    createdAtMs: timestampMs(row.created_at),
+    claimedAtMs: timestampMs(row.claimed_at),
+  })
   return true
 }
 
@@ -273,10 +657,12 @@ async function failBuildWithClient(
  * the container's active deployment.
  */
 export async function expireImageBuildLeasesWithClient(
-  client: PoolClient
+  client: PoolClient,
+  terminal?: TerminalCollector
 ): Promise<ImageBuildLeaseExpiryResult> {
   const candidates = await client.query(
-    `select build_id, deployment_id, container_id, status, attempt_count
+    `select build_id, deployment_id, container_id, cell_id, strategy, created_at, claimed_at,
+            status, attempt_count
        from plane_image_builds
       where status in ('PREPARING','BUILDING','PUSHING')
         and lease_expires_at is not null
@@ -311,13 +697,18 @@ export async function expireImageBuildLeasesWithClient(
       continue
     }
     if (
-      await failBuildWithClient(client, row, {
-        errorCode: 'BUILD_LEASE_EXPIRED',
-        errorMessage: BUILD_LEASE_EXPIRED_MESSAGE,
-        step: 'lease-expiry',
-        message: 'build runner lease expired; attempt budget exhausted',
-        metadata: { expiredAttempt: attempt },
-      })
+      await failBuildWithClient(
+        client,
+        row,
+        {
+          errorCode: 'BUILD_LEASE_EXPIRED',
+          errorMessage: BUILD_LEASE_EXPIRED_MESSAGE,
+          step: 'lease-expiry',
+          message: 'build runner lease expired; attempt budget exhausted',
+          metadata: { expiredAttempt: attempt },
+        },
+        terminal
+      )
     ) {
       result.failedBuildIds.push(buildId)
     }
@@ -325,8 +716,16 @@ export async function expireImageBuildLeasesWithClient(
   return result
 }
 
-export async function expireImageBuildLeases(pool: Pool): Promise<ImageBuildLeaseExpiryResult> {
-  return inTransaction(pool, expireImageBuildLeasesWithClient)
+export async function expireImageBuildLeases(
+  pool: Pool,
+  options: { metrics?: ImageBuildMetricsSink } = {}
+): Promise<ImageBuildLeaseExpiryResult> {
+  const terminal: TerminalCollector = []
+  const result = await inTransaction(pool, (client) =>
+    expireImageBuildLeasesWithClient(client, terminal)
+  )
+  emitImageBuildTerminals(options.metrics, terminal)
+  return result
 }
 
 export function buildAttemptFenceError(): OfControlError {
@@ -341,8 +740,12 @@ export function buildAttemptFenceError(): OfControlError {
  * expired leases. Completion uses this lower-level row lock because a
  * successful terminal row is the idempotent-replay path rather than a fence;
  * every other mutation must use `lockImageBuildAttempt`. */
-export async function lockImageBuildRow(client: PoolClient, buildId: string): Promise<SqlRow> {
-  await expireImageBuildLeasesWithClient(client)
+export async function lockImageBuildRow(
+  client: PoolClient,
+  buildId: string,
+  terminal?: TerminalCollector
+): Promise<SqlRow> {
+  await expireImageBuildLeasesWithClient(client, terminal)
   const selected = await client.query(
     `select *, (lease_expires_at is not null and lease_expires_at > now()) as lease_active
        from plane_image_builds
@@ -377,9 +780,10 @@ export async function lockImageBuildAttempt(
   client: PoolClient,
   buildId: string,
   runnerId: string,
-  attempt: number
+  attempt: number,
+  terminal?: TerminalCollector
 ): Promise<SqlRow> {
-  const row = await lockImageBuildRow(client, buildId)
+  const row = await lockImageBuildRow(client, buildId, terminal)
   assertImageBuildAttemptOwnership(row, runnerId, attempt)
   return row
 }
@@ -408,6 +812,13 @@ export async function attemptView(client: PoolClient, row: SqlRow): Promise<Imag
     leaseExpiresAt: timestamp(row.lease_expires_at),
     cancelRequested: row.cancel_requested_at != null,
     supersedeRequested: await supersedeRequested(client, row),
+    strategy: text(row.strategy),
+    strategyVersion: text(row.strategy_version),
+    // Rows predating the preference column backfill to their pinned strategy.
+    strategyPreference: nullableText(row.strategy_preference) ?? text(row.strategy),
+    framework: nullableText(row.framework),
+    templateId: nullableText(row.template_id),
+    detection: (row.detection as AppBuildDetection | null) ?? null,
   }
 }
 
@@ -424,6 +835,7 @@ function runnableImageBuildsSql(forTeam: boolean): string {
   return `
      from plane_image_builds b
      join plane_containers c on c.container_id=b.container_id
+     left join plane_project_environments e on e.environment_id=c.environment_id
      join plane_container_uploads u
        on u.team_id=b.team_id and u.cell_id=b.cell_id and u.container_name=c.name
       and u.sha256=b.source_ref and u.status='READY'
@@ -448,10 +860,22 @@ function runnableImageBuildsSql(forTeam: boolean): string {
     order by b.created_at asc, b.build_id asc`
 }
 
+export const BUILD_ENV_UNREADABLE_CODE = 'OF_BUILD_ENV_UNREADABLE'
+export const BUILD_ENV_UNREADABLE_MESSAGE =
+  'The app build environment could not be read; set the build variables again and redeploy'
+export const BUILD_ARG_SECRET_COLLISION_CODE = 'OF_BUILD_ARG_SECRET_COLLISION'
+export const BUILD_ARG_SECRET_COLLISION_MESSAGE =
+  'A build argument now shares its name with a sealed build secret; rename one and redeploy'
+const SKIPPED_UNREADABLE = Symbol('skipped-unclaimable-build')
+const CLAIM_MAX_UNREADABLE_SKIPS = 8
+
 /**
  * Atomically claim the oldest runnable queued image build. The queue scan uses
  * FOR UPDATE SKIP LOCKED; a missing push credential provider result leaves the
- * row queued and returns null, so the default installation fails closed.
+ * row queued and returns null, so the default installation fails closed. A
+ * successful claim carries the cache owner fields, the cache policy recorded
+ * on the job row, and the bounded protected-owner snapshot for the claimed
+ * build's cell (§8.4); no snapshot is returned when no job is claimed.
  */
 export async function claimNextImageBuild(
   pool: Pool,
@@ -461,14 +885,24 @@ export async function claimNextImageBuild(
     /** Validated limits (main.ts parses them at startup); defaults otherwise. */
     limits?: BuildLimits
     pushCredentialProvider?: ImageBuildPushCredentialProvider
+    /** Decrypts the app's sealed build environment into the claim response.
+     * A build whose app has sealed variables is not claimable without it:
+     * the claim fails closed (null, row stays QUEUED) rather than handing a
+     * runner a job stripped of its build secrets. */
+    secrets?: SecretsCipher
+    metrics?: ImageBuildMetricsSink
   } = {}
 ): Promise<ImageBuildClaim | null> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
   const limits = buildClaimLimits(options.limits ?? DEFAULT_BUILD_LIMITS)
   const provider = options.pushCredentialProvider ?? defaultImageBuildPushCredentialProvider
-  const execute = (): Promise<ImageBuildClaim | null> =>
+  // Each attempt is its own transaction, so each gets its own collector:
+  // terminal metrics are emitted only after that transaction commits.
+  const execute = (
+    terminal: TerminalCollector
+  ): Promise<ImageBuildClaim | null | typeof SKIPPED_UNREADABLE> =>
     inTransaction(pool, async (client) => {
-      await expireImageBuildLeasesWithClient(client)
+      await expireImageBuildLeasesWithClient(client, terminal)
       // Pick the team first without locking rows, then take that team's build
       // quota lock before locking any build row. Enqueue takes the same lock
       // and then supersedes queued rows, so holding a row lock while waiting
@@ -484,6 +918,9 @@ export async function claimNextImageBuild(
       await lockTeamBuildQuota(client, candidateTeam)
       const selected = await client.query(
         `select b.*, c.name as container_name, c.cluster_id as container_cell_id,
+                c.environment_id as container_environment_id,
+                e.project_id as container_project_id,
+                c.build_environment as container_build_environment,
                 u.expires_at as context_expires_at
            ${runnableImageBuildsSql(true)}
           limit 1
@@ -492,6 +929,61 @@ export async function claimNextImageBuild(
       )
       const row = selected.rows[0] as SqlRow | undefined
       if (!row) return null
+
+      // Decrypt the app's sealed build environment for this claim only. The
+      // values live on the container row (never the job row) and travel in
+      // memory to the runner, which registers them with its redactor before
+      // any child process starts (§4.2, §6).
+      const sealedEnvironment =
+        row.container_build_environment == null ? null : text(row.container_build_environment)
+      if (sealedEnvironment !== null && !options.secrets) return null
+      let buildEnvironment: BuildVariable[] = []
+      if (sealedEnvironment) {
+        try {
+          buildEnvironment = readBuildEnvironment(options.secrets!, sealedEnvironment)
+        } catch {
+          // ignore: the build is failed below with a generic code; decryption
+          // detail is deliberately not surfaced.
+          // An undecryptable or invalid sealed environment (for example after a
+          // key rotation) can never become claimable. Fail this build so it
+          // does not sit at the head of the queue and starve every other team.
+          // The error is deliberately generic: no ciphertext or parse detail.
+          await failBuildWithClient(
+            client,
+            row,
+            {
+              errorCode: BUILD_ENV_UNREADABLE_CODE,
+              errorMessage: BUILD_ENV_UNREADABLE_MESSAGE,
+              step: 'claim',
+              fromStatuses: ['QUEUED'],
+            },
+            terminal
+          )
+          return SKIPPED_UNREADABLE
+        }
+      }
+
+      // Enqueue rejects build arguments that reuse a sealed secret name, but
+      // the environment can change while the build waits. Re-check against the
+      // environment this claim would deliver: a public build argument with a
+      // secret's name would put the secret in image metadata (§9.2). The
+      // message names no variable and carries no value.
+      const queuedBuildArgs = (row.build_args as Record<string, string> | null) ?? {}
+      const secretNames = secretBuildVariableNames(buildEnvironment)
+      if (Object.keys(queuedBuildArgs).some((argName) => secretNames.has(argName))) {
+        await failBuildWithClient(
+          client,
+          row,
+          {
+            errorCode: BUILD_ARG_SECRET_COLLISION_CODE,
+            errorMessage: BUILD_ARG_SECRET_COLLISION_MESSAGE,
+            step: 'claim',
+            fromStatuses: ['QUEUED'],
+          },
+          terminal
+        )
+        return SKIPPED_UNREADABLE
+      }
 
       const buildId = text(row.build_id)
       const deploymentId = text(row.deployment_id)
@@ -528,22 +1020,64 @@ export async function claimNextImageBuild(
       if (!claimed) return null
       const leaseExpiresAt = timestamp(claimed.lease_expires_at)
       if (!leaseExpiresAt) throw new OfControlError(500, 'Image build claim did not round-trip')
+      const projectId = nullableText(row.container_project_id)
+      const environmentId = nullableText(row.container_environment_id)
+      const containerId = text(row.container_id)
+      // A claim without complete owner fields is a cache-off build (§12): the
+      // runner must never invent an owner, so force the recorded policy off.
+      const cacheOwner = imageBuildCacheOwner({ teamId, projectId, environmentId, containerId })
+      const cachePolicy: ImageBuildCachePolicy = cacheOwner
+        ? normalizeImageBuildCachePolicy(claimed.cache_policy)
+        : { mode: 'off' }
       await insertBuildEvent(client, buildId, {
         state: 'PREPARING',
         step: 'claim',
         message: 'image build claimed',
-        metadata: { attempt, leaseExpiresAt },
+        metadata: { attempt, leaseExpiresAt, cacheMode: cachePolicy.mode },
       })
+      // Bounded queued-owner snapshot for eviction protection (§8.4): the
+      // distinct owners of every queued or building build on the claimed
+      // build's cell, including this claim. Only identifier columns are
+      // selected, so the snapshot cannot carry a secret-derived value.
+      const protectedRows = await client.query(
+        `select b.team_id, e.project_id, c.environment_id, b.container_id
+           from plane_image_builds b
+           join plane_containers c on c.container_id=b.container_id
+           join plane_project_environments e on e.environment_id=c.environment_id
+          where b.cell_id=$1
+            and b.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
+            and c.deleted_at is null
+          order by b.team_id asc, e.project_id asc, c.environment_id asc, b.container_id asc
+          limit $2`,
+        [cellId, IMAGE_BUILD_PROTECTED_OWNERS_LIMIT]
+      )
+      const protectedOwners = normalizeProtectedOwners(
+        (protectedRows.rows as SqlRow[]).map((ownerRow) => ({
+          teamId: nullableText(ownerRow.team_id),
+          projectId: nullableText(ownerRow.project_id),
+          environmentId: nullableText(ownerRow.environment_id),
+          containerId: nullableText(ownerRow.container_id),
+        }))
+      )
       return {
         buildId,
         runnerId,
         status: 'PREPARING',
         deploymentId,
         teamId,
+        projectId,
+        environmentId,
         cellId,
+        containerId,
         containerName,
         strategy: text(claimed.strategy),
         strategyVersion: text(claimed.strategy_version),
+        strategyPreference: nullableText(claimed.strategy_preference) ?? text(claimed.strategy),
+        framework: nullableText(claimed.framework),
+        templateId: nullableText(claimed.template_id),
+        detection: (claimed.detection as AppBuildDetection | null) ?? null,
+        effectiveDockerfile: nullableText(claimed.effective_dockerfile),
+        overrides: (claimed.build_overrides as AppBuildOverrides | null) ?? {},
         context: {
           sha256: text(claimed.source_ref),
           bytes: Number(claimed.source_bytes),
@@ -552,23 +1086,33 @@ export async function claimNextImageBuild(
         dockerfile: text(claimed.dockerfile_path),
         target: nullableText(claimed.target),
         buildArgs: (claimed.build_args as Record<string, string> | null) ?? {},
-        // Upload-backed phase-1 builds have no sealed build-environment input yet.
-        // The field is still explicit so a runner never invents variables from
-        // runtime container secrets.
-        buildEnvironment: [],
+        // Memory-only: decrypted above from the container's sealed column.
+        // Runtime container secrets are never substituted into a build.
+        buildEnvironment,
         push: {
           ...credentials,
           repository: `${teamId}/${containerName}`,
           tag: `build-${buildId}`,
         },
         limits,
+        cachePolicy,
+        protectedOwners,
         attempt,
         leaseExpiresAt,
         heartbeatIntervalMs: Math.floor(leaseMs / 5),
       }
     })
   try {
-    return await execute()
+    // A build failed at claim (unreadable sealed environment or a build
+    // argument colliding with a secret) commits on its own,
+    // then the scan continues so the next runnable build is still claimed.
+    for (let skipped = 0; skipped < CLAIM_MAX_UNREADABLE_SKIPS; skipped++) {
+      const terminal: TerminalCollector = []
+      const claim = await execute(terminal)
+      emitImageBuildTerminals(options.metrics, terminal)
+      if (claim !== SKIPPED_UNREADABLE) return claim
+    }
+    return null
   } catch (error) {
     const pgError = error as { code?: unknown; constraint?: unknown }
     if (
@@ -590,11 +1134,12 @@ export async function heartbeatImageBuild(
   pool: Pool,
   buildId: string,
   input: ImageBuildMutationInput,
-  options: { leaseMs?: number } = {}
+  options: { leaseMs?: number; metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildAttemptView> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
-  return inTransaction(pool, async (client) => {
-    await lockImageBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    await lockImageBuildAttempt(client, buildId, input.runnerId, input.attempt, terminal)
     const updated = await client.query(
       `update plane_image_builds
           set heartbeat_at=now(),
@@ -606,6 +1151,8 @@ export async function heartbeatImageBuild(
     )
     return attemptView(client, updated.rows[0] as SqlRow)
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
 }
 
 export interface ImageBuildStateInput extends ImageBuildMutationInput {
@@ -613,17 +1160,34 @@ export interface ImageBuildStateInput extends ImageBuildMutationInput {
   step?: string
   message?: string | null
   metadata?: JsonObject
+  /** The strategy the runner resolved for this attempt (`auto` builds). */
+  resolvedStrategy?: ImageBuildResolvedStrategy | null
+  /** Detected framework, when the runner did not send a full detection. */
+  framework?: string | null
+  /** Rendered template id, when the runner did not send a full detection. */
+  templateId?: string | null
+  /** Bounded detection evidence (image build pipeline §10). */
+  detection?: AppBuildDetection | null
+  /** The exact Dockerfile bytes the builder used, capped at 256 KiB. */
+  effectiveDockerfile?: string | null
 }
 
 export async function transitionImageBuildState(
   pool: Pool,
   buildId: string,
   input: ImageBuildStateInput,
-  options: { leaseMs?: number } = {}
+  options: { leaseMs?: number; metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildAttemptView> {
   const leaseMs = normalizeImageBuildLeaseMs(options.leaseMs)
-  return inTransaction(pool, async (client) => {
-    const row = await lockImageBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
     const current = text(row.status) as ImageBuildProgressStatus
     const order: Record<ImageBuildProgressStatus, number> = {
       PREPARING: 1,
@@ -638,16 +1202,83 @@ export async function transitionImageBuildState(
         'OF_BUILD_STATE_INVALID'
       )
     }
+    // Runner-reported resolution (image build pipeline §10): every field is
+    // optional, and an omitted field keeps the stored value. Detection wins
+    // over the standalone framework/template fields when both are sent.
+    let resolvedStrategy: ImageBuildResolvedStrategy | null = null
+    if (input.resolvedStrategy != null) {
+      if (input.resolvedStrategy !== 'dockerfile' && input.resolvedStrategy !== 'generated') {
+        throw buildOverridesInvalid(
+          `Unsupported resolved build strategy: ${String(input.resolvedStrategy)}`
+        )
+      }
+      resolvedStrategy = input.resolvedStrategy
+    }
+    let framework: string | null = null
+    if (input.framework != null) {
+      if (!(SUPPORTED_FRAMEWORKS as readonly string[]).includes(input.framework)) {
+        throw detectionInvalid(`Unsupported detected framework: ${input.framework}`)
+      }
+      framework = input.framework
+    }
+    let templateId: string | null = null
+    if (input.templateId != null) {
+      if (!TEMPLATE_ID.test(input.templateId)) {
+        throw detectionInvalid('templateId is invalid')
+      }
+      templateId = input.templateId
+    }
+    let detectionJson: string | null = null
+    if (input.detection != null) {
+      const detection = normalizeImageBuildDetection(input.detection)
+      detectionJson = JSON.stringify(detection)
+      framework = detection.framework ?? framework
+      templateId = detection.templateId ?? templateId
+    }
+    const effectiveDockerfile =
+      input.effectiveDockerfile == null
+        ? null
+        : normalizeEffectiveDockerfile(input.effectiveDockerfile)
+    const resolvedVersion = resolvedStrategy
+      ? imageBuildStrategyVersionForResolved(resolvedStrategy)
+      : null
     const updated = await client.query(
       `update plane_image_builds
           set status=$2, heartbeat_at=now(),
               lease_expires_at=now() + ($3::int * interval '1 millisecond'),
+              strategy=coalesce($4::text, strategy),
+              strategy_version=coalesce($5::text, strategy_version),
+              framework=coalesce($6::text, framework),
+              template_id=coalesce($7::text, template_id),
+              detection=coalesce($8::jsonb, detection),
+              effective_dockerfile=coalesce($9::text, effective_dockerfile),
               updated_at=now()
         where build_id=$1
         returning *`,
-      [buildId, input.state, leaseMs]
+      [
+        buildId,
+        input.state,
+        leaseMs,
+        resolvedStrategy,
+        resolvedVersion,
+        framework,
+        templateId,
+        detectionJson,
+        effectiveDockerfile,
+      ]
     )
-    const metadata = { ...(input.metadata ?? {}), attempt: input.attempt }
+    const metadata = {
+      ...(input.metadata ?? {}),
+      attempt: input.attempt,
+      // Resolution summary only: the full detection and Dockerfile live on the
+      // build row, never in the bounded transition event.
+      ...(resolvedStrategy ? { resolvedStrategy } : {}),
+      ...(framework ? { framework } : {}),
+      ...(templateId ? { templateId } : {}),
+      ...(effectiveDockerfile != null
+        ? { effectiveDockerfileBytes: Buffer.byteLength(effectiveDockerfile, 'utf8') }
+        : {}),
+    }
     assertEventMetadataSize(metadata)
     await insertBuildEvent(client, buildId, {
       state: input.state,
@@ -657,6 +1288,8 @@ export async function transitionImageBuildState(
     })
     return attemptView(client, updated.rows[0] as SqlRow)
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
 }
 
 export interface ImageBuildContextAccess {
@@ -672,10 +1305,18 @@ export interface ImageBuildContextAccess {
 export async function lockImageBuildContext(
   pool: Pool,
   buildId: string,
-  input: ImageBuildMutationInput
+  input: ImageBuildMutationInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildContextAccess> {
-  return inTransaction(pool, async (client) => {
-    const row = await lockImageBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const access = await inTransaction(pool, async (client) => {
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
     const uploads = await client.query(
       `select u.storage_key, u.sha256, u.bytes, u.expires_at
          from plane_container_uploads u
@@ -697,6 +1338,8 @@ export async function lockImageBuildContext(
       expiresAt: timestamp(upload.expires_at) ?? new Date(0).toISOString(),
     }
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return access
 }
 
 const STAGE_STATUSES: Record<ImageBuildStage, readonly ImageBuildProgressStatus[]> = {
@@ -715,10 +1358,18 @@ export interface ImageBuildStageLogInput extends ImageBuildMutationInput {
 export async function recordImageBuildStageLog(
   pool: Pool,
   buildId: string,
-  input: ImageBuildStageLogInput
+  input: ImageBuildStageLogInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<{ stage: ImageBuildStage; attempt: number }> {
-  return inTransaction(pool, async (client) => {
-    const row = await lockImageBuildAttempt(client, buildId, input.runnerId, input.attempt)
+  const terminal: TerminalCollector = []
+  const written = await inTransaction(pool, async (client) => {
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
     if (!STAGE_STATUSES[input.stage].includes(text(row.status) as ImageBuildProgressStatus)) {
       throw new OfControlError(
         409,
@@ -749,6 +1400,8 @@ export async function recordImageBuildStageLog(
     }
     return { stage: input.stage, attempt: input.attempt }
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return written
 }
 
 export interface ImageBuildFailInput extends ImageBuildMutationInput {
@@ -765,21 +1418,36 @@ export interface ImageBuildFailInput extends ImageBuildMutationInput {
 export async function failImageBuild(
   pool: Pool,
   buildId: string,
-  input: ImageBuildFailInput
+  input: ImageBuildFailInput,
+  options: { metrics?: ImageBuildMetricsSink } = {}
 ): Promise<ImageBuildAttemptView> {
-  return inTransaction(pool, async (client) => {
-    const row = await lockImageBuildAttempt(client, buildId, input.runnerId, input.attempt)
-    const failed = await failBuildWithClient(client, row, {
-      errorCode: input.errorCode,
-      errorMessage: input.errorMessage,
-      step: input.step ?? 'runner-report',
-      message: input.message ?? input.errorMessage,
-      metadata: { ...(input.metadata ?? {}), attempt: input.attempt },
-    })
+  const terminal: TerminalCollector = []
+  const view = await inTransaction(pool, async (client) => {
+    const row = await lockImageBuildAttempt(
+      client,
+      buildId,
+      input.runnerId,
+      input.attempt,
+      terminal
+    )
+    const failed = await failBuildWithClient(
+      client,
+      row,
+      {
+        errorCode: input.errorCode,
+        errorMessage: input.errorMessage,
+        step: input.step ?? 'runner-report',
+        message: input.message ?? input.errorMessage,
+        metadata: { ...(input.metadata ?? {}), attempt: input.attempt },
+      },
+      terminal
+    )
     if (!failed) throw buildAttemptFenceError()
     const updated = await client.query('select * from plane_image_builds where build_id=$1', [
       buildId,
     ])
     return attemptView(client, updated.rows[0] as SqlRow)
   })
+  emitImageBuildTerminals(options.metrics, terminal)
+  return view
 }

@@ -112,11 +112,11 @@ therefore becomes migration-aware:
   one target-shadow instance of the same `container_id` using the migration's frozen
   deployment id and resolved spec. The shadow is migration-controlled and runnable even
   though the canonical row is still stopped on the source;
-- public TCP is deliberately omitted from the target shadow before cutover;
+- ingress routes and public TCP are deliberately omitted from the target shadow before cutover;
 - after cutover, normal placement rendering replaces the target shadow. The projection must
   deduplicate by `container_id`: once the canonical row names the target cell it is the only
   target entry, even while migration state is still `cutover`. The rendered workload identity
-  and spec must be equivalent so only the intentional public-TCP delta produces a new target
+  and spec must be equivalent so only the intentional route and public-TCP delta produces a new target
   revision;
 - while the source is in migration quiesce it renders as `stopped: true`, not as a running
   container;
@@ -559,7 +559,7 @@ After all restores complete, `deploying` publishes the target shadow:
 - same `container_id` and volume ids;
 - same frozen deployment id and image digest;
 - same resolved non-secret spec and sealed env snapshot;
-- same routes so the target can terminate hostnames locally;
+- no ingress routes before cutover;
 - no active public TCP entries before cutover.
 
 The plane cannot dial the target cell directly. Verification therefore uses cell-reported
@@ -577,9 +577,9 @@ database payloads use their catalogued query/ping validations. Any extension of 
 verification template set must remain declarative and fixed-argv; migration must never become
 a channel for arbitrary shell execution.
 
-If any check fails, the migration stays in `verifying` with bounded evidence. Retries are
-allowed only for inconclusive infrastructure errors. A real payload mismatch requires
-rollback or operator intervention; it must not be hidden by repeated restarts.
+Inconclusive infrastructure errors stay retryable with bounded evidence. A real health or
+payload verification failure is recorded on the step and moves the pre-cutover migration
+to `rolling-back`; it must not be hidden by repeated restarts.
 
 ## Cutover
 
