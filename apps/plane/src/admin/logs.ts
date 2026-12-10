@@ -114,7 +114,8 @@ export function registerLogs(app: Hono, deps: AdminDeps): void {
       deps.assetStore,
       deps.browserRunArtifactStore,
       deps.d1TransferArtifactStore,
-      deps.containerUploadStore
+      deps.containerUploadStore,
+      { metrics: deps.metrics }
     )
     return c.json({ data: result })
   })

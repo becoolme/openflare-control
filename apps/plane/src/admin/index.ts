@@ -13,6 +13,7 @@ import { authorizeWorkerToken, registerWorkerTokens } from './workerTokens.js'
 import { registerEnvironments } from './environments.js'
 import { registerProjects } from './projects.js'
 import { registerStandaloneContainers } from './standaloneContainers.js'
+import { registerContainerBuildLogs } from './containerBuildLogs.js'
 import { registerContainerUploads } from './containerUploads.js'
 import { registerImageBuilds } from './imageBuilds.js'
 import { registerContainerMigrations } from './containerMigrations.js'
@@ -193,6 +194,7 @@ export function createAdminApp(deps: AdminDeps): Hono {
   registerDoAlarmService(app, normalizedDeps)
   registerContainers(app, normalizedDeps)
   registerStandaloneContainers(app, normalizedDeps)
+  registerContainerBuildLogs(app, normalizedDeps)
   registerContainerUploads(app, normalizedDeps)
   registerContainerMigrations(app, normalizedDeps)
   registerRegistryCredentials(app, normalizedDeps)

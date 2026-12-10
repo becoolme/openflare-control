@@ -1,0 +1,138 @@
+import { hostname, tmpdir } from 'node:os'
+import { isAbsolute, join, resolve } from 'node:path'
+import { hasControlCharacters } from 'openflare-runner-core'
+import { envSecret } from './secrets.mjs'
+
+/**
+ * @typedef {object} BuildRunnerConfig
+ * @property {string} planeUrl
+ * @property {string} bearerToken
+ * @property {string} runnerId
+ * @property {number} pollIntervalMs
+ * @property {number} heartbeatIntervalMs
+ * @property {number} leaseMarginMs
+ * @property {number} planeTimeoutMs
+ * @property {string} workspaceRoot
+ */
+
+/** @param {string} value @param {string} name */
+function parseUrl(value, name) {
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error(`${name} must be a valid URL`)
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`${name} must use http or https`)
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new Error(`${name} must not contain credentials, query, or fragment`)
+  }
+  return url.toString().replace(/\/+$/, '')
+}
+
+/** @param {string | undefined} value @param {string} name @param {number} fallback @param {number} min @param {number} max */
+function integerInRange(value, name, fallback, min, max) {
+  if (value === undefined || value === '') return fallback
+  if (!/^[0-9]+$/.test(value)) throw new Error(`${name} must be an integer`)
+  const parsed = Number(value)
+  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
+    throw new Error(`${name} must be between ${min} and ${max}`)
+  }
+  return parsed
+}
+
+/** @returns {string} */
+function defaultRunnerId() {
+  const host = hostname()
+    .toLowerCase()
+    .replace(/[^a-z0-9_.:-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+  return `build-runner-${host || 'local'}-${process.pid}`.slice(0, 128)
+}
+
+/** @param {string} value */
+function validRunnerId(value) {
+  return /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value)
+}
+
+/** @param {string} value */
+function validateWorkspaceRoot(value) {
+  const absolute = isAbsolute(value) ? value : resolve(value)
+  if (hasControlCharacters(absolute) || absolute.includes(',')) {
+    throw new Error('BUILD_RUNNER_WORKSPACE_ROOT must not contain control characters or commas')
+  }
+  for (const forbidden of ['/opt/openflare', '/var/lib/openflare', '/var/run/docker.sock']) {
+    if (absolute === forbidden || absolute.startsWith(`${forbidden}/`)) {
+      throw new Error(`BUILD_RUNNER_WORKSPACE_ROOT must not be inside ${forbidden}`)
+    }
+  }
+  return absolute
+}
+
+/**
+ * Load build-runner configuration. The bearer credential is file-first so
+ * Docker Compose secrets and systemd credentials need no environment copy.
+ * The service has no admin or git-runner token fallback: the plane accepts
+ * only the dedicated build-runner credential for `/api/internal/image-builds`.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {BuildRunnerConfig}
+ */
+export function loadConfig(env = process.env) {
+  const planeUrl = parseUrl(
+    env.BUILD_RUNNER_PLANE_URL ?? env.PLANE_URL ?? 'http://plane:8787',
+    'BUILD_RUNNER_PLANE_URL'
+  )
+
+  const bearerToken = envSecret('BUILD_RUNNER_TOKEN', { env })
+  if (!bearerToken) {
+    throw new Error('BUILD_RUNNER_TOKEN_FILE/BUILD_RUNNER_TOKEN is required')
+  }
+  if (bearerToken.length < 32) {
+    throw new Error('BUILD_RUNNER_TOKEN must be at least 32 characters')
+  }
+
+  const runnerId = env.BUILD_RUNNER_ID ?? defaultRunnerId()
+  if (!validRunnerId(runnerId)) throw new Error('BUILD_RUNNER_ID has an invalid shape')
+
+  return {
+    planeUrl,
+    bearerToken,
+    runnerId,
+    pollIntervalMs: integerInRange(
+      env.BUILD_RUNNER_POLL_INTERVAL_MS,
+      'BUILD_RUNNER_POLL_INTERVAL_MS',
+      2000,
+      100,
+      60_000
+    ),
+    // The plane sends the heartbeat cadence it derived from the lease. This
+    // is the runner's ceiling; a shorter plane cadence always wins.
+    heartbeatIntervalMs: integerInRange(
+      env.BUILD_RUNNER_HEARTBEAT_INTERVAL_MS,
+      'BUILD_RUNNER_HEARTBEAT_INTERVAL_MS',
+      10_000,
+      500,
+      60_000
+    ),
+    leaseMarginMs: integerInRange(
+      env.BUILD_RUNNER_LEASE_MARGIN_MS,
+      'BUILD_RUNNER_LEASE_MARGIN_MS',
+      5000,
+      0,
+      60_000
+    ),
+    planeTimeoutMs: integerInRange(
+      env.BUILD_RUNNER_PLANE_TIMEOUT_MS,
+      'BUILD_RUNNER_PLANE_TIMEOUT_MS',
+      10_000,
+      500,
+      60_000
+    ),
+    workspaceRoot: validateWorkspaceRoot(
+      env.BUILD_RUNNER_WORKSPACE_ROOT ?? join(tmpdir(), `openflare-build-runner-${process.pid}`)
+    ),
+  }
+}

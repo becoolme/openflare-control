@@ -13,6 +13,7 @@ import { createPlaneStore } from './store.js'
 import { resolvePlaneSigningKey } from './signing.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
+import { sampleImageBuildQueue } from './metrics/imageBuilds.js'
 import { MemoryContainerUploadStore } from './containerUploadStore.js'
 import { expireImageBuildLeases } from './imageBuilds.js'
 
@@ -392,6 +393,43 @@ maybe('internal image-build runner queue e2e', () => {
       outcome: 'success',
     })
     expect(JSON.stringify(terminalAudit.rows[0].details)).not.toContain(PUSH_PASSWORD)
+
+    // The runner-reported failure emitted build metrics into the cell bucket;
+    // REGISTRY_PUSH_FAILED is not an allowlisted code, so it folds to `other`.
+    const buildMetricSum = (metric: string, match: Record<string, string>): number =>
+      testMetricsStore()
+        .query('cell', {
+          metric,
+          match,
+          from: Date.now() - 5 * 60_000,
+          to: Date.now() + 60_000,
+          step: 60_000,
+          agg: 'sum',
+        })
+        .flatMap((s) => s.points)
+        .reduce((total, p) => total + (p.v ?? 0), 0)
+    expect(
+      buildMetricSum('image_build_terminal_total', {
+        cell,
+        strategy: 'dockerfile',
+        state: 'FAILED',
+      })
+    ).toBeGreaterThanOrEqual(1)
+    expect(
+      buildMetricSum('image_build_failures_total', {
+        cell,
+        strategy: 'dockerfile',
+        state: 'FAILED',
+        error_code: 'other',
+      })
+    ).toBeGreaterThanOrEqual(1)
+    expect(
+      buildMetricSum('image_build_duration_seconds_count', {
+        cell,
+        strategy: 'dockerfile',
+        state: 'FAILED',
+      })
+    ).toBeGreaterThanOrEqual(1)
 
     const rows = await pool.query(
       `select b.status as build_status, b.error_code as build_error, b.error_message as build_message,
@@ -774,5 +812,26 @@ maybe('internal image-build runner queue e2e', () => {
     expect(next.body.data.job.buildId).toBe(second.build.buildId)
     expect(next.body.data.job.protectedOwners).toContainEqual(secondOwner)
     expect(next.body.data.job.protectedOwners).not.toContainEqual(firstOwner)
+  })
+
+  it('samples per-cell queue gauges from the queued builds', async () => {
+    await uploadAndEnqueue('queue-gauges')
+    const rows = await sampleImageBuildQueue(pool, testMetricsStore())
+    const mine = rows.find((row) => row.cellId === cell)
+    expect(mine?.depth).toBeGreaterThanOrEqual(1)
+    expect(mine?.oldestCreatedAtMs).not.toBeNull()
+
+    const series = testMetricsStore().query('cell', {
+      metric: 'image_build_queue_depth',
+      match: { cell },
+      from: Date.now() - 5 * 60_000,
+      to: Date.now() + 60_000,
+      step: 60_000,
+      agg: 'last',
+      groupBy: ['cell'],
+    })
+    expect(series).toHaveLength(1)
+    const values = series[0]?.points.map((p) => p.v).filter((v) => v !== null) ?? []
+    expect(values.at(-1)).toBeGreaterThanOrEqual(1)
   })
 })
