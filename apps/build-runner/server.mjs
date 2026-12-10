@@ -1,7 +1,7 @@
 import { Redactor, WorkspaceManager, conciseText } from 'openflare-runner-core'
 import { loadConfig } from './lib/config.mjs'
 import { BuildContextExtractor } from './lib/context.mjs'
-import { FakeBuildExecutor } from './lib/executor.mjs'
+import { BuildKitExecutor } from './lib/buildkit.mjs'
 import { createConsoleLogger } from './lib/logger.mjs'
 import { PlaneClient } from './lib/planeClient.mjs'
 import { BuildRunnerService } from './lib/runner.mjs'
@@ -28,7 +28,7 @@ try {
   const service = new BuildRunnerService({
     config,
     planeClient,
-    executor: new FakeBuildExecutor(),
+    executor: new BuildKitExecutor({ redactor }),
     contextExtractor: new BuildContextExtractor(),
     workspaceManager,
     redactor,

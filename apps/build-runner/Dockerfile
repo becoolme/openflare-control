@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 # openflare-build-runner — pull-model image build executor. It holds only the
-# dedicated build-runner token. No Docker socket, host path, forge credential
-# or admin token is mounted into this service.
+# dedicated build-runner token and uses the host container engine solely to
+# start one hardened rootless BuildKit daemon per build. No Docker socket,
+# host path, forge credential or admin token is exposed to a build container.
 #
 # The image carries the clients needed by the rootless BuildKit executor: the
 # docker CLI that starts one daemon container per build and the buildctl client
@@ -61,12 +62,12 @@ RUN set -eux; \
     test -x /usr/local/bin/docker; \
     test -x /usr/local/bin/buildctl; \
     mkdir -p /workspace; \
-    chown node:node /workspace; \
     chmod 0700 /workspace
 
-# Untrusted builds and their rootless BuildKit daemons never run as root. The
-# runner process only needs the client binaries above; it does not bake in
-# registry credentials, build secrets or a Docker socket.
+# Untrusted builds and their rootless BuildKit daemons never run as root, and
+# neither does this supervisor. It reaches the host container engine through
+# the socket's group granted at deploy time (as `group_add`), never as root.
+# It does not bake in registry credentials, build secrets or a Docker socket.
 USER node
 VOLUME ["/workspace"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \

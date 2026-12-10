@@ -41,6 +41,14 @@ test('the runner refuses claims for another runner, another repository or anothe
     buildClaim({ push: { ...buildClaim().push, repository: 'team-b/api' } }),
     buildClaim({ push: { ...buildClaim().push, tag: 'latest' } }),
     buildClaim({ status: 'BUILDING' }),
+    buildClaim({
+      containerName: 'api,push-by-digest=true',
+      push: { ...buildClaim().push, repository: 'team-a/api,push-by-digest=true' },
+    }),
+    buildClaim({
+      containerName: 'API',
+      push: { ...buildClaim().push, repository: 'team-a/API' },
+    }),
   ]) {
     assert.throws(
       () => validateBuildClaim(claim, RUNNER_ID),
