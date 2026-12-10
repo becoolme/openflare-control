@@ -302,7 +302,9 @@ export function validateBuildClaim(input, expectedRunnerId) {
   const dockerfile = normalizeDockerfilePath(input.dockerfile)
   if (dockerfile === null) throw invalid()
   const target = input.target === null || input.target === undefined ? null : input.target
-  if (target !== null && !isText(target, 255)) throw invalid()
+  if (target !== null && (typeof target !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(target))) {
+    throw invalid()
+  }
 
   const buildArgs = validateBuildArgs(input.buildArgs)
   const buildEnvironment = validateBuildEnvironment(input.buildEnvironment)

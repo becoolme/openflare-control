@@ -1,6 +1,8 @@
-// Static production-image wiring checks for the opt-in build-runner skeleton.
-// The image must contain the shared runner core and no unrelated credential or
-// host-container surface.
+// Static production-image wiring checks for the opt-in build-runner. The
+// image must contain the shared runner core, the pinned docker/buildctl client
+// pair and no unrelated credential surface. Only the per-build rootless
+// BuildKit daemon containers receive a hardened spec; this supervisor image
+// itself never runs untrusted build code.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
@@ -12,14 +14,18 @@ import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const runner = readFileSync(join(root, '../apps/build-runner/Dockerfile'), 'utf8')
 
-test('build-runner image has node, the shared core and no host-container surface', () => {
+test('build-runner image has node, the shared core and the pinned builder clients', () => {
   for (const marker of [
     'FROM ${NODE_IMAGE}',
     'COPY packages/runner-core/package.json packages/runner-core/',
     'RUN pnpm --filter openflare-build-runner deploy --prod /deploy',
     'COPY --from=runner-deps /deploy/node_modules ./node_modules',
     'BUILD_RUNNER_WORKSPACE_ROOT=/workspace',
-    'USER node',
+    'COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker',
+    'COPY --from=buildkit /usr/bin/buildctl /usr/local/bin/buildctl',
+    'moby/buildkit:v0.35.1-rootless@sha256:7d02292556e66feea6d2d89b7ec143503b57e4f59a4efc6b7ece8547e4d3e5be',
+    // Same host-root-equivalent reasoning as the git-runner supervisor.
+    'USER root',
     'CMD ["node", "server.mjs"]',
   ]) {
     assert.ok(runner.includes(marker), `build-runner Dockerfile missing ${marker}`)

@@ -105,6 +105,8 @@ export class FakePlaneClient {
     this.transitions = []
     /** @type {{ buildId: string, stage: string, data: Record<string, unknown> }[]} */
     this.stageLogs = []
+    /** @type {{ buildId: string, runnerId: string, completion: { attempt: number, digest: string, image: string, effectiveDockerfile: string } }[]} */
+    this.completions = []
     /** @type {{ buildId: string, runnerId: string, failure: { attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> } }[]} */
     this.failures = []
     /** @type {Error | null} */
@@ -163,6 +165,16 @@ export class FakePlaneClient {
    */
   async putStageLog(buildId, stage, data) {
     this.stageLogs.push({ buildId, stage, data })
+  }
+
+  /**
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {{ attempt: number, digest: string, image: string, effectiveDockerfile: string }} completion
+   */
+  async completeBuild(buildId, runnerId, completion) {
+    this.completions.push({ buildId, runnerId, completion })
+    return leaseView({ status: 'SUCCEEDED' })
   }
 
   /**
@@ -242,6 +254,7 @@ export class BlockingExecutor {
       outcome: 'succeeded',
       digest: `sha256:${'0'.repeat(64)}`,
       image: 'registry.example.test/team-a/api:build',
+      effectiveDockerfile: 'FROM scratch\n',
     }
   }
 }

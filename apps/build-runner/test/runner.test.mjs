@@ -133,17 +133,49 @@ test('a claim with missing limits is refused before any workspace or executor wo
   assert.equal(plane.failures.length, 1)
 })
 
-test('a successful fake build fails closed until the complete endpoint exists', async () => {
+test('a successful build reports the digest and effective Dockerfile to the plane', async () => {
+  const effectiveDockerfile = 'FROM scratch\nCOPY . /\n'
   const { plane, runner, workspaces } = service({
-    executor: new FakeBuildExecutor({ mode: 'succeed' }),
+    executor: new FakeBuildExecutor({ mode: 'succeed', effectiveDockerfile }),
   })
 
   const result = await runner.runOnce()
 
+  assert.equal(result.outcome, 'succeeded')
+  assert.equal(plane.failures.length, 0)
+  assert.equal(plane.completions.length, 1)
+  assert.deepEqual(plane.completions[0].completion, {
+    attempt: 1,
+    digest: `sha256:${'0'.repeat(64)}`,
+    image: `registry.example.test/team-a/api:build-${buildClaim().buildId}`,
+    effectiveDockerfile,
+  })
+  assert.deepEqual(
+    plane.transitions.map((entry) => entry.state),
+    ['BUILDING', 'PUSHING']
+  )
+  assert.deepEqual(
+    plane.stageLogs.map((entry) => entry.stage),
+    ['prepare', 'build', 'push']
+  )
+  assert.deepEqual(workspaces.cleaned, [buildClaim().deploymentId])
+})
+
+test('a completion the plane rejects is a terminal failure, never a silent success', async () => {
+  const { plane, runner, workspaces } = service({
+    executor: new FakeBuildExecutor({ mode: 'succeed' }),
+  })
+  plane.completeBuild = async () => {
+    throw new Error('plane has no complete route yet')
+  }
+
+  const result = await runner.runOnce()
+
   assert.equal(result.outcome, 'failed')
-  assert.equal(result.errorCode, 'BUILD_COMPLETE_UNAVAILABLE')
+  assert.equal(plane.completions.length, 0)
   assert.equal(plane.failures.length, 1)
-  assert.equal(plane.failures[0].failure.metadata?.digest, `sha256:${'0'.repeat(64)}`)
+  // Unknown exceptions stay opaque; the failure is still reported.
+  assert.equal(result.errorCode, 'RUNNER_INTERNAL_ERROR')
   assert.deepEqual(workspaces.cleaned, [buildClaim().deploymentId])
 })
 

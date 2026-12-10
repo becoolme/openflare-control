@@ -105,6 +105,35 @@ test('plane errors stay typed and never add the bearer token themselves', async 
   )
 })
 
+test('completion posts digest, image and capped effective Dockerfile with attempt fencing', async () => {
+  /** @type {{ url: string, init: RequestInit }[]} */
+  const calls = []
+  const client = new PlaneClient({
+    baseUrl: 'http://plane.test',
+    token: TOKEN,
+    fetchImpl: async (url, init = {}) => {
+      calls.push({ url: String(url), init })
+      return jsonResponse({ data: { job: leaseView({ status: 'SUCCEEDED' }) } })
+    },
+  })
+
+  const completion = {
+    attempt: 2,
+    digest: `sha256:${'f'.repeat(64)}`,
+    image: 'registry.example.test/team-a/api:build-bld_0123456789abcdef01234567',
+    effectiveDockerfile: 'FROM scratch\n',
+  }
+  const view = await client.completeBuild(BUILD_ID, RUNNER_ID, completion)
+
+  assert.equal(view.status, 'SUCCEEDED')
+  assert.equal(
+    calls[0].url,
+    `http://plane.test/api/internal/image-builds/jobs/${BUILD_ID}/complete`
+  )
+  assert.equal(calls[0].init.method, 'POST')
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { runnerId: RUNNER_ID, ...completion })
+})
+
 test('context download uses attempt headers and streams the gzip body', async () => {
   /** @type {{ url: string, init: RequestInit }[]} */
   const calls = []

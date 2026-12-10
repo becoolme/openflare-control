@@ -471,10 +471,15 @@ from the documented default but never raised:
 
 `apps/build-runner` is the separate pull-model executor described in
 [image-build-pipeline.md](image-build-pipeline.md#31-runner-placement). The
-current service skeleton claims queued builds, supervises the lease, aborts on
-cancel or supersede, stores redacted stage captures and reports terminal
-failures. It ships with a fake executor and is not part of a compose profile
-until the rootless BuildKit executor and the first-party registry land.
+service claims queued builds, supervises the lease, aborts on cancel or
+supersede, stores redacted stage captures and reports terminal outcomes. Each
+build runs in a fresh hardened rootless BuildKit container started per build:
+numeric non-root user, read-only root filesystem, dropped capabilities (only
+the `SETUID`/`SETGID` pair the rootless uid-map helpers require is kept),
+bounded tmpfs scratch, no host mounts and no Docker socket inside the build.
+The runner service itself is the only client of the daemon and needs the same
+host container engine access as the git-runner; like the git-runner it is not
+yet part of a compose profile until the first-party registry lands.
 
 - `BUILD_RUNNER_TOKEN` or `BUILD_RUNNER_TOKEN_FILE`: the dedicated plane
   credential used for `/api/internal/image-builds`. There is no admin or

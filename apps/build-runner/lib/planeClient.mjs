@@ -361,6 +361,31 @@ export class PlaneClient {
   }
 
   /**
+   * Report a successful digest, traceability image reference and the exact
+   * bounded Dockerfile bytes used by the executor. Plane-side verification
+   * and activation are owned by the completion endpoint; this client only
+   * performs the fenced runner report.
+   *
+   * @param {string} buildId
+   * @param {string} runnerId
+   * @param {{ attempt: number, digest: string, image: string, effectiveDockerfile: string }} completion
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async completeBuild(buildId, runnerId, completion) {
+    const payload = await this.request(
+      'POST',
+      `/api/internal/image-builds/jobs/${encodeURIComponent(buildId)}/complete`,
+      { runnerId, ...completion },
+      'complete'
+    )
+    const data = this.dataObject(payload, 'complete')
+    const job = data.job
+    return /** @type {Record<string, unknown>} */ (
+      job !== null && typeof job === 'object' && !Array.isArray(job) ? job : data
+    )
+  }
+
+  /**
    * @param {string} buildId
    * @param {string} runnerId
    * @param {{ attempt: number, errorCode: string, errorMessage?: string | null, step?: string, message?: string | null, metadata?: Record<string, unknown> }} failure
