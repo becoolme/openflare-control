@@ -34,6 +34,10 @@ function sha256(data) {
  *   context?: import('../lib/context.mjs').ContextDownload,
  *   contextExtractor?: import('../lib/context.mjs').BuildContextExtractor,
  *   workspaceFiles?: Record<string, string>,
+ *   cacheMaintenance?: {
+ *     updateProtectedOwners(owners: readonly import('../lib/cacheSlots.mjs').BuildCacheOwner[], available: boolean): void,
+ *     run(reason?: 'startup' | 'periodic' | 'post-build' | 'manual'): Promise<unknown>,
+ *   },
  * }} [options]
  */
 function service(options = {}) {
@@ -53,10 +57,38 @@ function service(options = {}) {
     workspaceManager: workspaces,
     redactor,
     logger: muteLogger(messages),
+    cacheMaintenance: options.cacheMaintenance,
     sleep: async () => {},
   })
   return { messages, plane, redactor, runner, workspaces }
 }
+
+test('the runner feeds the queue snapshot to cache maintenance and runs a post-build pass', async () => {
+  /** @type {unknown[][]} */
+  const events = []
+  const protectedOwner = {
+    teamId: 'team-a',
+    projectId: 'prj_1',
+    environmentId: 'env_1',
+    containerId: 'ctr_1',
+  }
+  const { runner } = service({
+    claim: buildClaim({ protectedOwners: [protectedOwner] }),
+    cacheMaintenance: {
+      updateProtectedOwners(owners, available) {
+        events.push(['update', owners, available])
+      },
+      async run(reason) {
+        events.push(['run', reason])
+      },
+    },
+  })
+
+  await runner.runOnce()
+
+  assert.deepEqual(events[0], ['update', [protectedOwner], true])
+  assert.deepEqual(events.at(-1), ['run', 'post-build'])
+})
 
 test('a claimed build records stages, reports a terminal failure and cleans up', async () => {
   const { messages, plane, redactor, runner, workspaces } = service()
@@ -206,10 +238,22 @@ test('a stage log over the plane limit is truncated with a marker and accepted',
 })
 
 test('runOnce stays idle when the plane has no claim', async () => {
-  const { runner, workspaces } = service({ claim: null })
+  /** @type {unknown[][]} */
+  const events = []
+  const { runner, workspaces } = service({
+    claim: null,
+    cacheMaintenance: {
+      updateProtectedOwners(owners, available) {
+        events.push([owners, available])
+      },
+      async run() {},
+    },
+  })
   const result = await runner.runOnce()
   assert.deepEqual(result, { claimed: false })
   assert.deepEqual(workspaces.created, [])
+  // No claimed job means no queue snapshot for eviction protection.
+  assert.deepEqual(events, [[[], false]])
 })
 
 test('a malicious context fails in PREPARING before the build starts', async () => {

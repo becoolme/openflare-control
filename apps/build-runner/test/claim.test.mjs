@@ -106,6 +106,7 @@ test('cache owner fields, policy and the protected-owner snapshot are validated'
     { teamId: 'team-a', projectId: 'prj_1', environmentId: 'env_1', containerId: 'ctr_1' },
     { teamId: 'team-a', projectId: 'prj_1', environmentId: 'env_1', containerId: 'ctr_2' },
   ])
+  assert.equal(claim.protectedOwnersAvailable, true)
 })
 
 test('a claim without cache owner fields reads as cache-off and invents nothing', () => {
@@ -121,6 +122,7 @@ test('a claim without cache owner fields reads as cache-off and invents nothing'
   assert.equal(claim.containerId, null)
   assert.deepEqual(claim.cachePolicy, { mode: 'off' })
   assert.deepEqual(claim.protectedOwners, [])
+  assert.equal(claim.protectedOwnersAvailable, false)
 })
 
 test('a malformed cache policy fails safe to off instead of failing the build', () => {

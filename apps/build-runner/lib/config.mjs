@@ -1,5 +1,7 @@
+import { statfsSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { parseBuildCacheConfig } from 'openflare-build-cache'
 import { hasControlCharacters } from 'openflare-runner-core'
 import { parseDenyCidrs, parseDnsServers, validateNetworkImage } from './networkPolicy.mjs'
 import { envSecret } from './secrets.mjs'
@@ -17,6 +19,7 @@ import { envSecret } from './secrets.mjs'
  * @property {string} workspaceRoot
  * @property {string} cacheRoot
  * @property {'off' | 'per-project'} cacheMode
+ * @property {import('openflare-build-cache').BuildCacheConfig} cacheConfig
  * @property {number} cacheWorkerIdleMs
  * @property {number} cacheLeaseMs
  * @property {string | null} [networkImage]
@@ -104,6 +107,38 @@ function validateWorkspaceRoot(value) {
 }
 
 /**
+ * Total bytes of the filesystem that holds the cache root. The root may not
+ * exist yet, so walk up to the nearest existing ancestor.
+ *
+ * @param {string} path
+ * @returns {number}
+ */
+function filesystemTotalBytes(path) {
+  let current = resolve(path)
+  for (;;) {
+    try {
+      const stats = statfsSync(current)
+      const total = stats.blocks * stats.bsize
+      if (Number.isSafeInteger(total) && total > 0) return total
+      throw new Error('cache filesystem size is not a positive safe integer')
+    } catch (error) {
+      if (
+        error !== null &&
+        typeof error === 'object' &&
+        'code' in error &&
+        (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+      ) {
+        const parent = dirname(current)
+        if (parent === current) throw error
+        current = parent
+        continue
+      }
+      throw error
+    }
+  }
+}
+
+/**
  * Load build-runner configuration. The bearer credential is file-first so
  * Docker Compose secrets and systemd credentials need no environment copy.
  * The service has no admin or git-runner token fallback: the plane accepts
@@ -147,6 +182,12 @@ export function loadConfig(env = process.env) {
   if (cacheModeRaw !== 'off' && cacheModeRaw !== 'per-project') {
     throw new Error('BUILD_CACHE_MODE must be "off" or "per-project"')
   }
+  const cacheConfigResult = parseBuildCacheConfig(
+    { ...env, BUILD_CACHE_MODE: cacheModeRaw },
+    filesystemTotalBytes(cacheRoot)
+  )
+  if (!cacheConfigResult.ok) throw new Error(cacheConfigResult.error.message)
+  const cacheConfig = cacheConfigResult.config
 
   return {
     planeUrl,
@@ -195,15 +236,11 @@ export function loadConfig(env = process.env) {
     workspaceRoot,
     cacheRoot,
     cacheMode: cacheModeRaw,
-    // Stop an idle per-owner worker without deleting its state (§4.2). The
-    // bounds mirror the build-cache policy configuration (§8.1).
-    cacheWorkerIdleMs: integerInRange(
-      env.BUILD_CACHE_WORKER_IDLE_MS,
-      'BUILD_CACHE_WORKER_IDLE_MS',
-      600_000,
-      1_000,
-      86_400_000
-    ),
+    // Cap, target, TTL, per-owner ceiling and eviction interval come from the
+    // pure policy module so the runner and the policy tests cannot drift.
+    cacheConfig,
+    // Stop an idle per-owner worker without deleting its state (§4.2).
+    cacheWorkerIdleMs: cacheConfig.workerIdleMs,
     // Protection-lease lifetime for attached caches (§8.4). The lease is
     // renewed on every plane heartbeat, so this only bounds how long a
     // crashed runner's lease survives before the sweep may clear it.
