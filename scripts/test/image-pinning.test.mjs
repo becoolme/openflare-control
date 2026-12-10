@@ -34,6 +34,11 @@ const pins = {
   'postgres:16-alpine': 'sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d',
   'registry:2': 'sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373',
   'nginx:alpine': 'sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae',
+  // Container egress interceptor: not a compose service image, but a
+  // shipped third-party default (installer args.sh) that must stay pinned
+  // exactly like the compose inventory.
+  'cloudflare/proxy-everything':
+    'sha256:2ad982cde47939c10567677746361c7d5cccd029c75a4ab109860e2323bc7608',
 }
 
 function imageBasename(reference) {
@@ -142,7 +147,12 @@ test('every compose third-party image default is digest-pinned', () => {
     }
   }
   for (const [reference, digest] of Object.entries(pins)) {
-    if (['registry:2', 'nginx:alpine', 'postgres:16-alpine'].includes(reference)) continue
+    if (
+      ['registry:2', 'nginx:alpine', 'postgres:16-alpine', 'cloudflare/proxy-everything'].includes(
+        reference
+      )
+    )
+      continue
     assert.ok(
       seen.some((image) => image === `${reference}@${digest}`),
       `shipped compose inventory lost the exact pin ${reference}@${digest}`
@@ -167,4 +177,99 @@ test('drill and e2e helper images are digest-pinned too', () => {
   assert.ok(drill.includes(`registry:2@${pins['registry:2']}`))
   assert.ok(drill.includes(`nginx:alpine@${pins['nginx:alpine']}`))
   assert.ok(planeYaml.includes(`postgres:16@${pins['postgres:16']}`))
+})
+
+test('the container egress interceptor default is digest-pinned everywhere it ships', () => {
+  const reference = `cloudflare/proxy-everything@${pins['cloudflare/proxy-everything']}`
+  const installerArgs = readFileSync(join(root, 'scripts', 'install', 'lib', 'args.sh'), 'utf8')
+  assert.ok(
+    installerArgs.includes(reference),
+    `installer interceptor default drifted from the pin inventory: ${reference}`
+  )
+  const ci = readFileSync(join(root, '.github', 'workflows', 'ci.yml'), 'utf8')
+  assert.ok(
+    ci.includes(reference),
+    `CI interceptor pull drifted from the pin inventory: ${reference}`
+  )
+})
+
+test('every pinned digest is listed in the image-pinning inventory document', () => {
+  const doc = readFileSync(join(root, 'docs', 'image-pinning.md'), 'utf8')
+  for (const [reference, digest] of Object.entries(pins)) {
+    assert.ok(
+      doc.includes(`${reference}@${digest}`) || doc.includes(digest),
+      `docs/image-pinning.md inventory is missing the pin ${reference}@${digest}`
+    )
+  }
+})
+
+function collectDockerfiles(directory) {
+  const files = []
+  for (const entry of readdirSync(directory, { withFileTypes: true }).sort((a, b) =>
+    a.name.localeCompare(b.name)
+  )) {
+    if (['.git', 'node_modules', 'coverage', 'dist'].includes(entry.name)) continue
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) files.push(...collectDockerfiles(path))
+    else if (entry.isFile() && entry.name.startsWith('Dockerfile')) files.push(path)
+  }
+  return files
+}
+
+test('every Dockerfile base image resolves to a digest-pinned reference', () => {
+  const files = collectDockerfiles(join(root, 'apps'))
+  assert.ok(files.length >= 8, 'Dockerfile discovery must include the shipped app images')
+  for (const file of files) {
+    const displayPath = relative(root, file)
+    const lines = readFileSync(file, 'utf8').split('\n')
+    const argDefaults = new Map()
+    const stages = new Set()
+    for (const line of lines) {
+      const arg = /^ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/.exec(line.trim())
+      if (arg) {
+        if (arg[2] !== undefined) argDefaults.set(arg[1], arg[2].trim())
+        continue
+      }
+      const from = /^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+(?:AS|as)\s+(\S+))?/.exec(line.trim())
+      if (!from) continue
+      let [, reference, alias] = from
+      if (/^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.test(reference)) {
+        const name = reference.slice(2, -1)
+        assert.ok(
+          argDefaults.has(name),
+          `${displayPath}: FROM \${${name}} has no pinned ARG default in the same file`
+        )
+        reference = argDefaults.get(name)
+      }
+      assert.ok(
+        !reference.includes('$'),
+        `${displayPath}: FROM reference has an unproven interpolation: ${reference}`
+      )
+      if (alias) stages.add(alias.toLowerCase())
+      if (reference === 'scratch' || stages.has(reference.toLowerCase())) continue
+      assert.match(
+        reference,
+        /@sha256:[0-9a-f]{64}$/,
+        `${displayPath}: base image is not digest-pinned: ${reference}`
+      )
+    }
+  }
+})
+
+test('GitHub workflow service images are digest-pinned', () => {
+  const workflowDir = join(root, '.github', 'workflows')
+  const files = readdirSync(workflowDir).filter((name) => /\.ya?ml$/.test(name))
+  assert.ok(files.length > 0, 'workflow discovery must find the workflow files')
+  for (const name of files) {
+    const text = readFileSync(join(workflowDir, name), 'utf8')
+    for (const line of text.split('\n')) {
+      const image = /^\s+image:\s*(\S+)\s*$/.exec(line)
+      if (!image) continue
+      assert.match(
+        image[1],
+        /@sha256:[0-9a-f]{64}$/,
+        `.github/workflows/${name}: service image is mutable: ${image[1]}`
+      )
+    }
+  }
 })

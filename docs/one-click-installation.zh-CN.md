@@ -926,7 +926,7 @@ preflight 在启用时按 trust tier 判定 runtime 与磁盘配额：
 
 1. release workflow 上传自包含的 `ofctl` 和兼容 shim `install.sh`；
 2. 同时上传两者的 `.sha256` 与 `.sigstore.json`；
-3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
+3. 固定入口是一个很小的 bootstrap `install`：解析版本、下载对应 `ofctl` asset、校验 sha256，并用内嵌 pin 校验的 cosign 验证 `ofctl.sigstore.json`（exact release-workflow identity，失败即终止）、安装到 `/usr/local/bin/ofctl`，再执行 `ofctl install`。
 
 推荐的一行安装：
 
@@ -945,7 +945,7 @@ OPENFLARE_VERSION=vX.Y.Z bash install.sh
 - sha256 只能检测下载损坏和与 release asset 不一致，不能证明 release 本身可信；
 - installer/updater 会下载同一 release tag 的 `image-digests.txt`，在 pull 后逐项比较 first-party release train 的 Docker `RepoDigests`，缺失、截断、格式错误或不匹配都 fail closed；
 - 第三方 compose 镜像直接在 compose surface 用 digest pin 固定；实际拉取证据会记录所有 `RepoDigests` alias，而不是只记录第一个；
-- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导），此后 installer/updater 用内嵌 sha256 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
+- cosign/Sigstore 不能在 installer 内部循环自证。签名验证已端到端实现：operator 可以先用独立安装的 cosign 验证 `ofctl` 或 `install.sh`（外部信任引导）；一行 bootstrap 也会对 `ofctl` 执行同样的 sigstore 验证（内嵌 sha256 pin 的 cosign、exact tag identity、失败即终止，逃生舱口为 `OPENFLARE_ALLOW_UNSIGNED_RELEASE_ASSETS=1`）；此后 installer/updater 用同一 pin 的 cosign 验证 `image-digests.txt` 的 keyless 签名与 commit 绑定，失败即致命。完整信任链与逃生舱口语义见 `docs/image-pinning.md` 的 “Signature verification”。
 
 ### 11.2 安装目录
 
