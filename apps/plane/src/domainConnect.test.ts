@@ -1,6 +1,8 @@
 import { createPublicKey, generateKeyPairSync, verify } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
+  createDomainConnectHttp,
+  DOMAIN_CONNECT_MAX_DISCOVERY_ZONES,
   domainConnectApplyUrl,
   domainConnectConfigPublicKeyRecords,
   domainConnectDiscoveryBase,
@@ -289,5 +291,64 @@ describe('domainConnectOffer', () => {
       throw new Error('network down')
     })
     expect(result).toEqual({ supported: false, reason: 'unavailable' })
+  })
+})
+
+describe('domainConnectOffer bounds', () => {
+  it('stops walking after a bounded number of discovery records', async () => {
+    let settingsCalls = 0
+    const result = await offer(
+      {
+        hostname: 'a.b.c.d.e.f.g.customer.example',
+        // A wildcard record answers every candidate zone.
+        resolveTxt: async () => [['connect.dns.provider.example']],
+      },
+      async (url) => {
+        if (url.includes('/settings')) settingsCalls += 1
+        return { status: 500, text: '' }
+      }
+    )
+    expect(settingsCalls).toBe(DOMAIN_CONNECT_MAX_DISCOVERY_ZONES)
+    expect(result).toEqual({ supported: false, reason: 'unavailable' })
+  })
+
+  it('gives up once the offer deadline has passed', async () => {
+    let clock = 0
+    let lookups = 0
+    const result = await offer(
+      {
+        hostname: 'a.b.c.customer.example',
+        now: () => clock,
+        resolveTxt: async () => {
+          lookups += 1
+          clock += 60_000
+          return []
+        },
+      },
+      providerHttp({})
+    )
+    expect(lookups).toBe(1)
+    expect(result).toEqual({ supported: false, reason: 'no_domain_connect' })
+  })
+})
+
+describe('createDomainConnectHttp', () => {
+  const publicResolve = async () => [{ address: '93.184.216.34', family: 4 }]
+
+  it('refuses non-https endpoints', async () => {
+    await expect(createDomainConnectHttp(publicResolve)('http://api.example/x')).rejects.toThrow(
+      /https/
+    )
+  })
+
+  it('refuses private IP literals without dialing', async () => {
+    await expect(createDomainConnectHttp(publicResolve)('https://10.0.0.1/x')).rejects.toThrow(
+      /not public/
+    )
+  })
+
+  it('refuses hostnames that resolve to private addresses', async () => {
+    const http = createDomainConnectHttp(async () => [{ address: '169.254.169.254', family: 4 }])
+    await expect(http('https://metadata.example/x')).rejects.toThrow()
   })
 })

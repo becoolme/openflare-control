@@ -89,7 +89,10 @@ export type DomainConnectState = DomainConnectOffer | 'loading' | undefined
 
 /** A link is rendered only when the plane produced both a verdict and a URL. */
 export function domainConnectApplyUrl(state: DomainConnectState): string | null {
-  return state && state !== 'loading' && state.supported && state.applyUrl ? state.applyUrl : null
+  if (!state || state === 'loading' || !state.supported || !state.applyUrl) return null
+  // The provider host comes from tenant DNS via the plane; only ever render an
+  // https link so a plane regression cannot surface another scheme.
+  return state.applyUrl.startsWith('https://') ? state.applyUrl : null
 }
 
 /**

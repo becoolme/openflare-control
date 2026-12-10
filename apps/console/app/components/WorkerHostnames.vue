@@ -184,7 +184,11 @@ function domainConnectProvider(h: WorkerHostname) {
                 >Checking for one-click DNS setup…</div
               >
               <div v-else-if="domainConnectHref(h)" class="dc-offer">
-                <a class="dc-link" :href="domainConnectHref(h)!" target="_blank" rel="noopener"
+                <a
+                  class="dc-link"
+                  :href="domainConnectHref(h)!"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   >Set up DNS automatically<template v-if="domainConnectProvider(h)">
                     at {{ domainConnectProvider(h) }}</template
                   ></a

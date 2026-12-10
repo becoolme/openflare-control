@@ -216,7 +216,7 @@ describe('custom hostname DNS table', () => {
       'https://connect.example/v2/domainTemplates/providers/p/services/s/apply?sig=x'
     )
     expect(link.attributes('target')).toBe('_blank')
-    expect(link.attributes('rel')).toBe('noopener')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
     expect(link.text()).toContain('Set up DNS automatically')
     expect(link.text()).toContain('at Example DNS')
     // The manual records remain the fallback in the same panel.
@@ -258,6 +258,10 @@ describe('domainConnect helpers', () => {
     ).toBeNull()
     expect(domainConnectApplyUrl('loading')).toBeNull()
     expect(domainConnectApplyUrl(undefined)).toBeNull()
+    expect(domainConnectApplyUrl({ supported: true, applyUrl: 'javascript:alert(1)' })).toBeNull()
+    expect(
+      domainConnectApplyUrl({ supported: true, applyUrl: 'http://connect.example' })
+    ).toBeNull()
   })
 
   it('explains definitive fallbacks but stays quiet for transient or disabled states', () => {

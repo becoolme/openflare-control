@@ -28,6 +28,10 @@ import {
 
 export const DOMAIN_CONNECT_TIMEOUT_MS = 4000
 export const DOMAIN_CONNECT_MAX_RESPONSE_BYTES = 64 * 1024
+/** Wall-clock budget for one whole offer lookup, across every candidate zone. */
+export const DOMAIN_CONNECT_OFFER_DEADLINE_MS = 10_000
+/** Discovery records consulted per offer; deeper parents are not walked. */
+export const DOMAIN_CONNECT_MAX_DISCOVERY_ZONES = 4
 const MAX_DISCOVERY_VALUE_LENGTH = 512
 
 /** Why a one-click offer is unavailable. The manual TXT/CNAME flow always
@@ -92,6 +96,8 @@ export interface DomainConnectOfferInput {
   resolveTxt?: (name: string) => Promise<string[][]>
   /** Injected in tests; production uses a pinned, redirect-free HTTPS GET. */
   http?: DomainConnectHttp
+  /** Injected in tests; production uses the wall clock for the offer deadline. */
+  now?: () => number
 }
 
 const settingsSchema = z.looseObject({
@@ -216,6 +222,7 @@ function providerBaseUrl(value: string): string | null {
   try {
     url = new URL(value)
   } catch {
+    // ignore: an unparsable provider URL is treated as no usable provider
     return null
   }
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
@@ -235,6 +242,7 @@ export function domainConnectDiscoveryBase(records: string[][]): string | null {
     try {
       url = new URL(`https://${value}`)
     } catch {
+      // ignore: a malformed discovery record is skipped; later records may still be valid
       continue
     }
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
@@ -303,7 +311,10 @@ export function createDomainConnectHttp(
           // Redirects are refused: a provider answer is final, and following
           // one would bypass the pinned address decision.
           if (status < 200 || status >= 300) {
-            response.resume()
+            // The body is never read; destroying the socket stops a hostile
+            // endpoint from streaming into the plane after the answer is known.
+            clearTimeout(deadline)
+            response.destroy()
             resolvePromise({ status, text: '' })
             return
           }
@@ -317,16 +328,26 @@ export function createDomainConnectHttp(
             }
             chunks.push(chunk)
           })
-          response.on('end', () =>
+          response.on('end', () => {
+            clearTimeout(deadline)
             resolvePromise({ status, text: Buffer.concat(chunks).toString('utf8') })
-          )
-          response.on('error', reject)
+          })
+          response.on('error', (error) => {
+            clearTimeout(deadline)
+            reject(error)
+          })
         }
       )
-      request.setTimeout(timeoutMs, () =>
-        request.destroy(new Error('Domain Connect request timed out'))
+      // Absolute deadline: an idle timeout alone lets a slow-drip endpoint hold
+      // the request open indefinitely while staying under the byte cap.
+      const deadline = setTimeout(
+        () => request.destroy(new Error('Domain Connect request timed out')),
+        timeoutMs
       )
-      request.on('error', reject)
+      request.on('error', (error) => {
+        clearTimeout(deadline)
+        reject(error)
+      })
       request.end()
     })
 }
@@ -344,6 +365,7 @@ async function resolveTxtSafely(
   try {
     return await resolveTxt(name)
   } catch {
+    // ignore: a DNS failure means no discovery record, so one-click setup is offered as unavailable
     return []
   }
 }
@@ -357,6 +379,7 @@ async function readSettings(
   try {
     response = await http(`${discoveryBase}/v2/${encodeURIComponent(zone)}/settings`)
   } catch {
+    // ignore: an unreachable settings endpoint means the provider is unavailable
     return null
   }
   if (response.status !== 200) return null
@@ -364,6 +387,7 @@ async function readSettings(
   try {
     body = JSON.parse(response.text)
   } catch {
+    // ignore: a non-JSON settings body means the provider is unavailable
     return null
   }
   const parsed = settingsSchema.safeParse(body)
@@ -415,15 +439,25 @@ export async function domainConnectOffer(
   const resolveTxt = input.resolveTxt ?? defaultResolveTxt
   const http = input.http ?? defaultDomainConnectHttp
   const { config } = input
+  const now = input.now ?? Date.now
+  const deadline = now() + DOMAIN_CONNECT_OFFER_DEADLINE_MS
   let sawDiscovery = false
   let sawUnavailable = false
+  let discoveryZones = 0
 
   for (const zone of domainConnectZoneCandidates(input.hostname)) {
+    // A wildcard `_domainconnect` record must not fan one console request out
+    // into a long walk of outbound calls: bound both time and discovery hits.
+    if (now() >= deadline || discoveryZones >= DOMAIN_CONNECT_MAX_DISCOVERY_ZONES) {
+      sawUnavailable = sawUnavailable || sawDiscovery
+      break
+    }
     const records = await resolveTxtSafely(resolveTxt, `_domainconnect.${zone}`)
     if (records.length === 0) continue
     const discoveryBase = domainConnectDiscoveryBase(records)
     if (!discoveryBase) continue
     sawDiscovery = true
+    discoveryZones += 1
     const settings = await readSettings(http, discoveryBase, zone)
     if (!settings) {
       sawUnavailable = true
@@ -449,6 +483,7 @@ export async function domainConnectOffer(
     try {
       support = await http(templateUrl)
     } catch {
+      // ignore: recorded as an unavailable provider and the next candidate is tried
       sawUnavailable = true
       continue
     }

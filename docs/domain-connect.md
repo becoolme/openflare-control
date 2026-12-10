@@ -46,6 +46,11 @@ URLs providers reject. With no private key the endpoint answers
 `{"supported": false, "reason": "not_configured"}` and the console shows no
 button.
 
+Setting `PLANE_DOMAIN_CONNECT_REDIRECT_URI` also requires adding a
+`syncRedirectDomain` entry for that URL's domain to the template in
+`contrib/domain-connect/` before it is submitted upstream. Providers reject a
+`redirect_uri` whose domain the template does not list.
+
 ### Signing key
 
 The repository helper generates the keypair and prints the TXT records to
@@ -98,6 +103,16 @@ Provider-selected hosts are untrusted input. The outbound fetch is `https` only,
 does not follow redirects, and vets the DNS answer at connect time through the
 shared SSRF guard, so a `_domainconnect` record cannot point the plane at
 loopback, link-local, cloud metadata or private addresses.
+
+Each request has an absolute deadline as well as the byte cap, error bodies are
+discarded without being read, and one offer consults at most four discovery
+records within a ten-second budget. A wildcard `_domainconnect` record therefore
+cannot turn one console request into a long chain of outbound calls.
+
+Signing an apply URL does not prove ownership of the hostname. Anyone who can
+attach a hostname to a worker can obtain a signed URL for it, but nothing
+changes until the domain owner signs in at their DNS provider and approves the
+records. This is the same trade-off other Domain Connect service providers make.
 
 Apex domains are not offered: the routing record is a CNAME, which the manual
 guidance also restricts to subdomains. Use a subdomain such as `www`, or the
