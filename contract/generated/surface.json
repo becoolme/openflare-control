@@ -8816,6 +8816,17 @@
           }
         },
         {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^([1-5]xx|\\d{3})$"
+          }
+        },
+        {
           "path": "team",
           "type": "union",
           "optional": true,

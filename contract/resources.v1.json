@@ -894,7 +894,9 @@
       "runtime.ack.tailConsumers": ["cells", "workers"],
       "runtime.metrics.live-state": ["workflows", "queues", "durable-objects"],
       "runtime.meter.sources": ["cells", "workers"],
-      "runtime-queue-delay": ["queues"]
+      "runtime-queue-delay": ["queues"],
+      "runtime.logs.enrichedRecord": ["observability"],
+      "runtime.logs.fastDrain": ["observability"]
     }
   }
 }

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { applyClientIpMode } from './logstore/clientIp.js'
 import { LogStore, dayForTs } from './logstore/store.js'
 import { parsePushRecords } from './logstore/push.js'
-import { TailHub } from './logstore/tail.js'
+import { TailHub, tailMatches } from './logstore/tail.js'
 import type { LogWriteRecord } from './logstore/types.js'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -259,5 +259,16 @@ describe('push parsing and tail hub', () => {
     unsubscribe()
     current += 1001
     expect(hub.fastDrain()).toEqual([])
+  })
+
+  it('filters live tail by exact status or status class', () => {
+    const row = (status: number | null) =>
+      ({ ...record(), status }) as unknown as Parameters<typeof tailMatches>[1]
+    expect(tailMatches({ status: '503' }, row(503))).toBe(true)
+    expect(tailMatches({ status: '503' }, row(500))).toBe(false)
+    expect(tailMatches({ status: '5xx' }, row(502))).toBe(true)
+    expect(tailMatches({ status: '5xx' }, row(404))).toBe(false)
+    expect(tailMatches({ status: '5xx' }, row(null))).toBe(false)
+    expect(tailMatches({}, row(null))).toBe(true)
   })
 })

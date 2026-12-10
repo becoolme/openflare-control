@@ -22519,6 +22519,15 @@
             }
           },
           {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^([1-5]xx|\\d{3})$"
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,

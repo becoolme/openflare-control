@@ -3640,6 +3640,16 @@
           "repo": "control",
           "id": "observability-api",
           "source": "contract/definitions/observability-api.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.logs.enrichedRecord",
+          "source": "contract/definitions/runtime-logs-enriched-record.v1.json"
+        },
+        {
+          "repo": "runtime",
+          "id": "runtime.logs.fastDrain",
+          "source": "contract/definitions/runtime-logs-fast-drain.v1.json"
         }
       ],
       "bindingScenarios": [],

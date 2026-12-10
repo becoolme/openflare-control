@@ -5,6 +5,7 @@ export interface TailFilter {
   workerIds?: readonly string[]
   cellId?: string
   level?: string
+  status?: string
   q?: string
 }
 
@@ -17,6 +18,15 @@ export function tailMatches(filter: TailFilter, record: WrittenLogRecord): boole
   if (filter.workerIds?.length && !filter.workerIds.includes(record.workerId)) return false
   if (filter.cellId && filter.cellId !== record.cellId) return false
   if (filter.level && filter.level !== record.level) return false
+  if (filter.status) {
+    if (record.status == null) return false
+    if (/^\d{3}$/.test(filter.status)) {
+      if (record.status !== Number(filter.status)) return false
+    } else {
+      const lo = Number(filter.status[0]) * 100
+      if (record.status < lo || record.status >= lo + 100) return false
+    }
+  }
   if (filter.q && !record.message.toLowerCase().includes(filter.q.toLowerCase())) return false
   return true
 }

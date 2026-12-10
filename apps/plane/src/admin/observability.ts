@@ -69,6 +69,10 @@ export const tailQuery = z.object({
   team: listValue.optional(),
   workers: listValue.optional(),
   level: z.string().min(1).max(32).optional(),
+  status: z
+    .string()
+    .regex(/^([1-5]xx|\d{3})$/, 'status must be a three-digit status or class such as 5xx')
+    .optional(),
   q: z.string().max(256).optional(),
 })
 
@@ -301,6 +305,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
       teamIds: scope.teamIds,
       workerIds: scope.workerIds,
       level: q.level,
+      status: q.status,
       q: q.q,
     }
     const encoder = new TextEncoder()
@@ -345,6 +350,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
             teamIds: filter.teamIds,
             workerIds: filter.workerIds,
             level: filter.level,
+            status: filter.status,
             q: filter.q,
             after: lastEventId,
             limit: 1000,

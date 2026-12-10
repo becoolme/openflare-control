@@ -130,7 +130,7 @@
       "operation": "observability.tail",
       "method": "GET",
       "path": "/api/v1/observability/tail",
-      "fields": ["level", "q", "team", "workers"],
+      "fields": ["level", "q", "status", "team", "workers"],
       "owner": "observability",
       "basis": {
         "kind": "pinned-protocol",

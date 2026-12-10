@@ -5791,6 +5791,7 @@ export class PlaneOpenApiClient {
       team?: string | Array<string>
       workers?: string | Array<string>
       level?: string
+      status?: string
       q?: string
     }
   }): Promise<{
@@ -5805,6 +5806,7 @@ export class PlaneOpenApiClient {
         team: args.query?.['team'],
         workers: args.query?.['workers'],
         level: args.query?.['level'],
+        status: args.query?.['status'],
         q: args.query?.['q'],
       },
       undefined

@@ -1373,9 +1373,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["AI"]
+            "literalValues": [
+              "AI"
+            ]
           },
-          "values": ["AI"]
+          "values": [
+            "AI"
+          ]
         }
       ]
     },
@@ -1411,9 +1415,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["ANALYTICS_ENGINE"]
+            "literalValues": [
+              "ANALYTICS_ENGINE"
+            ]
           },
-          "values": ["ANALYTICS_ENGINE"]
+          "values": [
+            "ANALYTICS_ENGINE"
+          ]
         }
       ]
     },
@@ -1465,9 +1473,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["ASSETS"]
+            "literalValues": [
+              "ASSETS"
+            ]
           },
-          "values": ["ASSETS"]
+          "values": [
+            "ASSETS"
+          ]
         }
       ]
     },
@@ -1516,9 +1528,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["BROWSER"]
+            "literalValues": [
+              "BROWSER"
+            ]
           },
-          "values": ["BROWSER"]
+          "values": [
+            "BROWSER"
+          ]
         }
       ]
     },
@@ -1570,9 +1586,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["D1"]
+            "literalValues": [
+              "D1"
+            ]
           },
-          "values": ["D1"]
+          "values": [
+            "D1"
+          ]
         }
       ]
     },
@@ -1624,9 +1644,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["DO"]
+            "literalValues": [
+              "DO"
+            ]
           },
-          "values": ["DO"]
+          "values": [
+            "DO"
+          ]
         }
       ]
     },
@@ -1678,9 +1702,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["FLAGSHIP"]
+            "literalValues": [
+              "FLAGSHIP"
+            ]
           },
-          "values": ["FLAGSHIP"]
+          "values": [
+            "FLAGSHIP"
+          ]
         }
       ]
     },
@@ -1732,9 +1760,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["HYPERDRIVE"]
+            "literalValues": [
+              "HYPERDRIVE"
+            ]
           },
-          "values": ["HYPERDRIVE"]
+          "values": [
+            "HYPERDRIVE"
+          ]
         }
       ]
     },
@@ -1783,9 +1815,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["IMAGES"]
+            "literalValues": [
+              "IMAGES"
+            ]
           },
-          "values": ["IMAGES"]
+          "values": [
+            "IMAGES"
+          ]
         }
       ]
     },
@@ -1837,9 +1873,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["K2"]
+            "literalValues": [
+              "K2"
+            ]
           },
-          "values": ["K2"]
+          "values": [
+            "K2"
+          ]
         }
       ]
     },
@@ -1891,9 +1931,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["KV"]
+            "literalValues": [
+              "KV"
+            ]
           },
-          "values": ["KV"]
+          "values": [
+            "KV"
+          ]
         }
       ]
     },
@@ -1945,9 +1989,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["PG"]
+            "literalValues": [
+              "PG"
+            ]
           },
-          "values": ["PG"]
+          "values": [
+            "PG"
+          ]
         }
       ]
     },
@@ -2014,9 +2062,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["QUEUE"]
+            "literalValues": [
+              "QUEUE"
+            ]
           },
-          "values": ["QUEUE"]
+          "values": [
+            "QUEUE"
+          ]
         }
       ]
     },
@@ -2068,9 +2120,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["R2"]
+            "literalValues": [
+              "R2"
+            ]
           },
-          "values": ["R2"]
+          "values": [
+            "R2"
+          ]
         }
       ]
     },
@@ -2122,9 +2178,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["RATELIMIT"]
+            "literalValues": [
+              "RATELIMIT"
+            ]
           },
-          "values": ["RATELIMIT"]
+          "values": [
+            "RATELIMIT"
+          ]
         }
       ]
     },
@@ -2176,9 +2236,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["SECRET"]
+            "literalValues": [
+              "SECRET"
+            ]
           },
-          "values": ["SECRET"]
+          "values": [
+            "SECRET"
+          ]
         }
       ]
     },
@@ -2252,9 +2316,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["SECRETS_STORE"]
+            "literalValues": [
+              "SECRETS_STORE"
+            ]
           },
-          "values": ["SECRETS_STORE"]
+          "values": [
+            "SECRETS_STORE"
+          ]
         }
       ]
     },
@@ -2341,9 +2409,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["SEND_EMAIL"]
+            "literalValues": [
+              "SEND_EMAIL"
+            ]
           },
-          "values": ["SEND_EMAIL"]
+          "values": [
+            "SEND_EMAIL"
+          ]
         }
       ]
     },
@@ -2413,9 +2485,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["SERVICE"]
+            "literalValues": [
+              "SERVICE"
+            ]
           },
-          "values": ["SERVICE"]
+          "values": [
+            "SERVICE"
+          ]
         }
       ]
     },
@@ -2440,9 +2516,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["unsafe-eval"]
+            "literalValues": [
+              "unsafe-eval"
+            ]
           },
-          "values": ["unsafe-eval"]
+          "values": [
+            "unsafe-eval"
+          ]
         },
         {
           "path": "type",
@@ -2451,9 +2531,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["UNSAFE_EVAL"]
+            "literalValues": [
+              "UNSAFE_EVAL"
+            ]
           },
-          "values": ["UNSAFE_EVAL"]
+          "values": [
+            "UNSAFE_EVAL"
+          ]
         }
       ]
     },
@@ -2505,9 +2589,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["VAR"]
+            "literalValues": [
+              "VAR"
+            ]
           },
-          "values": ["VAR"]
+          "values": [
+            "VAR"
+          ]
         }
       ]
     },
@@ -2547,9 +2635,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["cosine", "euclidean", "dot-product"]
+            "values": [
+              "cosine",
+              "euclidean",
+              "dot-product"
+            ]
           },
-          "values": ["cosine", "euclidean", "dot-product"]
+          "values": [
+            "cosine",
+            "euclidean",
+            "dot-product"
+          ]
         },
         {
           "path": "name",
@@ -2596,9 +2692,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["VECTORIZE"]
+            "literalValues": [
+              "VECTORIZE"
+            ]
           },
-          "values": ["VECTORIZE"]
+          "values": [
+            "VECTORIZE"
+          ]
         }
       ]
     },
@@ -2623,9 +2723,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["loader"]
+            "literalValues": [
+              "loader"
+            ]
           },
-          "values": ["loader"]
+          "values": [
+            "loader"
+          ]
         },
         {
           "path": "type",
@@ -2634,9 +2738,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": ["WORKER_LOADER"]
+            "literalValues": [
+              "WORKER_LOADER"
+            ]
           },
-          "values": ["WORKER_LOADER"]
+          "values": [
+            "WORKER_LOADER"
+          ]
         }
       ]
     }
@@ -2655,9 +2763,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -2683,9 +2795,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["totp", "recovery"]
+            "values": [
+              "totp",
+              "recovery"
+            ]
           },
-          "values": ["totp", "recovery"]
+          "values": [
+            "totp",
+            "recovery"
+          ]
         }
       ],
       "queryFields": [],
@@ -2708,9 +2826,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "sessionsRevoked",
@@ -2745,9 +2867,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -2795,9 +2921,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -2814,9 +2944,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -2832,9 +2966,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["1", "true"]
+            "values": [
+              "1",
+              "true"
+            ]
           },
-          "values": ["1", "true"]
+          "values": [
+            "1",
+            "true"
+          ]
         }
       ],
       "responseFields": [
@@ -2845,9 +2985,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "revision",
@@ -2875,9 +3019,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "revision",
@@ -2905,9 +3053,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "revision",
@@ -2935,9 +3087,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "preview.approvedSha",
@@ -3105,9 +3263,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "revision",
@@ -3135,9 +3297,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "revision",
@@ -3165,9 +3331,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "revision",
@@ -3239,9 +3409,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "id",
@@ -3265,9 +3439,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -3284,9 +3462,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "id",
@@ -3310,9 +3492,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -3329,9 +3515,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -3466,9 +3656,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["csv", "json"]
+            "values": [
+              "csv",
+              "json"
+            ]
           },
-          "values": ["csv", "json"]
+          "values": [
+            "csv",
+            "json"
+          ]
         },
         {
           "path": "limit",
@@ -3493,9 +3689,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["success", "denied", "failed"]
+            "values": [
+              "success",
+              "denied",
+              "failed"
+            ]
           },
-          "values": ["success", "denied", "failed"]
+          "values": [
+            "success",
+            "denied",
+            "failed"
+          ]
         },
         {
           "path": "resource",
@@ -3693,9 +3897,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["admin", "member"]
+            "values": [
+              "admin",
+              "member"
+            ]
           },
-          "values": ["admin", "member"]
+          "values": [
+            "admin",
+            "member"
+          ]
         },
         {
           "path": "principal.login",
@@ -3896,9 +4106,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["off", "grace", "always"]
+            "values": [
+              "off",
+              "grace",
+              "always"
+            ]
           },
-          "values": ["off", "grace", "always"]
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
         },
         {
           "path": "categories[].actions[].reserved",
@@ -3914,9 +4132,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["low", "medium", "high", "critical"]
+            "values": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
           },
-          "values": ["low", "medium", "high", "critical"]
+          "values": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
         },
         {
           "path": "categories[].id",
@@ -3977,9 +4205,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["off", "grace", "always"]
+            "values": [
+              "off",
+              "grace",
+              "always"
+            ]
           },
-          "values": ["off", "grace", "always"]
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
         },
         {
           "path": "graceMinutes",
@@ -4006,9 +4242,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["recommended", "strict", "off", "custom"]
+            "values": [
+              "recommended",
+              "strict",
+              "off",
+              "custom"
+            ]
           },
-          "values": ["recommended", "strict", "off", "custom"]
+          "values": [
+            "recommended",
+            "strict",
+            "off",
+            "custom"
+          ]
         },
         {
           "path": "requireEnrollment",
@@ -4017,9 +4263,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["off", "admin", "everyone"]
+            "values": [
+              "off",
+              "admin",
+              "everyone"
+            ]
           },
-          "values": ["off", "admin", "everyone"]
+          "values": [
+            "off",
+            "admin",
+            "everyone"
+          ]
         },
         {
           "path": "signInRequired",
@@ -4256,9 +4510,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled"]
+            "values": [
+              "manual",
+              "scheduled"
+            ]
           },
-          "values": ["manual", "scheduled"]
+          "values": [
+            "manual",
+            "scheduled"
+          ]
         },
         {
           "path": "volumes[].lastBackup.objectKey",
@@ -4295,9 +4555,23 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+            "values": [
+              "PENDING",
+              "RUNNING",
+              "UPLOADING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
           },
-          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          "values": [
+            "PENDING",
+            "RUNNING",
+            "UPLOADING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
         },
         {
           "path": "volumes[].lastBackup.stoppedContainer",
@@ -4572,9 +4846,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled"]
+            "values": [
+              "manual",
+              "scheduled"
+            ]
           },
-          "values": ["manual", "scheduled"]
+          "values": [
+            "manual",
+            "scheduled"
+          ]
         },
         {
           "path": "backups[].objectKey",
@@ -4611,9 +4891,23 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+            "values": [
+              "PENDING",
+              "RUNNING",
+              "UPLOADING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
           },
-          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          "values": [
+            "PENDING",
+            "RUNNING",
+            "UPLOADING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
         },
         {
           "path": "backups[].stoppedContainer",
@@ -4769,9 +5063,19 @@
           "defaulted": true,
           "defaultValue": "duration",
           "constraints": {
-            "values": ["duration", "rows_read", "count", "rows_written"]
+            "values": [
+              "duration",
+              "rows_read",
+              "count",
+              "rows_written"
+            ]
           },
-          "values": ["duration", "rows_read", "count", "rows_written"]
+          "values": [
+            "duration",
+            "rows_read",
+            "count",
+            "rows_written"
+          ]
         },
         {
           "path": "source",
@@ -4780,9 +5084,21 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["worker", "console", "migration", "internal", "unknown"]
+            "values": [
+              "worker",
+              "console",
+              "migration",
+              "internal",
+              "unknown"
+            ]
           },
-          "values": ["worker", "console", "migration", "internal", "unknown"]
+          "values": [
+            "worker",
+            "console",
+            "migration",
+            "internal",
+            "unknown"
+          ]
         },
         {
           "path": "window",
@@ -4792,9 +5108,17 @@
           "defaulted": true,
           "defaultValue": "24h",
           "constraints": {
-            "values": ["1h", "24h", "7d"]
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
           },
-          "values": ["1h", "24h", "7d"]
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
         }
       ],
       "responseFields": [
@@ -4905,9 +5229,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "queries[].p99Ms",
@@ -4959,9 +5287,21 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["worker", "console", "migration", "internal", "unknown"]
+            "values": [
+              "worker",
+              "console",
+              "migration",
+              "internal",
+              "unknown"
+            ]
           },
-          "values": ["worker", "console", "migration", "internal", "unknown"]
+          "values": [
+            "worker",
+            "console",
+            "migration",
+            "internal",
+            "unknown"
+          ]
         },
         {
           "path": "queries[].totalDurationMs",
@@ -4977,9 +5317,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["duration", "rows_read", "count", "rows_written"]
+            "values": [
+              "duration",
+              "rows_read",
+              "count",
+              "rows_written"
+            ]
           },
-          "values": ["duration", "rows_read", "count", "rows_written"]
+          "values": [
+            "duration",
+            "rows_read",
+            "count",
+            "rows_written"
+          ]
         },
         {
           "path": "window",
@@ -4988,9 +5338,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["1h", "24h", "7d"]
+            "values": [
+              "1h",
+              "24h",
+              "7d"
+            ]
           },
-          "values": ["1h", "24h", "7d"]
+          "values": [
+            "1h",
+            "24h",
+            "7d"
+          ]
         }
       ]
     },
@@ -5602,9 +5960,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "containers[].publicPorts[].updatedAt",
@@ -5863,9 +6227,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "container.publicPorts[].updatedAt",
@@ -6062,9 +6432,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "publicPorts[].updatedAt",
@@ -6186,9 +6562,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+            "values": [
+              "UPLOADED",
+              "ACTIVE",
+              "SUPERSEDED",
+              "FAILED"
+            ]
           },
-          "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+          "values": [
+            "UPLOADED",
+            "ACTIVE",
+            "SUPERSEDED",
+            "FAILED"
+          ]
         },
         {
           "path": "versions[].statusReason",
@@ -6317,9 +6703,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "settings.allowResourceBindings",
@@ -6392,9 +6784,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["live", "all"]
+            "values": [
+              "live",
+              "all"
+            ]
           },
-          "values": ["live", "all"]
+          "values": [
+            "live",
+            "all"
+          ]
         }
       ],
       "responseFields": [
@@ -6405,9 +6803,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "previews[].approvedSha",
@@ -6575,9 +6979,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "preview.approvedSha",
@@ -6831,9 +7241,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+            "values": [
+              "UPLOADED",
+              "ACTIVE",
+              "SUPERSEDED",
+              "FAILED"
+            ]
           },
-          "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+          "values": [
+            "UPLOADED",
+            "ACTIVE",
+            "SUPERSEDED",
+            "FAILED"
+          ]
         },
         {
           "path": "versions[].statusReason",
@@ -7017,9 +7437,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "connections[].provider",
@@ -7110,9 +7534,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "connection.provider",
@@ -7164,9 +7592,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["master", "member", "api-key"]
+            "values": [
+              "master",
+              "member",
+              "api-key"
+            ]
           },
-          "values": ["master", "member", "api-key"]
+          "values": [
+            "master",
+            "member",
+            "api-key"
+          ]
         },
         {
           "path": "key.createdAt",
@@ -8380,6 +8816,17 @@
           }
         },
         {
+          "path": "status",
+          "type": "string",
+          "optional": true,
+          "nullable": false,
+          "defaulted": false,
+          "constraints": {
+            "stringFormat": "regex",
+            "pattern": "^([1-5]xx|\\d{3})$"
+          }
+        },
+        {
           "path": "team",
           "type": "union",
           "optional": true,
@@ -8948,9 +9395,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "projects[].environments[].environmentId",
@@ -9052,9 +9505,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "project.environments[].environmentId",
@@ -9149,9 +9608,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "environments[].environmentId",
@@ -9207,9 +9672,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "environment.environmentId",
@@ -9704,9 +10175,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["http", "tcp"]
+            "values": [
+              "http",
+              "tcp"
+            ]
           },
-          "values": ["http", "tcp"]
+          "values": [
+            "http",
+            "tcp"
+          ]
         },
         {
           "path": "healthCheck.path",
@@ -9839,9 +10316,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["http", "tcp"]
+            "values": [
+              "http",
+              "tcp"
+            ]
           },
-          "values": ["http", "tcp"]
+          "values": [
+            "http",
+            "tcp"
+          ]
         },
         {
           "path": "readonlyRootfs",
@@ -9872,9 +10355,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["always", "onFailure"]
+            "values": [
+              "always",
+              "onFailure"
+            ]
           },
-          "values": ["always", "onFailure"]
+          "values": [
+            "always",
+            "onFailure"
+          ]
         }
       ],
       "queryFields": [],
@@ -10058,9 +10547,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "container.publicPorts[].updatedAt",
@@ -10275,9 +10770,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "publicPort.updatedAt",
@@ -10332,9 +10833,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED", "DELETED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED",
+              "DELETED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED", "DELETED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED",
+            "DELETED"
+          ]
         }
       ],
       "queryFields": [],
@@ -10477,9 +10986,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "status",
@@ -10488,9 +11001,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED",
+              "REMOVED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED", "REMOVED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED",
+            "REMOVED"
+          ]
         },
         {
           "path": "tokenUsername",
@@ -10552,9 +11073,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "connection.provider",
@@ -11215,9 +11740,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "project.environments[].environmentId",
@@ -11303,9 +11834,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "name",
@@ -11335,9 +11872,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "environment.environmentId",
@@ -11597,9 +12140,17 @@
           "defaulted": true,
           "defaultValue": "success",
           "constraints": {
-            "values": ["success", "denied", "failed"]
+            "values": [
+              "success",
+              "denied",
+              "failed"
+            ]
           },
-          "values": ["success", "denied", "failed"]
+          "values": [
+            "success",
+            "denied",
+            "failed"
+          ]
         },
         {
           "path": "sourceIp",
@@ -11621,9 +12172,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -11649,9 +12204,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["totp", "recovery"]
+            "values": [
+              "totp",
+              "recovery"
+            ]
           },
-          "values": ["totp", "recovery"]
+          "values": [
+            "totp",
+            "recovery"
+          ]
         }
       ],
       "queryFields": [],
@@ -11731,9 +12292,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [2]
+            "literalValues": [
+              2
+            ]
           },
-          "values": [2]
+          "values": [
+            2
+          ]
         },
         {
           "path": "enrolled",
@@ -11742,9 +12307,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "recoveryCodes[]",
@@ -11884,9 +12453,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["admin", "member"]
+            "values": [
+              "admin",
+              "member"
+            ]
           },
-          "values": ["admin", "member"]
+          "values": [
+            "admin",
+            "member"
+          ]
         },
         {
           "path": "principal.login",
@@ -11991,9 +12566,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         }
       ]
     },
@@ -12019,9 +12598,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["totp", "recovery"]
+            "values": [
+              "totp",
+              "recovery"
+            ]
           },
-          "values": ["totp", "recovery"]
+          "values": [
+            "totp",
+            "recovery"
+          ]
         }
       ],
       "queryFields": [],
@@ -12033,9 +12618,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [2]
+            "literalValues": [
+              2
+            ]
           },
-          "values": [2]
+          "values": [
+            2
+          ]
         },
         {
           "path": "principal.kind",
@@ -12044,9 +12633,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["admin", "member"]
+            "values": [
+              "admin",
+              "member"
+            ]
           },
-          "values": ["admin", "member"]
+          "values": [
+            "admin",
+            "member"
+          ]
         },
         {
           "path": "principal.login",
@@ -12244,9 +12839,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["manual", "scheduled"]
+            "values": [
+              "manual",
+              "scheduled"
+            ]
           },
-          "values": ["manual", "scheduled"]
+          "values": [
+            "manual",
+            "scheduled"
+          ]
         },
         {
           "path": "backup.objectKey",
@@ -12283,9 +12884,23 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+            "values": [
+              "PENDING",
+              "RUNNING",
+              "UPLOADING",
+              "DONE",
+              "FAILED",
+              "EXPIRED"
+            ]
           },
-          "values": ["PENDING", "RUNNING", "UPLOADING", "DONE", "FAILED", "EXPIRED"]
+          "values": [
+            "PENDING",
+            "RUNNING",
+            "UPLOADING",
+            "DONE",
+            "FAILED",
+            "EXPIRED"
+          ]
         },
         {
           "path": "backup.stoppedContainer",
@@ -12474,9 +13089,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["cell", "d1"]
+            "values": [
+              "cell",
+              "d1"
+            ]
           },
-          "values": ["cell", "d1"]
+          "values": [
+            "cell",
+            "d1"
+          ]
         },
         {
           "path": "opId",
@@ -12834,9 +13455,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["text", "json", "bytes"]
+            "values": [
+              "text",
+              "json",
+              "bytes"
+            ]
           },
-          "values": ["text", "json", "bytes"]
+          "values": [
+            "text",
+            "json",
+            "bytes"
+          ]
         },
         {
           "path": "messages[].delaySecs",
@@ -12860,9 +13489,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["utf8", "base64"]
+            "values": [
+              "utf8",
+              "base64"
+            ]
           },
-          "values": ["utf8", "base64"]
+          "values": [
+            "utf8",
+            "base64"
+          ]
         }
       ],
       "queryFields": [],
@@ -12874,9 +13509,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["cell", "d1"]
+            "values": [
+              "cell",
+              "d1"
+            ]
           },
-          "values": ["cell", "d1"]
+          "values": [
+            "cell",
+            "d1"
+          ]
         },
         {
           "path": "messages",
@@ -13126,9 +13767,15 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "values": ["http", "tcp"]
+                  "values": [
+                    "http",
+                    "tcp"
+                  ]
                 },
-                "values": ["http", "tcp"]
+                "values": [
+                  "http",
+                  "tcp"
+                ]
               },
               {
                 "path": "instance",
@@ -13159,9 +13806,15 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "values": ["http", "tcp"]
+                  "values": [
+                    "http",
+                    "tcp"
+                  ]
                 },
-                "values": ["http", "tcp"]
+                "values": [
+                  "http",
+                  "tcp"
+                ]
               },
               {
                 "path": "healthCheck.portName",
@@ -13296,9 +13949,15 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "values": ["always", "onFailure"]
+                  "values": [
+                    "always",
+                    "onFailure"
+                  ]
                 },
-                "values": ["always", "onFailure"]
+                "values": [
+                  "always",
+                  "onFailure"
+                ]
               },
               {
                 "path": "readonlyRootfs",
@@ -13406,9 +14065,21 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "values": ["postgres", "redis", "mysql", "mariadb", "mongodb"]
+                  "values": [
+                    "postgres",
+                    "redis",
+                    "mysql",
+                    "mariadb",
+                    "mongodb"
+                  ]
                 },
-                "values": ["postgres", "redis", "mysql", "mariadb", "mongodb"]
+                "values": [
+                  "postgres",
+                  "redis",
+                  "mysql",
+                  "mariadb",
+                  "mongodb"
+                ]
               },
               {
                 "path": "template.major",
@@ -13682,9 +14353,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "container.publicPorts[].updatedAt",
@@ -13905,9 +14582,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["http", "tcp"]
+            "values": [
+              "http",
+              "tcp"
+            ]
           },
-          "values": ["http", "tcp"]
+          "values": [
+            "http",
+            "tcp"
+          ]
         },
         {
           "path": "healthCheck.path",
@@ -14040,9 +14723,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["http", "tcp"]
+            "values": [
+              "http",
+              "tcp"
+            ]
           },
-          "values": ["http", "tcp"]
+          "values": [
+            "http",
+            "tcp"
+          ]
         },
         {
           "path": "readonlyRootfs",
@@ -14073,9 +14762,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["always", "onFailure"]
+            "values": [
+              "always",
+              "onFailure"
+            ]
           },
-          "values": ["always", "onFailure"]
+          "values": [
+            "always",
+            "onFailure"
+          ]
         }
       ],
       "queryFields": [],
@@ -14259,9 +14954,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "container.publicPorts[].updatedAt",
@@ -14487,9 +15188,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["ACTIVE", "SUSPENDED"]
+            "values": [
+              "ACTIVE",
+              "SUSPENDED"
+            ]
           },
-          "values": ["ACTIVE", "SUSPENDED"]
+          "values": [
+            "ACTIVE",
+            "SUSPENDED"
+          ]
         },
         {
           "path": "publicPort.updatedAt",
@@ -14541,9 +15248,15 @@
           "nullable": true,
           "defaulted": false,
           "constraints": {
-            "values": ["ASSETS_FIRST", "WORKER_FIRST"]
+            "values": [
+              "ASSETS_FIRST",
+              "WORKER_FIRST"
+            ]
           },
-          "values": ["ASSETS_FIRST", "WORKER_FIRST"]
+          "values": [
+            "ASSETS_FIRST",
+            "WORKER_FIRST"
+          ]
         },
         {
           "path": "assetsRunWorkerFirst[]",
@@ -14815,9 +15528,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["default", "durable_object"]
+            "values": [
+              "default",
+              "durable_object"
+            ]
           },
-          "values": ["default", "durable_object"]
+          "values": [
+            "default",
+            "durable_object"
+          ]
         },
         {
           "path": "crons[].expression",
@@ -15287,9 +16006,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+            "values": [
+              "UPLOADED",
+              "ACTIVE",
+              "SUPERSEDED",
+              "FAILED"
+            ]
           },
-          "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+          "values": [
+            "UPLOADED",
+            "ACTIVE",
+            "SUPERSEDED",
+            "FAILED"
+          ]
         },
         {
           "path": "version.statusReason",
@@ -15353,9 +16082,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "preview.approvedSha",
@@ -15530,9 +16265,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "preview.approvedSha",
@@ -15786,9 +16527,15 @@
           "nullable": true,
           "defaulted": false,
           "constraints": {
-            "values": ["ASSETS_FIRST", "WORKER_FIRST"]
+            "values": [
+              "ASSETS_FIRST",
+              "WORKER_FIRST"
+            ]
           },
-          "values": ["ASSETS_FIRST", "WORKER_FIRST"]
+          "values": [
+            "ASSETS_FIRST",
+            "WORKER_FIRST"
+          ]
         },
         {
           "path": "assetsRunWorkerFirst[]",
@@ -16060,9 +16807,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["default", "durable_object"]
+            "values": [
+              "default",
+              "durable_object"
+            ]
           },
-          "values": ["default", "durable_object"]
+          "values": [
+            "default",
+            "durable_object"
+          ]
         },
         {
           "path": "crons[].expression",
@@ -16506,9 +17259,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+            "values": [
+              "UPLOADED",
+              "ACTIVE",
+              "SUPERSEDED",
+              "FAILED"
+            ]
           },
-          "values": ["UPLOADED", "ACTIVE", "SUPERSEDED", "FAILED"]
+          "values": [
+            "UPLOADED",
+            "ACTIVE",
+            "SUPERSEDED",
+            "FAILED"
+          ]
         },
         {
           "path": "version.statusReason",
@@ -16546,9 +17309,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "revision",
@@ -16932,9 +17699,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["gitlab", "gitea"]
+            "values": [
+              "gitlab",
+              "gitea"
+            ]
           },
-          "values": ["gitlab", "gitea"]
+          "values": [
+            "gitlab",
+            "gitea"
+          ]
         },
         {
           "path": "tokenUsername",
@@ -17007,9 +17780,13 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "literalValues": [true]
+            "literalValues": [
+              true
+            ]
           },
-          "values": [true]
+          "values": [
+            true
+          ]
         },
         {
           "path": "connection.provider",
@@ -17074,9 +17851,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["webhook"]
+                  "literalValues": [
+                    "webhook"
+                  ]
                 },
-                "values": ["webhook"]
+                "values": [
+                  "webhook"
+                ]
               },
               {
                 "path": "name",
@@ -17126,9 +17907,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["slack"]
+                  "literalValues": [
+                    "slack"
+                  ]
                 },
-                "values": ["slack"]
+                "values": [
+                  "slack"
+                ]
               },
               {
                 "path": "name",
@@ -17178,9 +17963,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["discord"]
+                  "literalValues": [
+                    "discord"
+                  ]
                 },
-                "values": ["discord"]
+                "values": [
+                  "discord"
+                ]
               },
               {
                 "path": "name",
@@ -17230,9 +18019,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["gotify"]
+                  "literalValues": [
+                    "gotify"
+                  ]
                 },
-                "values": ["gotify"]
+                "values": [
+                  "gotify"
+                ]
               },
               {
                 "path": "name",
@@ -17282,9 +18075,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["telegram"]
+                  "literalValues": [
+                    "telegram"
+                  ]
                 },
-                "values": ["telegram"]
+                "values": [
+                  "telegram"
+                ]
               },
               {
                 "path": "name",
@@ -17334,9 +18131,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["ntfy"]
+                  "literalValues": [
+                    "ntfy"
+                  ]
                 },
-                "values": ["ntfy"]
+                "values": [
+                  "ntfy"
+                ]
               },
               {
                 "path": "name",
@@ -17386,9 +18187,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["pushover"]
+                  "literalValues": [
+                    "pushover"
+                  ]
                 },
-                "values": ["pushover"]
+                "values": [
+                  "pushover"
+                ]
               },
               {
                 "path": "name",
@@ -17438,9 +18243,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["lark"]
+                  "literalValues": [
+                    "lark"
+                  ]
                 },
-                "values": ["lark"]
+                "values": [
+                  "lark"
+                ]
               },
               {
                 "path": "name",
@@ -17490,9 +18299,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["mattermost"]
+                  "literalValues": [
+                    "mattermost"
+                  ]
                 },
-                "values": ["mattermost"]
+                "values": [
+                  "mattermost"
+                ]
               },
               {
                 "path": "name",
@@ -17542,9 +18355,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["email"]
+                  "literalValues": [
+                    "email"
+                  ]
                 },
-                "values": ["email"]
+                "values": [
+                  "email"
+                ]
               },
               {
                 "path": "name",
@@ -17921,9 +18738,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["webhook"]
+                  "literalValues": [
+                    "webhook"
+                  ]
                 },
-                "values": ["webhook"]
+                "values": [
+                  "webhook"
+                ]
               },
               {
                 "path": "name",
@@ -17973,9 +18794,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["slack"]
+                  "literalValues": [
+                    "slack"
+                  ]
                 },
-                "values": ["slack"]
+                "values": [
+                  "slack"
+                ]
               },
               {
                 "path": "name",
@@ -18025,9 +18850,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["discord"]
+                  "literalValues": [
+                    "discord"
+                  ]
                 },
-                "values": ["discord"]
+                "values": [
+                  "discord"
+                ]
               },
               {
                 "path": "name",
@@ -18077,9 +18906,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["gotify"]
+                  "literalValues": [
+                    "gotify"
+                  ]
                 },
-                "values": ["gotify"]
+                "values": [
+                  "gotify"
+                ]
               },
               {
                 "path": "name",
@@ -18129,9 +18962,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["telegram"]
+                  "literalValues": [
+                    "telegram"
+                  ]
                 },
-                "values": ["telegram"]
+                "values": [
+                  "telegram"
+                ]
               },
               {
                 "path": "name",
@@ -18181,9 +19018,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["ntfy"]
+                  "literalValues": [
+                    "ntfy"
+                  ]
                 },
-                "values": ["ntfy"]
+                "values": [
+                  "ntfy"
+                ]
               },
               {
                 "path": "name",
@@ -18233,9 +19074,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["pushover"]
+                  "literalValues": [
+                    "pushover"
+                  ]
                 },
-                "values": ["pushover"]
+                "values": [
+                  "pushover"
+                ]
               },
               {
                 "path": "name",
@@ -18285,9 +19130,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["lark"]
+                  "literalValues": [
+                    "lark"
+                  ]
                 },
-                "values": ["lark"]
+                "values": [
+                  "lark"
+                ]
               },
               {
                 "path": "name",
@@ -18337,9 +19186,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["mattermost"]
+                  "literalValues": [
+                    "mattermost"
+                  ]
                 },
-                "values": ["mattermost"]
+                "values": [
+                  "mattermost"
+                ]
               },
               {
                 "path": "name",
@@ -18389,9 +19242,13 @@
                 "nullable": false,
                 "defaulted": false,
                 "constraints": {
-                  "literalValues": ["email"]
+                  "literalValues": [
+                    "email"
+                  ]
                 },
-                "values": ["email"]
+                "values": [
+                  "email"
+                ]
               },
               {
                 "path": "name",
@@ -18644,9 +19501,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "environments[].name",
@@ -18694,9 +19557,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "project.environments[].environmentId",
@@ -18782,9 +19651,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "name",
@@ -18814,9 +19689,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["internet", "none"]
+            "values": [
+              "internet",
+              "none"
+            ]
           },
-          "values": ["internet", "none"]
+          "values": [
+            "internet",
+            "none"
+          ]
         },
         {
           "path": "environment.environmentId",
@@ -18863,9 +19744,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["off", "grace", "always"]
+            "values": [
+              "off",
+              "grace",
+              "always"
+            ]
           },
-          "values": ["off", "grace", "always"]
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
         },
         {
           "path": "graceMinutes",
@@ -18896,9 +19785,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["recommended", "strict", "off"]
+            "values": [
+              "recommended",
+              "strict",
+              "off"
+            ]
           },
-          "values": ["recommended", "strict", "off"]
+          "values": [
+            "recommended",
+            "strict",
+            "off"
+          ]
         },
         {
           "path": "requireEnrollment",
@@ -18907,9 +19804,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["off", "admin", "everyone"]
+            "values": [
+              "off",
+              "admin",
+              "everyone"
+            ]
           },
-          "values": ["off", "admin", "everyone"]
+          "values": [
+            "off",
+            "admin",
+            "everyone"
+          ]
         },
         {
           "path": "signInRequired",
@@ -18928,9 +19833,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["off", "grace", "always"]
+            "values": [
+              "off",
+              "grace",
+              "always"
+            ]
           },
-          "values": ["off", "grace", "always"]
+          "values": [
+            "off",
+            "grace",
+            "always"
+          ]
         },
         {
           "path": "graceMinutes",
@@ -18957,9 +19870,19 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["recommended", "strict", "off", "custom"]
+            "values": [
+              "recommended",
+              "strict",
+              "off",
+              "custom"
+            ]
           },
-          "values": ["recommended", "strict", "off", "custom"]
+          "values": [
+            "recommended",
+            "strict",
+            "off",
+            "custom"
+          ]
         },
         {
           "path": "requireEnrollment",
@@ -18968,9 +19891,17 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["off", "admin", "everyone"]
+            "values": [
+              "off",
+              "admin",
+              "everyone"
+            ]
           },
-          "values": ["off", "admin", "everyone"]
+          "values": [
+            "off",
+            "admin",
+            "everyone"
+          ]
         },
         {
           "path": "signInRequired",
@@ -19236,9 +20167,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["signed-desired", "unpublished-signing-unavailable"]
+            "values": [
+              "signed-desired",
+              "unpublished-signing-unavailable"
+            ]
           },
-          "values": ["signed-desired", "unpublished-signing-unavailable"]
+          "values": [
+            "signed-desired",
+            "unpublished-signing-unavailable"
+          ]
         },
         {
           "path": "revision",
@@ -19316,9 +20253,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "allowResourceBindings",
@@ -19402,9 +20345,15 @@
           "nullable": false,
           "defaulted": false,
           "constraints": {
-            "values": ["TOKEN", "PUBLIC"]
+            "values": [
+              "TOKEN",
+              "PUBLIC"
+            ]
           },
-          "values": ["TOKEN", "PUBLIC"]
+          "values": [
+            "TOKEN",
+            "PUBLIC"
+          ]
         },
         {
           "path": "settings.allowResourceBindings",
@@ -19619,7 +20568,10 @@
       "stale",
       "truncated"
     ],
-    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics": ["instances", "series"],
+    "GET /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/metrics": [
+      "instances",
+      "series"
+    ],
     "GET /api/v1/cells/{cellId}/teams/{teamId}/workers/{name}/usage/series": [
       "points",
       "source",
@@ -19645,8 +20597,18 @@
       "waitingInstances",
       "workflow"
     ],
-    "GET /api/v1/cells/{cellId}/usage": ["<spread:usage>", "windowMs"],
-    "GET /api/v1/cells/{cellId}/workflows/{name}/instances": ["<spread:list>", "note", "workflow"],
-    "GET /api/v1/metrics/host": ["nodes", "series"]
+    "GET /api/v1/cells/{cellId}/usage": [
+      "<spread:usage>",
+      "windowMs"
+    ],
+    "GET /api/v1/cells/{cellId}/workflows/{name}/instances": [
+      "<spread:list>",
+      "note",
+      "workflow"
+    ],
+    "GET /api/v1/metrics/host": [
+      "nodes",
+      "series"
+    ]
   }
 }
