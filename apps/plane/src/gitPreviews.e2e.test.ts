@@ -14,6 +14,7 @@ import { createPlaneStore } from './store.js'
 import { createSecretsCipher } from './secretsCipher.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { sweepPreviews } from './gitPreviews.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -59,6 +60,7 @@ maybe('pull request previews', () => {
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
+    const githubBinding = createGitHubBindingTestDeps()
     app = createApp({
       metrics: testMetricsStore(),
       store: createPlaneStore(pool),
@@ -69,6 +71,7 @@ maybe('pull request previews', () => {
       githubWebhookSecret: WEBHOOK_SECRET,
       gitRunnerToken: RUNNER_TOKEN,
       previewDomain: PREVIEW_DOMAIN,
+      gitBinding: githubBinding.deps,
     })
   })
 

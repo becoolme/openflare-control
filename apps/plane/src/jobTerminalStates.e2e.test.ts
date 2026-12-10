@@ -25,6 +25,7 @@ import { resolvePlaneSigningKey } from './signing.js'
 import { testMetricsStore } from './metrics/testing.js'
 import { BACKUP_HEARTBEAT_LEASE_MS, BACKUP_LEGACY_LEASE_MS } from './backupLeases.js'
 import { startJobSweeper, sweepStuckJobs } from './jobSweeper.js'
+import { createGitHubBindingTestDeps } from './gitProviders/githubBindingTesting.js'
 
 const url = process.env.DATABASE_URL
 const maybe = url ? describe : describe.skip
@@ -46,6 +47,7 @@ class NoBundles implements BundleStore {
 
 maybe('B5 job terminal-state guarantees (fault injection)', () => {
   let pool: Pool
+  const githubBinding = createGitHubBindingTestDeps()
 
   function makePlane() {
     return createApp({
@@ -60,6 +62,7 @@ maybe('B5 job terminal-state guarantees (fault injection)', () => {
       gitRunnerLeaseMs: 60_000,
       githubWebhookSecret: WEBHOOK_SECRET,
       backupToken: BACKUP_RUNNER,
+      gitBinding: githubBinding.deps,
     })
   }
 
