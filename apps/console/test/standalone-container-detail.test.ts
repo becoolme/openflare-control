@@ -35,6 +35,9 @@ import type { ContainerBuildSummary } from '~/types/generated/plane-openapi.v1'
 const api = vi.fn()
 const refresh = vi.fn()
 const copy = vi.fn()
+const downloadDockerfile = vi.fn()
+const toastOk = vi.fn()
+const toastErr = vi.fn()
 const principal = ref<{ kind: 'admin' | 'member'; login: string } | null>({
   kind: 'admin',
   login: 'admin',
@@ -112,6 +115,38 @@ function buildSummary(over: Partial<ContainerBuildSummary> = {}): ContainerBuild
   }
 }
 
+function generatedBuildSummary(over: Partial<ContainerBuildSummary> = {}): ContainerBuildSummary {
+  const evidence = ['package.json depends on next@^15', 'pnpm-lock.yaml present']
+  return buildSummary({
+    status: 'SUCCEEDED',
+    strategy: 'generated',
+    strategyVersion: 'generated-v1',
+    strategyPreference: 'generated',
+    framework: 'next',
+    templateId: 'next@1',
+    evidence,
+    detection: {
+      framework: 'next',
+      confidence: 'high',
+      evidence,
+      packageManager: 'pnpm',
+      packageManagerVersion: null,
+      runtimeVersion: '22',
+      install: 'pnpm install --frozen-lockfile',
+      build: 'pnpm run build',
+      start: 'pnpm start',
+      outputDir: '.next',
+      port: 3000,
+      templateId: 'next@1',
+      outputMode: 'standalone',
+      lockfile: 'pnpm-lock.yaml',
+      manifestFiles: ['package.json', 'pnpm-lock.yaml'],
+      hasPublicDir: false,
+    },
+    ...over,
+  })
+}
+
 function uploadDeployment(over: Record<string, unknown> = {}) {
   const build = buildSummary()
   return {
@@ -144,6 +179,10 @@ beforeEach(() => {
   refresh.mockReset()
   refresh.mockResolvedValue(undefined)
   copy.mockReset()
+  downloadDockerfile.mockReset()
+  downloadDockerfile.mockResolvedValue(undefined)
+  toastOk.mockReset()
+  toastErr.mockReset()
   principal.value = { kind: 'admin', login: 'admin' }
   legacyBasicAuth.value = false
   current = planeContainer()
@@ -156,7 +195,8 @@ beforeEach(() => {
     onBeforeUnmount,
     definePageMeta: () => undefined,
     useAction,
-    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useToasts: () => ({ ok: toastOk, err: toastErr }),
+    stepUpDownload: downloadDockerfile,
     useCopy: () => ({ copy }),
     useConsoleAuth: () => ({
       principal,
@@ -422,6 +462,8 @@ describe('standalone container deployments', () => {
     expect(uploadRow.get('[data-build-state]').text()).toContain('BUILDING')
     expect(uploadRow.get('[data-build-state]').text()).toContain('dockerfile')
     expect(uploadRow.get('[data-build-state]').text()).toContain('bld_0123456789abcdef01234567')
+    expect(uploadRow.find('[data-build-detection]').exists()).toBe(false)
+    expect(uploadRow.findAll('button').some((b) => b.text() === 'Download Dockerfile')).toBe(false)
 
     const details = w.get('[data-build-logs-for="dep_build"] details')
     expect(details.text()).toContain('Stage logs')
@@ -435,6 +477,63 @@ describe('standalone container deployments', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith(`${PATH}/deployments/dep_build/logs/1/build`)
     expect(w.text()).toContain('image build complete')
+  })
+
+  it('shows generated-build strategy, template and evidence and downloads the Dockerfile', async () => {
+    const generated = uploadDeployment({ status: 'ACTIVE', build: generatedBuildSummary() })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [generated] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const row = w.get('[data-deployment="dep_build"]')
+    expect(row.get('[data-build-state]').text()).toContain('generated')
+    const detection = row.get('[data-build-detection]')
+    expect(detection.text()).toContain('generated')
+    expect(detection.get('[data-build-template]').text()).toBe('next@1')
+    expect(detection.get('[data-build-framework]').text()).toBe('Next.js')
+    const evidence = detection.get('[data-build-evidence]')
+    expect(evidence.get('summary').text()).toContain('evidence (2)')
+    expect(evidence.text()).toContain('package.json depends on next@^15')
+    expect(evidence.text()).toContain('pnpm-lock.yaml present')
+
+    const download = row.findAll('button').find((b) => b.text() === 'Download Dockerfile')!
+    expect(download).toBeTruthy()
+    await download.trigger('click')
+    await flushPromises()
+    expect(downloadDockerfile).toHaveBeenCalledWith(
+      `${PATH}/deployments/dep_build/dockerfile`,
+      'Dockerfile'
+    )
+    expect(toastOk).toHaveBeenCalled()
+  })
+
+  it('shows why the effective Dockerfile could not be downloaded', async () => {
+    downloadDockerfile.mockRejectedValueOnce(
+      new Error('No effective Dockerfile has been reported for this build yet')
+    )
+    const generating = uploadDeployment({
+      status: 'ACTIVE',
+      build: generatedBuildSummary({ status: 'SUCCEEDED' }),
+    })
+    api.mockImplementation(async (path: string) => {
+      if (path === `${PATH}/deployments`) return { deployments: [generating] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPage(DeploymentsPage)
+    await flushPromises()
+
+    const row = w.get('[data-deployment="dep_build"]')
+    await row
+      .findAll('button')
+      .find((b) => b.text() === 'Download Dockerfile')!
+      .trigger('click')
+    await flushPromises()
+    expect(row.get('[data-download-error]').text()).toContain(
+      'No effective Dockerfile has been reported for this build yet'
+    )
   })
 
   it('polls while a build is running and stops when it reaches a terminal state', async () => {
