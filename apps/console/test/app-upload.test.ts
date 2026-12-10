@@ -1,0 +1,444 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import {
+  Suspense,
+  computed,
+  defineComponent,
+  h,
+  onBeforeUnmount,
+  onMounted,
+  reactive,
+  ref,
+  watch,
+  type Component,
+} from 'vue'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import NewContainerPage from '~/pages/apps/new.vue'
+import AppUploadPanel from '~/components/AppUploadPanel.vue'
+import AppUploadDropZone from '~/components/AppUploadDropZone.vue'
+import UiBadge from '~/components/ui/Badge.vue'
+import UiBanner from '~/components/ui/Banner.vue'
+import UiButton from '~/components/ui/Button.vue'
+import UiIcon from '~/components/ui/Icon.vue'
+import UiSelect from '~/components/ui/Select.vue'
+import UiSkeleton from '~/components/ui/Skeleton.vue'
+import UiSegment from '~/components/ui/Segment.vue'
+import UiSegmented from '~/components/ui/Segmented.vue'
+import ContainerSpecForm from '~/components/ContainerSpecForm.vue'
+import { useAction } from '~/composables/useAction'
+import {
+  appUploadPath,
+  buildContextOversizeMessage,
+  isBuildContextArchive,
+  pickerBuildContextInputs,
+} from '~/utils/appUpload'
+
+const mocks = vi.hoisted(() => ({ upload: vi.fn() }))
+vi.mock('~/composables/useAppUpload', () => ({ uploadAppBuildContext: mocks.upload }))
+
+const api = vi.fn()
+const push = vi.fn()
+const replace = vi.fn()
+const copy = vi.fn()
+let buildSettings: unknown = { enabled: true, maxUploadBytes: 1024 * 1024, uploadTtlMs: 86_400_000 }
+let routeQuery: Record<string, string> = {}
+
+const encoder = new TextEncoder()
+
+function droppedFile(name: string, content: string) {
+  const bytes = encoder.encode(content)
+  return {
+    kind: 'file',
+    getAsFile: () => ({
+      name,
+      size: bytes.byteLength,
+      arrayBuffer: async () => bytes.buffer.slice(0),
+    }),
+    webkitGetAsEntry: () => null,
+  }
+}
+
+const Dockerfile = 'FROM node:22-alpine\nCOPY . .\nCMD ["node", "src/index.js"]\n'
+
+beforeEach(() => {
+  api.mockReset()
+  push.mockReset()
+  replace.mockReset()
+  copy.mockReset()
+  mocks.upload.mockReset()
+  buildSettings = { enabled: true, maxUploadBytes: 1024 * 1024, uploadTtlMs: 86_400_000 }
+  routeQuery = { team: 'team-1' }
+  for (const [name, value] of Object.entries({
+    computed,
+    ref,
+    watch,
+    reactive,
+    onMounted,
+    onBeforeUnmount,
+    definePageMeta: () => undefined,
+    useAction,
+    useToasts: () => ({ ok: vi.fn(), err: vi.fn() }),
+    useCopy: () => ({ copy }),
+    useCellSelection: () => ({ activeCell: ref('cell-1') }),
+    useCellCapabilities: () => ({
+      caps: computed(() => ({})),
+      has: (k: string) => k === 'standaloneContainers',
+    }),
+    useTeamSelection: () => ({
+      activeTeam: ref('team-1'),
+      teams: ref([{ teamId: 'team-1', name: 'Team 1' }]),
+      refresh: vi.fn(),
+    }),
+    useLazyAsyncData: (key: () => string) => ({
+      data: ref(key().startsWith('image-build-settings') ? buildSettings : []),
+      pending: ref(false),
+      error: ref(null),
+      refresh: vi.fn(),
+    }),
+    useRoute: () => ({ params: { name: 'api' }, query: routeQuery }),
+    useRouter: () => ({ push, replace }),
+    consoleApi: api,
+  }))
+    vi.stubGlobal(name, value)
+})
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+const NuxtLink = defineComponent({
+  props: { to: { type: [String, Object], default: '' } },
+  setup:
+    (props, { slots, attrs }) =>
+    () =>
+      h('a', { ...attrs, href: typeof props.to === 'string' ? props.to : '' }, slots.default?.()),
+})
+
+const globalComponents = {
+  NuxtLink,
+  AppUploadDropZone,
+  AppUploadPanel,
+  UiBadge,
+  UiBanner,
+  UiButton,
+  UiIcon,
+  UiSegment,
+  UiSegmented,
+  UiSelect,
+  UiSkeleton,
+  ContainerSpecForm,
+}
+
+function mountPanel(props: Record<string, unknown>) {
+  return mount(AppUploadPanel, {
+    props: props as never,
+    global: { components: globalComponents, stubs: { teleport: true } },
+  })
+}
+
+function mountPage(page: Component) {
+  return mount(
+    defineComponent({ setup: () => () => h(Suspense, null, { default: () => h(page) }) }),
+    {
+      global: {
+        components: globalComponents,
+        stubs: {
+          teleport: true,
+          ComposeImportReview: defineComponent({
+            props: { cell: String, team: String },
+            setup: () => () => h('div', { 'data-compose-review-stub': '' }),
+          }),
+        },
+      },
+    }
+  )
+}
+
+describe('app upload helpers', () => {
+  it('builds the upload path from cell, team and app name', () => {
+    expect(appUploadPath('cell-1', 'team 1', 'api/v1')).toBe(
+      '/api/v1/cells/cell-1/teams/team%201/containers/api%2Fv1/uploads'
+    )
+  })
+
+  it('strips the picker root folder but keeps plain file names', () => {
+    const folder = pickerBuildContextInputs([
+      { name: 'Dockerfile', webkitRelativePath: 'shop/Dockerfile' },
+      { name: 'index.js', webkitRelativePath: 'shop/src/index.js' },
+    ])
+    expect(folder.map((f) => f.path)).toEqual(['Dockerfile', 'src/index.js'])
+    const plain = pickerBuildContextInputs([{ name: 'Dockerfile' }, { name: 'app.js' }])
+    expect(plain.map((f) => f.path)).toEqual(['Dockerfile', 'app.js'])
+  })
+
+  it('detects archives and a root Dockerfile', () => {
+    expect(isBuildContextArchive('app.tar.gz')).toBe(true)
+    expect(isBuildContextArchive('app.tgz')).toBe(true)
+    expect(isBuildContextArchive('app.zip')).toBe(true)
+    expect(isBuildContextArchive('app.tar')).toBe(false)
+  })
+
+  it('names the packed size, the cap and the CLI command', () => {
+    const message = buildContextOversizeMessage(
+      2 * 1024 * 1024,
+      1024 * 1024,
+      'of apps deploy --cell c .'
+    )
+    expect(message).toContain('2.0 MiB')
+    expect(message).toContain('1.0 MiB')
+    expect(message).toContain('of apps deploy --cell c .')
+    expect(message).toContain('Nothing was uploaded')
+  })
+})
+
+describe('app upload panel', () => {
+  it('packs a dropped folder, uploads with progress and creates an app with build logs', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let finishUpload!: (value: unknown) => void
+    mocks.upload.mockImplementation(
+      (_path: string, _archive: Uint8Array, onProgress?: (fraction: number) => void) => {
+        onProgress?.(0.5)
+        return new Promise((resolve) => {
+          finishUpload = resolve
+        })
+      }
+    )
+    const uploadId = 'upl_0123456789abcdef01234567'
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (options?.method === 'POST') {
+        return {
+          container: { name: 'api', teamId: 'team-1', status: 'BUILDING' },
+          deployment: {
+            deploymentId: 'dep_1',
+            status: 'BUILDING',
+            createdAt: '2026-12-10T00:00:00Z',
+          },
+          build: { buildId: 'bld_1', status: 'QUEUED' },
+        }
+      }
+      if (path.endsWith('/deployments')) {
+        return {
+          deployments: [
+            { deploymentId: 'dep_1', status: 'ACTIVE', createdAt: '2026-12-10T00:00:00Z' },
+          ],
+        }
+      }
+      if (path.endsWith('/logs')) {
+        return { logs: [{ attempt: 1, stage: 'build', bytes: 9, truncated: false }] }
+      }
+      if (path.endsWith('/logs/1/build')) {
+        return { log: { stdout: 'built ok', stderr: '', truncated: false } }
+      }
+      throw new Error(`unexpected ${path}`)
+    })
+
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'create',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: {
+        items: [droppedFile('Dockerfile', Dockerfile), droppedFile('index.js', 'console.log(1)\n')],
+      },
+    })
+    await flushPromises()
+    expect(w.get('[data-upload-summary]').text()).toContain('2')
+    expect(w.get('[data-upload-summary]').text()).toContain('files')
+
+    await w.get('[data-upload-name]').setValue('api')
+    await w.get('[data-upload-port]').setValue(3000)
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+
+    expect(w.get('[data-upload-progress]').attributes('data-percent')).toBe('50')
+    expect(mocks.upload.mock.calls[0]![0]).toBe(
+      '/api/v1/cells/cell-1/teams/team-1/containers/api/uploads'
+    )
+
+    finishUpload({
+      uploadId,
+      sha256: 'a'.repeat(64),
+      bytes: 128,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    await flushPromises()
+
+    const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
+    expect(post[0]).toBe('/api/v1/cells/cell-1/teams/team-1/containers')
+    expect(post[1].body).toEqual({
+      name: 'api',
+      ports: [{ name: 'http', containerPort: 3000, protocol: 'http' }],
+      instance: 'basic',
+      autoDomain: true,
+      source: { upload: uploadId },
+    })
+
+    const result = w.get('[data-upload-result]')
+    expect(result.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(result.text()).toContain('dep_1')
+    const logs = result.get('details')
+    expect(logs.text()).toContain('Stage logs')
+
+    const details = logs.element as HTMLDetailsElement
+    details.open = true
+    await logs.trigger('toggle')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith(
+      '/api/v1/cells/cell-1/teams/team-1/containers/api/deployments/dep_1/logs'
+    )
+    await w.get('select[aria-label="Attempt and stage"]').setValue('1/build')
+    await flushPromises()
+    expect(w.text()).toContain('built ok')
+
+    await vi.advanceTimersByTimeAsync(2500)
+    expect(w.get('[data-upload-status]').text()).toBe('ACTIVE')
+    w.unmount()
+  })
+
+  it('refuses an oversized project before uploading and points at the CLI', async () => {
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'create',
+      maxUploadBytes: 32,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    const error = w.get('[data-upload-error]').text()
+    expect(error).toContain('over the 32 B upload limit')
+    expect(error).toContain('of apps deploy --cell cell-1 --team team-1 .')
+    expect(mocks.upload).not.toHaveBeenCalled()
+    expect(w.find('[data-upload-submit]').exists()).toBe(false)
+  })
+
+  it('falls back to an archive when a dropped folder cannot be read', async () => {
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'deploy',
+      appName: 'api',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: {
+        items: [
+          {
+            kind: 'file',
+            getAsFile: () => null,
+            webkitGetAsEntry: () => ({ isFile: false, isDirectory: true, name: 'app' }),
+          },
+        ],
+      },
+    })
+    await flushPromises()
+    const error = w.get('[data-upload-error]').text()
+    expect(error).toContain('cannot read a dropped folder')
+    expect(error).toContain('.zip or .tar.gz')
+    expect(error).toContain('of apps deploy')
+  })
+
+  it('deploys an uploaded context into an existing app', async () => {
+    mocks.upload.mockResolvedValue({
+      uploadId: 'upl_0123456789abcdef01234567',
+      sha256: 'b'.repeat(64),
+      bytes: 64,
+      expiresAt: '2026-12-11T00:00:00Z',
+    })
+    api.mockImplementation(async (path: string, options?: { method?: string }) => {
+      if (options?.method === 'POST') {
+        return {
+          container: { name: 'api', teamId: 'team-1' },
+          deployment: {
+            deploymentId: 'dep_2',
+            status: 'BUILDING',
+            createdAt: '2026-12-10T00:00:00Z',
+          },
+        }
+      }
+      if (path.endsWith('/deployments')) return { deployments: [] }
+      throw new Error(`unexpected ${path}`)
+    })
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'deploy',
+      appName: 'api',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    await w.get('[data-upload-submit]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.upload.mock.calls[0]![0]).toBe(
+      '/api/v1/cells/cell-1/teams/team-1/containers/api/uploads'
+    )
+    const post = api.mock.calls.find(([, o]) => o?.method === 'POST')!
+    expect(post[0]).toBe('/api/v1/cells/cell-1/teams/team-1/containers/api/deployments')
+    expect(post[1].body).toEqual({
+      source: { upload: 'upl_0123456789abcdef01234567' },
+    })
+    expect(w.get('[data-upload-status]').text()).toBe('BUILDING')
+    expect(w.emitted('deployed')).toEqual([['dep_2']])
+    w.unmount()
+  })
+
+  it('excludes detected secret files by default and can include them', async () => {
+    const w = mountPanel({
+      cell: 'cell-1',
+      teamId: 'team-1',
+      mode: 'create',
+      maxUploadBytes: 1024 * 1024,
+    })
+    await w.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: {
+        items: [droppedFile('Dockerfile', Dockerfile), droppedFile('.env', 'TOKEN=secret')],
+      },
+    })
+    await flushPromises()
+    expect(w.get('[data-upload-secrets]').text()).toContain('Excluded 1 file(s)')
+    expect(w.get('[data-upload-secrets]').text()).toContain('.env')
+    const include = w.get('[data-upload-include-secrets]')
+    await include.setValue(true)
+    await flushPromises()
+    expect((include.element as HTMLInputElement).checked).toBe(true)
+    expect(w.get('[data-upload-secrets]').text()).toContain('Included 1 file(s)')
+  })
+})
+
+describe('new app upload card', () => {
+  it('opens the upload panel from a drop on the card', async () => {
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    expect(w.get('[data-upload-card]').text()).toContain('Upload a project')
+    await w.get('[data-upload-card] [data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    expect(w.find('[data-upload-page]').exists()).toBe(true)
+    expect(w.get('[data-upload-summary]').text()).toContain('files')
+    expect(w.find('[data-source-chooser]').exists()).toBe(false)
+    await w.get('[data-upload-back]').trigger('click')
+    await flushPromises()
+    expect(w.find('[data-source-chooser]').exists()).toBe(true)
+  })
+
+  it('does not accept a drop while image builds are disabled', async () => {
+    buildSettings = { enabled: false, maxUploadBytes: 1024 * 1024, uploadTtlMs: 86_400_000 }
+    const w = mountPage(NewContainerPage)
+    await flushPromises()
+    const card = w.get('[data-upload-card]')
+    expect(card.attributes('data-builds')).toBe('disabled')
+    expect(card.get('[data-upload-drop]').classes()).toContain('audz-off')
+    await card.get('[data-upload-drop]').trigger('drop', {
+      dataTransfer: { items: [droppedFile('Dockerfile', Dockerfile)] },
+    })
+    await flushPromises()
+    expect(w.find('[data-upload-page]').exists()).toBe(false)
+  })
+})

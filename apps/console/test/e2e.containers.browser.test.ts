@@ -375,7 +375,8 @@ describe.skipIf(!run)('console browser e2e: containers', () => {
     // Sources that exist today get a card.
     expect(await chooser.locator('[data-source]').count()).toBe(2)
     await expect.poll(() => chooser.locator('[data-source="compose"]').count(), T).toBe(1)
-    // The upload source is CLI-only: its card carries the command, not a link.
+    // The upload card carries a browser drop zone and the CLI command; it is
+    // not a source link, so the source count above stays at two.
     const upload = chooser.locator('[data-upload-card]')
     await expect.poll(() => upload.count(), T).toBe(1)
     await expect.poll(() => upload.getAttribute('data-builds'), T).toBe('enabled')

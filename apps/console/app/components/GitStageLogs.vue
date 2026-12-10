@@ -3,7 +3,8 @@ import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
 import { formatBytes } from '~/utils/format'
 type Stage = { stage: string; attempt: number; bytes: number; truncated: boolean }
 const props = defineProps<
-  { job: GitDeploymentJobInfo; logsBase?: never } | { job?: never; logsBase: string }
+  | { job: GitDeploymentJobInfo; logsBase?: never; poll?: boolean }
+  | { job?: never; logsBase: string; poll?: boolean }
 >()
 const base = computed(() => {
   if (props.logsBase) return props.logsBase
@@ -32,13 +33,17 @@ const opened = ref(false)
 const pending = ref(false)
 const error = ref('')
 let generation = 0
-async function load(key = '') {
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let disposed = false
+async function load(key = '', silent = false) {
   const request = ++generation
-  error.value = ''
-  output.value = null
-  selected.value = key
+  if (!silent) {
+    error.value = ''
+    output.value = null
+    selected.value = key
+  }
   if (!opened.value || !base.value) return
-  pending.value = true
+  if (!silent) pending.value = true
   try {
     if (key) {
       const result = await consoleApi<{ log: StageContent }>(base.value + '/' + key)
@@ -48,19 +53,54 @@ async function load(key = '') {
       if (generation === request) stages.value = result.logs
     }
   } catch (e) {
-    if (request === generation) error.value = e instanceof Error ? e.message : String(e)
+    // A silent live refresh keeps the last good stage list/output visible;
+    // only a user-triggered load reports the failure in place of the log.
+    if (request === generation && !silent) error.value = e instanceof Error ? e.message : String(e)
   } finally {
     if (request === generation) pending.value = false
   }
 }
+function stopPolling() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+function schedulePolling() {
+  stopPolling()
+  if (disposed || !props.poll || !opened.value) return
+  pollTimer = setTimeout(() => {
+    pollTimer = null
+    void load('', true)
+      .then(() => (selected.value ? load(selected.value, true) : Promise.resolve()))
+      .catch(() => undefined)
+      .then(() => schedulePolling())
+  }, 3000)
+}
 function toggle(event: Event) {
   opened.value = (event.target as HTMLDetailsElement).open
-  if (!opened.value) stages.value = []
-  void load()
+  if (!opened.value) {
+    stages.value = []
+    stopPolling()
+    return
+  }
+  void load().then(() => schedulePolling())
 }
 watch(base, () => {
   stages.value = []
-  void load()
+  output.value = null
+  void load().then(() => schedulePolling())
+})
+watch(
+  () => props.poll,
+  (poll) => {
+    if (poll && opened.value) schedulePolling()
+    else stopPolling()
+  }
+)
+onBeforeUnmount(() => {
+  disposed = true
+  stopPolling()
 })
 </script>
 <template>
