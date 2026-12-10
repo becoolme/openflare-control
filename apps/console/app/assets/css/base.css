@@ -242,6 +242,11 @@
   flex: none;
   margin-top: 2px;
 }
+.bn-body {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .menu {
   position: absolute;
   z-index: 5;
