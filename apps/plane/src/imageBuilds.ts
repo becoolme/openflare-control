@@ -39,6 +39,7 @@ import {
   type ImageBuildMetricsSink,
   type ImageBuildTerminalMetricInput,
 } from './metrics/imageBuilds.js'
+import { enqueueImageBuildFailedNotification } from './imageBuildNotifications.js'
 
 export type { ImageBuildMetricsSink } from './metrics/imageBuilds.js'
 
@@ -596,6 +597,8 @@ async function failBuildWithClient(
     metadata?: JsonObject
     /** Statuses the build may be failed from; defaults to the leased states. */
     fromStatuses?: readonly string[]
+    /** Exact attempt secrets the notification payload must redact. */
+    secrets?: readonly (string | null | undefined)[]
   },
   terminal?: TerminalCollector
 ): Promise<boolean> {
@@ -641,6 +644,18 @@ async function failBuildWithClient(
     message: input.message ?? input.errorMessage,
     metadata,
   })
+  await enqueueImageBuildFailedNotification(client, {
+    teamId: text(row.team_id),
+    cellId: text(row.cell_id),
+    containerId: text(row.container_id),
+    containerName: nullableText(row.container_name),
+    deploymentId: text(row.deployment_id),
+    buildId: text(row.build_id),
+    attempt: Number(row.attempt_count),
+    errorCode: input.errorCode,
+    errorMessage: input.errorMessage,
+    secrets: input.secrets,
+  })
   terminal?.push({
     cellId: text(row.cell_id),
     strategy: text(row.strategy),
@@ -663,15 +678,17 @@ export async function expireImageBuildLeasesWithClient(
   terminal?: TerminalCollector
 ): Promise<ImageBuildLeaseExpiryResult> {
   const candidates = await client.query(
-    `select build_id, deployment_id, container_id, cell_id, strategy, created_at, claimed_at,
-            status, attempt_count
-       from plane_image_builds
-      where status in ('PREPARING','BUILDING','PUSHING')
-        and lease_expires_at is not null
-        and lease_expires_at <= now()
-      order by build_id
+    `select b.build_id, b.deployment_id, b.container_id, b.team_id, b.cell_id, b.strategy,
+            b.created_at, b.claimed_at, b.status, b.attempt_count,
+            c.name as container_name
+       from plane_image_builds b
+       join plane_containers c on c.container_id=b.container_id
+      where b.status in ('PREPARING','BUILDING','PUSHING')
+        and b.lease_expires_at is not null
+        and b.lease_expires_at <= now()
+      order by b.build_id
       limit 500
-      for update skip locked`
+      for update of b skip locked`
   )
   const result: ImageBuildLeaseExpiryResult = { requeuedBuildIds: [], failedBuildIds: [] }
   for (const row of candidates.rows as SqlRow[]) {
@@ -749,10 +766,12 @@ export async function lockImageBuildRow(
 ): Promise<SqlRow> {
   await expireImageBuildLeasesWithClient(client, terminal)
   const selected = await client.query(
-    `select *, (lease_expires_at is not null and lease_expires_at > now()) as lease_active
-       from plane_image_builds
-      where build_id=$1
-      for update`,
+    `select b.*, c.name as container_name,
+            (b.lease_expires_at is not null and b.lease_expires_at > now()) as lease_active
+       from plane_image_builds b
+       join plane_containers c on c.container_id=b.container_id
+      where b.build_id=$1
+      for update of b`,
     [buildId]
   )
   const row = selected.rows[0] as SqlRow | undefined
@@ -1421,7 +1440,10 @@ export async function failImageBuild(
   pool: Pool,
   buildId: string,
   input: ImageBuildFailInput,
-  options: { metrics?: ImageBuildMetricsSink } = {}
+  options: {
+    metrics?: ImageBuildMetricsSink
+    notificationSecrets?: readonly (string | null | undefined)[]
+  } = {}
 ): Promise<ImageBuildAttemptView> {
   const terminal: TerminalCollector = []
   const view = await inTransaction(pool, async (client) => {
@@ -1441,6 +1463,7 @@ export async function failImageBuild(
         step: input.step ?? 'runner-report',
         message: input.message ?? input.errorMessage,
         metadata: { ...(input.metadata ?? {}), attempt: input.attempt },
+        secrets: options.notificationSecrets,
       },
       terminal
     )
