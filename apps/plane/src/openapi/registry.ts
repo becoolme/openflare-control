@@ -1802,6 +1802,28 @@ export const contracts: Record<string, OperationContract> = {
     summary: 'Verify a pending hostname',
     response: z.looseObject({ hostname: z.string(), status: z.string() }),
   },
+  [`GET ${W}/hostnames/:hostname/domain-connect`]: {
+    summary: 'Discover one-click Domain Connect setup for a pending hostname',
+    description:
+      'Queries `_domainconnect.<zone>` TXT, reads the DNS provider settings, checks whether this service template is onboarded, and returns a signed apply URL. Any non-actionable outcome is `supported: false` with a reason; the manual TXT/CNAME guidance remains the fallback. The apply URL is signed with the plane’s configured RSA key.',
+    response: z.looseObject({
+      supported: z.boolean(),
+      applyUrl: z.string().optional(),
+      providerName: z.string().optional(),
+      reason: z
+        .enum([
+          'not_configured',
+          'no_domain_connect',
+          'no_synchronous_flow',
+          'template_not_supported',
+          'apex_not_supported',
+          'no_cname_target',
+          'verification_expired',
+          'unavailable',
+        ])
+        .optional(),
+    }),
+  },
   [`POST ${W}/hostnames/:hostname/tls-check`]: {
     summary: 'Probe a verified custom worker hostname TLS state now',
     description:
