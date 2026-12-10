@@ -628,6 +628,33 @@ reported an effective Dockerfile yet is
 `404 OF_BUILD_EFFECTIVE_DOCKERFILE_NOT_FOUND`. Pinned by
 `imageBuilds.e2e.test.ts` and `authz.e2e.test.ts`.
 
+## Container sealed build environment
+
+`GET`, `PUT` and `DELETE
+/api/v1/cells/:cellId/teams/:teamId/containers/:name/build-environment[/:variableName]`
+sit under the `containers` API-key resource like every other container route:
+reads need `containers:read` or `containers:write`, and the `PUT`/`DELETE`
+mutations need `containers:write`. Members use the same container allow-list:
+any grant of the URL team reads, and only a `deployer` with
+`allow_member_container_deploy` enabled writes. Members of another team,
+worker tokens and non-container keys are refused.
+`containers.build_environment.set` and `containers.build_environment.delete`
+are the step-up actions for the mutations.
+
+The stored value is the per-app build environment sealed with
+`SecretsCipher` on the container row, reusing the Worker git build
+environment shape: reads return secret names only (`{name, secret: true}`)
+and non-secret values, an omitted secret value on write keeps the stored
+one, and writes are revision-checked with `If-Match`. Secret values never
+appear in API responses, on a `plane_image_builds` job row, in stage logs or
+in audit events; the build-runner claim is the only place a value is
+decrypted, into its memory-only `buildEnvironment` block, and stage-log
+redaction keys off those claimed values. A build argument whose name
+collides with a sealed secret name is refused with
+`400 OF_BUILD_ARG_SECRET_COLLISION` before any build is superseded or
+inserted. Pinned by `authz.e2e.test.ts` and
+`containerBuildEnvironment.e2e.test.ts`.
+
 ## Container build logs
 
 `GET /api/v1/cells/:cellId/teams/:teamId/containers/:name/deployments/:deploymentId/logs`

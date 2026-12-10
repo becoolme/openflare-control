@@ -1,11 +1,20 @@
 {
   "schemaVersion": 1,
   "source": "contract/generated/surface.json",
-  "scopedTeamRouteCount": 165,
+  "scopedTeamRouteCount": 168,
   "scopedRoutes": [
     {
       "method": "DELETE",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment/{variableName}",
       "scopes": [
         "cellId",
         "teamId",
@@ -234,6 +243,15 @@
     {
       "method": "GET",
       "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
       "scopes": [
         "cellId",
         "teamId",
@@ -1275,6 +1293,15 @@
       "scopes": [
         "cellId",
         "teamId"
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/build-environment",
+      "scopes": [
+        "cellId",
+        "teamId",
+        "name"
       ]
     },
     {
