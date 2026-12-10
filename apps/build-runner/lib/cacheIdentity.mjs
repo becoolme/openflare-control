@@ -11,9 +11,8 @@ import { buildCacheOwnerFromClaim, validateBuildCacheOwner } from './cacheSlots.
  *
  * A claim whose owner tuple is incomplete, or whose recorded cache policy
  * is not `per-project`, is a cache-off build (§12): the runner never
- * invents an owner. Validating already-stored metadata against this
- * identity before attaching it is the next build-cache step (§15 step 4)
- * and is deliberately not done here.
+ * invents an owner. The slot manager validates already-stored metadata
+ * against this identity before attaching it (§15 step 4).
  */
 
 /** The one platform phase 1 builds for (§5.1 keeps it explicit regardless). */
