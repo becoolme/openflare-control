@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import type { GitDeploymentJobInfo } from '~/composables/useConsoleApi'
+import { formatBytes } from '~/utils/format'
 type Stage = { stage: string; attempt: number; bytes: number; truncated: boolean }
-const props = defineProps<{ job: GitDeploymentJobInfo }>()
+const props = defineProps<
+  { job: GitDeploymentJobInfo; logsBase?: never } | { job?: never; logsBase: string }
+>()
 const base = computed(() => {
+  if (props.logsBase) return props.logsBase
   const j = props.job
+  if (!j) return ''
   return (
     '/api/v1/cells/' +
     encodeURIComponent(j.cellId) +
@@ -32,7 +37,7 @@ async function load(key = '') {
   error.value = ''
   output.value = null
   selected.value = key
-  if (!opened.value) return
+  if (!opened.value || !base.value) return
   pending.value = true
   try {
     if (key) {
