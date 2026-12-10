@@ -847,14 +847,15 @@ export class GitArtifactPipeline {
         versionId: deployed.versionId,
       }
     }
-    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(job.workerName)) {
+    const workerName = job.workerName
+    if (typeof workerName !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(workerName)) {
       throw new RunnerError(
         'DEPLOY_VERIFY_INPUT_INVALID',
         'job worker name cannot form a managed hostname label',
         { step: 'verify', metadata: { deploymentActivated: true } }
       )
     }
-    const hostname = `${job.workerName}.${this.workerBaseDomain}`
+    const hostname = `${workerName}.${this.workerBaseDomain}`
     const url = `https://${hostname}/`
     const deadline = Date.now() + this.probeWindowMs
     let attempts = 0

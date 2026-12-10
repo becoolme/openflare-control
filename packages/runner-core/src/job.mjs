@@ -15,8 +15,11 @@ import { hasControlCharacters } from './text.mjs'
  * @property {GitJobConnection} [connection] forge access handed out with the claim
  * @property {string} teamId
  * @property {string} cellId
- * @property {string} workerId
- * @property {string} workerName
+ * @property {'worker'|'app'} [targetType] absent means a worker artifact deployment
+ * @property {string | null} workerId
+ * @property {string | null} workerName
+ * @property {string | null} [containerId]
+ * @property {string | null} [containerName]
  * @property {string} repositoryOwner
  * @property {string} repositoryName
  * @property {string} repository
@@ -26,6 +29,11 @@ import { hasControlCharacters } from './text.mjs'
  * @property {string} rootDirectory
  * @property {string | null} installCommand
  * @property {string | null} buildCommand
+ * @property {string} [strategy]
+ * @property {string | null} [dockerfilePath]
+ * @property {string | null} [buildTarget]
+ * @property {Record<string, string>} [buildArgs]
+ * @property {Record<string, unknown>} [overrides]
  * @property {string} status
  * @property {string | null} runnerId
  * @property {number} attemptCount
@@ -169,8 +177,6 @@ export function validateGitDeploymentJob(input) {
     'deploymentId',
     'teamId',
     'cellId',
-    'workerId',
-    'workerName',
     'repositoryOwner',
     'repositoryName',
     'repository',
@@ -184,6 +190,38 @@ export function validateGitDeploymentJob(input) {
     if (typeof job[key] !== 'string' || job[key] === '') throw invalid()
   }
   if (!/^[a-z0-9]{26}$/.test(/** @type {string} */ (job.deploymentId))) throw invalid()
+  const targetType = job.targetType ?? 'worker'
+  if (targetType === 'worker') {
+    if (
+      typeof job.workerId !== 'string' ||
+      job.workerId === '' ||
+      typeof job.workerName !== 'string' ||
+      job.workerName === '' ||
+      job.containerId !== null ||
+      job.containerName !== null
+    ) {
+      throw invalid()
+    }
+  } else if (targetType === 'app') {
+    if (
+      typeof job.containerId !== 'string' ||
+      job.containerId === '' ||
+      typeof job.containerName !== 'string' ||
+      job.containerName === '' ||
+      job.workerId !== null ||
+      job.workerName !== null ||
+      typeof job.dockerfilePath !== 'string' ||
+      !isValidRootDirectory(job.dockerfilePath) ||
+      job.dockerfilePath === '.' ||
+      job.dockerfilePath.endsWith('/') ||
+      (job.strategy !== undefined &&
+        !['auto', 'dockerfile', 'generated'].includes(/** @type {string} */ (job.strategy)))
+    ) {
+      throw invalid()
+    }
+  } else {
+    throw invalid()
+  }
   // Provider-specific owner/name/credential-reference shapes are checked by
   // the provider registry (`GitProviderRegistry.forJob`) before any use.
   if (job.provider !== undefined && !isValidGitProviderId(job.provider)) throw invalid()
@@ -215,6 +253,25 @@ export function validateGitDeploymentJob(input) {
   if (job.runnerId !== null && typeof job.runnerId !== 'string') throw invalid()
   if (!Number.isSafeInteger(job.attemptCount) || /** @type {number} */ (job.attemptCount) < 1) {
     throw invalid()
+  }
+  if (targetType === 'app') {
+    if (job.buildTarget !== null && job.buildTarget !== undefined) {
+      if (typeof job.buildTarget !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(job.buildTarget)) {
+        throw invalid()
+      }
+    }
+    const buildArgs = record(job.buildArgs ?? {})
+    if (!buildArgs) throw invalid()
+    for (const [key, value] of Object.entries(buildArgs)) {
+      if (
+        !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(key) ||
+        typeof value !== 'string' ||
+        value.length > 4096
+      ) {
+        throw invalid()
+      }
+    }
+    if (job.overrides !== undefined && record(job.overrides) === null) throw invalid()
   }
   return /** @type {GitDeploymentJob} */ (job)
 }
