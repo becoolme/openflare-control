@@ -18,7 +18,13 @@ import { DirD1TransferArtifactStore } from './d1TransferArtifacts.js'
 import { DirContainerUploadStore } from './containerUploadStore.js'
 import { parseBuildLimits } from './buildLimits.js'
 import { cancelQueuedImageBuilds } from './imageBuilds.js'
-import { pruneRetention, retentionFromEnv } from './retention.js'
+import {
+  DEFAULT_RETENTION_BOOT_DELAY_MS,
+  DEFAULT_RETENTION_BUDGET_MS,
+  pruneRetention,
+  retentionFromEnv,
+  startRetentionSweeper,
+} from './retention.js'
 import { applySchema } from './applySchema.js'
 import { AdvisoryService, advisoryConfigFromEnv } from './advisories.js'
 import { dbPoolConfigFromEnv, dbPoolOptions } from './dbPool.js'
@@ -575,7 +581,7 @@ console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +
     `publications=${retention.keepPerCell}/cell audit=${retention.auditRetentionDays}d ` +
     `traffic=${retention.trafficMinuteHours}h/${retention.trafficDayDays}d ` +
-    `sweep=${retention.sweepMs}ms`
+    `sweep=${retention.sweepMs}ms budget=${retention.budgetMs ?? DEFAULT_RETENTION_BUDGET_MS}ms`
 )
 const server = serve({ fetch: app.fetch, port })
 advisories.start()
@@ -630,23 +636,28 @@ const imageBuildQueueSampler = startImageBuildQueueSampler(pool, metrics, {
   reportError: (error) => reportError(error, { exporter: errorExporter }),
 })
 
-if (retention.sweepMs > 0) {
-  const timer = setInterval(() => {
-    void runPlaneJob('retention-sweep', () =>
-      pruneRetention(
-        pool,
-        store,
-        retention,
-        assetStore,
-        browserRunArtifactStore,
-        d1TransferArtifactStore,
-        containerUploadStore,
-        { metrics }
-      )
-    )
-  }, retention.sweepMs)
-  timer.unref()
-}
+// Retention sweep: one pass shortly after boot (a plane restarting more
+// often than the interval must still prune and roll up traffic days), then
+// one per sweepMs. Passes never overlap, and a pass that hits a per-table
+// budget logs the backlog at warn (see startRetentionSweeper).
+const retentionSweeper = startRetentionSweeper({
+  run: () =>
+    pruneRetention(
+      pool,
+      store,
+      retention,
+      assetStore,
+      browserRunArtifactStore,
+      d1TransferArtifactStore,
+      containerUploadStore,
+      { metrics }
+    ),
+  intervalMs: retention.sweepMs,
+  bootDelayMs: DEFAULT_RETENTION_BOOT_DELAY_MS,
+  log: (level, msg, details) =>
+    logPlaneEvent(level, msg, { details: details as Record<string, unknown> }),
+  reportError: (error) => reportError(error, { exporter: errorExporter }),
+})
 
 // Pull request previews: expire past-TTL previews, remove previews of
 // projects that disabled them or were unbound, and retry failed teardowns.
@@ -867,6 +878,7 @@ const shutdown = async (signal: string): Promise<void> => {
   // Both use the pool or the store; stop them before the pool goes away.
   hostSampler?.stop()
   imageBuildQueueSampler.stop()
+  retentionSweeper.stop()
   jobSweeper.stop()
   advisories.stop()
   await metricsRunner.stop()

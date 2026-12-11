@@ -68,7 +68,10 @@ try {
       `browserRunTokens=${report.browserRunTokensScrubbed} ` +
       `publications=${report.publicationsDeleted} audit=${report.auditEventsDeleted}` +
       ` trafficMinute=${report.trafficMinuteDeleted} trafficDay=${report.trafficDayDeleted}` +
-      (report.publicationsTruncated ? ' (publication budget reached, run again)' : '')
+      (report.publicationsTruncated ? ' (publication budget reached, run again)' : '') +
+      (report.truncated
+        ? ` (retention backlog in: ${report.truncatedTables.join(', ')}; run again to continue)`
+        : '')
   )
   // One sqlite metrics round (rollup + retention + series cleanup). It may
   // overlap a running plane: WAL plus busy_timeout serialise the writers.
