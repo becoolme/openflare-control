@@ -27,7 +27,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm format:check
@@ -116,7 +116,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # The runtime owns the wire contract: fail if the vendored fixtures drifted.
       - run: OPENFLARE_DIR=openflare pnpm run check:openflare-contract
@@ -158,7 +158,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
@@ -202,7 +202,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # The console e2e boots the real plane in-process, and plane imports
       # the control package — it must be built for the console lane to run it.
@@ -240,7 +240,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 22 }
+        with: { node-version: 24 }
       - run: docker compose up -d --build
       - run: node scripts/e2e-docker.mjs
       - if: always()
@@ -262,7 +262,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        with: { node-version: 22 }
+        with: { node-version: 24 }
       - uses: helm/kind-action@v1
         with:
           cluster_name: openflare-e2e
@@ -313,7 +313,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - run: pnpm --filter openflare-plane build
@@ -374,7 +374,7 @@ jobs:
           ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
@@ -442,7 +442,7 @@ jobs:
           ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Install gVisor (runsc) and register it with dockerd
@@ -534,7 +534,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
@@ -629,7 +629,7 @@ jobs:
           ref: ${{ steps.contract.outputs.sha }}
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter openflare-control --filter openflare-app-build build
       - name: Fetch the pinned workerd binary
@@ -710,7 +710,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       # The build-runner image-layout test copies app-build's compiled output.
       - run: pnpm --filter openflare-app-build build

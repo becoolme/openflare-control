@@ -164,6 +164,46 @@ describe('worker deployments publications', () => {
     expect(publicationCalls()).toBe(4)
   })
 
+  it('does not poll terminal publication states', async () => {
+    vi.useFakeTimers()
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({ publications: [{ ...publication, ackStatus: 'REJECTED' }] })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    mountPage()
+    await flush()
+    const publicationCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
+    const before = publicationCalls()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await flush()
+    expect(publicationCalls()).toBe(before)
+    vi.useRealTimers()
+  })
+
+  it('polls pending publication states', async () => {
+    vi.useFakeTimers()
+    consoleApiMock.mockImplementation((path: string) => {
+      if (path.includes('/publications')) {
+        return Promise.resolve({ publications: [{ ...publication, ackStatus: 'PENDING' }] })
+      }
+      return Promise.reject(new Error(`unexpected ${path}`))
+    })
+    detail.value = workerDetail
+    mountPage()
+    await flush()
+    const publicationCalls = () =>
+      consoleApiMock.mock.calls.filter(([path]) => String(path).includes('/publications')).length
+    const before = publicationCalls()
+    await vi.advanceTimersByTimeAsync(2500)
+    await flush()
+    expect(publicationCalls()).toBeGreaterThan(before)
+    vi.useRealTimers()
+  })
+
   it('compares a row against the active version in a dialog, not a detached panel', async () => {
     detail.value = {
       ...workerDetail,

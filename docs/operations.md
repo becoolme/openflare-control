@@ -376,20 +376,25 @@ request is holding a lock for too long.
 The plane keeps several kinds of operator data, each with a deployment-level
 window (set these in the plane's Deployment/env):
 
-| Env                            | Default         | Data                                                                                                                                                                     |
-| ------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `PLANE_LOG_RETENTION_DAYS`     | `7`             | ingested worker logs (fallback request/error source)                                                                                                                     |
-| `PLANE_OPS_RETENTION_DAYS`     | `30`            | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                  |
-| `PLANE_METRICS_RETENTION_DAYS` | `14`            | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}` |
-| `PLANE_ASSET_RETENTION_DAYS`   | `7`             | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                          |
-| `PLANE_PUBLICATION_KEEP`       | `20`            | terminal-acked publications per cell                                                                                                                                     |
-| `PLANE_AUDIT_RETENTION_DAYS`   | `365`           | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                          |
-| `PLANE_TRAFFIC_MINUTE_HOURS`   | `48`            | per-hostname traffic minute buckets; max `720`, `0` keeps them forever                                                                                                   |
-| `PLANE_TRAFFIC_DAY_DAYS`       | `400`           | per-hostname traffic daily rollups; max `3650`, `0` keeps them forever                                                                                                   |
-| `PLANE_RETENTION_SWEEP_MS`     | `21600000` (6h) | background sweep interval; `0` disables it                                                                                                                               |
+| Env                            | Default        | Data                                                                                                                                                                                                                                                                                              |
+| ------------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PLANE_LOG_RETENTION_DAYS`     | `7`            | ingested worker logs (fallback request/error source)                                                                                                                                                                                                                                              |
+| `PLANE_OPS_RETENTION_DAYS`     | `30`           | terminal D1/cell ops — the source of op stats; unexpired `PENDING` is never deleted; expired `PENDING` is reclaimed after a 1-day grace                                                                                                                                                           |
+| `PLANE_METRICS_RETENTION_DAYS` | `14`           | DEPRECATED, ignored (warns at startup). Metrics live in the SQLite store under `PLANE_METRICS_DIR`; tune `PLANE_METRICS_<BUCKET>_{RAW_HOURS,5M_DAYS,1H_DAYS,MAX_SERIES}`                                                                                                                          |
+| `PLANE_ASSET_RETENTION_DAYS`   | `7`            | asset manifests/objects not referenced by a retained version or publication (referenced ones are never deleted)                                                                                                                                                                                   |
+| `PLANE_PUBLICATION_KEEP`       | `20`           | terminal-acked publications per cell                                                                                                                                                                                                                                                              |
+| `PLANE_AUDIT_RETENTION_DAYS`   | `365`          | audit log events (`plane_audit_events`, see [security/audit-log.md](security/audit-log.md)); max `3650`, `0` keeps them forever                                                                                                                                                                   |
+| `PLANE_TRAFFIC_MINUTE_HOURS`   | `48`           | per-hostname traffic minute buckets; max `720`, `0` keeps them forever                                                                                                                                                                                                                            |
+| `PLANE_TRAFFIC_DAY_DAYS`       | `400`          | per-hostname traffic daily rollups; max `3650`, `0` keeps them forever                                                                                                                                                                                                                            |
+| `PLANE_RETENTION_SWEEP_MS`     | `3600000` (1h) | background sweep interval; `0` disables it. One pass also runs shortly after boot (30s warmup), so a frequently restarted plane still prunes and rolls up traffic days                                                                                                                            |
+| `PLANE_RETENTION_BUDGET_MS`    | `30000`        | per-table wall-clock budget for one sweep pass (`0` = unbounded, otherwise 1000–600000). Batched deletes continue until no rows qualify or the budget expires; a table that stops on its budget is reported as `truncated` with `truncatedTables` naming the backlog, and the next pass continues |
 
-The plane runs the sweep in-process (unref'd timer). The same policy is
-available from cron, with per-run overrides:
+The plane runs the sweep in-process (unref'd timers): one pass 30s after
+boot, then one per `PLANE_RETENTION_SWEEP_MS`. A pass that stops on a table
+budget logs a `retention sweep` warning naming the backlog tables and
+increments `plane_retention_truncated_total` (by table) in the cell metrics
+bucket, so a table that cannot keep up with ingest is alertable. The same
+policy is available from cron, with per-run overrides:
 
 ```sh
 DATABASE_URL=... pnpm --filter openflare-plane exec tsx src/maintain.ts \

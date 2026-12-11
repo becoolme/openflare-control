@@ -335,6 +335,193 @@ test('unroutable websocket upgrade receives the 503 response bytes, not a bare r
   await router.close()
 })
 
+test('resolveUpstream rotates multiple endpoints and exposes the failover order', () => {
+  const table = tableWith({
+    cells: { rr: ['10.0.0.1:80', '10.0.0.2:80'], local: ['127.0.0.1:1'] },
+    routes: { 'rr.example.com': 'rr' },
+  })
+  const first = resolveUpstream(table, 'rr.example.com', 'local')
+  const second = resolveUpstream(table, 'rr.example.com', 'local')
+  assert.deepEqual(
+    first.endpoints.map((e) => e.host),
+    ['10.0.0.1', '10.0.0.2']
+  )
+  assert.deepEqual(
+    second.endpoints.map((e) => e.host),
+    ['10.0.0.2', '10.0.0.1']
+  )
+})
+
+test('idempotent HTTP requests fail over to the next endpoint on connect errors', async () => {
+  const upstream = await startUpstream()
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({
+      cells: { fo: ['127.0.0.1:1', `127.0.0.1:${upstream.port}`] },
+      routes: { 'failover.example.com': 'fo' },
+    })
+  )
+  const res = await rawGet(router.port, '/', 'failover.example.com')
+  assert.equal(res.status, 200)
+  await router.close()
+})
+
+test('upstream HTTP connections are reused through the shared keep-alive agent', async () => {
+  const remotePorts = []
+  const upstreamServer = http.createServer((req, res) => {
+    remotePorts.push(req.socket.remotePort)
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('ok')
+  })
+  await new Promise((r) => upstreamServer.listen(0, '127.0.0.1', r))
+  upstreamServer.unref()
+  upstreams.push({
+    close: () =>
+      new Promise((r) => {
+        upstreamServer.closeAllConnections?.()
+        upstreamServer.close(() => r())
+      }),
+  })
+  const table = tableWith({
+    cells: { ka: [`127.0.0.1:${upstreamServer.address().port}`] },
+    routes: { 'ka.example.com': 'ka' },
+  })
+  const router = await startRouter(table)
+  assert.equal((await rawGet(router.port, '/', 'ka.example.com')).status, 200)
+  assert.equal((await rawGet(router.port, '/', 'ka.example.com')).status, 200)
+  assert.equal(remotePorts.length, 2)
+  assert.equal(remotePorts[0], remotePorts[1])
+  await router.close()
+})
+
+test('requests with a body are never replayed on failover', async () => {
+  let received = 0
+  const upstream = await startUpstream((req, res) => {
+    received += 1
+    req.resume()
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'text/plain' })
+      res.end('ok')
+    })
+  })
+  upstreams.push(upstream)
+  const router = await startRouter(
+    tableWith({
+      // A cell id of its own: endpoint rotation cursors are kept per cell id,
+      // so the dead endpoint is guaranteed to be tried first.
+      cells: { 'fo-body': ['127.0.0.1:1', `127.0.0.1:${upstream.port}`] },
+      routes: { 'post-failover.example.com': 'fo-body' },
+    })
+  )
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: router.port,
+        path: '/submit',
+        method: 'POST',
+        agent: false,
+        headers: { host: 'post-failover.example.com', 'content-type': 'text/plain' },
+      },
+      (r) => {
+        r.resume()
+        r.on('end', () => resolve(r.statusCode))
+      }
+    )
+    req.on('error', reject)
+    req.end('payload')
+  })
+  assert.equal(status, 502)
+  assert.equal(received, 0)
+  await router.close()
+})
+
+test('an idempotent request retries once when its pooled socket was closed upstream', async () => {
+  // The upstream accepts keep-alive, then kills any connection the moment a
+  // second request arrives on it: exactly what a router sees when a pooled
+  // socket outlived the upstream's keep-alive window.
+  const seen = new Set()
+  let requests = 0
+  const upstreamServer = http.createServer((req, res) => {
+    requests += 1
+    if (seen.has(req.socket)) {
+      req.socket.destroy()
+      return
+    }
+    seen.add(req.socket)
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end('ok')
+  })
+  await new Promise((r) => upstreamServer.listen(0, '127.0.0.1', r))
+  upstreamServer.unref()
+  upstreams.push({
+    close: () =>
+      new Promise((r) => {
+        upstreamServer.closeAllConnections?.()
+        upstreamServer.close(() => r())
+      }),
+  })
+  const router = await startRouter(
+    tableWith({
+      cells: { stale: [`127.0.0.1:${upstreamServer.address().port}`] },
+      routes: { 'stale.example.com': 'stale' },
+    })
+  )
+  assert.equal((await rawGet(router.port, '/', 'stale.example.com')).status, 200)
+  const second = await rawGet(router.port, '/', 'stale.example.com')
+  assert.equal(second.status, 200)
+  assert.equal(requests, 3)
+  await router.close()
+})
+
+function rawUpgrade(port, host) {
+  return new Promise((resolve, reject) => {
+    const socket = net.connect({ host: '127.0.0.1', port }, () => {
+      socket.write(
+        `GET /ws HTTP/1.1\r\nhost: ${host}\r\nconnection: upgrade\r\nupgrade: websocket\r\nsec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==\r\nsec-websocket-version: 13\r\n\r\n`
+      )
+    })
+    let buffer = Buffer.alloc(0)
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk])
+      if (buffer.includes('\r\n\r\n')) {
+        socket.destroy()
+        resolve(buffer.toString('latin1'))
+      }
+    })
+    socket.on('close', () => resolve(buffer.toString('latin1')))
+    socket.on('error', reject)
+    setTimeout(() => reject(new Error('upgrade timeout')), 5000)
+  })
+}
+
+test('websocket upgrades fail over to the next endpoint before connecting', async () => {
+  const wsUpstream = net.createServer((socket) => {
+    socket.once('data', () =>
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: upgrade\r\n\r\n'
+      )
+    )
+  })
+  await new Promise((r) => wsUpstream.listen(0, '127.0.0.1', r))
+  wsUpstream.unref()
+  upstreams.push({ close: () => new Promise((r) => wsUpstream.close(() => r())) })
+  const router = await startRouter(
+    tableWith({
+      cells: {
+        wsfo: ['127.0.0.1:1', `127.0.0.1:${wsUpstream.address().port}`],
+        wsdead: ['127.0.0.1:1'],
+      },
+      routes: { 'wsfo.example.com': 'wsfo', 'wsdead.example.com': 'wsdead' },
+    })
+  )
+  assert.match(await rawUpgrade(router.port, 'wsfo.example.com'), /^HTTP\/1\.1 101 /)
+  const dead = await rawUpgrade(router.port, 'wsdead.example.com')
+  assert.match(dead, /^HTTP\/1\.1 502 Bad Gateway/)
+  assert.match(dead, /upstream websocket unreachable/)
+  await router.close()
+})
+
 const PREVIEW_TOKEN = 'preview-token-abc'
 const PREVIEW_SHA = createHash('sha256').update(PREVIEW_TOKEN).digest('hex')
 

@@ -1047,6 +1047,11 @@ export interface EnqueueContainerBuildOutcome {
   replayed: boolean
 }
 
+export interface EnqueueContainerBuildTransactionResult {
+  outcome: EnqueueContainerBuildOutcome
+  supersededTerminals: ImageBuildTerminalMetricInput[]
+}
+
 /**
  * Insert the container row, its volumes/secrets and its hostnames for a
  * create-from-upload. Runs inside the enqueue transaction so a rejected
@@ -1137,11 +1142,12 @@ async function insertContainerForBuild(
  * non-terminal, and the enqueue audit event — all atomic. Enqueueing never
  * moves `active_deployment_id`; the previous deployment keeps serving.
  */
-export async function enqueueContainerBuild(
+export async function enqueueContainerBuildWithClient(
   deps: AdminDeps,
   c: Context,
-  input: EnqueueContainerBuildInput
-): Promise<EnqueueContainerBuildOutcome> {
+  input: EnqueueContainerBuildInput,
+  client: PoolClient
+): Promise<EnqueueContainerBuildTransactionResult> {
   const strategyPreference: AppBuildStrategyPreference = input.strategyPreference ?? 'auto'
   if (
     strategyPreference !== 'auto' &&
@@ -1164,216 +1170,215 @@ export async function enqueueContainerBuild(
     )
   }
   const { team, cell, name } = input
-  const client = await deps.pool.connect()
-  try {
-    await client.query('begin')
-    // Create and deploy share this transaction. A create resolves its project
-    // and environment first, using the same lock order as the image path.
-    if (input.create) {
-      await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
-        projectLockKey(team),
-      ])
-    }
-    await containerLock(team, cell, name)(client)
-    await assertCapability(client, cell)
-    if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
-    const row = await loadContainer(client, team, cell, name, true)
-    const containerId = s(row.container_id)
+  // Create and deploy share this transaction. A create resolves its project
+  // and environment first, using the same lock order as the image path.
+  if (input.create) {
+    await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
+      projectLockKey(team),
+    ])
+  }
+  await containerLock(team, cell, name)(client)
+  await assertCapability(client, cell)
+  if (input.create) await insertContainerForBuild(client, deps, team, cell, name, input.create)
+  const row = await loadContainer(client, team, cell, name, true)
+  const containerId = s(row.container_id)
 
-    if (!CONTAINER_UPLOAD_ID_SHAPE.test(input.uploadId)) {
-      throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
-    }
-    const uploadRows = await client.query(
-      `select upload_id, sha256, bytes, storage_key, status, expires_at
+  if (!CONTAINER_UPLOAD_ID_SHAPE.test(input.uploadId)) {
+    throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
+  }
+  const uploadRows = await client.query(
+    `select upload_id, sha256, bytes, storage_key, status, expires_at
          from plane_container_uploads
         where upload_id=$1 and team_id=$2 and cell_id=$3 and container_name=$4
         for update`,
-      [input.uploadId, team, cell, name]
-    )
-    const upload = uploadRows.rows[0] as Row | undefined
-    if (!upload) {
-      throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
-    }
-    if (
-      s(upload.status) === 'EXPIRED' ||
-      new Date(String(upload.expires_at)).getTime() <= Date.now()
-    ) {
-      throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
-    }
+    [input.uploadId, team, cell, name]
+  )
+  const upload = uploadRows.rows[0] as Row | undefined
+  if (!upload) {
+    throw new OfControlError(404, 'Build context upload not found', 'OF_BUILD_CONTEXT_NOT_FOUND')
+  }
+  if (
+    s(upload.status) === 'EXPIRED' ||
+    new Date(String(upload.expires_at)).getTime() <= Date.now()
+  ) {
+    throw new OfControlError(410, 'Build context upload has expired', 'OF_BUILD_CONTEXT_EXPIRED')
+  }
 
-    // A public build argument may never reuse a sealed build-secret name:
-    // build arguments are visible in image metadata (image build pipeline
-    // §6, §9.2). Refuse before superseding or inserting anything, so a
-    // rejected enqueue leaves the queue and active deployment untouched.
-    const buildArgNames = Object.keys(input.buildArgs)
-    if (buildArgNames.length > 0) {
-      const secretNames = secretBuildVariableNames(
-        readBuildEnvironment(
-          deps.secrets,
-          row.build_environment == null ? null : s(row.build_environment)
-        )
+  // A public build argument may never reuse a sealed build-secret name:
+  // build arguments are visible in image metadata (image build pipeline
+  // §6, §9.2). Refuse before superseding or inserting anything, so a
+  // rejected enqueue leaves the queue and active deployment untouched.
+  const buildArgNames = Object.keys(input.buildArgs)
+  if (buildArgNames.length > 0) {
+    const secretNames = secretBuildVariableNames(
+      readBuildEnvironment(
+        deps.secrets,
+        row.build_environment == null ? null : s(row.build_environment)
       )
-      const colliding = buildArgNames.find((argName) => secretNames.has(argName))
-      if (colliding) {
-        throw new OfControlError(
-          400,
-          `Build argument ${colliding} collides with a sealed build secret`,
-          'OF_BUILD_ARG_SECRET_COLLISION'
-        )
-      }
+    )
+    const colliding = buildArgNames.find((argName) => secretNames.has(argName))
+    if (colliding) {
+      throw new OfControlError(
+        400,
+        `Build argument ${colliding} collides with a sealed build secret`,
+        'OF_BUILD_ARG_SECRET_COLLISION'
+      )
     }
+  }
 
-    if (input.sourceKind === 'github' && input.sourceCommit) {
-      const existing = await client.query(
-        `select b.*
+  if (input.sourceKind === 'github' && input.sourceCommit) {
+    const existing = await client.query(
+      `select b.*
            from plane_image_builds b
           where b.container_id=$1 and b.source_kind='github'
             and b.source_ref=$2 and b.source_commit=$3
             and b.status in ('QUEUED','PREPARING','BUILDING','PUSHING')
           order by b.created_at desc, b.build_id desc
           limit 1`,
-        [containerId, s(upload.sha256), input.sourceCommit]
+      [containerId, s(upload.sha256), input.sourceCommit]
+    )
+    const existingBuild = existing.rows[0] as Row | undefined
+    if (existingBuild) {
+      const deploymentRows = await client.query(
+        'select * from plane_container_deployments where deployment_id=$1',
+        [s(existingBuild.deployment_id)]
       )
-      const existingBuild = existing.rows[0] as Row | undefined
-      if (existingBuild) {
-        const deploymentRows = await client.query(
-          'select * from plane_container_deployments where deployment_id=$1',
-          [s(existingBuild.deployment_id)]
-        )
-        await client.query('commit')
-        return {
+      return {
+        outcome: {
           deployment: deploymentRows.rows[0] as Row,
           build: existingBuild,
           upload,
           replayed: true,
-        }
+        },
+        supersededTerminals: [],
       }
     }
+  }
 
-    // Quota admission is per team, not per app: serialize it so two
-    // concurrent enqueues cannot both observe the last free slot. Supersede
-    // first so a replacement for the same app never consumes an extra slot.
-    await lockTeamBuildQuota(client, team)
-    const superseded = await client.query(
-      `update plane_image_builds
+  // Quota admission is per team, not per app: serialize it so two
+  // concurrent enqueues cannot both observe the last free slot. Supersede
+  // first so a replacement for the same app never consumes an extra slot.
+  await lockTeamBuildQuota(client, team)
+  const superseded = await client.query(
+    `update plane_image_builds
           set status='SUPERSEDED', finished_at=now(), updated_at=now()
         where container_id=$1 and status='QUEUED'
         returning build_id, deployment_id, cell_id, strategy, created_at, claimed_at`,
-      [containerId]
-    )
-    // Collected now, emitted after commit: a quota refusal below rolls the
-    // supersede back with the rest of the transaction.
-    const supersededTerminals: ImageBuildTerminalMetricInput[] = superseded.rows.map((build) => ({
-      cellId: s(build.cell_id),
-      strategy: s(build.strategy),
-      state: 'SUPERSEDED',
-      createdAtMs: new Date(String(build.created_at)).getTime(),
-      claimedAtMs: build.claimed_at == null ? null : new Date(String(build.claimed_at)).getTime(),
-    }))
-    const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
-    const runningSuperseded = await client.query(
-      `select build_id, deployment_id, status
+    [containerId]
+  )
+  // Collected now, emitted after commit: a quota refusal below rolls the
+  // supersede back with the rest of the transaction.
+  const supersededTerminals: ImageBuildTerminalMetricInput[] = superseded.rows.map((build) => ({
+    cellId: s(build.cell_id),
+    strategy: s(build.strategy),
+    state: 'SUPERSEDED',
+    createdAtMs: new Date(String(build.created_at)).getTime(),
+    claimedAtMs: build.claimed_at == null ? null : new Date(String(build.claimed_at)).getTime(),
+  }))
+  const supersededDeploymentIds = superseded.rows.map((build) => s(build.deployment_id))
+  const runningSuperseded = await client.query(
+    `select build_id, deployment_id, status
          from plane_image_builds
         where container_id=$1 and status in ('PREPARING','BUILDING','PUSHING')
         order by created_at, build_id`,
-      [containerId]
-    )
-    if (supersededDeploymentIds.length > 0) {
-      await client.query(
-        `update plane_container_deployments
+    [containerId]
+  )
+  if (supersededDeploymentIds.length > 0) {
+    await client.query(
+      `update plane_container_deployments
             set status='SUPERSEDED', finished_at=coalesce(finished_at, now()),
                 spec=coalesce(spec, $2::jsonb)
           where deployment_id = any($1::text[]) and status='BUILDING'`,
-        [supersededDeploymentIds, row.spec == null ? null : JSON.stringify(row.spec)]
-      )
-    }
-    await assertBuildEnqueueQuota(client, team, estimateBuildMinutes(Number(upload.bytes)))
+      [supersededDeploymentIds, row.spec == null ? null : JSON.stringify(row.spec)]
+    )
+  }
+  await assertBuildEnqueueQuota(client, team, estimateBuildMinutes(Number(upload.bytes)))
 
-    // A container with no active deployment still needs a spec that the
-    // first successful build can activate. Create carries the validated
-    // create spec; a retry after a failed first build reuses the spec the
-    // previous pending deployment reserved (pipeline §4.4, §9.3).
-    let pendingSpec: string | null = null
-    if (row.active_deployment_id == null) {
-      if (input.create) pendingSpec = JSON.stringify(input.create.spec)
-      else {
-        const [prior] = await rows(
-          client,
-          `select spec from plane_container_deployments
+  // A container with no active deployment still needs a spec that the
+  // first successful build can activate. Create carries the validated
+  // create spec; a retry after a failed first build reuses the spec the
+  // previous pending deployment reserved (pipeline §4.4, §9.3).
+  let pendingSpec: string | null = null
+  if (row.active_deployment_id == null) {
+    if (input.create) pendingSpec = JSON.stringify(input.create.spec)
+    else {
+      const [prior] = await rows(
+        client,
+        `select spec from plane_container_deployments
             where container_id=$1 and spec is not null
             order by created_at desc, deployment_id desc
             limit 1`,
-          [containerId]
-        )
-        pendingSpec = prior?.spec == null ? null : JSON.stringify(prior.spec)
-      }
+        [containerId]
+      )
+      pendingSpec = prior?.spec == null ? null : JSON.stringify(prior.spec)
     }
+  }
 
-    const deploymentId = newDeploymentId()
-    const buildId = newBuildId()
-    await client.query(
-      `insert into plane_container_deployments
+  const deploymentId = newDeploymentId()
+  const buildId = newBuildId()
+  await client.query(
+    `insert into plane_container_deployments
          (deployment_id, container_id, spec, cause, created_by, status, source, source_ref, source_commit)
        values ($1,$2,$3::jsonb,'DEPLOY',$4,'BUILDING',$5,$6,$7)`,
-      [
-        deploymentId,
-        containerId,
-        pendingSpec,
-        input.createdBy,
-        input.sourceKind,
-        s(upload.sha256),
-        input.sourceCommit,
-      ]
-    )
-    const buildRows = await client.query(
-      `insert into plane_image_builds
+    [
+      deploymentId,
+      containerId,
+      pendingSpec,
+      input.createdBy,
+      input.sourceKind,
+      s(upload.sha256),
+      input.sourceCommit,
+    ]
+  )
+  const buildRows = await client.query(
+    `insert into plane_image_builds
          (build_id, team_id, cell_id, container_id, deployment_id,
           strategy, strategy_version, strategy_preference, framework, build_overrides,
           dockerfile_path, target, build_args,
           source_kind, source_ref, source_commit, source_bytes, cache_policy, status)
        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,'QUEUED')
        returning *`,
-      [
-        buildId,
-        team,
-        cell,
-        containerId,
-        deploymentId,
-        strategyPreference,
-        strategyVersion,
-        strategyPreference,
-        overrides.framework ?? null,
-        JSON.stringify(overrides),
-        input.dockerfile,
-        input.target,
-        JSON.stringify(input.buildArgs),
-        input.sourceKind,
-        s(upload.sha256),
-        input.sourceCommit,
-        Number(upload.bytes),
-        JSON.stringify(DEFAULT_IMAGE_BUILD_CACHE_POLICY),
-      ]
-    )
-    const deploymentRows = await client.query(
-      `update plane_container_deployments
+    [
+      buildId,
+      team,
+      cell,
+      containerId,
+      deploymentId,
+      strategyPreference,
+      strategyVersion,
+      strategyPreference,
+      overrides.framework ?? null,
+      JSON.stringify(overrides),
+      input.dockerfile,
+      input.target,
+      JSON.stringify(input.buildArgs),
+      input.sourceKind,
+      s(upload.sha256),
+      input.sourceCommit,
+      Number(upload.bytes),
+      JSON.stringify(DEFAULT_IMAGE_BUILD_CACHE_POLICY),
+    ]
+  )
+  const deploymentRows = await client.query(
+    `update plane_container_deployments
           set build_id=$2
         where deployment_id=$1
         returning *`,
-      [deploymentId, buildId]
-    )
-    for (const running of runningSuperseded.rows as Row[]) {
-      await insertBuildEvent(client, s(running.build_id), {
-        state: s(running.status),
-        step: 'supersede',
-        message: 'newer build enqueued; runner is requested to abort this build',
-        metadata: {
-          supersededByBuildId: buildId,
-          supersededByDeploymentId: deploymentId,
-        },
-      })
-    }
-    const uploadRowsUpdated = await client.query(
-      `update plane_container_uploads
+    [deploymentId, buildId]
+  )
+  for (const running of runningSuperseded.rows as Row[]) {
+    await insertBuildEvent(client, s(running.build_id), {
+      state: s(running.status),
+      step: 'supersede',
+      message: 'newer build enqueued; runner is requested to abort this build',
+      metadata: {
+        supersededByBuildId: buildId,
+        supersededByDeploymentId: deploymentId,
+      },
+    })
+  }
+  const uploadRowsUpdated = await client.query(
+    `update plane_container_uploads
           set used_at=now(),
               expires_at=greatest(
                 expires_at,
@@ -1381,79 +1386,92 @@ export async function enqueueContainerBuild(
               )
         where upload_id=$1
         returning upload_id, sha256, bytes, expires_at`,
-      [input.uploadId, CONTAINER_UPLOAD_BUILD_GRACE_MS]
-    )
+    [input.uploadId, CONTAINER_UPLOAD_BUILD_GRACE_MS]
+  )
+  await writeAudit(client, c, {
+    teamId: team,
+    action: 'container.build.enqueue',
+    targetKind: 'container.build',
+    targetId: buildId,
+    ...(input.auditActor ? { actor: input.auditActor } : {}),
+    detail: {
+      containerId,
+      containerName: name,
+      deploymentId,
+      buildId,
+      uploadId: input.uploadId,
+      sha256: s(upload.sha256),
+      bytes: Number(upload.bytes),
+      strategy: strategyPreference,
+      strategyVersion,
+      strategyPreference,
+      // Override values (commands included) are never audited; only which
+      // fields were set.
+      ...(overrides.framework ? { framework: overrides.framework } : {}),
+      overrideFields: Object.keys(overrides),
+      dockerfilePath: input.dockerfile,
+      target: input.target,
+      buildArgCount: Object.keys(input.buildArgs).length,
+      supersededBuildIds: superseded.rows.map((build) => s(build.build_id)),
+      supersedeRequestedBuildIds: runningSuperseded.rows.map((build) => s(build.build_id)),
+      ...(input.sourceKind === 'github'
+        ? { sourceKind: 'github', commitSha: input.sourceCommit }
+        : {}),
+    },
+  })
+  if (input.create) {
     await writeAudit(client, c, {
       teamId: team,
-      action: 'container.build.enqueue',
-      targetKind: 'container.build',
-      targetId: buildId,
-      ...(input.auditActor ? { actor: input.auditActor } : {}),
+      action: 'container.create',
+      targetKind: 'container',
+      targetId: containerId,
       detail: {
-        containerId,
-        containerName: name,
+        name,
+        project: input.create.project,
+        environment: input.create.environment,
         deploymentId,
         buildId,
+        source: 'upload',
         uploadId: input.uploadId,
-        sha256: s(upload.sha256),
-        bytes: Number(upload.bytes),
-        strategy: strategyPreference,
-        strategyVersion,
-        strategyPreference,
-        // Override values (commands included) are never audited; only which
-        // fields were set.
-        ...(overrides.framework ? { framework: overrides.framework } : {}),
-        overrideFields: Object.keys(overrides),
-        dockerfilePath: input.dockerfile,
-        target: input.target,
-        buildArgCount: Object.keys(input.buildArgs).length,
-        supersededBuildIds: superseded.rows.map((build) => s(build.build_id)),
-        supersedeRequestedBuildIds: runningSuperseded.rows.map((build) => s(build.build_id)),
-        ...(input.sourceKind === 'github'
-          ? { sourceKind: 'github', commitSha: input.sourceCommit }
+        sourceRef: s(upload.sha256),
+        ...(input.create.template
+          ? {
+              template: {
+                id: input.create.template.templateId,
+                major: input.create.template.major,
+              },
+            }
           : {}),
+        secrets: input.create.secrets.map((secret) => secret.name),
+        domains: [
+          ...(input.create.managed ? [input.create.managed.hostname] : []),
+          ...input.create.domains.map((domain) => domain.hostname),
+        ],
       },
     })
-    if (input.create) {
-      await writeAudit(client, c, {
-        teamId: team,
-        action: 'container.create',
-        targetKind: 'container',
-        targetId: containerId,
-        detail: {
-          name,
-          project: input.create.project,
-          environment: input.create.environment,
-          deploymentId,
-          buildId,
-          source: 'upload',
-          uploadId: input.uploadId,
-          sourceRef: s(upload.sha256),
-          ...(input.create.template
-            ? {
-                template: {
-                  id: input.create.template.templateId,
-                  major: input.create.template.major,
-                },
-              }
-            : {}),
-          secrets: input.create.secrets.map((secret) => secret.name),
-          domains: [
-            ...(input.create.managed ? [input.create.managed.hostname] : []),
-            ...input.create.domains.map((domain) => domain.hostname),
-          ],
-        },
-      })
-    }
-    const outcome: EnqueueContainerBuildOutcome = {
-      deployment: deploymentRows.rows[0] as Row,
-      build: buildRows.rows[0] as Row,
-      upload: uploadRowsUpdated.rows[0] as Row,
-      replayed: false,
-    }
+  }
+  const outcome: EnqueueContainerBuildOutcome = {
+    deployment: deploymentRows.rows[0] as Row,
+    build: buildRows.rows[0] as Row,
+    upload: uploadRowsUpdated.rows[0] as Row,
+    replayed: false,
+  }
+  return { outcome, supersededTerminals }
+}
+
+/** Owns the enqueue transaction for ordinary operator and create uploads. */
+export async function enqueueContainerBuild(
+  deps: AdminDeps,
+  c: Context,
+  input: EnqueueContainerBuildInput
+): Promise<EnqueueContainerBuildOutcome> {
+  const client = await deps.pool.connect()
+  try {
+    await client.query('begin')
+    const result = await enqueueContainerBuildWithClient(deps, c, input, client)
     await client.query('commit')
-    emitImageBuildTerminals(deps.metrics, supersededTerminals)
-    return outcome
+    emitImageBuildTerminals(deps.metrics, result.supersededTerminals)
+    return result.outcome
   } catch (error) {
     await client.query('rollback').catch(() => undefined)
     throw error

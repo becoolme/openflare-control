@@ -32,6 +32,8 @@ declare module 'node:fs' {
     [Symbol.asyncIterator](): AsyncIterator<Buffer>
   }
   export function createReadStream(path: string, options?: { highWaterMark?: number }): ReadStream
+  export type WriteStream = object
+  export function createWriteStream(path: string, options?: { mode?: number }): WriteStream
 }
 
 declare module 'node:fs/promises' {
@@ -79,6 +81,9 @@ declare module 'node:fs/promises' {
 }
 
 declare module 'node:stream' {
+  export class Readable {
+    static toWeb(stream: unknown): ReadableStream<Uint8Array>
+  }
   export class Writable {
     constructor(options?: {
       write?: (

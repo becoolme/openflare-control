@@ -130,6 +130,7 @@ maybe('container git build contexts e2e', () => {
       target?: ReturnType<typeof createApp>
       auth?: string
       contentType?: string
+      jobId?: string
     } = {}
   ): Promise<any> {
     const res = await (options.target ?? app).request(
@@ -140,6 +141,7 @@ maybe('container git build contexts e2e', () => {
           authorization: options.auth ?? `Bearer ${RUNNER_TOKEN}`,
           'content-type': options.contentType ?? 'application/gzip',
           'x-git-runner-id': RUNNER_ID,
+          ...(options.jobId ? { 'x-git-deployment-id': options.jobId } : {}),
         },
         body: body as BodyInit,
       }
@@ -173,6 +175,62 @@ maybe('container git build contexts e2e', () => {
     return res.body.data
   }
 
+  async function seedSourceJob(
+    name: string,
+    commit: string,
+    options: {
+      dockerfile?: string
+      target?: string | null
+      buildArgs?: Record<string, string>
+    } = {}
+  ): Promise<string> {
+    const containerRows = await pool.query(
+      'select container_id from plane_containers where team_id=$1 and cluster_id=$2 and name=$3',
+      [team, cell, name]
+    )
+    const containerId = String(containerRows.rows[0]?.container_id ?? '')
+    expect(containerId).not.toBe('')
+    const jobId = `gd${randomBytes(12).toString('hex')}`
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, delivery_id, team_id, cell_id, target_type,
+          installation_id, container_id, container_name, repo_owner, repo_name, branch, ref, commit_sha,
+          commit_message, commit_author_login, root_directory,
+          strategy_preference, dockerfile_path, build_target, build_args, build_overrides,
+          status, runner_id, claimed_at, heartbeat_at, lease_expires_at, attempt_count,
+          provider, metadata)
+       values ($1,$2,$3,$4,'app','42424242',$5,$6,'acme','app-repo','main','refs/heads/main',$7,
+               'feat: test commit','octocat','.',
+               'dockerfile',$8,$9,$10::jsonb,'{}'::jsonb,
+               'UPLOADING',$11,now(),now(),now()+interval '15 minutes',1,
+               'github','{}'::jsonb)`,
+      [
+        jobId,
+        `delivery-${jobId}`,
+        team,
+        cell,
+        containerId,
+        name,
+        commit,
+        options.dockerfile ?? 'Dockerfile',
+        options.target ?? null,
+        JSON.stringify(options.buildArgs ?? {}),
+        RUNNER_ID,
+      ]
+    )
+    return jobId
+  }
+
+  async function resetSourceJob(jobId: string, status: 'PACKING' | 'UPLOADING' = 'UPLOADING') {
+    await pool.query(
+      `update plane_git_deployments
+          set status=$2, runner_id=$3, lease_expires_at=now()+interval '15 minutes',
+              finished_at=null, error_code=null, error_message=null
+        where deployment_id=$1`,
+      [jobId, status, RUNNER_ID]
+    )
+  }
+
   beforeAll(async () => {
     pool = new Pool({ connectionString: url })
     await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'))
@@ -189,6 +247,13 @@ maybe('container git build contexts e2e', () => {
     ]) {
       expect((await call(app, 'POST', '/api/v1/teams', { teamId: id, name })).status).toBe(201)
     }
+
+    await pool.query(
+      `insert into plane_github_installations
+         (installation_id, app_id, account_login, account_type, private_key_secret_ref, webhook_secret_ref)
+       values ('42424242','123456','acme','Organization','env-file:GITHUB_APP_PRIVATE_KEY_FILE','env-file:GITHUB_WEBHOOK_SECRET_FILE')
+       on conflict (installation_id) do nothing`
+    )
   })
 
   afterAll(async () => {
@@ -196,6 +261,9 @@ maybe('container git build contexts e2e', () => {
   })
 
   it('stores a git-packed context under the runner token only, with digest replay', async () => {
+    await createContainer('web')
+    const uploadJob = await seedSourceJob('web', COMMIT)
+    await resetSourceJob(uploadJob, 'PACKING')
     const body = tarGz({ Dockerfile: 'FROM scratch\n', 'src/index.ts': 'export const v = 1\n' })
     const sha = createHash('sha256').update(body).digest('hex')
 
@@ -207,13 +275,13 @@ maybe('container git build contexts e2e', () => {
     expect(wrongType.status).toBe(400)
     expect(wrongType.body.error.code).toBe('OF_BUILD_CONTEXT_CONTENT_TYPE')
 
-    const stored = await putContext('web', body)
+    const stored = await putContext('web', body, { jobId: uploadJob })
     expect(stored.status).toBe(201)
     expect(stored.body.data).toMatchObject({ sha256: sha, bytes: body.byteLength })
     expect(stored.body.data.uploadId).toMatch(/^upl_[0-9a-f]{24}$/)
     expect(await objectStore.get(stored.body.data.uploadId)).toEqual(new Uint8Array(body))
 
-    const replay = await putContext('web', body)
+    const replay = await putContext('web', body, { jobId: uploadJob })
     expect(replay.status).toBe(201)
     expect(replay.body.data.uploadId).toBe(stored.body.data.uploadId)
 
@@ -234,10 +302,18 @@ maybe('container git build contexts e2e', () => {
     const activeBefore = created.container.activeDeploymentId
     const body = tarGz({ Dockerfile: 'FROM scratch\n' })
     const sha = createHash('sha256').update(body).digest('hex')
-    const stored = await putContext(name, body)
+    const jobId = await seedSourceJob(name, COMMIT, {
+      dockerfile: 'docker/Dockerfile.web',
+      target: 'production',
+      buildArgs: { NODE_ENV: 'production' },
+    })
+    await resetSourceJob(jobId, 'PACKING')
+    const stored = await putContext(name, body, { jobId })
     expect(stored.status).toBe(201)
+    await resetSourceJob(jobId, 'UPLOADING')
 
     const result = await handoff(name, {
+      jobId,
       teamId: team,
       cellId: cell,
       name,
@@ -251,10 +327,10 @@ maybe('container git build contexts e2e', () => {
     expect(result.status).toBe(202)
     expect(result.body.data).toMatchObject({
       status: 'QUEUED',
-      // The handoff sent no strategy: queued for runner resolution (`auto`).
-      strategy: 'auto',
-      strategyVersion: 'auto-v1',
-      strategyPreference: 'auto',
+      // The immutable source-job snapshot selects the phase-1 Dockerfile strategy.
+      strategy: 'dockerfile',
+      strategyVersion: 'dockerfile-v1',
+      strategyPreference: 'dockerfile',
       framework: null,
       templateId: null,
       detection: null,
@@ -330,9 +406,13 @@ maybe('container git build contexts e2e', () => {
   it('replays the same handoff and supersedes a queued github build on a newer commit', async () => {
     const name = 'git-supersede'
     await createContainer(name)
+    const firstJob = await seedSourceJob(name, COMMIT)
+    await resetSourceJob(firstJob, 'PACKING')
     const body = tarGz({ Dockerfile: 'FROM scratch\n' })
-    const stored = await putContext(name, body)
+    const stored = await putContext(name, body, { jobId: firstJob })
+    await resetSourceJob(firstJob, 'UPLOADING')
     const payload = {
+      jobId: firstJob,
       teamId: team,
       cellId: cell,
       name,
@@ -351,7 +431,8 @@ maybe('container git build contexts e2e', () => {
       replayed: true,
     })
 
-    const second = await handoff(name, { ...payload, commitSha: COMMIT_2 })
+    const secondJob = await seedSourceJob(name, COMMIT_2)
+    const second = await handoff(name, { ...payload, jobId: secondJob, commitSha: COMMIT_2 })
     expect(second.status).toBe(202)
     expect(second.body.data.buildId).not.toBe(first.body.data.buildId)
     expect(second.body.data.sourceCommit).toBe(COMMIT_2)
@@ -375,9 +456,13 @@ maybe('container git build contexts e2e', () => {
   it('refuses unknown, cross-team, expired, malformed-commit and disabled handoffs', async () => {
     const name = 'git-refusals'
     await createContainer(name)
+    const refusalJob = await seedSourceJob(name, COMMIT)
+    await resetSourceJob(refusalJob, 'PACKING')
     const body = tarGz({ Dockerfile: 'FROM scratch\n' })
-    const stored = await putContext(name, body)
+    const stored = await putContext(name, body, { jobId: refusalJob })
+    await resetSourceJob(refusalJob, 'UPLOADING')
     const base = {
+      jobId: refusalJob,
       teamId: team,
       cellId: cell,
       name,
@@ -394,7 +479,7 @@ maybe('container git build contexts e2e', () => {
     // the upload-deploy path: a foreign team sees no container at all.
     const crossTeam = await handoff(name, { ...base, teamId: otherTeam })
     expect(crossTeam.status).toBe(404)
-    expect(crossTeam.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+    expect(crossTeam.body.error.code).toBe('OF_GIT_DEPLOYMENT_NOT_FOUND')
 
     for (const commitSha of ['0123', COMMIT.toUpperCase(), 'g'.repeat(40)]) {
       const malformed = await handoff(name, { ...base, commitSha })
@@ -402,7 +487,7 @@ maybe('container git build contexts e2e', () => {
     }
 
     const badDockerfile = await handoff(name, { ...base, dockerfile: '../escape' })
-    expect(badDockerfile.status).toBe(400)
+    expect(badDockerfile.status).toBe(409)
 
     await pool.query(
       "update plane_container_uploads set expires_at=now()-interval '1 second' where upload_id=$1",
@@ -434,8 +519,14 @@ maybe('container git build contexts e2e', () => {
   it('applies team build quotas to github handoffs but still replays an admitted build', async () => {
     const name = 'git-quota'
     await createContainer(name)
-    const stored = await putContext(name, tarGz({ Dockerfile: 'FROM scratch\n' }))
+    const quotaJob = await seedSourceJob(name, COMMIT)
+    await resetSourceJob(quotaJob, 'PACKING')
+    const stored = await putContext(name, tarGz({ Dockerfile: 'FROM scratch\n' }), {
+      jobId: quotaJob,
+    })
+    await resetSourceJob(quotaJob, 'UPLOADING')
     const base = {
+      jobId: quotaJob,
       teamId: team,
       cellId: cell,
       name,
@@ -464,7 +555,8 @@ maybe('container git build contexts e2e', () => {
 
       // A newer commit is new work and goes through quota admission, so the
       // queued build is not superseded when the team is over quota.
-      const refused = await handoff(name, { ...base, commitSha: COMMIT_2 })
+      const quotaJob2 = await seedSourceJob(name, COMMIT_2)
+      const refused = await handoff(name, { ...base, jobId: quotaJob2, commitSha: COMMIT_2 })
       expect(refused.status).toBe(429)
       expect(refused.body.error.code).toBe('OF_BUILD_QUOTA_EXCEEDED')
       const queued = await pool.query('select status from plane_image_builds where build_id=$1', [

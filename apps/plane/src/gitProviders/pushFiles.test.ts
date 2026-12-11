@@ -99,12 +99,13 @@ describe('push changed files from webhook payloads', () => {
     expect(event.changedFiles?.incomplete).toBe(true)
   })
 
-  it('detects the redeploy-all tag without copying the commit message', () => {
+  it('detects the redeploy-all tag and keeps only bounded commit provenance', () => {
     const event = getGitProvider('github').parseWebhookEvent(
       githubSigned(githubPush({ head_commit: { id: sha('b'), message: 'chore: [Redeploy-All]' } }))
     )
     expect(event.redeployAll).toBe(true)
-    expect(JSON.stringify(event)).not.toContain('Redeploy-All')
+    expect(event.commitMessage).toBe('chore: [Redeploy-All]')
+    expect(event.metadata).toEqual({})
   })
 
   it('treats a commit list without file arrays as unknown, not empty', () => {

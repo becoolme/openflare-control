@@ -22,7 +22,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with: { version: 9.15.3 }
       - uses: actions/setup-node@v7
-        with: { node-version: 22, cache: pnpm }
+        with: { node-version: 24, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - name: Check template image manifests
         shell: bash
