@@ -723,6 +723,7 @@ async function createAppPreviewResources(
       deps.reservedWorkerLabels
     )
   } catch (error) {
+    // ignore: an invalid hostname is the operator's input; it becomes the preview's BLOCKED reason
     return blocked(`Invalid preview hostname: ${(error as Error).message}`)
   }
 
@@ -769,6 +770,7 @@ async function createAppPreviewResources(
       secrets.map((entry) => entry.name)
     )
   } catch (error) {
+    // ignore: a spec the cell would reject becomes the preview's BLOCKED reason
     return blocked(`Invalid preview spec: ${(error as Error).message}`)
   }
 
