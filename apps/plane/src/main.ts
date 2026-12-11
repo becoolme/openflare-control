@@ -436,6 +436,20 @@ if (secretsKey.length < 32) {
   throw new Error('PLANE_SECRETS_KEY must be at least 32 characters')
 }
 const metrics = openMetrics(process.env)
+// Optional Prometheus exporter. Off unless a token is configured; the token
+// must carry real entropy because it is the only gate on a endpoint that can
+// reveal tenant labels.
+const prometheusToken = envSecret('PLANE_PROMETHEUS_TOKEN')
+if (prometheusToken && prometheusToken.length < 32) {
+  throw new Error('PLANE_PROMETHEUS_TOKEN must be at least 32 characters when set')
+}
+const prometheusWindowMs = intEnv(
+  'PLANE_PROMETHEUS_WINDOW_MS',
+  15 * 60_000,
+  60_000,
+  24 * 60 * 60_000
+)
+const prometheusMaxSeries = intEnv('PLANE_PROMETHEUS_MAX_SERIES', 5000, 100, 100_000)
 const tlsProbeSettings = parseTlsProbeConfig()
 const secrets = createSecretsCipher(secretsKey)
 const certificateTakeoverDays = parseCertificateTakeoverDays()
@@ -518,6 +532,15 @@ const certExpiryWarnDays = intEnv(
 const advisories = new AdvisoryService(pool, advisoryConfigFromEnv())
 const app = createApp({
   metrics,
+  ...(prometheusToken
+    ? {
+        prometheus: {
+          token: prometheusToken,
+          windowMs: prometheusWindowMs,
+          maxSeries: prometheusMaxSeries,
+        },
+      }
+    : {}),
   errorExporter,
   // Preserve an explicit empty string as invalid input instead of silently
   // disabling managed ingress; composition-time validation rejects it.
@@ -587,6 +610,11 @@ if (!imageBuilds.enabled) {
 }
 
 console.log(`openflare-plane listening on :${port}`)
+console.log(
+  prometheusToken
+    ? `prometheus: enabled at /metrics (window=${prometheusWindowMs}ms cap=${prometheusMaxSeries})`
+    : 'prometheus: disabled (PLANE_PROMETHEUS_TOKEN unset)'
+)
 console.log(`trustedKeys: keyId=${signing.keyId} publicKey=${signing.publicKey}`)
 console.log(
   `retention: logs=${retention.logRetentionDays}d ops=${retention.opsRetentionDays}d ` +

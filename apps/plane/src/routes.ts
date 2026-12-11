@@ -1,4 +1,5 @@
 import type { MetricsStore } from './metrics/store.js'
+import { createPrometheusApp } from './metrics/prometheusRoute.js'
 import { Hono, type Context } from 'hono'
 import { createHash } from 'node:crypto'
 import { OfControlError, type BundleStore, type OfControlStore } from 'openflare-control'
@@ -37,6 +38,8 @@ export interface AppDeps {
   advisoryLockTimeoutMs?: number
   /** Per-bucket SQLite metrics (cell reports, host and container samples). */
   metrics: MetricsStore
+  /** Optional Prometheus exporter. Absent: /metrics is not registered. */
+  prometheus?: { token: string; windowMs?: number; maxSeries?: number }
   errorExporter?: ErrorExportQueue
   bundleStore: BundleStore
   /** Management API token — required, distinct from every cell token. */
@@ -318,6 +321,14 @@ export function createApp(deps: AppDeps): Hono {
   })
 
   app.get('/healthz', (c) => c.json({ ok: true }))
+
+  // Optional Prometheus exposition. The endpoint is not registered at all
+  // without a token, so a stock installation cannot leak metrics by accident.
+  // Scrape it over loopback or a private network; the bearer token is a
+  // second gate, not a substitute for network placement.
+  if (deps.prometheus) {
+    app.route('/', createPrometheusApp(deps.metrics, deps.prometheus))
+  }
 
   // Fixed-path GitHub webhook ingress. This is deliberately separate from the
   // bearer-authenticated management API; the edge proxy is expected to expose
