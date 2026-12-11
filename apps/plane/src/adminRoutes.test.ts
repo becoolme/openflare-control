@@ -647,6 +647,46 @@ maybe('management API edges', () => {
     expect(
       (await call(app, 'GET', `/api/v1/observability/fields?team=${team}`)).body.data.fields
     ).toContain('cacheStatus')
+    // The invocation listing defaults to the last 24 hours, so a record from
+    // two days ago needs an explicit `since` to appear.
+    const old = await call(
+      app,
+      'POST',
+      `/api/internal/clusters/${cell}/of/logs`,
+      {
+        podId: 'p',
+        bootId: 'b',
+        records: [
+          {
+            seq: 2,
+            workerId: `${team}:${worker}`,
+            tsMs: Date.now() - 48 * 3_600_000,
+            level: 'info',
+            kind: 'k',
+            message: 'old',
+            invocationId: 'inv-old',
+          },
+        ],
+      },
+      json
+    )
+    expect(old.body.data.accepted).toBe(1)
+    const bounded = (await call(app, 'GET', `/api/v1/observability/invocations?team=${team}`)).body
+      .data.invocations as { invocationId: string }[]
+    expect(bounded.map((row) => row.invocationId)).not.toContain('inv-old')
+    const unbounded = (
+      await call(app, 'GET', `/api/v1/observability/invocations?team=${team}&since=0`)
+    ).body.data.invocations as { invocationId: string }[]
+    expect(unbounded.map((row) => row.invocationId)).toContain('inv-old')
+    expect(
+      (
+        await call(
+          app,
+          'GET',
+          `/api/v1/observability/logs/stats?team=${team}&since=1&until=${Date.now()}&interval=1000`
+        )
+      ).status
+    ).toBe(400)
     const [legacyCount] = (
       await pool.query('select count(*)::int as count from plane_logs where cell_id=$1', [cell])
     ).rows
