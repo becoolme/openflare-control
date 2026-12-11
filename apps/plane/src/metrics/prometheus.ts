@@ -98,7 +98,7 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
           const parsed = JSON.parse(labelRow.labels) as Record<string, string>
           for (const key of Object.keys(parsed)) labelKeys.add(key)
         } catch {
-          // A corrupt label row is skipped; it must not fail the scrape.
+          // ignore: a corrupt label row is skipped; it must not fail the scrape.
         }
       }
       let series: Series[]
@@ -112,8 +112,7 @@ export function renderPrometheus(store: MetricsStore, options: PrometheusRenderO
           groupBy: [...labelKeys],
         })
       } catch {
-        // A malformed metric name or a bucket with no readable tier must not
-        // take the whole scrape down.
+        // ignore: a malformed metric name or a bucket with no readable tier must not take the whole scrape down.
         continue
       }
       const name = metricName(bucket, row.metric, row.kind)
