@@ -1388,6 +1388,11 @@ maybe('management API edges', () => {
       g('disk_total_bytes', 2000, { mount: '/' }),
       g('disk_free_bytes', 500, { mount: '/' }),
       g('plane_error_export_overflow_total', 2),
+      g('plane_table_rows', 42, { cell: 'plane', table: 'plane_logs' }),
+      g('plane_table_bytes', 4096, { cell: 'plane', table: 'plane_logs' }),
+      g('plane_job_duration_seconds_sum', 5, { cell: 'plane', job: 'retention' }),
+      g('plane_job_duration_seconds_count', 1, { cell: 'plane', job: 'retention' }),
+      g('plane_job_overlap_total', 1, { cell: 'plane', job: 'retention' }),
     ])
     const path = `/api/v1/metrics/host?node=${node}&from=${ts - 60_000}&to=${ts + 60_000}`
     const ok = await call(app, 'GET', path, undefined, json)
@@ -1403,10 +1408,22 @@ maybe('management API edges', () => {
     expect(latest('mem_used_ratio')).toBeCloseTo(0.6)
     expect(latest('disk_used_ratio')).toBeCloseTo(0.75)
     expect(latest('plane_error_export_overflow_total')).toBeCloseTo(2)
+    expect(latest('plane_table_rows')).toBe(42)
+    expect(latest('plane_table_bytes')).toBe(4096)
+    expect(latest('plane_job_duration_seconds_sum')).toBe(5)
+    expect(latest('plane_job_overlap_total')).toBe(1)
     expect(ok.body.data.series.find((s: any) => s.metric === 'disk_used_ratio').labels).toEqual({
       node,
       mount: '/',
     })
+    expect(ok.body.data.series.find((s: any) => s.metric === 'plane_table_rows').labels).toEqual({
+      cell: 'plane',
+      node,
+      table: 'plane_logs',
+    })
+    expect(
+      ok.body.data.series.find((s: any) => s.metric === 'plane_job_duration_seconds_sum').labels
+    ).toEqual({ cell: 'plane', node, job: 'retention' })
 
     // A team-scoped key is authenticated, then refused.
     const minted = await call(app, 'POST', '/api/v1/api-keys', {
