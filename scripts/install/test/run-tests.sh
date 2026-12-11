@@ -6909,6 +6909,77 @@ EOF
   assert_eq "$expected" "$out" 'compose resolution drifted from the env-file contract'
 }
 
+test_ofctl_compose_resolution_parity_with_updater() {
+  test_begin 'ofctl compose resolution matches the updater resolver for every overlay combination'
+  if ! command_exists node; then
+    test_fail 'node is required for fixture parity tests'
+    return 1
+  fi
+  # The Node side reads the same fixture env file through the updater's own
+  # resolver (apps/updater/lib/dockerCompose.mjs) and prints the same shape
+  # as the Bash side: one argv token per line, then the profiles line.
+  local parity_helper="$TEST_TMP/compose-parity.mjs"
+  cat >"$parity_helper" <<'EOF'
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+
+const [modulePath, repoDir, envFile] = process.argv.slice(2)
+const { composeArgs, composeOverlaysForEnv, composeProfilesForEnv } = await import(
+  pathToFileURL(modulePath).href
+)
+const envText = readFileSync(envFile, 'utf8')
+const argv = composeArgs(
+  repoDir,
+  'docker-compose.all-in-one.yml',
+  envFile,
+  composeOverlaysForEnv(envText)
+)
+for (const arg of argv) {
+  process.stdout.write(`${arg}\n`)
+}
+process.stdout.write(`profiles=${composeProfilesForEnv(envText).join(',')}\n`)
+EOF
+  local updater_module
+  updater_module="$(cd -- "$INSTALLER_ROOT/.." >/dev/null 2>&1 && pwd -P)/apps/updater/lib/dockerCompose.mjs"
+  # case|containers|standalone|gitdeploy|COMPOSE_PROFILES
+  local -a cases=(
+    'base|0|0|0|tls,update'
+    'containers|1|0|0|tls,update'
+    'containers-standalone|1|1|0|tls,update'
+    'standalone-alone|0|1|0|tls,update'
+    'gitdeploy|0|0|1|tls,update,gitdeploy'
+    'containers-listed|1|0|0|tls,containers,update'
+  )
+  local spec case_name containers standalone gitdeploy profiles root bash_out node_out
+  for spec in "${cases[@]}"; do
+    IFS='|' read -r case_name containers standalone gitdeploy profiles <<<"$spec"
+    root=$(test_ofctl_fixture_installation "ofctl-compose-parity-$case_name")
+    sed -e "s/^OPENFLARE_ENABLE_CONTAINERS=.*/OPENFLARE_ENABLE_CONTAINERS=$containers/" \
+      -e "s/^OPENFLARE_ENABLE_STANDALONE_CONTAINERS=.*/OPENFLARE_ENABLE_STANDALONE_CONTAINERS=$standalone/" \
+      -e "s/^OPENFLARE_ENABLE_GIT_DEPLOY=.*/OPENFLARE_ENABLE_GIT_DEPLOY=$gitdeploy/" \
+      -e "s/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=$profiles/" \
+      "$root/config/.env" >"$root/config/.env.next"
+    mv -f -- "$root/config/.env.next" "$root/config/.env"
+    chmod 600 "$root/config/.env"
+
+    bash_out=$(
+      OPENFLARE_CONFIG_ROOT="$root/config"
+      OPENFLARE_ENV_FILE="$root/config/.env"
+      installation_load_or_die
+      installation_resolve_overlays_or_die
+      installation_compose_argv
+      printf '%s\n' "${INSTALLATION_COMPOSE_ARGS[@]}"
+      printf 'profiles=%s\n' "$(installation_effective_profiles)"
+    )
+    if ! node_out=$(node "$parity_helper" "$updater_module" "$root/install" "$root/config/.env" 2>"$TEST_TMP/compose-parity-$case_name.err"); then
+      test_fail "updater resolver failed for $case_name: $(cat "$TEST_TMP/compose-parity-$case_name.err")"
+      return 1
+    fi
+    assert_eq "$bash_out" "$node_out" \
+      "compose resolution drifted between ofctl and the updater for $case_name" || return 1
+  done
+}
+
 test_ofctl_status_json_and_shim() {
   test_begin 'ofctl status is read-only and install.sh forwards to it'
   local root
@@ -7024,6 +7095,207 @@ test_ofctl_uninstall_dry_run_keeps_data() {
   }
 }
 
+test_ofctl_uninstall_reinstall_adopts_existing_state() {
+  test_begin 'a real uninstall keeps volumes and config, and reinstall adopts them'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-uninstall-reinstall)
+  # Match the inputs the reinstall below supplies, so this test observes
+  # adoption rather than a deliberate feature rollback.
+  sed -e 's/^OPENFLARE_ENABLE_UPDATER=.*/OPENFLARE_ENABLE_UPDATER=0/' \
+    -e 's/^OPENFLARE_ENABLE_CONTAINERS=.*/OPENFLARE_ENABLE_CONTAINERS=0/' \
+    -e 's/^OPENFLARE_ENABLE_STANDALONE_CONTAINERS=.*/OPENFLARE_ENABLE_STANDALONE_CONTAINERS=0/' \
+    -e 's/^COMPOSE_PROFILES=.*/COMPOSE_PROFILES=tls/' \
+    "$root/config/.env" >"$root/config/.env.next"
+  mv -f "$root/config/.env.next" "$root/config/.env"
+  chmod 600 "$root/config/.env"
+  local password='0123456789abcdef0123456789abcdef'
+  printf 'POSTGRES_PASSWORD=%s\n' "$password" >>"$root/config/.env"
+  local env_before
+  env_before=$(sha256_hex "$root/config/.env")
+
+  # `compose down` without `-v` in the real Docker engine leaves named
+  # volumes attached to the project. Represent that leftover volume with a
+  # real initialized data directory; the uninstall must not touch it.
+  local volume="$root/volume-plane-db"
+  mkdir -p "$volume"
+  printf '16\n' >"$volume/PG_VERSION"
+
+  local calls="$root/docker-calls"
+  : >"$calls"
+  local out
+  out=$(
+    exec 2>&1
+    INSTALLER_DRY_RUN=0
+    unset OPENFLARE_INSTALLER_DRY_RUN
+    CALLS=$calls
+    installer_controlled_docker() { return 0; }
+    installer_controlled_environment_exec() {
+      local IFS=' '
+      printf '%s\n' "$*" >>"$CALLS"
+      return 0
+    }
+    ofctl_cmd_uninstall --config-root "$root/config" --env-file "$root/config/.env"
+  ) || {
+    test_fail "a real uninstall failed: $out"
+    return 1
+  }
+  if [[ $out != *'stack removed; volumes and the config root were kept'* ]]; then
+    test_fail "uninstall did not report the data-preserving result: $out"
+    return 1
+  fi
+  grep -Fq -- 'down --remove-orphans' "$calls" || {
+    test_fail "uninstall did not run compose down: $(cat "$calls")"
+    return 1
+  }
+  if grep -Eq -- '(^| )(--volumes|-v)( |$)' "$calls"; then
+    test_fail "uninstall passed a volume-removal flag: $(cat "$calls")"
+    return 1
+  fi
+  [[ -s $volume/PG_VERSION ]] || {
+    test_fail 'uninstall removed the volume data'
+    return 1
+  }
+  [[ -f $root/config/.env ]] || {
+    test_fail 'uninstall removed the env file'
+    return 1
+  }
+  assert_eq "$env_before" "$(sha256_hex "$root/config/.env")" \
+    'uninstall changed the env file' || return 1
+  [[ -d $root/config ]] || {
+    test_fail 'uninstall removed the config root'
+    return 1
+  }
+  # The uninstall ran in a command substitution, so the installer's EXIT
+  # cleanup did not remove the lock it created.
+  rm -f -- "$root/config/.install.lock"
+
+  # The following install targets the same release. Docker still reports the
+  # project's container and the leftover data volume; the existing env is the
+  # proof that this tool owns the stack and the volume credential.
+  local reinstall_log="$root/reinstall.log"
+  local reinstall_err="$root/reinstall.err"
+  : >"$reinstall_log"
+  local reinstall_rc=0
+  (
+    trap - EXIT
+    set_valid_inputs
+    unset OPENFLARE_INSTALLER_DRY_RUN
+    OPENFLARE_INSTALL_DIR="$root/install"
+    OPENFLARE_CONFIG_ROOT="$root/config"
+    OPENFLARE_ENV_FILE="$root/config/.env"
+    OPENFLARE_TRAEFIK_STATIC_CONFIG="$root/config/config/traefik.yml"
+    OPENFLARE_TRAEFIK_DYNAMIC_DIR="$root/config/config/traefik-dynamic"
+    REINSTALL_LOG=$reinstall_log
+    REINSTALL_VOLUME=$volume
+    assert_full_install_integrations() { :; }
+    preflight_platform_gate() { :; }
+    preflight_all() { :; }
+    installer_updater_exclusion_check() { :; }
+    detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+    cloudflare_validate_and_verify() { :; }
+    cloudflare_zone_records_ssl_hook() { :; }
+    cloudflare_apply_wildcard_plan_or_die() { :; }
+    ensure_exact_release_checkout() { :; }
+    release_assert_m3_template_inputs() { :; }
+    compose_fetch_release_image_digests_early_or_die() { INSTALLER_RELEASE_DIGESTS_VERIFIED=1; }
+    render_traefik_configuration() { :; }
+    compose_verify_runnability_or_die() { printf 'verify\n' >>"$REINSTALL_LOG"; }
+    compose_start_install_or_die() { printf 'start\n' >>"$REINSTALL_LOG"; }
+    dns_validation_hook() { :; }
+    print_install_summary() { :; }
+    installer_controlled_docker() {
+      local IFS=' '
+      printf '%s\n' "$*" >>"$REINSTALL_LOG"
+      case $1 in
+        ps) printf 'aaaaaaaaaaaa\n' ;;
+        volume)
+          case $2 in
+            ls) printf 'openflare-all-in-one_plane-db\n' ;;
+            inspect) printf '%s\n' "$REINSTALL_VOLUME" ;;
+          esac
+          ;;
+        inspect) printf 'running\n' ;;
+      esac
+      return 0
+    }
+    command_exists() { [[ $1 == docker ]] && return 0; command -v "$1" >/dev/null 2>&1; }
+    ofctl_cmd_install --non-interactive --stage install
+  ) >/dev/null 2>"$reinstall_err" || reinstall_rc=$?
+  if ((reinstall_rc != 0)); then
+    test_fail "reinstall over the kept state failed: $(cat "$reinstall_err")"
+    return 1
+  fi
+  grep -Fq -- 'ps -aq --filter label=com.docker.compose.project=openflare-all-in-one' \
+    "$reinstall_log" || {
+    test_fail "reinstall did not run the foreign-stack guard: $(cat "$reinstall_log")"
+    return 1
+  }
+  [[ -d $volume ]] || {
+    test_fail 'reinstall removed the volume'
+    return 1
+  }
+  assert_file_line "$root/config/.env" "POSTGRES_PASSWORD=$password" || \
+    { test_fail 'reinstall rotated the database password the existing volume needs'; return 1; }
+  assert_eq 600 "$(file_mode "$root/config/.env")" \
+    'reinstall changed the env file mode' || return 1
+}
+
+test_ofctl_install_pull_failure_leaves_stack_untouched() {
+  test_begin 'a failed compose pull exits with E_COMPOSE_PULL and never runs up, stop or down'
+  local calls="$TEST_TMP/pull-failure.calls"
+  local err="$TEST_TMP/pull-failure.err"
+  : >"$calls"
+  local rc=0
+  (
+    trap - EXIT
+    set_valid_inputs
+    use_isolated_install_paths ofctl-pull-failure
+    PULL_CALLS=$calls
+    assert_full_install_integrations() { :; }
+    preflight_platform_gate() { :; }
+    preflight_all() { :; }
+    installer_updater_exclusion_check() { :; }
+    postgres_volume_recovery_guard_or_die() { :; }
+    detect_public_ipv4() { OPENFLARE_PUBLIC_IPV4=8.8.8.8; }
+    cloudflare_validate_and_verify() { :; }
+    cloudflare_zone_records_ssl_hook() { :; }
+    ensure_exact_release_checkout() { :; }
+    release_assert_m3_template_inputs() { :; }
+    compose_fetch_release_image_digests_early_or_die() { INSTALLER_RELEASE_DIGESTS_VERIFIED=1; }
+    prepare_config_layout() { :; }
+    write_env_configuration() { :; }
+    render_traefik_configuration() { :; }
+    compose_validate_static_or_die() { :; }
+    compose_print_failure_diagnostics() { :; }
+    compose_command() {
+      local IFS=' '
+      printf '%s\n' "$*" >>"$PULL_CALLS"
+      case $1 in
+        pull) return 1 ;;
+      esac
+      return 0
+    }
+    compose_start_install_or_die() { printf 'start\n' >>"$PULL_CALLS"; }
+    cloudflare_apply_wildcard_plan_or_die() { :; }
+    dns_validation_hook() { :; }
+    print_install_summary() { :; }
+    ofctl_cmd_install --non-interactive --stage install
+  ) >/dev/null 2>"$err" || rc=$?
+  assert_eq 69 "$rc" 'a failed pull exits as unavailable' || return 1
+  grep -Fq 'E_COMPOSE_PULL' "$err" || {
+    test_fail "pull failure did not report E_COMPOSE_PULL: $(cat "$err")"
+    return 1
+  }
+  grep -Fqx 'pull' "$calls" || {
+    test_fail "install never reached compose pull: $(cat "$calls")"
+    return 1
+  }
+  if grep -Eq -- '(^| )(up|stop|down)( |$)' "$calls"; then
+    test_fail "a failed pull still mutated the stack: $(cat "$calls")"
+    return 1
+  fi
+}
+
 test_ofctl_upgrade_delegates_to_updater() {
   test_begin 'ofctl upgrade starts and streams the updater job'
   local root
@@ -7081,6 +7353,65 @@ test_ofctl_upgrade_delegates_to_updater() {
       OFCTL_POLL_INTERVAL=0
       ofctl_cmd_upgrade --to v1.2.4 --config-root "$2/config" --env-file "$2/config/.env"
     ' _ "$INSTALLER_ROOT" "$root"
+}
+
+test_ofctl_upgrade_concurrent_job_refusal() {
+  test_begin 'ofctl upgrade reports another running upgrade on a 409 and changes nothing'
+  local root
+  root=$(test_ofctl_fixture_installation ofctl-upgrade-concurrent)
+  # Run the command in a fresh process with errexit active, exactly like the
+  # installed CLI: the refused job start must abort the command instead of
+  # falling through to job polling.
+  local driver="$TEST_TMP/ofctl-upgrade-concurrent-driver.sh"
+  cat >"$driver" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+INSTALLER_ROOT=$1
+ROOT=$2
+CALLS=$3
+for module in core args validation preflight network cloudflare release sigstore config renderer compose doctor installation hostbackup flow cli; do
+  . "$INSTALLER_ROOT/install/lib/$module.sh"
+done
+installer_updater_exclusion_check() { return 0; }
+ofctl_updater_require_container_or_die() { OFCTL_UPDATER_CONTAINER=ctr-updater; }
+ofctl_updater_request() {
+  printf '%s %s\n' "$1" "$2" >>"$CALLS"
+  case "$1 $2" in
+    'POST /v1/update')
+      printf '{"error":{"code":"JOB_ALREADY_RUNNING","message":"an update or edge-mode job is already active"}}'
+      return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+ofctl_cmd_upgrade --to v1.2.4 --config-root "$ROOT/config" --env-file "$ROOT/config/.env"
+EOF
+  local env_before="$TEST_TMP/ofctl-upgrade-concurrent.env.before"
+  local calls="$TEST_TMP/ofctl-upgrade-concurrent.calls"
+  local err="$TEST_TMP/ofctl-upgrade-concurrent.err"
+  cp -- "$root/config/.env" "$env_before"
+  : >"$calls"
+  local rc=0
+  bash "$driver" "$INSTALLER_ROOT" "$root" "$calls" >/dev/null 2>"$err" || rc=$?
+  assert_eq 69 "$rc" 'a concurrent upgrade refusal exits non-zero (unavailable)' || return 1
+  grep -Fq 'another upgrade is already running' "$err" || {
+    test_fail "the refusal did not say another upgrade is running: $(cat "$err")"
+    return 1
+  }
+  grep -Fq 'E_JOB_ALREADY_RUNNING' "$err" || {
+    test_fail "the refusal did not carry the JOB_ALREADY_RUNNING code: $(cat "$err")"
+    return 1
+  }
+  cmp -s "$env_before" "$root/config/.env" || {
+    test_fail 'the refused upgrade changed the env file'
+    return 1
+  }
+  assert_eq 'POST /v1/update' "$(cat "$calls")" \
+    'ofctl made further updater calls after the 409 refusal' || return 1
+  [[ ! -e $root/config/.install.lock ]] || {
+    test_fail 'the refused upgrade left the install lock behind'
+    return 1
+  }
 }
 
 test_ofctl_rollback_delegates_to_updater() {
@@ -8085,10 +8416,13 @@ main() {
   test_ofctl_version_and_shim_dispatch
   test_ofctl_config_file_replay
   test_ofctl_compose_resolution
+  test_ofctl_compose_resolution_parity_with_updater
   test_ofctl_status_json_and_shim
   test_ofctl_release_alignment_guard
   test_ofctl_foreign_stack_guard
   test_ofctl_uninstall_dry_run_keeps_data
+  test_ofctl_uninstall_reinstall_adopts_existing_state
+  test_ofctl_install_pull_failure_leaves_stack_untouched
   test_ofctl_json_field_parsing
   test_ofctl_config_get_and_set
   test_ofctl_backup_delegates_to_plane
@@ -8096,6 +8430,7 @@ main() {
   test_ofctl_purge_guard_and_confirmation
   test_ofctl_upgrade_enable_updater_holds_lock
   test_ofctl_upgrade_delegates_to_updater
+  test_ofctl_upgrade_concurrent_job_refusal
   test_ofctl_rollback_delegates_to_updater
   test_ofctl_bootstrap_installs_and_execs
   test_acme_json_import_inputs

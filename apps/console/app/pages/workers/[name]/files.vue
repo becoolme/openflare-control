@@ -55,7 +55,7 @@ const configFile = computed<ModuleFile | null>(() => {
   }
 })
 const files = computed<ModuleFile[]>(() =>
-  configFile.value ? [configFile.value, ...moduleFiles.value] : moduleFiles.value
+  configFile.value ? [...moduleFiles.value, configFile.value] : moduleFiles.value
 )
 const bundleError = ref<string | null>(null)
 const bundleLoading = ref(false)
@@ -258,17 +258,19 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
   <div v-else style="display: flex; flex-direction: column; gap: 12px">
     <div v-if="bundleError" style="color: var(--err); font-size: 12.5px">{{ bundleError }}</div>
     <div style="display: flex; gap: 12px; min-height: 420px; flex-wrap: wrap">
-      <section class="card" style="padding: 8px; width: 200px; flex-shrink: 0; align-self: flex-start">
+      <section class="card wf-list">
         <button
           v-for="f in files"
           :key="f.key"
-          style="display: block; width: 100%; text-align: left; padding: 7px 10px; border: none; background: none; cursor: pointer; font-size: 12.5px; border-radius: 4px; color: inherit"
-          :style="f.key === selectedName ? 'background: var(--s2); color: var(--t1)' : 'color: var(--t3)'"
+          type="button"
+          class="wf-item"
+          :class="{ on: f.key === selectedName, gen: f.generated }"
+          :title="f.generated ? `${f.name} · generated from the active version` : f.name"
           @click="select(f.key)"
         >
-          <span class="mono">{{ f.name }}</span><span v-if="!f.readOnly && f.text !== originalText(f.name)" style="color: var(--warn, #d97706); margin-left: 4px">●</span>
-          <span v-if="f.generated" class="muted" style="font-size: 10.5px; margin-left: 5px">generated</span>
-          <span class="muted" style="font-size: 11px; margin-left: 6px">{{ fmtSize(f) }}</span>
+          <span class="wf-name mono">{{ f.name }}</span>
+          <span v-if="!f.readOnly && f.text !== originalText(f.name)" class="wf-dirty">●</span>
+          <span class="wf-size">{{ fmtSize(f) }}</span>
         </button>
         <div v-if="files.length === 0 && !bundleLoading" class="muted" style="font-size: 12.5px; padding: 8px">No files.</div>
         <div v-if="bundleLoading" style="padding: 8px"><UiSkeleton :lines="5" /></div>
@@ -304,3 +306,63 @@ const fmtSize = (f: ModuleFile) => formatBytes(f.byteSize ?? new Blob([f.text]).
     </div>
   </div>
 </template>
+
+<style scoped>
+.wf-list {
+  padding: 6px;
+  width: 260px;
+  max-width: 100%;
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+.wf-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--t3);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.wf-item:hover {
+  color: var(--t1);
+}
+.wf-item.on {
+  background: var(--s2);
+  color: var(--t1);
+}
+.wf-item.gen {
+  margin-top: 4px;
+  position: relative;
+}
+.wf-item.gen::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 10px;
+  right: 10px;
+  border-top: 1px solid var(--b1);
+}
+.wf-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wf-dirty {
+  color: var(--warn, #d97706);
+}
+.wf-size {
+  flex: none;
+  color: var(--t4, var(--t3));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+</style>
