@@ -1585,6 +1585,18 @@ openflare-git-builder   # ephemeral build image
 - `gitdeploy` 默认关闭；只有显式传入 `OPENFLARE_ENABLE_GIT_DEPLOY=1` 才配置 GitHub integration；启用但缺 App ID/private key/webhook secret 时 fail closed。
 - builder 资源输入只允许有界正数；workspace 必须在 `/opt/openflare` 与 `/var/lib/openflare` 之外，避免把 release checkout 或控制面配置根直接暴露给 job。
 
+### 16.12.1 builds profile（第一方构建 registry 与 build-runner）
+
+镜像构建流水线（`docs/image-build-pipeline.md` §7、§17）的 all-in-one 落地是 opt-in profile `builds`；默认 profile 不变，以下服务都不会启动：
+
+- `build-registry-upstream`：digest 固定的 Distribution 3.0.0（`distribution/distribution:3.0.0@sha256:4ba3adf47f5c866e9a29288c758c5328ef03396cb8f5f6454463655fa8bc83e2`）。不发布端口，只加入内部网络 `builds-registry`；blob 存放在专用 volume `build-registry-data`。
+- `build-registry`：第一方 auth shim（plane 镜像的 `buildRegistryProxy` 入口）。提供 Distribution token 流程，按 `<teamId>/` 前缀强制 per-team 仓库 ACL 与 per-team 存储配额，终止 TLS，并把请求代理到 upstream（不转发客户端 `Authorization`）。默认只绑定 loopback（`BUILD_REGISTRY_BIND` 可调）。
+- `build-runner`：pull-model 镜像构建执行器（plane 镜像之外的独立 release 镜像），只持有专用的 build-runner token，build 容器看不到 Docker socket 或该 token；compose 的 `stop_grace_period` 为 45s，必须大于 runner 的默认关闭宽限（30s）加 lease 释放请求。
+
+启用 `builds` 前必须在 env 文件中显式设置（完整表格见 `docs/operations.md` 的 “First-party build registry (builds profile)” 一节，`ofctl doctor` 的 `builds` 检查会逐项验证）：`COMPOSE_PROFILES` 包含 `builds`、`PLANE_IMAGE_BUILDS=1`、`PLANE_BUILD_REGISTRY_HOST`（例如 `registry.example.com`），以及四个 file-backed secret 源文件（build-runner token、registry credential secret、TLS cert/key，均至少 32 字符、mode `0600`，放在 config root 的 `secrets/` 下）。未启用时这些源默认指向仓库内的零字节 placeholder，每个消费者都会 fail closed，存量安装无需任何操作。TLS cert/key 缺失时 shim 拒绝启动，除非显式设置 `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1`（仅限本地开发，doctor 会 WARN）。
+
+注意：plane 侧按 team 签发 registry 凭据（HMAC 派生，见设计文档 §7.3 契约）与镜像 GC 是后续子 issue；在其落地前，默认 claim provider 仍 fail closed，profile 的服务会正常启动并执行 registry ACL，但不会有 build 被 lease。
+
 ### 16.13 与域名/证书的关系
 
 GitHub 自动部署不改变 worker hostname 模型：

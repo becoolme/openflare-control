@@ -478,6 +478,20 @@ The plane depends only on the OCI Distribution API (manifest `HEAD`/`GET`/
 `PUT`, blob upload and tag deletion). The reference composition provides one
 registry service with TLS and per-repository access control.
 
+**Picked implementation** (resolves §20): the upstream registry is
+**Distribution 3.0.0** (`distribution/distribution:3.0.0`, digest-pinned in
+the all-in-one composition and in [image-pinning.md](image-pinning.md)) — a
+maintained OCI Distribution-spec registry with filesystem storage. Because
+Distribution has no per-repository ACL of its own, a first-party **auth shim**
+sits in front of it: the plane image's `buildRegistryProxy` entrypoint
+(`apps/plane/src/buildRegistryProxy.ts`). The shim serves the Distribution
+token flow, enforces the §7.3 credential contract and the §7.5 per-team ACL
+and storage quota, terminates TLS for the registry hostname, and is the only
+service that can reach the upstream (internal network, no published port;
+client `Authorization` headers are never forwarded). An operator may still
+point the plane at an external registry implementing the same credential
+contract, but external deployments are not part of the `builds` profile.
+
 ### 7.2 Namespace and tags
 
 - Repository: `<teamId>/<containerName>`.
@@ -507,6 +521,20 @@ registry service with TLS and per-repository access control.
 - **Scope check:** the existing `assertCredentialScope` check applies to the
   first-party registry as well. A team cannot use its credential to pull another
   team's repository.
+- **Registry-side credential contract:** the shim verifies credentials
+  statelessly from a shared secret, so no per-team user database is
+  provisioned in the upstream registry. The username encodes the principal —
+  `of1.<purpose>.<teamId>.<revision>` with purpose `pull` or `push` — and the
+  password is
+  `base64url(HMAC-SHA256(secret, "openflare-build-registry/v1\0<purpose>\0<teamId>\0<revision>"))`.
+  Rotating a credential is a revision bump; the old pair stops verifying
+  immediately. A `pull` credential may only pull; a `push` credential may
+  pull, push and delete, each only under its own `<teamId>/` prefix. The
+  catalog endpoint is never granted. The plane minter must derive credentials
+  through `buildRegistryCredential` in
+  `apps/plane/src/buildRegistryCredentials.ts` so minting and verification
+  cannot drift. (Plane-side minting itself is the next sub-issue; until it
+  lands the default claim provider still fails closed and no build is leased.)
 
 ### 7.4 TLS and reachability
 
@@ -514,6 +542,14 @@ The registry is served on a dedicated hostname, for example
 `registry.<base-domain>`, with a certificate the cell host trusts. Cells pull
 over that hostname; the plane resolves digests over the same TLS endpoint. This
 keeps the existing `imageResolver` HTTPS and SSRF rules intact.
+
+In the reference composition the auth shim terminates TLS itself with
+operator-provided certificate/key files for that hostname (file-backed
+compose secrets; see [operations.md](operations.md#first-party-build-registry-builds-profile)
+for the required settings). The shim publishes the registry port on loopback
+by default (`BUILD_REGISTRY_BIND`); widening the bind is an explicit operator
+choice for remote cells. Plain HTTP is refused unless the operator sets
+`BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` for local development.
 
 If an operator deploys the registry on a private address, the plane needs a
 narrow allowlist for the first-party registry hostname only. The allowlist:
@@ -529,9 +565,17 @@ narrow allowlist for the first-party registry hostname only. The allowlist:
 ### 7.5 Storage
 
 - Registry blobs live on a dedicated volume or object-store bucket, separate
-  from plane bundles and assets.
+  from plane bundles and assets. In the reference composition this is the
+  `build-registry-data` volume; the shim mounts it read-only.
 - The registry enforces a per-team repository ACL and a platform storage
-  quota.
+  quota. The ACL is the shim's `<teamId>/` rule (§7.3). The quota is charged
+  at manifest `PUT` time — the commit point for new layers: bytes the team
+  already references through repository links plus declared digests that are
+  not already linked must fit `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`
+  (default 10 GiB, the §13.1 `image_storage_bytes` default; `0` disables the
+  registry-side check). An over-quota push is refused with `507` before the
+  upstream stores the manifest. Two concurrent pushes can both pass the
+  pre-check, which is why the plane re-checks before activation (§13.3).
 - The plane never stores image layers; it stores only digests and manifest
   metadata.
 
@@ -1083,9 +1127,15 @@ Implementation must update all of the following in the same change as the code:
   no registry or build-runner service is required.
 - Schema changes are additive. Existing deployments backfill to
   `status='ACTIVE'`, `source='image'`, `source_ref=NULL`, `build_id=NULL`.
-- The all-in-one composition adds the registry and build-runner under a
-  `builds` profile. Enabling the profile requires the registry hostname, TLS
-  material, the builder token and a registry volume.
+- The all-in-one composition adds the registry (upstream + auth shim) and
+  the build-runner under a `builds` profile. Enabling the profile requires
+  the registry hostname (`PLANE_BUILD_REGISTRY_HOST`), TLS material (or the
+  explicit plain-HTTP opt-in), the builder token and the registry credential
+  secret as file-backed secrets, the dedicated registry volume, and
+  `PLANE_IMAGE_BUILDS=1` on the plane; the full settings list is in
+  [operations.md](operations.md#first-party-build-registry-builds-profile).
+  The default profile is unchanged: without `builds` in `COMPOSE_PROFILES`
+  no registry or runner service starts and image builds stay disabled.
 - Disabling the flag cancels queued builds at plane startup and in the job
   sweeper, and stops claiming new ones. The upload, upload-deploy and claim
   endpoints are closed in that state, while attempt-fenced heartbeat, state,
@@ -1177,9 +1227,10 @@ actually deploy.
 
 ## 20. Open questions and deliberate follow-ups
 
-- Registry implementation and auth shim: the design requires OCI Distribution
-  plus per-repository ACL, not a specific vendor. The reference composition
-  should pick one implementation and pin it by digest before step 5.
+- Registry implementation and auth shim: **resolved** — Distribution 3.0.0
+  (digest-pinned) behind the first-party auth shim (§7.1). Plane-side
+  credential minting/GC and the private-host allowlist remain the next
+  sub-issues.
 - Private base images: out of scope until build-time registry auth inside
   BuildKit is designed.
 - Multi-architecture images: a build currently targets the builder host

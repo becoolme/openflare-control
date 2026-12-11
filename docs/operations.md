@@ -78,7 +78,7 @@ it can gate a cron job or a monitoring probe. With `--repair-updater` or
 | Check            | What it verifies                                                                                                                                                                                                                                                                                                                                      |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `config`         | The env file is readable and is a one-click env file.                                                                                                                                                                                                                                                                                                 |
-| `containers`     | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner` and `updater` are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.                                                                                                  |
+| `containers`     | Every expected compose service exists and is running. `(unhealthy)`, `restarting` and `exited` fail; `(health: starting)` warns. `git-runner`, `updater` and the `builds`-profile services (`build-registry`, `build-registry-upstream`, `build-runner`) are expected only when their profile is on; `cell-init`/`silo-init` may be `Exited (0)`.     |
 | `standalone-tcp` | With Standalone containers on, reports the public TCP address and host port range, or warns when it is off with the `install.sh --reconfigure --standalone-public-tcp-address <address>` command that enables it. An explicit `off` opt-out passes. The line reminds the operator to allow the TCP range in the host firewall / cloud security group. |
 | `memory`         | `MemTotal` below 1 GiB or `MemAvailable` below 256 MiB fails; below 2 GiB total warns.                                                                                                                                                                                                                                                                |
 | `disk`           | Free space under the config root, install dir and Docker root: below 2 GiB fails, below 10 GiB warns.                                                                                                                                                                                                                                                 |
@@ -88,9 +88,10 @@ it can gate a cron job or a monitoring probe. With `--repair-updater` or
 | `edge-cell`      | An HTTPS request for the wildcard probe name through the local edge reaches the cell. A `cell-router:` 5xx body (router cannot reach the cell) or a bare Traefik 5xx (edge cannot reach cell-router) fails.                                                                                                                                           |
 | `plane-api`      | The loopback admin API answers with `PLANE_ADMIN_TOKEN`.                                                                                                                                                                                                                                                                                              |
 | `cell-plane`     | The newest publication of `OF_CELL_ID` (system renewals included, so it doubles as a heartbeat) is `ACKED`/`APPLIED`. `PENDING` for more than 10 minutes or `EXPIRED` fails; `PARTIAL`/`REJECTED` warns.                                                                                                                                              |
-| `runner-plane`   | `backup-runner` (and `git-runner` with `gitdeploy`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                                                                   |
+| `runner-plane`   | `backup-runner` (and `git-runner` with `gitdeploy`, `build-runner` with `builds`) reach `http://plane:8787/healthz` from inside their containers.                                                                                                                                                                                                     |
 | `backup-jobs`    | The newest backup job is not `pending` for more than 30 minutes (runner not claiming jobs) and not `failed`; the last successful backup is younger than twice `OPENFLARE_BACKUP_SCHEDULE_HOURS`.                                                                                                                                                      |
 | `backup-dest`    | `/backups` is writable inside `backup-runner`; `OPENFLARE_BACKUP_AGE_RECIPIENTS` is set; every enabled offsite destination's newest upload report is `done`.                                                                                                                                                                                          |
+| `builds`         | With the `builds` profile on: `PLANE_BUILD_REGISTRY_HOST` is set, `PLANE_IMAGE_BUILDS=1`, the runner-token/credential-secret/TLS source files are non-empty, and the team quota is a byte count (plain HTTP warns). With the profile off this passes trivially. See [First-party build registry](#first-party-build-registry-builds-profile).         |
 
 Doctor is read-only. It takes no install lock, writes nothing, never creates
 plane resources and never starts, stops or recreates a container. It does not
@@ -587,8 +588,10 @@ client of the daemon; it needs host container engine access through the
 socket's group. On shutdown (`SIGTERM`/`SIGINT`) it stops claiming, lets the
 in-flight attempt finish within `BUILD_RUNNER_SHUTDOWN_GRACE_MS`, and then
 releases the lease so the plane requeues the build instead of failing it; a
-second signal forces the abort. It is not yet part of a compose profile until
-the first-party registry lands.
+second signal forces the abort. In the all-in-one composition it runs under
+the `builds` profile together with the first-party registry (next section);
+the compose `stop_grace_period` is 45 s so the default 30 s shutdown grace
+plus the lease-release request completes before SIGKILL.
 
 - `BUILD_RUNNER_TOKEN` or `BUILD_RUNNER_TOKEN_FILE`: the dedicated plane
   credential used for `/api/internal/image-builds`. There is no admin or
@@ -645,6 +648,61 @@ the first-party registry lands.
   crashed runner's expired lease is cleared by the startup sweep. Eviction also
   protects every owner in the latest claim's bounded queued-owner snapshot, and
   falls back to leases and running workers only when no snapshot is available.
+
+### First-party build registry (builds profile)
+
+The all-in-one composition can run the first-party OCI registry that built
+images are pushed to and pulled from ([image-build-pipeline.md](image-build-pipeline.md#7-first-party-registry)).
+It is opt-in behind the `builds` compose profile; the default profile is
+unchanged and starts none of these services. Three services start together:
+
+- `build-registry-upstream` — digest-pinned Distribution 3.0.0
+  (`distribution/distribution:3.0.0@sha256:4ba3…`). It publishes no port and
+  joins only the internal `builds-registry` network, so nothing but the shim
+  can reach it. Blobs live on the dedicated `build-registry-data` volume.
+- `build-registry` — the first-party auth shim (plane image entrypoint
+  `dist/buildRegistryProxy.js`). It serves the Distribution token flow,
+  enforces the per-team `<teamId>/` repository ACL and the per-team storage
+  quota, terminates TLS, and proxies to the upstream without forwarding
+  client credentials. It publishes `${BUILD_REGISTRY_BIND:-127.0.0.1}:${BUILD_REGISTRY_PORT:-5000}`.
+- `build-runner` — the image build executor above, on the `builds` network
+  with the plane and the shim.
+
+Required settings (all in the env file; `ofctl doctor`'s `builds` check
+validates them):
+
+| Setting                                                                                | Requirement                                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COMPOSE_PROFILES`                                                                     | includes `builds` (for example `tls,builds`)                                                                                                                                                                                                             |
+| `PLANE_IMAGE_BUILDS=1`                                                                 | enables upload/deploy/claim on the plane; without it the profile's runner can never claim                                                                                                                                                                |
+| `PLANE_BUILD_REGISTRY_HOST`                                                            | registry hostname, for example `registry.example.com` (bare host, no scheme/port); the shim validates the `Host` header against it and compose aliases it to the shim on the `builds` network                                                            |
+| `OPENFLARE_BUILD_RUNNER_TOKEN_SOURCE`                                                  | file with the scoped runner token (at least 32 characters, distinct from the admin/git-runner tokens), mode `0600`; compose mounts it as `build_runner_token` and the plane reads it via `PLANE_BUILD_RUNNER_TOKEN_FILE=/run/secrets/build_runner_token` |
+| `OPENFLARE_BUILD_REGISTRY_CREDENTIAL_SECRET_SOURCE`                                    | file with the shared registry credential secret (at least 32 characters), mode `0600`; team registry passwords are HMACs derived from it (see the pipeline §7.3 contract)                                                                                |
+| `OPENFLARE_BUILD_REGISTRY_TLS_CERT_SOURCE` / `OPENFLARE_BUILD_REGISTRY_TLS_KEY_SOURCE` | PEM certificate (covering `PLANE_BUILD_REGISTRY_HOST`, trusted by cells) and key files, mode `0600`. Without both files the shim refuses to start unless `BUILD_REGISTRY_ALLOW_INSECURE_HTTP=1` (local development only; doctor warns)                   |
+| `BUILD_REGISTRY_TEAM_STORAGE_QUOTA_BYTES`                                              | per-team referenced-bytes quota, default `10737418240` (10 GiB); `0` disables the registry-side check                                                                                                                                                    |
+| `BUILD_REGISTRY_BIND` / `BUILD_REGISTRY_PORT`                                          | defaults `127.0.0.1` / `5000`; widen the bind only when remote cells must pull, behind a firewall — TLS is still required                                                                                                                                |
+| `OF_DOCKER_SOCKET_GID`                                                                 | gid owning `/var/run/docker.sock` (`stat -c %g /var/run/docker.sock`), granted to the unprivileged runner supervisor                                                                                                                                     |
+| `OPENFLARE_BUILD_RUNNER_WORKSPACE_SOURCE` / `OPENFLARE_BUILD_RUNNER_CACHE_SOURCE`      | host directories bind-mounted at the same absolute paths inside the runner (defaults `/var/lib/openflare-buildrunner/workspace` and `/var/lib/openflare-buildrunner/cache`); create them mode `0700` owned by the container `node` user                  |
+
+Until building is enabled, every secret source defaults to the checked-in
+zero-byte placeholder and each consumer fails closed on it, so a stock
+installation needs no action. To enable builds: write the four secret files
+under the config-root `secrets/` directory, create the workspace/cache host
+directories, set the variables above, add `builds` to `COMPOSE_PROFILES`,
+recreate `plane`, `build-registry` and `build-runner`, then run
+`ofctl doctor`. Two timing settings must move together: the runner releases
+its in-flight lease after `BUILD_RUNNER_SHUTDOWN_GRACE_MS` (default `30000`),
+so the compose `stop_grace_period` (45 s) must stay above grace plus the
+release request — raise both together.
+
+Credential contract: a team credential is `of1.<pull|push>.<teamId>.<revision>`
+as the username with an HMAC-derived password (§7.3). `pull` credentials only
+pull, `push` credentials pull/push/delete, each strictly under their own
+`<teamId>/` prefix; cross-team push/pull and catalog listing are refused.
+Plane-side minting of these credentials (and image GC) is the next sub-issue:
+until it lands, the plane's default claim provider still returns no push
+credential, so the profile's services start and enforce the registry ACL but
+no build is leased yet.
 
 ## Cutting a release
 
