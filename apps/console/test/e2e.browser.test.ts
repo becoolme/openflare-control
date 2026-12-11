@@ -902,10 +902,14 @@ maybe('console browser e2e (real chromium clicks)', () => {
       name: worker,
     })
     const insert = (start: number, end: number) =>
-      harness.pool.query(
-        `insert into plane_logs (cell_id,worker_id,seq,ts_ms,message)
-       select $1,$2,n,n,'reconnect-' || n from generate_series($3::int,$4::int) n`,
-        [cell, workerId, start, end]
+      harness.seedLogs(
+        cell,
+        Array.from({ length: end - start + 1 }, (_, i) => ({
+          workerId,
+          seq: start + i,
+          tsMs: start + i,
+          message: 'reconnect-' + (start + i),
+        }))
       )
     await insert(1, 1)
     const page = await openPage('/workers/' + worker + '/logs?team=' + team)
@@ -957,12 +961,12 @@ maybe('console browser e2e (real chromium clicks)', () => {
         { entries: [{ workerId, requests: 5, errors: 2, subrequests: { kv: 3 } }] },
       ]
     )
-    await harness.pool.query(
-      `insert into plane_logs (cell_id,worker_id,seq,ts_ms,message) values
-       ($1,$2,1,$4,'interval start'),($1,$2,2,$5,'interval end'),
-       ($1,$2,3,$6,'next interval'),($1,$3,4,$4,'other worker')`,
-      [cell, workerId, team + ':' + workerName, start, end, end + 1]
-    )
+    harness.seedLogs(cell, [
+      { workerId, seq: 1, tsMs: start, message: 'interval start' },
+      { workerId, seq: 2, tsMs: end, message: 'interval end' },
+      { workerId, seq: 3, tsMs: end + 1, message: 'next interval' },
+      { workerId: team + ':' + workerName, seq: 4, tsMs: start, message: 'other worker' },
+    ])
     const page = await openPage('/workers/' + worker + '?team=' + team)
     try {
       // Binding subrequest counts fold into the same traffic interval row.
@@ -1158,10 +1162,9 @@ maybe('console browser e2e (real chromium clicks)', () => {
         `insert into plane_workers(id,name,team_id,cluster_id) values ($1,$2,$3,$4)`,
         [teamId + ':' + worker, worker, teamId, cell]
       )
-      await harness.pool.query(
-        'insert into plane_logs(cell_id,worker_id,seq,ts_ms,message) values ($1,$2,1,1,$3)',
-        [cell, teamId + ':' + worker, 'activity for ' + teamId]
-      )
+      harness.seedLogs(cell, [
+        { workerId: teamId + ':' + worker, seq: 1, tsMs: 1, message: 'activity for ' + teamId },
+      ])
     }
     const admin = await openPage('/settings')
     let ctx: import('playwright').BrowserContext | undefined
@@ -1356,10 +1359,10 @@ maybe('console browser e2e (real chromium clicks)', () => {
       await field.waitFor({ state: 'detached' })
       expect((await request(base + '/deployment-state')).status).toBe(200)
       const logs = cellPath + '/logs?workerId=' + encodeURIComponent(team + ':' + worker)
-      await harness.pool.query(
-        "insert into plane_logs (cell_id,worker_id,seq,ts_ms,message) values ($1,$2,1,1,'release ready'),($1,$3,1,1,'another worker')",
-        [cell, team + ':' + worker, team + ':' + workerName]
-      )
+      harness.seedLogs(cell, [
+        { workerId: team + ':' + worker, seq: 1, tsMs: 1, message: 'release ready' },
+        { workerId: team + ':' + workerName, seq: 1, tsMs: 1, message: 'another worker' },
+      ])
       const logged = await request(logs)
       expect(logged.status).toBe(200)
       expect((await logged.json()).data.logs).toEqual([

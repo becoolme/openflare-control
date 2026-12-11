@@ -65,7 +65,28 @@ export interface Harness {
   /** Set with `consolePublicOrigin`: `http://localhost:<consolePort>`, the
    *  passkey relying party the plane was configured with. */
   consoleOrigin?: string
+  /** Write worker log records straight into the plane's log store, the same
+   *  store the ingest endpoint writes and every log API reads. Records keep
+   *  the given `seq`/`tsMs`; omitted columns take the ingest defaults. The
+   *  owning team defaults to the `team:` prefix of a worker id. */
+  seedLogs: (cellId: string, records: SeedLog[]) => void
   close: () => Promise<void>
+}
+
+/** One log row for {@link Harness.seedLogs}. */
+export interface SeedLog {
+  workerId: string
+  seq: number
+  tsMs: number
+  message: string
+  teamId?: string
+  bootId?: string
+  level?: string
+  kind?: string
+  outcome?: string | null
+  status?: number | null
+  code?: string | null
+  invocationId?: string | null
 }
 
 /** A port nothing listens on right now (the console binds it next). */
@@ -101,6 +122,7 @@ export async function bootHarness(
   base.pathname = `/${dbName}`
   const pool = new Pool({ connectionString: base.toString() })
   await pool.query(await readFile(join(process.cwd(), '../plane/src/schema.sql'), 'utf8'))
+  const logstore = testLogStore()
   const app = createApp({
     ...git,
     store: createPlaneStore(pool),
@@ -112,7 +134,7 @@ export async function bootHarness(
     secrets: createSecretsCipher('console-e2e-cipher-key-00001'),
     signing: resolvePlaneSigningKey('console-e2e-signing-secret-0123456789'),
     metrics: testMetricsStore(),
-    logstore: testLogStore(),
+    logstore,
     tailHub: new TailHub(),
     // Bind-time repository checks hit GitHub; answer them in-process.
     gitBinding: createGitHubBindingTestDeps().deps,
@@ -219,6 +241,26 @@ export async function bootHarness(
       await new Promise((r) => setTimeout(r, 200))
     }
   }
+  const seedLogs = (cellId: string, records: SeedLog[]) => {
+    logstore.writeBatch(
+      cellId,
+      '',
+      records.map((record) => ({
+        teamId: record.workerId.slice(0, Math.max(0, record.workerId.indexOf(':'))),
+        bootId: '',
+        level: 'info',
+        kind: '',
+        outcome: null,
+        status: null,
+        code: null,
+        truncated: false,
+        invocationId: null,
+        meta: null,
+        fields: null,
+        ...record,
+      }))
+    )
+  }
   const close = async () => {
     consoleProc?.kill()
     planeServer?.close()
@@ -229,7 +271,7 @@ export async function bootHarness(
       await maint.end()
     }
   }
-  return { pool, planeServer, consoleProc, consolePort, consoleOrigin, close }
+  return { pool, planeServer, consoleProc, consolePort, consoleOrigin, seedLogs, close }
 }
 
 /** Sign in through the console's sign-in endpoint and return the session

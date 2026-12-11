@@ -616,7 +616,17 @@ maybe('management API edges', () => {
     )
     expect(log.body.data.accepted).toBe(1)
     expect(log.body.data.fastDrain).toEqual([])
-    expect((await call(app, 'GET', `${base}/logs?limit=1`)).status).toBe(200)
+    const latest = await call(app, 'GET', `${base}/logs?limit=1`)
+    expect(latest.status).toBe(200)
+    // Tailing pages page back with `<tsMs>:<row id>` built from the oldest row.
+    const [stored] = latest.body.data.logs
+    const older = await call(
+      app,
+      'GET',
+      `${base}/logs?before=${encodeURIComponent(`${stored.tsMs}:${stored.id}`)}`
+    )
+    expect(older.status).toBe(200)
+    expect(older.body.data.logs).toEqual([])
     const observability = await call(
       app,
       'GET',

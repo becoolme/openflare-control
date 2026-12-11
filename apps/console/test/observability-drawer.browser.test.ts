@@ -93,7 +93,7 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
     })
     if (records.status !== 200)
       throw new Error(`log ingest -> ${records.status} ${await records.text()}`)
-  })
+  }, 60_000)
 
   afterAll(async () => {
     await browser?.close()
@@ -120,6 +120,9 @@ describe.skipIf(!run)('observability invocation drawer browser e2e', { timeout: 
       .toBeGreaterThan(0)
     await page.locator('tbody tr').first().click()
     await drawer(page).waitFor({ state: 'visible' })
+    // The drawer opens before the invocation detail request settles; read it
+    // once the timeline has rendered instead of the Loading placeholder.
+    await drawer(page).getByText('checkout failed').waitFor()
 
     const text = await drawer(page).innerText()
     expect(text).toContain('GET')
