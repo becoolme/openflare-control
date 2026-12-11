@@ -7,7 +7,7 @@
  *   PLANE_OPS_RETENTION_DAYS=30      # terminal ops only; pending is never deleted
  *   PLANE_METRICS_RETENTION_DAYS=14  # DEPRECATED, ignored: see PLANE_METRICS_<BUCKET>_* in metrics/config.ts
  *   PLANE_ASSET_RETENTION_DAYS=7     # unreferenced asset manifests/objects
- *   PLANE_PUBLICATION_KEEP=20        # rows per cell (existing prune semantics)
+ *   PLANE_PUBLICATION_KEEP=20        # newest resolved rows per cell; latest and latest APPLIED always kept
  *   PLANE_AUDIT_RETENTION_DAYS=365   # audit log (plane_audit_events); 0 = keep forever
  *   PLANE_RETENTION_SWEEP_MS=3600000 # 1h; first pass runs shortly after boot; 0 disables
  *   PLANE_RETENTION_BUDGET_MS=30000  # per-table delete budget per pass; 0 = unbounded

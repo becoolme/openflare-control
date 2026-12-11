@@ -469,11 +469,80 @@ create table if not exists plane_publications (
   unique (cell_id, revision)
 );
 alter table plane_publications add column if not exists scoped_worker_env boolean not null default false;
+-- True once the asset bindings in `envelope` have a row in
+-- plane_publication_assets. Rows written before that side table existed start
+-- false, are extracted once by the backfill below, then never expanded again.
+alter table plane_publications add column if not exists assets_indexed boolean not null default false;
 create index if not exists plane_publications_legacy_env on plane_publications (cell_id,revision) where not scoped_worker_env;
 create index if not exists plane_publications_applied on plane_publications (cell_id,revision desc) where ack_status='APPLIED';
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
+-- The job sweeper resolves PENDING rows past their signature deadline; this
+-- partial index keeps that sweep proportional to stale rows, not table size.
+create index if not exists plane_publications_expires_pending on plane_publications (expires_at) where ack_status='PENDING';
 
 create index if not exists plane_publications_worker_rev on plane_publications (cell_id, worker_id, revision desc);
+
+-- Asset manifests named by a retained publication, extracted at publish time.
+-- Asset retention asks only this narrow table instead of expanding every
+-- stored envelope on every pass. Rows belong to the publication and disappear
+-- with it.
+create table if not exists plane_publication_assets (
+  publication_id uuid not null references plane_publications(id) on delete cascade,
+  team_id text not null,
+  digest text not null,
+  primary key (publication_id, team_id, digest)
+);
+create index if not exists plane_publication_assets_manifest
+  on plane_publication_assets (team_id, digest);
+
+-- Upgrade backfill: publications written before the side table existed carry
+-- their asset references only inside `envelope`. Extract them once, then mark
+-- every row indexed so later boots skip the scan (rows with no asset bindings
+-- flip the flag too). One statement keeps extraction and marking on the same
+-- snapshot: a publication committed by an old replica mid-boot stays
+-- unindexed and is picked up by the next boot (asset retention also falls
+-- back to its envelope while the flag is false).
+with extracted as (
+  select p.id as publication_id,
+         tenant->>'tenantId' as team_id,
+         binding->>'manifestDigest' as digest
+    from plane_publications p
+   cross join lateral jsonb_array_elements(
+     case when jsonb_typeof(p.envelope->'payload'->'tenants')='array'
+       then p.envelope->'payload'->'tenants' else '[]'::jsonb end
+   ) tenant
+   cross join lateral jsonb_array_elements(
+     case when jsonb_typeof(tenant->'workers')='array'
+       then tenant->'workers' else '[]'::jsonb end
+   ) worker
+   cross join lateral jsonb_array_elements(
+     case when jsonb_typeof(worker->'bindings')='array'
+       then worker->'bindings' else '[]'::jsonb end
+   ) binding
+   where not p.assets_indexed
+     and binding->>'type'='assets'
+     and binding->>'manifestDigest' ~ '^[0-9a-f]{64}$'
+),
+indexed as (
+  insert into plane_publication_assets (publication_id, team_id, digest)
+  select distinct publication_id, team_id, digest
+    from extracted
+   where team_id is not null
+  on conflict do nothing
+  returning publication_id
+),
+marked as (
+  update plane_publications set assets_indexed=true
+   where not assets_indexed
+   returning id
+)
+select count(*) from marked;
+-- Created after the one-time backfill so the index starts empty. The backfill
+-- and the asset-retention envelope fallback only ever touch rows that still
+-- lack an index entry, so this keeps finding them cheap instead of scanning
+-- the whole publication table on every boot or retention pass.
+create index if not exists plane_publications_assets_unindexed
+  on plane_publications (id) where not assets_indexed;
 
 create table if not exists plane_vars (
   worker_id text not null references plane_workers(id) on delete cascade,

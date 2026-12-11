@@ -38,6 +38,71 @@ maybe('applySchema', () => {
           and indexname='plane_git_deployments_lease_expiry'`
     )
     expect(leaseIndex.rowCount).toBe(1)
+    const publicationIndexes = await pool.query(
+      `select indexname from pg_indexes
+        where tablename='plane_publications'
+          and indexname in ('plane_publications_cell_rev','plane_publications_expires_pending','plane_publications_assets_unindexed')
+        order by indexname`
+    )
+    expect(publicationIndexes.rows.map((row) => row.indexname)).toEqual([
+      'plane_publications_assets_unindexed',
+      'plane_publications_cell_rev',
+      'plane_publications_expires_pending',
+    ])
+  })
+
+  it('backfills publication asset references once on boot', async () => {
+    const suffix = Math.random().toString(16).slice(2, 10)
+    const cell = `asset-index-${suffix}`
+    const digest = suffix.padEnd(64, 'a').slice(0, 64)
+    const {
+      rows: [publication],
+    } = await pool.query(
+      `insert into plane_publications
+         (cell_id, revision, envelope, payload_digest, envelope_digest, cause, issued_at, expires_at)
+       values ($1,1,$2,$3,$3,'BACKFILL',now(),now() + interval '1 hour')
+       returning id`,
+      [
+        cell,
+        {
+          schemaVersion: 1,
+          payload: {
+            tenants: [
+              {
+                tenantId: 'legacy-team',
+                workers: [
+                  {
+                    workerId: 'legacy-team:w',
+                    bindings: [{ type: 'assets', manifestDigest: digest }],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        'b'.repeat(64),
+      ]
+    )
+    try {
+      await applySchema(pool)
+      const row = await pool.query(
+        `select p.assets_indexed, a.team_id, a.digest
+           from plane_publications p
+           left join plane_publication_assets a on a.publication_id=p.id
+          where p.id=$1`,
+        [publication.id]
+      )
+      expect(row.rows).toEqual([{ assets_indexed: true, team_id: 'legacy-team', digest }])
+      // A second boot must not add a duplicate reference.
+      await applySchema(pool)
+      const again = await pool.query(
+        'select count(*)::int as n from plane_publication_assets where publication_id=$1',
+        [publication.id]
+      )
+      expect(again.rows[0]?.n).toBe(1)
+    } finally {
+      await pool.query('delete from plane_publications where id=$1', [publication.id])
+    }
   })
 
   it('adds the stage-log size constraint without validating legacy rows', async () => {
