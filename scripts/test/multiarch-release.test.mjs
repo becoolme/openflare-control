@@ -22,8 +22,10 @@ import {
   formatImageStringRecord,
   formatPlatformDigestComment,
   formatSinglePlatformArtifact,
+  isMissingManifestError,
   parsePlatformDigestComments,
   parseSinglePlatformArtifact,
+  resolvePlatformManifest,
   verifyManifestPlatforms,
 } from '../lib/multiarch-release.mjs'
 import {
@@ -171,53 +173,273 @@ test('the updater parses the assembled record for both index and platform digest
   }
 })
 
-test('manifest creation assembles both platform digests and records the index digest', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'openflare-create-manifest-'))
-  const parts = join(dir, 'parts')
-  const out = join(dir, 'out')
+const OCI_INDEX = 'application/vnd.oci.image.index.v1+json'
+const OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json'
+const planeRepository = 'ghcr.io/becoolme/openflare-plane'
+
+function platformDescriptor(platform, digest) {
+  const [os, architecture] = platform.split('/')
+  return { mediaType: OCI_MANIFEST, digest, size: 1, platform: { os, architecture } }
+}
+
+function attestationDescriptor(seed, subject) {
+  return {
+    mediaType: OCI_MANIFEST,
+    digest: `sha256:${hex(`attestation-${seed}`)}`,
+    size: 1,
+    platform: { os: 'unknown', architecture: 'unknown' },
+    annotations: {
+      'vnd.docker.reference.digest': subject,
+      'vnd.docker.reference.type': 'attestation-manifest',
+    },
+  }
+}
+
+// A fake registry for `docker buildx imagetools`. Each platform build was
+// pushed by digest as a BuildKit single-platform index (image manifest plus
+// attestation manifest), exactly what `--provenance/--sbom` produce.
+function fakeRegistry({ tagged = null, seed = 'run' } = {}) {
+  const blobs = new Map()
+  const tags = new Map()
+  const calls = []
+  const pushed = {}
+  const images = {}
+  for (const platform of RELEASE_PLATFORMS) {
+    const image = `sha256:${hex(`${seed}-${platform}-image`)}`
+    const config = `sha256:${hex(`${seed}-${platform}-config`)}`
+    const buildIndex = `sha256:${hex(`${seed}-${platform}-build-index`)}`
+    blobs.set(image, { mediaType: OCI_MANIFEST, config: { digest: config } })
+    blobs.set(buildIndex, {
+      mediaType: OCI_INDEX,
+      manifests: [
+        platformDescriptor(platform, image),
+        attestationDescriptor(`${seed}-${platform}`, image),
+      ],
+    })
+    pushed[platform] = { reference: buildIndex, config }
+    images[platform] = image
+  }
+  const indexFor = (sources) => {
+    const manifests = sources.flatMap((digest) => blobs.get(digest).manifests ?? [])
+    const digest = `sha256:${hex(JSON.stringify(manifests))}`
+    blobs.set(digest, { mediaType: OCI_INDEX, manifests })
+    return digest
+  }
+  if (tagged) tags.set(`${planeRepository}:v1.2.3`, indexFor(tagged(pushed)))
+  // Publish an index made of arbitrary image manifests under the tag.
+  const publish = (manifests) => {
+    const digest = `sha256:${hex(JSON.stringify(manifests))}`
+    blobs.set(digest, { mediaType: OCI_INDEX, manifests })
+    tags.set(`${planeRepository}:v1.2.3`, digest)
+  }
+  const resolve = (reference) => {
+    if (tags.has(reference)) return tags.get(reference)
+    const at = reference.lastIndexOf('@')
+    return at >= 0 && blobs.has(reference.slice(at + 1)) ? reference.slice(at + 1) : null
+  }
+  const notFound = (reference) => {
+    const error = new Error(`Command failed: docker buildx imagetools inspect ${reference} --raw`)
+    error.stderr = `ERROR: ${reference}: not found\n`
+    return error
+  }
+  const execFile = (command, args) => {
+    calls.push({ command, args })
+    assert.equal(command, 'docker')
+    const [, , action] = args
+    if (action === 'create') {
+      const target = args[4]
+      tags.set(
+        target,
+        indexFor(args.slice(5).map((reference) => reference.slice(reference.lastIndexOf('@') + 1)))
+      )
+      return ''
+    }
+    const reference = args[3]
+    const digest = resolve(reference)
+    if (!digest) throw notFound(reference)
+    if (args.includes('--raw')) return JSON.stringify(blobs.get(digest))
+    if (args.includes('--format')) return `${digest}\n`
+    throw new Error(`unexpected docker call: ${args.join(' ')}`)
+  }
+  return { execFile, calls, pushed, images, tags, publish }
+}
+
+function writePlatformParts(parts, pushed) {
   mkdirSync(parts, { recursive: true })
-  const repository = 'ghcr.io/becoolme/openflare-plane'
   for (const platform of RELEASE_PLATFORMS) {
     const arch = platform === 'linux/amd64' ? 'amd64' : 'arm64'
     writeFileSync(
       join(parts, `plane-${arch}.txt`),
       formatSinglePlatformArtifact(platform, [
         {
-          repository,
-          manifest: `sha256:${hex(`${platform}-manifest`)}`,
-          config: `sha256:${hex(`${platform}-config`)}`,
+          repository: planeRepository,
+          manifest: pushed[platform].reference,
+          config: pushed[platform].config,
         },
       ])
     )
   }
-  const calls = []
-  const index = `sha256:${hex('index')}`
+}
+
+function runLegManifests(registry) {
+  const dir = mkdtempSync(join(tmpdir(), 'openflare-create-manifest-'))
+  const parts = join(dir, 'parts')
+  const out = join(dir, 'out')
+  writePlatformParts(parts, registry.pushed)
+  const logs = []
   createLegManifests({
     leg: 'plane',
     tag: 'v1.2.3',
     partsDir: parts,
     outDir: out,
-    execFile: (command, args) => {
-      calls.push({ command, args })
-      if (args.includes('--format')) return index
-      return ''
-    },
+    execFile: registry.execFile,
+    log: (message) => logs.push(message),
   })
-  const create = calls.find((call) => call.args.includes('create'))
+  return { text: readFileSync(join(out, 'plane.txt'), 'utf8'), logs }
+}
+
+test('manifest creation combines both platforms when the release tag is absent', () => {
+  const registry = fakeRegistry()
+  const { text } = runLegManifests(registry)
+  const create = registry.calls.find((call) => call.args.includes('create'))
   assert.ok(create, 'imagetools create was not invoked')
-  assert.deepEqual(create.args.slice(0, 6), [
+  assert.deepEqual(create.args, [
     'buildx',
     'imagetools',
     'create',
     '-t',
-    `${repository}:v1.2.3`,
-    `${repository}@sha256:${hex('linux/amd64-manifest')}`,
+    `${planeRepository}:v1.2.3`,
+    `${planeRepository}@${registry.pushed['linux/amd64'].reference}`,
+    `${planeRepository}@${registry.pushed['linux/arm64'].reference}`,
   ])
-  assert.equal(create.args.at(-1), `${repository}@sha256:${hex('linux/arm64-manifest')}`)
-  const text = readFileSync(join(out, 'plane.txt'), 'utf8')
-  assert.match(text, new RegExp(`^IMAGE ${repository}@${index}$`, 'm'))
-  assert.match(text, /^# platform-digest: linux\/amd64 openflare-plane manifest=/m)
-  assert.match(text, /^# platform-digest: linux\/arm64 openflare-plane manifest=/m)
+  const index = registry.tags.get(`${planeRepository}:v1.2.3`)
+  assert.match(text, new RegExp(`^IMAGE ${planeRepository}@${index}$`, 'm'))
+  // The recorded platform manifest is the image manifest inside the published
+  // list (what Docker selects), not the attestation-carrying build index.
+  for (const platform of RELEASE_PLATFORMS) {
+    assert.ok(
+      text.includes(
+        formatPlatformDigestComment(
+          platform,
+          'openflare-plane',
+          registry.images[platform],
+          registry.pushed[platform].config
+        )
+      ),
+      `missing ${platform} platform record`
+    )
+  }
+})
+
+test('manifest creation is a no-op when the release tag already holds the same platforms', () => {
+  const registry = fakeRegistry({
+    tagged: (pushed) => RELEASE_PLATFORMS.map((platform) => pushed[platform].reference),
+  })
+  const before = registry.tags.get(`${planeRepository}:v1.2.3`)
+  const { text, logs } = runLegManifests(registry)
+  assert.equal(
+    registry.calls.some((call) => call.args.includes('create')),
+    false,
+    'an identical re-run must not rewrite the published tag'
+  )
+  assert.equal(registry.tags.get(`${planeRepository}:v1.2.3`), before)
+  assert.match(text, new RegExp(`^IMAGE ${planeRepository}@${before}$`, 'm'))
+  assert.match(logs.join('\n'), /leaving the published tag unchanged/)
+})
+
+test('manifest creation refuses to retag a release whose platforms differ', () => {
+  // An earlier run published the tag; this re-run rebuilt every platform and
+  // got different, non-reproducible digests.
+  const earlier = fakeRegistry({ seed: 'first-run' })
+  const registry = fakeRegistry({ seed: 'second-run' })
+  registry.publish(
+    RELEASE_PLATFORMS.map((platform) => platformDescriptor(platform, earlier.images[platform]))
+  )
+  const before = registry.tags.get(`${planeRepository}:v1.2.3`)
+  assert.throws(
+    () => runLegManifests(registry),
+    /refusing to retag ghcr\.io\/becoolme\/openflare-plane:v1\.2\.3: .*never moved/
+  )
+  assert.equal(
+    registry.calls.some((call) => call.args.includes('create')),
+    false,
+    'a differing re-run must never re-point the release tag'
+  )
+  assert.equal(registry.tags.get(`${planeRepository}:v1.2.3`), before)
+
+  // Only one platform differing is still a different release.
+  const partial = fakeRegistry({ seed: 'partial-run' })
+  partial.publish([
+    platformDescriptor('linux/amd64', partial.images['linux/amd64']),
+    platformDescriptor('linux/arm64', earlier.images['linux/arm64']),
+  ])
+  assert.throws(() => runLegManifests(partial), /refusing to retag/)
+
+  // A published tag that is a single image manifest (or lacks a platform) is
+  // also a mismatch, never something to overwrite.
+  const single = fakeRegistry({
+    tagged: (pushed) => [pushed['linux/amd64'].reference],
+  })
+  assert.throws(() => runLegManifests(single), /refusing to retag/)
+  assert.equal(
+    single.calls.some((call) => call.args.includes('create')),
+    false
+  )
+})
+
+test('manifest creation fails closed on registry errors and evidence mismatches', () => {
+  // An inspect failure other than "not found" is not proof of absence.
+  const denied = fakeRegistry()
+  const deniedExec = (command, args) => {
+    if (args[3] === `${planeRepository}:v1.2.3`) {
+      const error = new Error('Command failed')
+      error.stderr = 'ERROR: unexpected status from HEAD request: 403 Forbidden\n'
+      throw error
+    }
+    return denied.execFile(command, args)
+  }
+  assert.throws(
+    () => runLegManifests({ ...denied, execFile: deniedExec }),
+    /unable to inspect .*403 Forbidden/
+  )
+  assert.equal(
+    denied.calls.some((call) => call.args.includes('create')),
+    false
+  )
+
+  // The pushed build's config digest must match the signed build evidence.
+  const mismatched = fakeRegistry()
+  mismatched.pushed['linux/arm64'] = {
+    ...mismatched.pushed['linux/arm64'],
+    config: `sha256:${hex('tampered-config')}`,
+  }
+  assert.throws(() => runLegManifests(mismatched), /but the build evidence records/)
+})
+
+test('platform manifest resolution accepts plain manifests and rejects mixed indexes', () => {
+  const image = `sha256:${hex('plain-image')}`
+  const config = `sha256:${hex('plain-config')}`
+  const plain = () => JSON.stringify({ mediaType: OCI_MANIFEST, config: { digest: config } })
+  assert.deepEqual(
+    resolvePlatformManifest(`${planeRepository}@${image}`, 'linux/arm64', { execFile: plain }),
+    { manifest: image, config }
+  )
+  const mixed = () =>
+    JSON.stringify({
+      mediaType: OCI_INDEX,
+      manifests: [
+        platformDescriptor('linux/amd64', `sha256:${hex('a')}`),
+        platformDescriptor('linux/arm64', `sha256:${hex('b')}`),
+      ],
+    })
+  assert.throws(
+    () =>
+      resolvePlatformManifest(`${planeRepository}@${image}`, 'linux/arm64', { execFile: mixed }),
+    /must hold exactly one linux\/arm64 image manifest/
+  )
+  assert.equal(isMissingManifestError({ message: 'x', stderr: 'ERROR: repo:tag: not found' }), true)
+  assert.equal(isMissingManifestError({ message: 'MANIFEST_UNKNOWN: manifest unknown' }), true)
+  assert.equal(isMissingManifestError({ message: 'x', stderr: '401 Unauthorized' }), false)
 })
 
 test('assembly fails closed when a platform or image is missing', () => {
@@ -298,6 +520,22 @@ test('the release workflow builds native platforms and never tags a single-platf
   assert.ok(
     doc.jobs['release-assets'].needs.includes('verify-multiplatform'),
     'release assets must wait for the multi-platform verification'
+  )
+  for (const [name, job] of Object.entries(doc.jobs)) {
+    for (const step of job.steps ?? []) {
+      // `${matrix.x}` inside a run script is a bash bad substitution, not an
+      // Actions expression; matrix values must reach bash through env.
+      assert.doesNotMatch(
+        step.run ?? '',
+        /(?<!\$\{)\$\{matrix\./,
+        `${name} uses \${matrix.*} in bash`
+      )
+    }
+  }
+  assert.equal(
+    doc.concurrency?.['cancel-in-progress'],
+    false,
+    'release runs for the same tag must queue, never overlap'
   )
 
   const digests = doc.jobs.digests.steps.map((step) => step.run ?? '').join('\n')

@@ -10,7 +10,20 @@
 // Per-platform build evidence (one artifact per leg/platform):
 //
 //   # platform: linux/amd64
-//   IMAGE ghcr.io/becoolme/openflare-plane@sha256:<manifest> CONFIG sha256:<config>
+//   IMAGE ghcr.io/becoolme/openflare-plane@sha256:<pushed> CONFIG sha256:<config>
+//
+// `<pushed>` is the digest buildx pushed. With BuildKit provenance/SBOM
+// attestations it is a single-platform index (image manifest + attestation
+// manifest); without attestations it is the image manifest itself. The
+// manifest leg resolves the platform image manifest out of it, checks its
+// config digest against the build evidence, and records that image manifest —
+// the descriptor Docker selects from the published manifest list.
+//
+// A published release tag is immutable: when `repo:tag` already exists, the
+// manifest leg only accepts it when its platform image manifests are exactly
+// the ones about to be combined (an idempotent re-run) and otherwise fails.
+// A re-run that rebuilt the images would produce new, non-reproducible
+// digests that no longer match the signed image-digests.txt.
 //
 // The manifest leg writes the following for the canonical tag:
 //
@@ -269,7 +282,162 @@ function runDocker(args, { execFile = execFileSync, input } = {}) {
   })
 }
 
-export function createLegManifests({ leg, tag, partsDir, outDir, execFile = execFileSync }) {
+const INDEX_MEDIA_TYPES = Object.freeze([
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+])
+const IMAGE_MANIFEST_MEDIA_TYPES = Object.freeze([
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+])
+// Registry answers that mean "this reference does not exist". Anything else
+// (auth, network, rate limit) is not proof of absence and fails closed.
+const MISSING_MANIFEST_PATTERN = /(?::\s*not found\b|\bmanifest unknown\b|\bMANIFEST_UNKNOWN\b)/i
+
+export function isMissingManifestError(error) {
+  const text = `${error?.message ?? ''}\n${error?.stderr ?? ''}`
+  return MISSING_MANIFEST_PATTERN.test(text)
+}
+
+/** Read a manifest or index exactly as the registry serves it. With
+ *  `allowMissing`, a definite "not found" answer returns null; every other
+ *  failure is rethrown. */
+export function inspectRawManifest(
+  reference,
+  { execFile = execFileSync, allowMissing = false } = {}
+) {
+  let raw
+  try {
+    raw = execFile('docker', ['buildx', 'imagetools', 'inspect', reference, '--raw'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+  } catch (error) {
+    if (allowMissing && isMissingManifestError(error)) return null
+    const detail = String(error?.stderr ?? '').trim() || (error?.message ?? String(error))
+    throw new Error(`unable to inspect ${reference}: ${detail}`)
+  }
+  try {
+    return JSON.parse(raw)
+  } catch {
+    throw new Error(`registry returned unreadable manifest JSON for ${reference}`)
+  }
+}
+
+function isIndex(manifest) {
+  return INDEX_MEDIA_TYPES.includes(manifest?.mediaType) || Array.isArray(manifest?.manifests)
+}
+
+function isAttestationDescriptor(descriptor) {
+  return (
+    descriptor?.annotations?.['vnd.docker.reference.type'] === 'attestation-manifest' ||
+    (descriptor?.platform?.os === 'unknown' && descriptor?.platform?.architecture === 'unknown')
+  )
+}
+
+/** Image manifest digests of an index, grouped by `os/architecture`.
+ *  Attestation manifests are not runnable images and are left out. */
+export function indexPlatformManifests(index) {
+  const byPlatform = new Map()
+  for (const descriptor of index?.manifests ?? []) {
+    if (isAttestationDescriptor(descriptor)) continue
+    const platform = descriptor?.platform
+    const coordinate =
+      platform?.os && platform?.architecture ? `${platform.os}/${platform.architecture}` : 'unknown'
+    if (!DIGEST_PATTERN.test(descriptor?.digest ?? '')) {
+      throw new Error(`index lists a malformed manifest digest for ${coordinate}`)
+    }
+    if (!byPlatform.has(coordinate)) byPlatform.set(coordinate, [])
+    byPlatform.get(coordinate).push(descriptor.digest)
+  }
+  return byPlatform
+}
+
+function splitDigestReference(reference) {
+  const at = reference.lastIndexOf('@')
+  if (at < 0 || !DIGEST_PATTERN.test(reference.slice(at + 1))) {
+    throw new Error(`expected a repository@sha256 reference, got ${reference}`)
+  }
+  return { repository: reference.slice(0, at), digest: reference.slice(at + 1) }
+}
+
+function imageManifestConfig(reference, manifest) {
+  if (manifest?.mediaType && !IMAGE_MANIFEST_MEDIA_TYPES.includes(manifest.mediaType)) {
+    throw new Error(`${reference} is not an image manifest: ${manifest.mediaType}`)
+  }
+  const config = manifest?.config?.digest
+  if (!DIGEST_PATTERN.test(config ?? '')) {
+    throw new Error(`${reference} carries no valid image config digest`)
+  }
+  return config
+}
+
+/** Resolve the platform image manifest behind a pushed-by-digest build.
+ *  Accepts either an image manifest or a single-platform index (the shape
+ *  BuildKit pushes when attestations are attached); the index must hold
+ *  exactly one image manifest, for exactly `platform`. */
+export function resolvePlatformManifest(reference, platform, { execFile = execFileSync } = {}) {
+  const { repository, digest } = splitDigestReference(reference)
+  const pushed = inspectRawManifest(reference, { execFile })
+  if (!isIndex(pushed)) {
+    return { manifest: digest, config: imageManifestConfig(reference, pushed) }
+  }
+  const byPlatform = indexPlatformManifests(pushed)
+  const candidates = byPlatform.get(platform) ?? []
+  const others = [...byPlatform.keys()].filter((coordinate) => coordinate !== platform)
+  if (candidates.length !== 1 || others.length > 0) {
+    throw new Error(
+      `${reference} must hold exactly one ${platform} image manifest; found ${
+        [...byPlatform.entries()]
+          .map(([coordinate, digests]) => `${coordinate} x${digests.length}`)
+          .join(', ') || 'none'
+      }`
+    )
+  }
+  const manifestReference = `${repository}@${candidates[0]}`
+  const image = inspectRawManifest(manifestReference, { execFile })
+  return { manifest: candidates[0], config: imageManifestConfig(manifestReference, image) }
+}
+
+/** Platform image manifests of an already-published tag, or null when the
+ *  tag does not exist. */
+export function publishedPlatformManifests(reference, { execFile = execFileSync } = {}) {
+  const published = inspectRawManifest(reference, { execFile, allowMissing: true })
+  if (published === null) return null
+  if (!isIndex(published)) {
+    return { index: false, platforms: new Map() }
+  }
+  return { index: true, platforms: indexPlatformManifests(published) }
+}
+
+function describePlatformManifests(published) {
+  if (!published.index) return 'a single image manifest (not a manifest list)'
+  return (
+    [...published.platforms.entries()]
+      .map(([platform, digests]) => `${platform}=${digests.join('+')}`)
+      .join(', ') || 'no platform manifests'
+  )
+}
+
+/** True when the published index holds exactly the expected image manifests:
+ *  one per release platform and nothing else. */
+export function publishedMatches(published, expected) {
+  if (!published?.index) return false
+  if (published.platforms.size !== RELEASE_PLATFORMS.length) return false
+  return RELEASE_PLATFORMS.every((platform) => {
+    const digests = published.platforms.get(platform) ?? []
+    return digests.length === 1 && digests[0] === expected[platform].manifest
+  })
+}
+
+export function createLegManifests({
+  leg,
+  tag,
+  partsDir,
+  outDir,
+  execFile = execFileSync,
+  log = (message) => process.stderr.write(`${message}\n`),
+}) {
   const byPlatform = new Map()
   for (const platform of RELEASE_PLATFORMS) {
     const arch = RELEASE_PLATFORM_ARCH[platform]
@@ -298,25 +466,57 @@ export function createLegManifests({ leg, tag, partsDir, outDir, execFile = exec
       if (!entry) {
         throw new Error(`leg ${leg} is missing ${platform} build for ${repository}`)
       }
-      references.push(`${repository}@${entry.manifest}`)
-      platforms[platform] = { manifest: entry.manifest, config: entry.config }
+      const reference = `${repository}@${entry.manifest}`
+      const resolved = resolvePlatformManifest(reference, platform, { execFile })
+      if (resolved.config !== entry.config) {
+        throw new Error(
+          `${reference} resolves to ${platform} config ${resolved.config} but the build evidence records ${entry.config}`
+        )
+      }
+      references.push(reference)
+      platforms[platform] = resolved
     }
-    runDocker(['buildx', 'imagetools', 'create', '-t', `${repository}:${tag}`, ...references], {
-      execFile,
-    })
+    const target = `${repository}:${tag}`
+    const existing = publishedPlatformManifests(target, { execFile })
+    if (existing === null) {
+      runDocker(['buildx', 'imagetools', 'create', '-t', target, ...references], { execFile })
+      const created = publishedPlatformManifests(target, { execFile })
+      if (!publishedMatches(created, platforms)) {
+        throw new Error(
+          `${target} does not hold the combined platform manifests after creation: ${
+            created ? describePlatformManifests(created) : 'tag not found'
+          }`
+        )
+      }
+    } else if (publishedMatches(existing, platforms)) {
+      log(`${target} already holds these platform manifests; leaving the published tag unchanged`)
+    } else {
+      throw new Error(
+        `refusing to retag ${target}: it already points at ${describePlatformManifests(
+          existing
+        )}, but this run built ${RELEASE_PLATFORMS.map(
+          (platform) => `${platform}=${platforms[platform].manifest}`
+        ).join(', ')}. A published release tag is never moved; cut a new tag instead`
+      )
+    }
     const index = runDocker(
-      [
-        'buildx',
-        'imagetools',
-        'inspect',
-        `${repository}:${tag}`,
-        '--format',
-        '{{.Manifest.Digest}}',
-      ],
+      ['buildx', 'imagetools', 'inspect', target, '--format', '{{.Manifest.Digest}}'],
       { execFile }
     ).trim()
     if (!DIGEST_PATTERN.test(index)) {
-      throw new Error(`manifest list for ${repository}:${tag} resolved no digest: ${index}`)
+      throw new Error(`manifest list for ${target} resolved no digest: ${index}`)
+    }
+    // Bind the recorded index digest to the verified content: re-read it by
+    // digest so a tag moved between the checks above cannot be recorded.
+    if (
+      !publishedMatches(
+        publishedPlatformManifests(`${repository}@${index}`, { execFile }),
+        platforms
+      )
+    ) {
+      throw new Error(
+        `manifest list ${repository}@${index} does not hold the combined platform manifests`
+      )
     }
     for (const platform of RELEASE_PLATFORMS) {
       lines.push(

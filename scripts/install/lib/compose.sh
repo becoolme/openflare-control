@@ -487,7 +487,7 @@ compose_verify_first_party_image_digest_or_die() {
   local image=$1 expected=$2
   local expected_platform_manifest=${3:-} expected_platform_config=${4:-} platform=${5:-}
   local repo_digest digest_part repo_name expected_found=0 mismatch='' repo_digests
-  local actual_platform actual_config
+  local actual_platform actual_id
   repo_digests=$(installer_controlled_docker image inspect "$image" \
     --format '{{range .RepoDigests}}{{.}}{{"\n"}}{{end}}' 2>/dev/null || true)
   [[ -n $repo_digests ]] || \
@@ -511,19 +511,29 @@ compose_verify_first_party_image_digest_or_die() {
 
   if [[ -n $expected_platform_config ]]; then
     # The index digest proves the manifest list, but not which platform
-    # manifest Docker selected. The platform-specific config digest (the
-    # image ID) and OS/architecture pair are the exact local artifact
-    # identity for the running platform.
+    # manifest Docker selected. The OS/architecture pair plus Docker's image
+    # ID pin the exact local artifact for the running platform.
+    #
+    # The image ID is store-dependent: the classic overlay2 store reports the
+    # config digest, while the containerd image store reports the digest of
+    # the pulled target -- the manifest list when pulled by tag, or the
+    # platform image manifest when pulled by digest. Each is a signed,
+    # content-addressed digest that pins the platform config (the release
+    # pipeline publishes exactly one image manifest per platform in the list),
+    # so any of the three is accepted. Anything else fails closed.
     actual_platform=$(installer_controlled_docker image inspect "$image" \
       --format '{{.Os}}/{{.Architecture}}' 2>/dev/null || true)
-    actual_config=$(installer_controlled_docker image inspect "$image" \
+    actual_id=$(installer_controlled_docker image inspect "$image" \
       --format '{{.Id}}' 2>/dev/null || true)
     [[ $actual_platform == "$platform" ]] || \
       die_unavailable 'E_IMAGE_DIGEST' "pulled platform mismatch for $image: docker reports ${actual_platform:-unknown} but release evidence requires $platform; refusing to start the release train"
-    [[ $actual_config =~ ^sha256:[0-9a-f]{64}$ ]] || \
-      die_unavailable 'E_IMAGE_DIGEST' "no valid image config digest recorded for $image; release evidence requires $expected_platform_config"
-    [[ $actual_config == "$expected_platform_config" ]] || \
-      die_unavailable 'E_IMAGE_DIGEST' "pulled platform config digest mismatch for $image: docker records $actual_config but release evidence requires $expected_platform_config; refusing to start the release train"
+    [[ $actual_id =~ ^sha256:[0-9a-f]{64}$ ]] || \
+      die_unavailable 'E_IMAGE_DIGEST' "no valid image ID recorded for $image; release evidence requires $expected_platform_config"
+    if [[ $actual_id != "$expected_platform_config" &&
+      ( -z $expected_platform_manifest || $actual_id != "$expected_platform_manifest" ) &&
+      $actual_id != "$expected" ]]; then
+      die_unavailable 'E_IMAGE_DIGEST' "pulled platform image ID mismatch for $image: docker records $actual_id but release evidence requires config $expected_platform_config, platform manifest ${expected_platform_manifest:-none} or manifest list $expected; refusing to start the release train"
+    fi
   fi
 }
 

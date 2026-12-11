@@ -45,6 +45,13 @@ permissions:
   contents: read
   packages: write
 
+# Runs for the same release tag never overlap: the manifests job checks
+# whether the canonical tag already exists before creating it, and that check
+# must not race a second run of the same tag.
+concurrency:
+  group: release-images-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   # Security is a release precondition, not a parallel advisory scan:
   # no release coordinate is resolved and no image is published unless the
@@ -342,7 +349,9 @@ jobs:
   # job combines the amd64 and arm64 manifests under the canonical release
   # tag and signs the resulting manifest list. Doing this in a separate job is
   # what makes a single-platform overwrite impossible: no build step ever
-  # writes the canonical tag.
+  # writes the canonical tag. A tag that already exists is never re-pointed:
+  # an identical re-run is a no-op, and a re-run whose freshly built digests
+  # differ from the published ones fails instead of moving the release.
   manifests:
     needs: [prepare, images]
     runs-on: ubuntu-24.04
@@ -438,23 +447,25 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           REGISTRY: ${{ needs.prepare.outputs.registry }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
         run: |
           image="${REGISTRY}/openflare-git-builder:${TAG}"
           docker pull "$image"
           started=$(docker run --rm "$image" sh -c 'uname -m; test -x /usr/local/bin/of && echo openflare-git-builder-ok')
           printf '%s\n' "$started"
-          case "${{ matrix.arch }}:$started" in
+          case "${ARCH}:$started" in
             amd64:*openflare-git-builder-ok*) ;;
             arm64:*openflare-git-builder-ok*) ;;
             *)
-              echo "FATAL: ${image} did not start correctly on ${matrix.platform}" >&2
+              echo "FATAL: ${image} did not start correctly on ${PLATFORM}" >&2
               exit 1
               ;;
           esac
           expected=x86_64
-          [ "${{ matrix.arch }}" = "arm64" ] && expected=aarch64
+          [ "$ARCH" = "arm64" ] && expected=aarch64
           printf '%s\n' "$started" | grep -qx "$expected" || {
-            echo "FATAL: ${image} reported the wrong architecture on ${matrix.platform}" >&2
+            echo "FATAL: ${image} reported the wrong architecture on ${PLATFORM}" >&2
             exit 1
           }
 

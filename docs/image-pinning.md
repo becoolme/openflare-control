@@ -44,11 +44,24 @@ release image is built under emulation. The canonical release tag is written
 only by the manifest-assembly step from the two platform digests, never by a
 single-platform build, so one platform build cannot overwrite the other.
 
+A published release tag is immutable. Before writing a tag, the
+manifest-assembly step inspects it: an absent tag is created; a tag that
+already holds exactly this run's platform manifests is left untouched (a safe
+re-run); a tag that points anywhere else fails the run instead of being
+re-pointed. Cut a new tag rather than retagging a release. Runs for the same
+tag are also serialized, so two runs cannot race on one tag.
+
+Each platform build also pushes BuildKit SBOM and provenance attestations,
+which makes the per-platform push an index (image manifest plus attestation
+manifest). The assembly step resolves the platform image manifest out of that
+index and records it, so `manifest=` below is always the image manifest
+Docker selects for the platform, never the attestation wrapper.
+
 The running host architecture decides which platform record applies:
 `x86_64`/`amd64` selects `linux/amd64`, `aarch64`/`arm64` selects
 `linux/arm64`. Verification fails closed if the release evidence does not list
 the running platform, if the platform record for any first-party image is
-missing, or if the pulled image platform or config digest does not match the
+missing, or if the pulled image platform or image ID does not match the
 signed record.
 
 `image-digests.txt` keeps the existing line-oriented format: comments plus one
@@ -64,9 +77,26 @@ ghcr.io/becoolme/openflare-plane@sha256:<manifest-list-digest>
 # platform-digest: linux/arm64 openflare-plane manifest=sha256:<platform-manifest-digest> config=sha256:<image-config-digest>
 ```
 
-The `config` digest is Docker's image ID (the digest of the platform image
-config). It uniquely identifies the platform artifact, including its layer
-diff IDs, and is available locally after a pull without a registry round trip.
+The `config` digest is the digest of the platform image config. It uniquely
+identifies the platform artifact, including its layer diff IDs.
+
+Verification compares it with Docker's local image ID, which is available
+after a pull without a registry round trip. What the image ID means depends on
+Docker's image store:
+
+- **overlay2 (classic store):** the image ID is the config digest.
+- **containerd image store** (the default for fresh Docker Engine 29 installs
+  and Docker Desktop): the image ID is the digest of the pulled target — the
+  manifest list when the image is pulled by tag, as the compose file does, or
+  the platform image manifest when pulled by digest.
+
+The installer and updater therefore accept a local image ID equal to the
+signed platform `config`, the signed platform `manifest`, or the signed
+manifest-list digest for that image, and nothing else. Combined with the
+OS/architecture check this is equally strict on both stores: each accepted
+value is a signed, content-addressed digest, the manifest names its config,
+and a published manifest list holds exactly one image manifest per platform.
+Any other image ID fails closed.
 
 Check a published manifest list with:
 

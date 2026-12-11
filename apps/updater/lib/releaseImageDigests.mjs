@@ -278,9 +278,29 @@ function digestPart(repositoryDigest) {
  *  of being hidden by tag reuse or a local mirror.
  *
  *  When the record declares platform evidence, the running platform must be
- *  supported and the pulled image config digest and architecture must match
- *  that platform's signed record. A missing platform entry, a missing local
- *  platform inspection, or any mismatch is fatal — never a warning. */
+ *  supported and the pulled image's architecture and image ID must match that
+ *  platform's signed record. A missing platform entry, a missing local
+ *  platform inspection, or any mismatch is fatal — never a warning.
+ *
+ *  Docker's image ID depends on the image store. The classic overlay2 store
+ *  reports the config digest; the containerd image store (the default for
+ *  fresh Engine 29 installs and Docker Desktop) reports the digest of the
+ *  pulled target — the platform image manifest, or the manifest list when the
+ *  image was pulled by tag. Each of those is a signed, content-addressed
+ *  digest that pins the platform config: the manifest names the config, and
+ *  the release pipeline only publishes manifest lists holding exactly one
+ *  image manifest per platform, so list digest + architecture selects exactly
+ *  the signed platform manifest. Any other image ID fails closed. */
+/** True when a local Docker image ID is one of the signed digests that pin the
+ *  running platform's image: the config digest (overlay2 store), or the
+ *  platform manifest / manifest-list digest (containerd image store). */
+export function platformImageIdMatches(imageId, { config, manifest, index }) {
+  if (!DIGEST_VALUE_PATTERN.test(imageId ?? '')) return false
+  return [config, manifest, index].some(
+    (digest) => DIGEST_VALUE_PATTERN.test(digest ?? '') && digest === imageId
+  )
+}
+
 export function verifyReleaseImageDigestEntries({
   entries,
   releaseEntries,
@@ -324,12 +344,12 @@ export function verifyReleaseImageDigestEntries({
           `pulled platform mismatch for ${entry.image}: daemon reports ${evidence.platform} but release evidence requires ${runningPlatform}`
         )
       }
-      if (!DIGEST_VALUE_PATTERN.test(evidence.configDigest ?? '')) {
-        throw new Error(`malformed image config digest evidence for ${entry.image}`)
+      if (!DIGEST_VALUE_PATTERN.test(evidence.imageId ?? '')) {
+        throw new Error(`malformed image ID evidence for ${entry.image}`)
       }
-      if (evidence.configDigest !== platformRecord.config) {
+      if (!platformImageIdMatches(evidence.imageId, { index: expected, ...platformRecord })) {
         throw new Error(
-          `pulled platform config digest mismatch for ${entry.image}: daemon records ${evidence.configDigest} but release evidence requires ${platformRecord.config}`
+          `pulled platform image ID mismatch for ${entry.image}: daemon records ${evidence.imageId} but release evidence requires config ${platformRecord.config}, platform manifest ${platformRecord.manifest} or manifest list ${expected}`
         )
       }
     }

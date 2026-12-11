@@ -148,7 +148,7 @@ test('inspectImagePlatformEvidence records the native platform and config digest
     {
       image: 'localhost:5555/openflare-plane:v1.2.3',
       platform: 'linux/arm64',
-      configDigest: `sha256:${digestB}`,
+      imageId: `sha256:${digestB}`,
     },
   ])
   await assert.rejects(

@@ -5917,7 +5917,48 @@ test_release_image_digest_enforcement() {
       "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "sha256:$digest_a" \
       "sha256:$platform_manifest" "sha256:$platform_config" linux/arm64
   ); then
-    test_fail 'platform config digest mismatch was accepted'
+    test_fail 'platform image ID mismatch was accepted'
+    return 1
+  fi
+  # Containerd image store: {{.Id}} is the pulled manifest list (pull by tag)
+  # or the platform image manifest (pull by digest), not the config digest.
+  # Both are signed digests for the running platform and must verify.
+  local containerd_id
+  for containerd_id in "$digest_a" "$platform_manifest"; do
+    if ! (
+      multi_docker_fixture
+      installer_controlled_docker() {
+        case "$*" in
+          *RepoDigests*) printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_a" ;;
+          *'{{.Os}}/{{.Architecture}}'*) printf 'linux/arm64\n' ;;
+          *'{{.Id}}'*) printf 'sha256:%s\n' "$containerd_id" ;;
+          *) return 1 ;;
+        esac
+      }
+      compose_verify_first_party_image_digest_or_die \
+        "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "sha256:$digest_a" \
+        "sha256:$platform_manifest" "sha256:$platform_config" linux/arm64
+    ); then
+      test_fail "containerd-style image ID sha256:$containerd_id was rejected"
+      return 1
+    fi
+  done
+  # A malformed image ID still fails closed on either store.
+  if (
+    multi_docker_fixture
+    installer_controlled_docker() {
+      case "$*" in
+        *RepoDigests*) printf 'ghcr.io/becoolme/openflare-plane@sha256:%s\n' "$digest_a" ;;
+        *'{{.Os}}/{{.Architecture}}'*) printf 'linux/arm64\n' ;;
+        *'{{.Id}}'*) printf 'sha256:abc\n' ;;
+        *) return 1 ;;
+      esac
+    }
+    compose_verify_first_party_image_digest_or_die \
+      "ghcr.io/becoolme/openflare-plane:$OPENFLARE_VERSION" "sha256:$digest_a" \
+      "sha256:$platform_manifest" "sha256:$platform_config" linux/arm64
+  ) 2>/dev/null; then
+    test_fail 'malformed image ID was accepted'
     return 1
   fi
   if (

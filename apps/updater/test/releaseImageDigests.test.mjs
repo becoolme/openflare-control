@@ -104,7 +104,7 @@ test('platform verification accepts the index digest and validates the platform 
     releasePlatforms: platforms,
     platformDigests,
     runningPlatform: 'linux/arm64',
-    platformEvidence: [{ image, platform: 'linux/arm64', configDigest: platform.config }],
+    platformEvidence: [{ image, platform: 'linux/arm64', imageId: platform.config }],
   })
   assert.deepEqual(verified, [
     {
@@ -130,10 +130,44 @@ test('platform verification accepts the index digest and validates the platform 
       releasePlatforms: platforms,
       platformDigests,
       runningPlatform: 'linux/arm64',
-      platformEvidence: [{ image, platform: 'linux/arm64', configDigest: platform.config }],
+      platformEvidence: [{ image, platform: 'linux/arm64', imageId: platform.config }],
     }).length,
     1
   )
+
+  // Containerd image store: Docker's image ID is the pulled manifest list
+  // (pull by tag) or the platform image manifest (pull by digest) instead of
+  // the config digest. Both are signed digests for this platform and verify.
+  for (const imageId of [expected, platform.manifest]) {
+    assert.equal(
+      verifyReleaseImageDigestEntries({
+        entries: [entry],
+        releaseEntries,
+        releasePlatforms: platforms,
+        platformDigests,
+        runningPlatform: 'linux/arm64',
+        platformEvidence: [{ image, platform: 'linux/arm64', imageId }],
+      }).length,
+      1,
+      `containerd-style image ID ${imageId} was rejected`
+    )
+  }
+  // The other platform's signed manifest or config is still a mismatch.
+  const otherPlatform = platformDigests.get('openflare-plane').get('linux/amd64')
+  for (const imageId of [otherPlatform.manifest, otherPlatform.config]) {
+    assert.throws(
+      () =>
+        verifyReleaseImageDigestEntries({
+          entries: [entry],
+          releaseEntries,
+          releasePlatforms: platforms,
+          platformDigests,
+          runningPlatform: 'linux/arm64',
+          platformEvidence: [{ image, platform: 'linux/arm64', imageId }],
+        }),
+      /platform image ID mismatch/
+    )
+  }
 
   for (const [label, options, pattern] of [
     [
@@ -146,18 +180,21 @@ test('platform verification accepts the index digest and validates the platform 
     [
       'wrong architecture',
       {
-        platformEvidence: [{ image, platform: 'linux/amd64', configDigest: platform.config }],
+        platformEvidence: [{ image, platform: 'linux/amd64', imageId: platform.config }],
       },
       /pulled platform mismatch/,
     ],
     [
+      'malformed image ID',
+      { platformEvidence: [{ image, platform: 'linux/arm64', imageId: 'sha256:abc' }] },
+      /malformed image ID evidence/,
+    ],
+    [
       'config mismatch',
       {
-        platformEvidence: [
-          { image, platform: 'linux/arm64', configDigest: `sha256:${hex('wrong')}` },
-        ],
+        platformEvidence: [{ image, platform: 'linux/arm64', imageId: `sha256:${hex('wrong')}` }],
       },
-      /platform config digest mismatch/,
+      /platform image ID mismatch/,
     ],
   ]) {
     assert.throws(
@@ -168,7 +205,7 @@ test('platform verification accepts the index digest and validates the platform 
           releasePlatforms: platforms,
           platformDigests,
           runningPlatform: 'linux/arm64',
-          platformEvidence: [{ image, platform: 'linux/arm64', configDigest: platform.config }],
+          platformEvidence: [{ image, platform: 'linux/arm64', imageId: platform.config }],
           ...options,
         }),
       pattern,

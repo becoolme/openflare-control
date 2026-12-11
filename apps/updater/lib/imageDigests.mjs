@@ -147,12 +147,13 @@ export async function inspectImageDigestEvidence(images, execTextImpl, execOptio
   return entries
 }
 
-/** Inspect the local image's platform identity after a pull. The config
- *  digest (`sha256` of the image config JSON, Docker's `Id`) is the exact
- *  platform-specific artifact identity recorded by the multi-platform release
- *  evidence; the OS/architecture pair proves which manifest Docker selected.
- *  Every entry is validated here so a malformed or missing inspection fails
- *  before the rollout mutates services. */
+/** Inspect the local image's platform identity after a pull: the
+ *  OS/architecture pair Docker selected and Docker's image ID. The image ID
+ *  is store-dependent — the config digest on the classic overlay2 store, the
+ *  pulled manifest or manifest-list digest on the containerd image store — so
+ *  it is recorded as-is and matched against the signed platform record by
+ *  `verifyReleaseImageDigestEntries`. Every entry is validated here so a
+ *  malformed or missing inspection fails before the rollout mutates services. */
 export async function inspectImagePlatformEvidence(images, execTextImpl, execOptions = {}) {
   const uniqueImages = [...new Set(images)]
   const entries = []
@@ -181,7 +182,7 @@ export async function inspectImagePlatformEvidence(images, execTextImpl, execOpt
     entries.push({
       image,
       platform: match[1],
-      configDigest: match[2],
+      imageId: match[2],
     })
   }
   return entries
