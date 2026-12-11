@@ -5,7 +5,7 @@
 # CLI, no Docker socket expectation, and no plane/GitHub credential material.
 
 ARG RUST_IMAGE=rust:1.99.0-bookworm@sha256:114c7a4425406451c2866b6aafe69fe29b1b298832db1277d411ac73c82d04d6
-ARG NODE_IMAGE=node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
+ARG NODE_IMAGE=node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 FROM ${RUST_IMAGE} AS of-build
 ARG OPENFLARE_CLI_REPOSITORY=https://github.com/becoolme/openflare.git
