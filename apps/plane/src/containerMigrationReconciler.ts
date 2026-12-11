@@ -1,8 +1,11 @@
 /**
- * Periodic scanner for the migration states implemented by the target-cell
- * deploy/verify slice. Earlier saga states intentionally are not scanned here:
- * their real executors are separate slices and a no-op executor must never be
- * allowed to fake quiesce or data movement.
+ * Periodic scanner for the migration states that have real plane
+ * executors: target deploy/verify plus placement cutover and pre-cutover
+ * rollback compensation. Earlier saga states (`planned`, `quiescing`,
+ * `moving-data`, `awaiting-cutover`) intentionally are not scanned here:
+ * quiesce/data-move depend on runtime capabilities that are not yet
+ * available (`awaiting-cutover` advances only through the operator
+ * confirm-cutover API), and a no-op executor must never fake them.
  */
 import type { Pool } from 'pg'
 import {
@@ -18,29 +21,45 @@ export interface ContainerMigrationReconcileReport {
   errors: { migrationId: string; message: string }[]
 }
 
+export type ContainerMigrationReconciledState =
+  'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+
+export const CONTAINER_MIGRATION_RECONCILED_STATES: readonly ContainerMigrationReconciledState[] = [
+  'deploying',
+  'verifying',
+  'cutover',
+  'rolling-back',
+]
+
 export interface ContainerMigrationReconcilerDeps {
   pool: Pool
   migrationStore: ContainerMigrationStore
-  executors: Pick<ContainerMigrationStepExecutors, 'deploying' | 'verifying'>
+  executors: Pick<
+    ContainerMigrationStepExecutors,
+    'deploying' | 'verifying' | 'cutover' | 'rolling-back'
+  >
+  /** States to scan; defaults to every state with a real executor. */
+  states?: readonly ContainerMigrationReconciledState[]
   batchSize?: number
   drive?: typeof driveContainerMigrationOnce
 }
 
 /** Drive a bounded batch of migrations whose current state has a real
- * executor in this slice. Per-migration advisory/row locks serialize workers;
- * this scan is deliberately sequential so a backlog cannot stampede the DB.
- * Random selection keeps a permanently pending leading slice from starving
- * later migrations when the active set exceeds one batch. */
-export async function reconcileContainerMigrationTargetStepsOnce(
+ * executor. Per-migration advisory/row locks serialize workers; this scan
+ * is deliberately sequential so a backlog cannot stampede the DB. Random
+ * selection keeps a permanently pending leading slice from starving later
+ * migrations when the active set exceeds one batch. */
+export async function reconcileContainerMigrationsOnce(
   deps: ContainerMigrationReconcilerDeps
 ): Promise<ContainerMigrationReconcileReport> {
   const batchSize = Math.min(Math.max(Math.trunc(deps.batchSize ?? 20), 1), 100)
+  const states = deps.states ?? CONTAINER_MIGRATION_RECONCILED_STATES
   const { rows } = await deps.pool.query<{ migration_id: string }>(
     `select migration_id from plane_container_migrations
-      where state in ('deploying','verifying')
+      where state = any($1::text[])
       order by random()
-      limit $1`,
-    [batchSize]
+      limit $2`,
+    [[...states], batchSize]
   )
   const drive = deps.drive ?? driveContainerMigrationOnce
   const report: ContainerMigrationReconcileReport = { scanned: 0, outcomes: [], errors: [] }

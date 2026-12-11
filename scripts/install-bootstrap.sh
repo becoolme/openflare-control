@@ -1,7 +1,7 @@
 #!/bin/sh
 # OpenFlare one-line bootstrap.
 #
-#   curl -fsSL <stable-url>/install | sh
+#   curl -fsSL https://github.com/becoolme/openflare-control/releases/latest/download/install | sh
 #
 # Resolve a release tag, download the self-contained `ofctl` asset for that
 # tag, verify its published sha256 and its sigstore bundle, install it to

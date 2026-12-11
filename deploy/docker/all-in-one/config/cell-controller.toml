@@ -73,6 +73,21 @@ dir = "/vectorize-data/store"
 tokenEnv = "OF_CACHE_PURGE_TOKEN"
 timeoutMs = 5000
 
+# Per-hostname traffic analytics collector. Drains of-host's loopback
+# POST /internal/traffic/collect (mounted only when
+# OF_TRAFFIC_ANALYTICS_TOKEN is set) and pushes merged host-minute
+# snapshots to the plane's /api/internal/clusters/<cell>/of/traffic.
+# Same token in BOTH containers of this pod — one of-secrets key
+# (traffic-analytics-token). Absent key => the host mounts no route and
+# the collector stays off. Run exactly one collector per cell.
+# Requires a cell image carrying openflare#384: ProdConfig is
+# deny_unknown_fields, an older binary refuses this section at load
+# (config and image advance together).
+[traffic_analytics]
+tokenEnv = "OF_TRAFFIC_ANALYTICS_TOKEN"
+intervalSecs = 30
+timeoutMs = 10000
+
 # Analytics Engine query store (AE_QUERY ops). MUST be the same store as
 # of-host [placement]: the fs root below is of-host's /data/objstore,
 # seen through the read-only /host-data mount of the same volume. With
