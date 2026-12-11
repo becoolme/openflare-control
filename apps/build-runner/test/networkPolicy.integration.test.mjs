@@ -19,6 +19,7 @@ import {
   buildNetworkName,
   buildNetworkRulesExecArguments,
   buildNetworkVerifyExecArguments,
+  parseNetworkGatewayAddresses,
   verifyEgressRuleset,
 } from '../lib/networkPolicy.mjs'
 
@@ -224,9 +225,11 @@ test('real build network blocks metadata, private ranges and DNS rebinding', { s
     createArgs.splice(createArgs.length - 1, 0, '--subnet', '198.51.100.0/24')
     await docker(createArgs)
     const networkConfig = JSON.parse(await docker(buildNetworkInspectArguments(networkName)))
-    const config = Array.isArray(networkConfig) ? networkConfig[0] : null
-    const gateway = config?.Gateway
-    assert.ok(typeof gateway === 'string' && gateway.includes('.'), 'build network gateway missing')
+    // Same parser the runner uses: Docker 28 omits Gateway from IPAM.Config.
+    const gateway = parseNetworkGatewayAddresses(JSON.stringify(networkConfig)).find((address) =>
+      address.includes('.')
+    )
+    assert.ok(gateway, 'build network gateway missing')
     const publicIp = addressWithLastOctet(gateway, 10)
 
     await docker([

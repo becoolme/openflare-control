@@ -125,10 +125,22 @@ test('the bridge inspect parser reads IPv4 and IPv6 gateways', () => {
       JSON.stringify([
         { Subnet: '172.30.0.0/24', Gateway: '172.30.0.1' },
         { Subnet: 'fd00:30::/64', Gateway: 'fd00:30::1' },
-        { Subnet: '10.0.0.0/24' },
       ])
     ),
     ['172.30.0.1', 'fd00:30::1']
+  )
+  // Docker 28 omits an auto-assigned Gateway; the bridge owns subnet + 1.
+  assert.deepEqual(
+    parseNetworkGatewayAddresses(
+      JSON.stringify([
+        { Subnet: '198.51.100.0/24' },
+        { Subnet: '172.18.5.0/23' },
+        { Subnet: 'fd00:30::/64' },
+        { Subnet: 'garbage' },
+        { Subnet: '10.0.0.1/32' },
+      ])
+    ),
+    ['198.51.100.1', '172.18.4.1', 'fd00:30:0:0:0:0:0:1']
   )
   assert.throws(
     () => parseNetworkGatewayAddresses('not json'),
