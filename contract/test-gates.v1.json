@@ -673,6 +673,12 @@
       "owner": "traffic-analytics",
       "environment": "scratch-postgres",
       "reason": "requires a real Postgres database to exercise bucket upserts, daily rollups, retention and the project path opt-out"
+    },
+    {
+      "file": "apps/console/test/e2e.upload.browser.test.ts",
+      "owner": "console",
+      "environment": "browser-e2e",
+      "reason": "requires the real browser/SPA/fake-cell integration environment; unit-only lanes must not silently pretend this coverage ran"
     }
   ]
 }
