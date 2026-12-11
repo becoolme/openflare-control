@@ -110,7 +110,7 @@ const params = computed(() => {
     if (typeof value === 'string' && value) p.set(key, value)
   }
   if (!p.has('since')) p.set('since', String(Date.now() - 3_600_000))
-  return p
+  return p.toString()
 })
 
 const logs = ref<LogRow[]>([])
