@@ -319,6 +319,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
           try {
             controller.enqueue(chunk)
           } catch {
+            // ignore: the client disconnected; the abort handler closes the stream
             closed = true
           }
         }
@@ -369,6 +370,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
             try {
               controller.close()
             } catch {
+              // ignore: the stream was already closed or cancelled
               closed = true
             }
           },

@@ -70,6 +70,7 @@ function parseJsonObject(raw: string | null): Record<string, unknown> | null {
       ? (parsed as Record<string, unknown>)
       : null
   } catch {
+    // ignore: a malformed stored JSON value is treated as absent metadata
     return null
   }
 }

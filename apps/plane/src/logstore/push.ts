@@ -40,6 +40,7 @@ function redactUrl(raw: unknown): unknown {
       ? rendered.replace(/^https:\/\/openflare\.invalid/, '')
       : url.pathname + url.search + url.hash
   } catch {
+    // ignore: an unparsable URL is reduced to its path without the query string
     return cleanText(raw, 2048).split('?')[0]
   }
 }
