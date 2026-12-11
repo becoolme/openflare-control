@@ -103,6 +103,68 @@ export type AppGitBinding = {
   updatedAt: string | null
 }
 
+export type AppGitSourceJob = {
+  deploymentId: string
+  bindingId: string | null
+  provider: string
+  targetType: 'app'
+  target: {
+    type: 'app'
+    id: string
+    name: string
+  }
+  workerId: null
+  workerName: null
+  containerId: string
+  containerName: string
+  repositoryOwner: string
+  repositoryName: string
+  repository: string
+  branch: string
+  ref: string
+  commitSha: string
+  beforeCommitSha: string | null
+  actorLogin: string | null
+  commitMessage: string | null
+  commitAuthorLogin: string | null
+  rootDirectory: string
+  installCommand: null
+  buildCommand: null
+  strategy: 'auto' | 'dockerfile' | 'generated' | null
+  dockerfilePath: string | null
+  buildTarget: string | null
+  buildArgs: {
+    [key: string]: string
+  }
+  overrides: Record<string, unknown>
+  imageBuildId: string | null
+  containerDeploymentId: string | null
+  status:
+    | 'QUEUED'
+    | 'CLONING'
+    | 'BUILDING'
+    | 'PACKING'
+    | 'UPLOADING'
+    | 'DEPLOYING'
+    | 'VERIFYING'
+    | 'HANDED_OFF'
+    | 'SUCCEEDED'
+    | 'FAILED'
+    | 'SUPERSEDED'
+    | 'CANCELED'
+    | 'SKIPPED'
+  errorCode: string | null
+  errorMessage: string | null
+  metadata: Record<string, unknown>
+  attemptCount: number
+  supersededByDeploymentId: string | null
+  supersedeRequestedAt: string | null
+  createdAt: string | null
+  claimedAt: string | null
+  finishedAt: string | null
+  updatedAt: string | null
+}
+
 export type AppPreviewSettings = {
   enabled: boolean
   ttlSeconds: number

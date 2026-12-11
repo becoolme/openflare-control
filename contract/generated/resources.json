@@ -1160,6 +1160,11 @@
           "typed": true
         },
         {
+          "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy",
+          "schema": "apps/plane/src/openapi/registry.ts",
+          "typed": true
+        },
+        {
           "key": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations",
           "schema": "apps/plane/src/openapi/registry.ts",
           "typed": true
@@ -1300,6 +1305,11 @@
         }
       ],
       "testDefinitions": [
+        {
+          "repo": "control",
+          "id": "app-git-redeploy",
+          "source": "contract/definitions/app-git-redeploy.v1.json"
+        },
         {
           "repo": "control",
           "id": "app-git-source-settings",

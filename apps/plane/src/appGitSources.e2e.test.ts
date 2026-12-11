@@ -88,6 +88,7 @@ maybe('app GitHub source settings', () => {
     api(target, 'PUT', fixture.scope + '/binding', body)
   const disconnect = (target = app) => api(target, 'DELETE', fixture.scope + '/binding')
   const read = (target = app) => api(target, 'GET', fixture.scope + '/binding')
+  const redeploy = (target = app) => api(target, 'POST', fixture.scope + '/redeploy')
 
   const body = (overrides: Record<string, unknown> = {}) => ({
     installationId: fixture.installationId,
@@ -107,6 +108,54 @@ maybe('app GitHub source settings', () => {
     await pool.query('delete from plane_git_repositories where container_id=$1', [
       fixture.containerId,
     ])
+  }
+
+  /** Seed one recorded app source job for the active binding. */
+  async function seedSourceJob(
+    sha: string,
+    options: {
+      status?: string
+      commitMessage?: string | null
+      ageSeconds?: number
+    } = {}
+  ): Promise<string> {
+    const [binding] = (
+      await pool.query('select * from plane_git_repositories where container_id=$1', [
+        fixture.containerId,
+      ])
+    ).rows
+    expect(binding).toBeTruthy()
+    const deploymentId = `gd${randomBytes(12).toString('hex')}`
+    await pool.query(
+      `insert into plane_git_deployments
+         (deployment_id, binding_id, delivery_id, installation_id,
+          team_id, cell_id, target_type, container_id, container_name,
+          repo_owner, repo_name, branch, ref, commit_sha, commit_message,
+          root_directory, dockerfile_path, status, metadata, created_at, lease_expires_at)
+       values ($1,$2,$3,$4,$5,$6,'app',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'{}'::jsonb,
+               now() - make_interval(secs => $18), now() + interval '10 minutes')`,
+      [
+        deploymentId,
+        binding.binding_id,
+        `delivery-${deploymentId}`,
+        binding.installation_id,
+        binding.team_id,
+        binding.cell_id,
+        binding.container_id,
+        binding.container_name,
+        binding.repo_owner,
+        binding.repo_name,
+        binding.branch,
+        `refs/heads/${binding.branch}`,
+        sha,
+        options.commitMessage ?? null,
+        binding.root_directory,
+        binding.dockerfile_path,
+        options.status ?? 'QUEUED',
+        options.ageSeconds ?? 0,
+      ]
+    )
+    return deploymentId
   }
 
   async function containerState(containerId = fixture.containerId) {
@@ -241,6 +290,9 @@ maybe('app GitHub source settings', () => {
 
   beforeEach(async () => {
     githubBinding.setHandler()
+    await pool.query('delete from plane_git_deployments where container_id=$1', [
+      fixture.containerId,
+    ])
     await clearBinding()
     await pool.query(
       `update plane_containers
@@ -566,6 +618,146 @@ maybe('app GitHub source settings', () => {
     expect(JSON.stringify(audits.rows)).not.toContain('runtime-secret-value')
   })
 
+  it('redeploys the newest recorded commit and supersedes queued work atomically', async () => {
+    const created = await connect(body())
+    expect(created.status).toBe(201)
+
+    const unresolved = await redeploy()
+    expect(unresolved.status).toBe(409)
+    expect(unresolved.body.error.code).toBe('OF_GIT_REDEPLOY_COMMIT_UNKNOWN')
+
+    const newestSha = 'b'.repeat(40)
+    const queuedId = await seedSourceJob(newestSha, {
+      status: 'QUEUED',
+      commitMessage: 'feat: app head',
+      ageSeconds: 30,
+    })
+    await seedSourceJob('a'.repeat(40), { status: 'SUCCEEDED', ageSeconds: 120 })
+
+    const result = await redeploy()
+    expect(result.status).toBe(201)
+    expect(result.body.data.supersededDeploymentIds).toEqual([queuedId])
+    expect(result.body.data.job).toMatchObject({
+      bindingId: created.body.data.binding.bindingId,
+      provider: 'github',
+      targetType: 'app',
+      target: { type: 'app', id: fixture.containerId, name: fixture.container },
+      workerId: null,
+      workerName: null,
+      containerId: fixture.containerId,
+      containerName: fixture.container,
+      repository: 'OpenFlare-Test/app-source',
+      branch: 'main',
+      commitSha: newestSha,
+      commitMessage: 'feat: app head',
+      status: 'QUEUED',
+      attemptCount: 0,
+      rootDirectory: 'apps/web',
+      strategy: 'dockerfile',
+      dockerfilePath: 'apps/web/Dockerfile',
+      buildTarget: 'production',
+      buildArgs: { NODE_ENV: 'production' },
+      overrides: { framework: 'node', install: 'pnpm install', port: 8080 },
+      installCommand: null,
+      buildCommand: null,
+    })
+    expect(result.body.data.job.deploymentId).not.toBe(queuedId)
+    expect(result.body.data.job.deliveryId).toMatch(/^operator-redeploy:/)
+    expect(result.body.data.job.metadata).toMatchObject({
+      trigger: 'OPERATOR_REDEPLOY',
+      sourceDeploymentId: queuedId,
+    })
+
+    const jobs = await pool.query(
+      `select deployment_id, status, superseded_by_deployment_id, supersede_requested_at
+         from plane_git_deployments where container_id=$1`,
+      [fixture.containerId]
+    )
+    expect(jobs.rows.find((job) => job.deployment_id === queuedId)).toMatchObject({
+      status: 'SUPERSEDED',
+      superseded_by_deployment_id: result.body.data.job.deploymentId,
+      supersede_requested_at: null,
+    })
+    expect(jobs.rows.filter((job) => job.status === 'QUEUED')).toHaveLength(1)
+  })
+
+  it('asks an executing app checkout to stop at its handoff fence', async () => {
+    await connect(body())
+    const executingId = await seedSourceJob('c'.repeat(40), { status: 'CLONING', ageSeconds: 10 })
+
+    const result = await redeploy()
+    expect(result.status).toBe(201)
+    expect(result.body.data.supersededDeploymentIds).toEqual([])
+
+    const [executing] = (
+      await pool.query(
+        `select status, superseded_by_deployment_id, supersede_requested_at
+           from plane_git_deployments where deployment_id=$1`,
+        [executingId]
+      )
+    ).rows
+    expect(executing).toMatchObject({
+      status: 'CLONING',
+      superseded_by_deployment_id: result.body.data.job.deploymentId,
+    })
+    expect(executing.supersede_requested_at).not.toBeNull()
+    const events = await pool.query(
+      `select state, message, metadata from plane_git_deployment_events
+        where deployment_id=$1 order by event_id`,
+      [executingId]
+    )
+    expect(events.rows).toEqual([
+      {
+        state: 'CLONING',
+        message: 'supersede requested by an operator redeploy',
+        metadata: {
+          supersededByDeploymentId: result.body.data.job.deploymentId,
+          supersedeRequested: true,
+        },
+      },
+    ])
+  })
+
+  it('uses current binding inputs and fails clearly after the binding moves', async () => {
+    await connect(body())
+    const sha = 'd'.repeat(40)
+    await seedSourceJob(sha, { status: 'SKIPPED', ageSeconds: 10 })
+
+    const updated = await connect(
+      body({
+        rootDirectory: 'apps/new',
+        strategy: 'auto',
+        dockerfilePath: undefined,
+        buildTarget: undefined,
+        buildArgs: {},
+        overrides: undefined,
+      })
+    )
+    expect(updated.status).toBe(200)
+    const redeployed = await redeploy()
+    expect(redeployed.status).toBe(201)
+    expect(redeployed.body.data.job).toMatchObject({
+      commitSha: sha,
+      rootDirectory: 'apps/new',
+      strategy: 'auto',
+      dockerfilePath: 'apps/new/Dockerfile',
+      buildTarget: null,
+      buildArgs: {},
+      overrides: {},
+    })
+
+    expect((await disconnect()).status).toBe(200)
+    const disabled = await redeploy()
+    expect(disabled.status).toBe(409)
+    expect(disabled.body.error.code).toBe('OF_GIT_BINDING_DISABLED')
+
+    const moved = await connect(body({ repository: 'OpenFlare-Test/moved-source' }))
+    expect(moved.status).toBe(200)
+    const unknown = await redeploy()
+    expect(unknown.status).toBe(409)
+    expect(unknown.body.error.code).toBe('OF_GIT_REDEPLOY_COMMIT_UNKNOWN')
+  })
+
   it('returns 404 for an unbound app, a foreign app and a missing binding', async () => {
     const unbound = await read()
     expect(unbound.status).toBe(404)
@@ -583,6 +775,18 @@ maybe('app GitHub source settings', () => {
     const missingDisconnect = await api(app, 'DELETE', missingBindings)
     expect(missingDisconnect.status).toBe(404)
     expect(missingDisconnect.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
+
+    const unboundRedeploy = await redeploy()
+    expect(unboundRedeploy.status).toBe(404)
+    expect(unboundRedeploy.body.error.code).toBe('OF_GIT_BINDING_NOT_FOUND')
+
+    const missingRedeploy = await api(
+      app,
+      'POST',
+      `/api/v1/cells/${fixture.cell}/teams/${fixture.team}/containers/missing/git-deploy/redeploy`
+    )
+    expect(missingRedeploy.status).toBe(404)
+    expect(missingRedeploy.body.error.code).toBe('OF_CONTAINER_NOT_FOUND')
   })
 
   it('fails closed while image builds are disabled but still disconnects', async () => {
@@ -593,6 +797,10 @@ maybe('app GitHub source settings', () => {
 
     const disabledRead = await read(disabledApp)
     expect(disabledRead.status).toBe(200)
+
+    const disabledRedeploy = await redeploy(disabledApp)
+    expect(disabledRedeploy.status).toBe(409)
+    expect(disabledRedeploy.body.error.code).toBe('OF_IMAGE_BUILDS_DISABLED')
 
     const disabledDisconnect = await disconnect(disabledApp)
     expect(disabledDisconnect.status).toBe(200)

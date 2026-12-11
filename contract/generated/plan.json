@@ -3,6 +3,70 @@
   "definitions": [
     {
       "schemaVersion": 1,
+      "id": "app-git-redeploy",
+      "version": 1,
+      "owner": "containers",
+      "responseCoverage": [
+        {
+          "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy",
+          "method": "POST",
+          "path": "/api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/git-deploy/redeploy",
+          "fields": [
+            "job.actorLogin",
+            "job.attemptCount",
+            "job.beforeCommitSha",
+            "job.bindingId",
+            "job.branch",
+            "job.buildArgs.*",
+            "job.buildCommand",
+            "job.buildTarget",
+            "job.claimedAt",
+            "job.commitAuthorLogin",
+            "job.commitMessage",
+            "job.commitSha",
+            "job.containerDeploymentId",
+            "job.containerId",
+            "job.containerName",
+            "job.createdAt",
+            "job.deploymentId",
+            "job.dockerfilePath",
+            "job.errorCode",
+            "job.errorMessage",
+            "job.finishedAt",
+            "job.imageBuildId",
+            "job.installCommand",
+            "job.metadata",
+            "job.overrides",
+            "job.provider",
+            "job.ref",
+            "job.repository",
+            "job.repositoryName",
+            "job.repositoryOwner",
+            "job.rootDirectory",
+            "job.status",
+            "job.strategy",
+            "job.supersedeRequestedAt",
+            "job.supersededByDeploymentId",
+            "job.target.id",
+            "job.target.name",
+            "job.target.type",
+            "job.targetType",
+            "job.updatedAt",
+            "job.workerId",
+            "job.workerName",
+            "supersededDeploymentIds[]"
+          ],
+          "owner": "containers",
+          "basis": {
+            "kind": "status-quo"
+          },
+          "evidence": "Registered OpenAPI response schema AppGitSourceJob in apps/plane/src/openapi/registry.ts mirrors mapGitDeployment from apps/plane/src/gitDeploymentModel.ts. apps/plane/src/appGitSources.e2e.test.ts redeploys the newest recorded commit through the real HTTP route, asserts the queued job copies the current binding settings, and proves queued work is superseded atomically while executing work gets supersede intent. Negative authorization is pinned by apps/plane/src/authz.e2e.test.ts."
+        }
+      ],
+      "file": "app-git-redeploy.v1.json"
+    },
+    {
+      "schemaVersion": 1,
       "id": "app-git-source-settings",
       "version": 1,
       "owner": "containers",
@@ -281893,6 +281957,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "4d5278376bebbdcbcf64884e94b24b6a78753ea31eb63c87de56dce09374ed51",
-  "planDigest": "dc3fb854e8ce96762c93cec76c6493249a1a17eca76754722799fdb008d19c4c"
+  "definitionsDigest": "455aa1b63e9e381b18c2b8bd5699fa6d7f093d4c62c906fa619c65593499cc8b",
+  "planDigest": "98f04ed8e1736b47ca00616ca38b9190ce69b72bdf39f9817d137b7434b1a021"
 }
