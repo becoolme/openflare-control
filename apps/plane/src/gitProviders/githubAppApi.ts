@@ -104,6 +104,7 @@ export async function githubApiRequest(
       hasNext,
     }
   } catch {
+    // ignore: network, timeout and oversized-body failures become status 0 so callers map them to a stable error without echoing GitHub data
     return { status: 0, body: null, hasNext: false }
   } finally {
     clearTimeout(timer)

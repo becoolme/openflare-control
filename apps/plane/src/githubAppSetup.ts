@@ -109,6 +109,7 @@ export function defaultGitHubAppName(consoleOrigin: string): string {
   try {
     label = new URL(consoleOrigin).hostname.split('.')[0] ?? 'app'
   } catch {
+    // ignore: bootstrap validates CONSOLE_PUBLIC_ORIGIN; an invalid value only yields the safe default name
     label = 'app'
   }
   const clean = label

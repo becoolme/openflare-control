@@ -79,6 +79,7 @@ export function decryptSealedCredential(
   try {
     return options.secrets.decrypt(String(value))
   } catch {
+    // ignore: callers convert missing App credentials into a stable 503 and never echo the value
     return null
   }
 }
@@ -89,6 +90,7 @@ function readReference(value: unknown, options: GitHubCredentialOptions): string
   try {
     return (options.readSecretReference ?? readSecretReference)(reference).trim() || null
   } catch {
+    // ignore: the legacy reference is resolved at use time and failure becomes OF_GITHUB_APP_CREDENTIALS_UNAVAILABLE without printing the path
     return null
   }
 }
