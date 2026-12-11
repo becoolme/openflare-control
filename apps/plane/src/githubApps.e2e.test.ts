@@ -279,7 +279,11 @@ maybe('GitHub App console setup', () => {
     expect(callback.status).toBe(302)
     expect(callback.location).toBe(CONSOLE_ORIGIN + '/settings?githubApp=installed')
     const installations = await api('GET', '/api/v1/git-deploy/installations')
-    expect(installations.body.data.installations[0]).toMatchObject({
+    expect(
+      installations.body.data.installations.find(
+        (installation: any) => installation.installationId === '444444'
+      )
+    ).toMatchObject({
       installationId: '444444',
       appId: '987654',
       accountLogin: 'octo-org',
