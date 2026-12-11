@@ -1,14 +1,15 @@
 name: Real-machine installer verification
 
-# Manual, destructive-capable verification of a published installer on a real
-# host (colo001 by default). This is deliberately workflow_dispatch-only: it
-# talks to a machine outside the GitHub runner, may install Docker and may
+# Manual, destructive-capable verification of the published operator CLI on a
+# real host (colo001 by default). This is deliberately workflow_dispatch-only:
+# it talks to a machine outside the GitHub runner, may install Docker and may
 # reconfigure an existing installation.
 #
 # The default mode is `preflight`, which exercises the release asset download,
-# checksum, SSH transport and the installer's real host checks without changing
-# the machine. `install` requires an explicit confirmation string and is meant
-# for the post-release smoke run.
+# checksum, SSH transport and the operator CLI's real host checks without
+# changing the machine. `install` requires an explicit confirmation string and
+# is meant for the post-release smoke run; it also runs `install.sh doctor`
+# once so the backward-compatible shim stays covered.
 on:
   workflow_dispatch:
     inputs:
@@ -31,9 +32,14 @@ on:
         default: ''
         type: string
       remote_env_file:
-        description: Remote file with the installer env (Cloudflare tokens, domains)
+        description: Remote file with the installer env (Cloudflare tokens, secrets, paths)
         required: false
         default: '~/.openflare-test/env'
+        type: string
+      remote_config_file:
+        description: Remote non-secret answer file for ofctl install --config
+        required: false
+        default: '~/.openflare-test/answers.env'
         type: string
 
 permissions:
@@ -59,6 +65,7 @@ jobs:
       MODE: ${{ inputs.mode }}
       CONFIRM: ${{ inputs.confirm }}
       REMOTE_ENV_FILE: ${{ inputs.remote_env_file }}
+      REMOTE_CONFIG_FILE: ${{ inputs.remote_config_file }}
       REMOTE_HOST: ${{ secrets.REAL_INSTALL_HOST }}
       REMOTE_USER: ${{ secrets.REAL_INSTALL_USER }}
       SSH_KEY: ${{ secrets.REAL_INSTALL_SSH_KEY }}
@@ -82,10 +89,14 @@ jobs:
               exit 1
             fi
           done
-          # The env path is interpolated into the remote shell command, so only
+          # Both paths are interpolated into the remote shell command, so only
           # plain path characters are accepted (no quotes, $, backticks or spaces).
           if [[ ! "$REMOTE_ENV_FILE" =~ ^(~/|/)[A-Za-z0-9._/-]+$ ]]; then
             echo "::error::remote_env_file must be an absolute or ~/ path of [A-Za-z0-9._/-]"
+            exit 1
+          fi
+          if [[ ! "$REMOTE_CONFIG_FILE" =~ ^(~/|/)[A-Za-z0-9._/-]+$ ]]; then
+            echo "::error::remote_config_file must be an absolute or ~/ path of [A-Za-z0-9._/-]"
             exit 1
           fi
           if [[ "$REMOTE_HOST" == *[[:space:]]* || "$REMOTE_USER" == *[[:space:]]* ]]; then
@@ -106,26 +117,38 @@ jobs:
           test -s "$HOME/.ssh/id_ed25519"
           test -s "$HOME/.ssh/known_hosts"
 
-      - name: Download and verify the published installer
+      - name: Download and verify the published operator CLI and installer
         run: |
           set -euo pipefail
           mkdir -p dist
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern ofctl --pattern ofctl.sha256 \
             --pattern install.sh --pattern install.sh.sha256 --dir dist
           cd dist
+          sha256sum -c ofctl.sha256
+          bash -n ofctl
           sha256sum -c install.sh.sha256
           bash -n install.sh
+          printf 'ofctl_sha256=%s\n' "$(sha256sum ofctl | cut -d' ' -f1)" >> "$GITHUB_ENV"
           printf 'installer_sha256=%s\n' "$(sha256sum install.sh | cut -d' ' -f1)" >> "$GITHUB_ENV"
 
-      - name: Copy the installer and confirm the bytes on the host
+      - name: Copy the release assets and confirm the bytes on the host
         run: |
           set -euo pipefail
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_ofctl="/tmp/openflare-ofctl-$TAG"
           remote_install="/tmp/openflare-install-$TAG.sh"
+          scp -q "${ssh_opts[@]}" dist/ofctl "$REMOTE_USER@$REMOTE_HOST:$remote_ofctl"
           scp -q "${ssh_opts[@]}" dist/install.sh "$REMOTE_USER@$REMOTE_HOST:$remote_install"
-          remote_sha=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
+          remote_ofctl_sha=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
+            "sha256sum '$remote_ofctl' | cut -d' ' -f1")
+          if [[ "$remote_ofctl_sha" != "$ofctl_sha256" ]]; then
+            echo "::error::ofctl checksum changed in transit"
+            exit 1
+          fi
+          remote_install_sha=$(ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
             "sha256sum '$remote_install' | cut -d' ' -f1")
-          if [[ "$remote_sha" != "$installer_sha256" ]]; then
+          if [[ "$remote_install_sha" != "$installer_sha256" ]]; then
             echo "::error::installer checksum changed in transit"
             exit 1
           fi
@@ -137,7 +160,7 @@ jobs:
           ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" \
             'set -euo pipefail; . /etc/os-release; printf "os=%s %s\n" "$ID" "$VERSION_ID"; test "$ID" = ubuntu; test "$VERSION_ID" = 24.04; uname -m; (docker version --format "{{.Server.Version}}" 2>/dev/null || echo docker-missing)'
 
-      - name: Resolve the remote env path
+      - name: Resolve the remote env and answer-file paths
         run: |
           set -euo pipefail
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
@@ -146,17 +169,28 @@ jobs:
           if [[ "$env_file" == "~/"* ]]; then
             env_file="$remote_home/${env_file#\~/}"
           fi
+          config_file="$REMOTE_CONFIG_FILE"
+          if [[ "$config_file" == "~/"* ]]; then
+            config_file="$remote_home/${config_file#\~/}"
+          fi
           case "$env_file" in
             /*) ;;
             *) echo "::error::remote_env_file must be absolute or start with ~/"; exit 1 ;;
           esac
+          case "$config_file" in
+            /*) ;;
+            *) echo "::error::remote_config_file must be absolute or start with ~/"; exit 1 ;;
+          esac
           echo "REMOTE_ENV_FILE=$env_file" >> "$GITHUB_ENV"
+          echo "REMOTE_CONFIG_FILE=$config_file" >> "$GITHUB_ENV"
           echo "Using remote installer env $env_file"
+          echo "Using remote non-secret answer file $config_file"
 
-      - name: Run the installer
+      - name: Run the operator CLI on the real host
         run: |
           set -euo pipefail
           ssh_opts=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote_ofctl="/tmp/openflare-ofctl-$TAG"
           remote_install="/tmp/openflare-install-$TAG.sh"
           runner="set -euo pipefail
             if [[ -f \"$REMOTE_ENV_FILE\" ]]; then
@@ -167,13 +201,22 @@ jobs:
             fi
             case \"$MODE\" in
               preflight)
-                sudo -E bash \"$remote_install\" --release-tag \"$TAG\" --stage preflight --non-interactive --verbose
+                sudo -E bash \"$remote_ofctl\" install --release-tag \"$TAG\" --stage preflight --non-interactive --verbose
                 ;;
               doctor)
-                sudo -E bash \"$remote_install\" doctor
+                sudo -E bash \"$remote_ofctl\" doctor
+                sudo -E bash \"$remote_ofctl\" status --json
                 ;;
               install)
-                sudo -E bash \"$remote_install\" --release-tag \"$TAG\" --non-interactive --yes --install-docker
+                if [[ ! -f \"$REMOTE_CONFIG_FILE\" ]]; then
+                  echo \"FATAL: non-secret answer file $REMOTE_CONFIG_FILE is missing\" >&2
+                  exit 1
+                fi
+                sudo -E bash \"$remote_ofctl\" install --non-interactive --config \"$REMOTE_CONFIG_FILE\" --release-tag \"$TAG\" --yes --install-docker
+                sudo -E bash \"$remote_ofctl\" doctor
+                sudo -E bash \"$remote_ofctl\" status --json
+                # Backward-compatible path: exercise install.sh exactly once
+                # after the ofctl install so the shim cannot silently rot.
                 sudo -E bash \"$remote_install\" doctor
                 ;;
               *)
@@ -182,12 +225,12 @@ jobs:
             esac"
           ssh "${ssh_opts[@]}" "$REMOTE_USER@$REMOTE_HOST" "$runner" 2>&1 | tee "real-install-$TAG-$MODE.log"
 
-      - name: Remove the copied installer
+      - name: Remove the copied release assets
         if: always()
         run: |
           set -euo pipefail
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
-            "$REMOTE_USER@$REMOTE_HOST" "rm -f '/tmp/openflare-install-$TAG.sh'" || true
+            "$REMOTE_USER@$REMOTE_HOST" "rm -f '/tmp/openflare-install-$TAG.sh' '/tmp/openflare-ofctl-$TAG'" || true
 
       - name: Preserve the run log
         if: always()
