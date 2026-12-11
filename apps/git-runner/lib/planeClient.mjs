@@ -295,7 +295,7 @@ export class PlaneClient {
   /**
    * @param {string} jobId
    * @param {string} runnerId
-   * @param {'BUILDING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state
+   * @param {'BUILDING' | 'PACKING' | 'UPLOADING' | 'DEPLOYING' | 'VERIFYING'} state
    * @param {{ step?: string, message?: string | null, logRef?: string | null, metadata?: Record<string, unknown> }} [patch]
    */
   async transitionJob(jobId, runnerId, state, patch = {}) {
@@ -336,6 +336,73 @@ export class PlaneClient {
       failure.step ?? 'fail'
     )
     return this.dataObject(payload, failure.step ?? 'fail').job
+  }
+
+  /**
+   * Upload one gzip-compressed app build context for a claimed source job.
+   *
+   * @param {Record<string, unknown>} job validated app source job
+   * @param {string} runnerId claiming runner id
+   * @param {ReadableStream<Uint8Array>} stream compressed context bytes
+   * @param {number} bytes compressed byte count
+   * @param {AbortSignal} [signal]
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async uploadBuildContext(job, runnerId, stream, bytes, signal) {
+    const timeoutMs = Math.min(
+      10 * 60_000,
+      this.timeoutMs + Math.ceil(bytes / (1024 * 1024)) * 1000
+    )
+    const payload = await this.requestRaw(
+      'PUT',
+      `/api/internal/git-deploy/build-contexts/${encodeURIComponent(String(job.teamId))}/${encodeURIComponent(String(job.cellId))}/${encodeURIComponent(String(job.containerName))}`,
+      {
+        stream,
+        timeoutMs,
+        headers: {
+          'content-type': 'application/gzip',
+          'content-length': String(bytes),
+          'x-git-runner-id': runnerId,
+          'x-git-deployment-id': String(job.deploymentId),
+        },
+        ...(signal ? { signal } : {}),
+      },
+      'upload'
+    )
+    return this.dataObject(payload, 'upload')
+  }
+
+  /**
+   * Atomically hand an uploaded context to the image-build queue.
+   *
+   * @param {Record<string, unknown>} job validated app source job
+   * @param {string} runnerId claiming runner id
+   * @param {string} uploadId stored upload id returned by the plane
+   * @returns {Promise<Record<string, unknown>>}
+   */
+  async handoffBuildContext(job, runnerId, uploadId) {
+    const payload = await this.request(
+      'POST',
+      '/api/internal/git-deploy/build-contexts/handoff',
+      {
+        jobId: job.deploymentId,
+        teamId: job.teamId,
+        cellId: job.cellId,
+        name: job.containerName,
+        uploadId,
+        commitSha: job.commitSha,
+        dockerfile: job.dockerfilePath,
+        ...(job.buildTarget !== null && job.buildTarget !== undefined
+          ? { target: job.buildTarget }
+          : {}),
+        ...(job.buildArgs !== undefined ? { buildArgs: job.buildArgs } : {}),
+        ...(job.strategy !== undefined ? { strategy: job.strategy } : {}),
+        ...(job.overrides !== undefined ? { overrides: job.overrides } : {}),
+        runnerId,
+      },
+      'handoff'
+    )
+    return this.dataObject(payload, 'handoff')
   }
 
   /**

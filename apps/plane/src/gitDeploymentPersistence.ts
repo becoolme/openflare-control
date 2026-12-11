@@ -9,8 +9,10 @@ import {
   nullableText,
   numberValue,
   text,
+  gitTargetTypeValue,
   type GitDeploymentStatus,
   type GitInstallationDto,
+  type GitTargetType,
   type JsonObject,
   type SqlRow,
 } from './gitDeploymentModel.js'
@@ -149,30 +151,51 @@ export interface GitDeploymentExecutionOptions {
   leaseMs?: number
 }
 
+export interface GitDeploymentTargetLock {
+  type: GitTargetType
+  id: string
+}
+
+/** Stable target identity used for queue serialization and ordering. */
+export function gitDeploymentTargetKey(row: SqlRow): GitDeploymentTargetLock {
+  const type = gitTargetTypeValue(row.target_type)
+  return {
+    type,
+    id: type === 'app' ? text(row.container_id) : text(row.worker_id),
+  }
+}
+
 /**
- * Queue mutations for one worker are serialized with a transaction-scoped
+ * Queue mutations for one target are serialized with a transaction-scoped
  * advisory lock. Row locks alone cannot express "there is no queued row" —
  * that predicate depends on rows another transaction may be about to insert.
  */
+export async function lockGitDeploymentQueue(
+  client: PoolClient,
+  target: GitDeploymentTargetLock
+): Promise<void> {
+  await client.query('select pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
+    `openflare-git-deploy-${target.type}`,
+    target.id,
+  ])
+}
+
+/** Compatibility wrapper for existing Worker artifact deployments. */
 export async function lockWorkerDeploymentQueue(
   client: PoolClient,
   workerId: string
 ): Promise<void> {
-  await client.query('select pg_advisory_xact_lock(hashtext($1), hashtext($2))', [
-    'openflare-git-deploy-worker',
-    workerId,
-  ])
+  await lockGitDeploymentQueue(client, { type: 'worker', id: workerId })
 }
 
 export const EXECUTING_GIT_DEPLOYMENT_STATUSES = [
   'CLONING',
   'BUILDING',
+  'PACKING',
   'UPLOADING',
   'DEPLOYING',
   'VERIFYING',
 ] as const
-
-const RECLAIMABLE_EXPIRED_STATUSES = new Set<string>(['CLONING', 'BUILDING'])
 
 export interface GitDeploymentLeaseExpiryResult {
   requeuedDeploymentIds: string[]
@@ -182,17 +205,25 @@ export interface GitDeploymentLeaseExpiryResult {
 
 interface LeaseExpiryScope {
   workerId?: string
+  targetType?: GitTargetType
+  targetId?: string
 }
 
-/**
- * Reconcile expired execution leases inside the caller's transaction.
- *
- * Policy: expired CLONING/BUILDING attempts are safe to requeue (those phases
- * have no plane-visible deployment side effect) up to three claims, but only
- * when no queued replacement exists. UPLOADING and later states are terminal
- * FAILED with RUNNER_LEASE_EXPIRED because re-execution could duplicate an
- * externally visible upload/deploy. Nothing here ever fabricates success.
- */
+function leaseExpiryTarget(scope: LeaseExpiryScope): GitDeploymentTargetLock | null {
+  if (scope.targetType && scope.targetId) return { type: scope.targetType, id: scope.targetId }
+  if (scope.workerId) return { type: 'worker', id: scope.workerId }
+  return null
+}
+
+function expiredLeaseIsReclaimable(row: SqlRow, status: GitDeploymentStatus): boolean {
+  if (status === 'CLONING' || status === 'BUILDING' || status === 'PACKING') return true
+  // App upload bytes are inert until the atomic handoff. A crashed uploader can
+  // therefore be retried; worker artifact UPLOADING stays non-reclaimable
+  // because worker artifact upload and activation are externally visible phases
+  // in the legacy protocol.
+  return gitTargetTypeValue(row.target_type) === 'app' && status === 'UPLOADING'
+}
+
 /** Enqueue deploy.succeeded / deploy.failed inside the transition's
  * transaction, so the notification commits (or rolls back) with the state. */
 export async function notifyDeploymentOutcome(
@@ -202,6 +233,7 @@ export async function notifyDeploymentOutcome(
   errorCode: string | null,
   errorMessage: string | null
 ): Promise<void> {
+  if (gitTargetTypeValue(row.target_type) !== 'worker') return
   const deploymentId = text(row.deployment_id)
   const worker = text(row.worker_name)
   const repo = `${text(row.repo_owner)}/${text(row.repo_name)}`
@@ -238,18 +270,19 @@ export async function expireGitDeploymentLeasesWithClient(
   scope: LeaseExpiryScope = {}
 ): Promise<GitDeploymentLeaseExpiryResult> {
   const values: unknown[] = []
-  let workerFilter = ''
-  if (scope.workerId !== undefined) {
-    values.push(scope.workerId)
-    workerFilter = 'and worker_id=$1'
+  let targetFilter = ''
+  const scopedTarget = leaseExpiryTarget(scope)
+  if (scopedTarget) {
+    values.push(scopedTarget.type, scopedTarget.id)
+    targetFilter = 'and target_type=$1 and coalesce(container_id, worker_id)=$2'
   }
   const candidates = await client.query(
-    `select deployment_id, worker_id
+    `select deployment_id, target_type, worker_id, container_id
        from plane_git_deployments
-      where status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+      where status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
         and (lease_expires_at is null or lease_expires_at <= now())
-        ${workerFilter}
-      order by worker_id asc, deployment_id asc
+        ${targetFilter}
+      order by coalesce(container_id, worker_id) asc, deployment_id asc
       limit 500`,
     values
   )
@@ -261,14 +294,14 @@ export async function expireGitDeploymentLeasesWithClient(
   }
 
   for (const candidate of candidates.rows as SqlRow[]) {
-    const workerId = text(candidate.worker_id)
+    const target = gitDeploymentTargetKey(candidate)
     const deploymentId = text(candidate.deployment_id)
-    await lockWorkerDeploymentQueue(client, workerId)
+    await lockGitDeploymentQueue(client, target)
     const locked = await client.query(
       `select *, (lease_expires_at is null or lease_expires_at <= now()) as lease_expired
          from plane_git_deployments
         where deployment_id=$1
-          and status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+          and status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
           and (lease_expires_at is null or lease_expires_at <= now())
         for update`,
       [deploymentId]
@@ -285,19 +318,23 @@ export async function expireGitDeploymentLeasesWithClient(
 
     const attemptCount = numberValue(row.attempt_count)
     const cancelRequested = row.cancel_requested_at != null
+    const supersedeRequested = row.supersede_requested_at != null
+    const targetIdColumn = target.type === 'app' ? 'container_id' : 'worker_id'
     const queuedReplacement = await client.query(
       `select deployment_id
          from plane_git_deployments
-        where worker_id=$1 and status='QUEUED'
+        where target_type=$1 and ${targetIdColumn}=$2 and status='QUEUED'
         order by created_at asc, deployment_id asc
         limit 1`,
-      [workerId]
+      [target.type, target.id]
     )
     const hasQueuedReplacement = (queuedReplacement.rowCount ?? 0) > 0
+    const reclaimable = expiredLeaseIsReclaimable(row, status)
     const canRequeue =
-      RECLAIMABLE_EXPIRED_STATUSES.has(status) &&
+      reclaimable &&
       attemptCount < GIT_DEPLOYMENT_MAX_CLAIM_ATTEMPTS &&
-      !hasQueuedReplacement
+      !hasQueuedReplacement &&
+      !supersedeRequested
 
     if (cancelRequested && status !== 'VERIFYING') {
       // Exact cancellation is sound for every pre-VERIFYING state, not just
@@ -328,6 +365,29 @@ export async function expireGitDeploymentLeasesWithClient(
       continue
     }
 
+    if (supersedeRequested) {
+      await client.query(
+        `update plane_git_deployments
+            set status='SUPERSEDED', error_code='SUPERSEDED',
+                error_message='superseded by a newer commit before runner lease recovery',
+                finished_at=coalesce(finished_at,now()), updated_at=now()
+          where deployment_id=$1`,
+        [deploymentId]
+      )
+      await insertDeploymentEvent(client, deploymentId, {
+        state: 'SUPERSEDED',
+        step: 'lease-expired',
+        message: 'superseded after runner lease expiry',
+        metadata: {
+          previousStatus: status,
+          runnerId: nullableText(row.runner_id),
+          attemptCount,
+        },
+      })
+      result.failedDeploymentIds.push(deploymentId)
+      continue
+    }
+
     if (canRequeue) {
       await client.query(
         `update plane_git_deployments
@@ -352,7 +412,7 @@ export async function expireGitDeploymentLeasesWithClient(
       continue
     }
 
-    const reason = RECLAIMABLE_EXPIRED_STATUSES.has(status)
+    const reason = reclaimable
       ? hasQueuedReplacement
         ? 'a queued replacement exists'
         : 'the maximum claim attempts were exhausted'
@@ -423,13 +483,18 @@ export async function insertDeploymentEvent(
   // resolution) as well as real edges.
   const current = await client.query(
     `select deployment_id, provider, repo_owner, repo_name, commit_sha, ref,
-            worker_name, status, error_code, metadata, installation_id,
+            target_type, worker_name, status, error_code, metadata, installation_id,
             connection_id, team_id
        from plane_git_deployments where deployment_id=$1`,
     [deploymentId]
   )
   const row = current.rows[0] as SqlRow | undefined
-  if (row) await enqueueDeploymentCommitStatus(client, row)
+  // App checkouts hand off to an image build rather than deploying directly;
+  // until image-build completion reports statuses, do not publish a misleading
+  // worker-style deploy status for that checkout lifecycle.
+  if (row && gitTargetTypeValue(row.target_type) === 'worker') {
+    await enqueueDeploymentCommitStatus(client, row)
+  }
 }
 
 /** Append an event inside a caller-owned transaction (used by the artifact deploy fence). */
@@ -480,6 +545,13 @@ export async function lockGitDeploymentForArtifactAccess(
       409,
       'deployment cancellation was requested before activation',
       'OF_GIT_DEPLOYMENT_CANCEL_REQUESTED'
+    )
+  }
+  if (options.rejectCancelRequested && row.supersede_requested_at != null) {
+    throw new OfControlError(
+      409,
+      'deployment supersede was requested before activation',
+      'OF_GIT_DEPLOYMENT_SUPERSEDED'
     )
   }
   return row

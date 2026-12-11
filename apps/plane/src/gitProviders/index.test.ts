@@ -79,7 +79,7 @@ describe('GitHub provider through the interface', () => {
     expect(github.verifyWebhookSignature('s3cret', delivery(pushPayload, {}))).toBe(false)
   })
 
-  it('parses a push into the provider-neutral event without free-form fields', () => {
+  it('parses a push into the provider-neutral event with bounded commit provenance', () => {
     const event = github.parseWebhookEvent(githubSigned('s', pushPayload, 'push'))
     expect(event).toEqual({
       provider: 'github',
@@ -93,6 +93,8 @@ describe('GitHub provider through the interface', () => {
       commitSha: sha('b'),
       beforeCommitSha: sha('a'),
       actorLogin: 'octo',
+      commitMessage: 'not copied',
+      commitAuthorLogin: null,
       metadata: {},
     })
   })

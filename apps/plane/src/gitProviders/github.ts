@@ -66,7 +66,14 @@ const pushPayloadSchema = z
       .nullable()
       .optional(),
     head_commit: z
-      .object({ id: z.string().regex(shaHex), message: z.string().optional() })
+      .object({
+        id: z.string().regex(shaHex),
+        message: z.string().max(100_000).optional(),
+        author: z
+          .object({ username: z.string().min(1).max(100).optional() })
+          .passthrough()
+          .optional(),
+      })
       .passthrough()
       .nullable()
       .optional(),
@@ -200,6 +207,8 @@ function parsePushWebhookEvent(deliveryId: string, payload: unknown): GitWebhook
     commitSha: body.after,
     beforeCommitSha: body.before ?? null,
     actorLogin: body.sender?.login ?? null,
+    commitMessage: body.head_commit?.message ?? null,
+    commitAuthorLogin: body.head_commit?.author?.username ?? null,
     ...(changedFiles ? { changedFiles } : {}),
     ...(isRedeployAllCommit(body.head_commit?.message) ? { redeployAll: true } : {}),
     // Webhook-controlled free-form content is deliberately not copied into the

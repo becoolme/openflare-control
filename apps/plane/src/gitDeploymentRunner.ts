@@ -30,6 +30,8 @@ import {
   assertLeaseActive,
   assertRunner,
   deploymentForUpdate,
+  gitDeploymentTargetKey,
+  lockGitDeploymentQueue,
   lockWorkerDeploymentQueue,
   notifyDeploymentOutcome,
   type GitDeploymentExecutionOptions,
@@ -77,8 +79,9 @@ export async function claimNextGitDeployment(
           and not exists (
             select 1
               from plane_git_deployments active
-             where active.worker_id=d.worker_id
-               and active.status in ('CLONING','BUILDING','UPLOADING','DEPLOYING','VERIFYING')
+             where active.target_type=d.target_type
+               and coalesce(active.container_id, active.worker_id)=coalesce(d.container_id, d.worker_id)
+               and active.status in ('CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING')
           )
         order by d.created_at asc, d.deployment_id asc
         limit 1
@@ -87,6 +90,9 @@ export async function claimNextGitDeployment(
     )
     const row = selected.rows[0] as SqlRow | undefined
     if (!row) return null
+    // Serialize against webhook enqueue/supersede for the same target before
+    // publishing the executing state that grants the target lease.
+    await lockGitDeploymentQueue(client, gitDeploymentTargetKey(row))
     const deploymentId = text(row.deployment_id)
     const updated = await client.query(
       `update plane_git_deployments
@@ -245,6 +251,22 @@ export async function transitionGitDeployment(
       throw new OfControlError(
         409,
         `cannot transition deployment from ${current} to ${target}`,
+        'OF_GIT_DEPLOYMENT_INVALID_TRANSITION'
+      )
+    }
+    const targetType = String(row.target_type ?? 'worker')
+    if (targetType === 'app') {
+      if (!['PACKING', 'UPLOADING', 'FAILED', 'SUPERSEDED', 'CANCELED'].includes(target)) {
+        throw new OfControlError(
+          409,
+          `cannot transition app source job from ${current} to ${target}`,
+          'OF_GIT_DEPLOYMENT_INVALID_TRANSITION'
+        )
+      }
+    } else if (target === 'PACKING' || target === 'HANDED_OFF') {
+      throw new OfControlError(
+        409,
+        `cannot transition worker deployment from ${current} to ${target}`,
         'OF_GIT_DEPLOYMENT_INVALID_TRANSITION'
       )
     }
@@ -422,6 +444,21 @@ export async function failGitDeployment(
     assertRunner(row, input.runnerId)
     assertLeaseActive(row)
     const cancellationAcknowledged = input.errorCode === 'CANCELED'
+    const supersedeAcknowledged = input.errorCode === 'SUPERSEDED'
+    if (supersedeAcknowledged && row.supersede_requested_at == null) {
+      throw new OfControlError(
+        409,
+        'deployment supersede was not requested',
+        'OF_GIT_DEPLOYMENT_SUPERSEDE_NOT_REQUESTED'
+      )
+    }
+    if (supersedeAcknowledged && current === 'VERIFYING') {
+      throw new OfControlError(
+        409,
+        'deployment already activated; supersede is impossible after activation',
+        'OF_GIT_DEPLOYMENT_ACTIVATION_COMMITTED'
+      )
+    }
     if (cancellationAcknowledged && current === 'VERIFYING') {
       // VERIFYING is reachable only through the atomic activation fence, so
       // the deployment is already live and an exact pre-activation outcome no
@@ -440,9 +477,18 @@ export async function failGitDeployment(
         'OF_GIT_DEPLOYMENT_CANCEL_NOT_REQUESTED'
       )
     }
-    const terminalStatus: GitDeploymentStatus = cancellationAcknowledged ? 'CANCELED' : 'FAILED'
+    const terminalStatus: GitDeploymentStatus = cancellationAcknowledged
+      ? 'CANCELED'
+      : supersedeAcknowledged
+        ? 'SUPERSEDED'
+        : 'FAILED'
     const errorMessage =
-      input.errorMessage ?? (cancellationAcknowledged ? 'canceled by operator' : null)
+      input.errorMessage ??
+      (cancellationAcknowledged
+        ? 'canceled by operator'
+        : supersedeAcknowledged
+          ? 'superseded by a newer commit'
+          : null)
     const updated = await client.query(
       `update plane_git_deployments
           set status=$2, error_code=$3, error_message=$4,

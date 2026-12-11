@@ -2005,6 +2005,243 @@ begin
 end
 $$;
 
+-- App-target source jobs (docs/app-git-sources.md §4/§8). Existing rows are
+-- Worker artifact deployments; app rows carry exactly one container target and
+-- an immutable snapshot of the Dockerfile build settings copied from the
+-- binding at enqueue time. Job history keeps nullable repository/provider
+-- metadata even when the live target or binding is later removed.
+alter table plane_git_deployments add column if not exists target_type text;
+alter table plane_git_deployments add column if not exists container_id text;
+alter table plane_git_deployments add column if not exists container_name text;
+update plane_git_deployments set target_type='worker' where target_type is null;
+alter table plane_git_deployments alter column target_type set default 'worker';
+alter table plane_git_deployments alter column target_type set not null;
+alter table plane_git_deployments alter column worker_id drop not null;
+alter table plane_git_deployments alter column worker_name drop not null;
+alter table plane_git_deployments add column if not exists supersede_requested_at timestamptz;
+alter table plane_git_deployments add column if not exists commit_message text;
+alter table plane_git_deployments add column if not exists commit_author_login text;
+alter table plane_git_deployments add column if not exists strategy_preference text;
+alter table plane_git_deployments add column if not exists dockerfile_path text;
+alter table plane_git_deployments add column if not exists build_target text;
+alter table plane_git_deployments add column if not exists build_args jsonb;
+alter table plane_git_deployments add column if not exists build_overrides jsonb;
+alter table plane_git_deployments add column if not exists image_build_id text;
+alter table plane_git_deployments add column if not exists container_deployment_id text;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_target_type_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_target_type_check
+      check (target_type in ('worker','app'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_target_shape_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_target_shape_check
+      check (
+        (
+          target_type = 'worker'
+          and worker_id is not null
+          and worker_name is not null
+          and container_id is null
+          and container_name is null
+        ) or (
+          target_type = 'app'
+          and worker_id is null
+          and worker_name is null
+          and container_id is not null
+          and container_name is not null
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_container_fk'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_container_fk
+      foreign key (container_id) references plane_containers(container_id) on delete cascade;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_commit_message_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_commit_message_check
+      check (commit_message is null or octet_length(commit_message) <= 100000);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_commit_author_login_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_commit_author_login_check
+      check (commit_author_login is null or length(commit_author_login) between 1 and 100);
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_strategy_preference_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_strategy_preference_check
+      check (strategy_preference is null or strategy_preference in ('auto','dockerfile','generated'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_dockerfile_path_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_dockerfile_path_check
+      check (
+        dockerfile_path is null
+        or (
+          length(dockerfile_path) between 1 and 256
+          and dockerfile_path !~ '^/'
+          and dockerfile_path !~ '(^|/)\.\.(/|$)'
+        )
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_build_target_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_build_target_check
+      check (build_target is null or build_target ~ '^[A-Za-z0-9_.-]{1,128}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_build_args_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_build_args_check
+      check (
+        build_args is null
+        or (jsonb_typeof(build_args)='object' and octet_length(build_args::text) <= 65536)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_build_overrides_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_build_overrides_check
+      check (
+        build_overrides is null
+        or (jsonb_typeof(build_overrides)='object' and octet_length(build_overrides::text) <= 16384)
+      );
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_image_build_id_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_image_build_id_check
+      check (image_build_id is null or image_build_id ~ '^bld_[0-9a-f]{24}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_container_deployment_id_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_container_deployment_id_check
+      check (container_deployment_id is null or container_deployment_id ~ '^dep_[0-9a-f]{20}$');
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_target_fields_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_target_fields_check
+      check (
+        target_type = 'app'
+        or (
+          strategy_preference is null
+          and dockerfile_path is null
+          and build_target is null
+          and build_args is null
+          and build_overrides is null
+          and image_build_id is null
+          and container_deployment_id is null
+        )
+      );
+  end if;
+end
+$$;
+create index if not exists plane_git_deployments_container_created
+  on plane_git_deployments (container_id, created_at desc) where container_id is not null;
+create unique index if not exists plane_git_deployments_delivery_container
+  on plane_git_deployments (delivery_id, container_id) where container_id is not null;
+create unique index if not exists plane_git_deployments_container_commit_queued
+  on plane_git_deployments (container_id, commit_sha)
+  where status = 'QUEUED' and container_id is not null;
+
+-- Terminal timestamps also recognize the app checkout handoff. The original
+-- deployment-table check was unnamed in early databases, so drop its stable
+-- generated name only while installing the named replacement.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_finished_terminal_check'
+       and conrelid = 'plane_git_deployments'::regclass
+  ) then
+    alter table plane_git_deployments drop constraint if exists plane_git_deployments_check1;
+    alter table plane_git_deployments
+      add constraint plane_git_deployments_finished_terminal_check
+      check (
+        finished_at is null
+        or status in ('HANDED_OFF','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED')
+      );
+  end if;
+end
+$$;
+
+-- HANDED_OFF is the terminal checkout handoff for app targets; PACKING is its
+-- context-producing progress state. Worker artifact deployments keep the
+-- original BUILDING/UPLOADING/DEPLOYING/VERIFYING path.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployments_status_check'
+       and pg_get_constraintdef(oid) like '%HANDED_OFF%'
+  ) then
+    alter table plane_git_deployments drop constraint if exists plane_git_deployments_status_check;
+    alter table plane_git_deployments add constraint plane_git_deployments_status_check
+      check (status in ('QUEUED','CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING','HANDED_OFF','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED'));
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+     where conname = 'plane_git_deployment_events_state_check'
+       and pg_get_constraintdef(oid) like '%HANDED_OFF%'
+  ) then
+    alter table plane_git_deployment_events drop constraint if exists plane_git_deployment_events_state_check;
+    alter table plane_git_deployment_events add constraint plane_git_deployment_events_state_check
+      check (state in ('QUEUED','CLONING','BUILDING','PACKING','UPLOADING','DEPLOYING','VERIFYING','HANDED_OFF','SUCCEEDED','FAILED','SUPERSEDED','CANCELED','SKIPPED'));
+  end if;
+end
+$$;
+
 -- Pre-deploy backups that gated this deployment (issue #363): a list of
 -- { backupId, volumeId, status, bytes, sha256 }. Empty for deployments that
 -- had no pre-deploy policy (or whose image-major condition did not match).
