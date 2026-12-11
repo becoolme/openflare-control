@@ -3072,7 +3072,10 @@ export const contracts: Record<string, OperationContract> = {
       '`standaloneContainers` capability (plus `containerTcpPorts` for tcp ports and a public TCP pool ' +
       'when the container exposes ports, and `containerExec` when the frozen spec has volumes), hold a ' +
       'registered edge endpoint when verified hostnames exist, ' +
-      'and have no same-name container or source service-binding consumer. The same `callerKey` with the ' +
+      'and have no same-name container or source service-binding consumer. The rollback planner must ' +
+      'prove the frozen image can be re-pulled or rebuilt for the target and that the source container ' +
+      'is still present for an in-place restore; otherwise planning answers 409 ' +
+      '`OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE` with the planner reason. The same `callerKey` with the ' +
       'same target resumes the existing plan with 200 and `resumed: true`. Creating the plan moves no ' +
       'workload; step executors drive the persisted state machine separately.',
     body: createContainerMigrationInput,

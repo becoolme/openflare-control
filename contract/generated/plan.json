@@ -1734,7 +1734,7 @@
           "basis": {
             "kind": "status-quo"
           },
-          "evidence": "Production strict zod schema createContainerMigrationInput in apps/plane/src/admin/containerMigrations.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerMigrations.e2e.test.ts covers missing and invalid fields, strict unknown-key refusal, a same-cell target, caller-key resume and caller-key conflict."
+          "evidence": "Production strict zod schema createContainerMigrationInput in apps/plane/src/admin/containerMigrations.ts, imported by both the route and the OpenAPI registry. apps/plane/src/containerMigrations.e2e.test.ts covers missing and invalid fields, strict unknown-key refusal, a same-cell target, caller-key resume and caller-key conflict, and source in-place refusal; apps/plane/src/containerMigrationPreflight.test.ts covers every planner refusal and target mode."
         },
         {
           "operation": "POST /api/v1/cells/{cellId}/teams/{teamId}/containers/{name}/migrations/{migrationId}/rollback",
@@ -312875,6 +312875,6 @@
       "status": "supported"
     }
   ],
-  "definitionsDigest": "ff897b068d25a85c5db15b0658e6461258eae4ece46a7bd0ed6d0fc3b146db29",
-  "planDigest": "af6722dc970fe71c53b75190fc9d19a836e8862a310fcda079f48e8d6b698cae"
+  "definitionsDigest": "afc15fc6dc3de638ff0d8424df83760186928c22c633fa7ae7f24f7626194771",
+  "planDigest": "643f13272828b38fb6d3da5d55d64c5fa90b2ed787f8a0f1209118ec146748da"
 }
