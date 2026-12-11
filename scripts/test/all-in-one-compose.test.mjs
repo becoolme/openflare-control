@@ -543,9 +543,6 @@ test(
     assert.equal(
       plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
       '',
-    assert.equal(
-      plane.environment?.GITHUB_APP_PRIVATE_KEY_FILE,
-      '',
       'plane reads the App private key only when gitdeploy is enabled'
     )
     assert.equal(plane.environment?.GITHUB_WEBHOOK_SECRET_FILE, '')
