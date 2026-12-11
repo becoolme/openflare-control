@@ -1,7 +1,8 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON assertions in this e2e test */
 /**
  * Cross-cell container migration management API: planned creation from the
- * active frozen deployment (legacy deployments refused), target-cell
+ * active frozen deployment (legacy deployments refused), rollback-planner
+ * preflight (target image and source in-place restore), target-cell
  * capability preflight, idempotent resume by caller key, scoped reads,
  * pre-cutover rollback requests and endpoint-diff-bound cutover
  * confirmation. Step execution itself is covered by the driver tests; here
@@ -151,6 +152,12 @@ maybe('container migration management API e2e', () => {
         JSON.stringify(['MODE']),
         'abc1234',
       ]
+    )
+    await pool.query(
+      `insert into plane_container_runtime
+         (container_id, cluster_id, deployment_id, desired_replicas, ready_replicas, observed_at)
+       values ($1,$2,$3,1,1,now())`,
+      [containerId, source, deploymentId]
     )
     if (opts.publicPort) {
       await pool.query(
@@ -367,6 +374,23 @@ maybe('container migration management API e2e', () => {
       )
       expect(count.rows[0].n).toBe(0)
     }
+  })
+
+  it('refuses when the source container is no longer present for an in-place restore', async () => {
+    const fixture = await makeContainer()
+    await pool.query('delete from plane_container_runtime where container_id=$1', [
+      fixture.containerId,
+    ])
+    const refused = await createMigration(fixture, target, 'not-in-place')
+    expect(refused.status).toBe(409)
+    expect(refused.body.error.code).toBe('OF_CONTAINER_MIGRATION_NOT_ROLLBACKABLE')
+    expect(refused.body.error.message).toContain('source')
+    expect(refused.body.error.message).toContain('source-not-in-place')
+    const count = await pool.query(
+      'select count(*)::int as n from plane_container_migrations where container_id=$1',
+      [fixture.containerId]
+    )
+    expect(count.rows[0].n).toBe(0)
   })
 
   it('preflights the target cell: existence, status and capabilities', async () => {
