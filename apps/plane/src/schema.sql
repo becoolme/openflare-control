@@ -441,6 +441,10 @@ create table if not exists plane_versions (
   created_at timestamptz not null default now(),
   unique (worker_id, bundle_sha256, bindings_fingerprint)
 );
+create index if not exists plane_versions_worker_created
+  on plane_versions (worker_id, created_at desc, version_id desc);
+create index if not exists plane_versions_bundle_sha
+  on plane_versions (bundle_sha256);
 
 -- Wire storage targets captured when a version binds a newly managed KV namespace.
 alter table plane_versions add column if not exists kv_binding_routes jsonb not null default '{}';
@@ -474,6 +478,8 @@ create index if not exists plane_publications_applied on plane_publications (cel
 create index if not exists plane_publications_cell_rev on plane_publications (cell_id, revision desc);
 
 create index if not exists plane_publications_worker_rev on plane_publications (cell_id, worker_id, revision desc);
+create index if not exists plane_publications_version
+  on plane_publications (version_id) where version_id is not null;
 
 create table if not exists plane_vars (
   worker_id text not null references plane_workers(id) on delete cascade,
@@ -788,6 +794,8 @@ create table if not exists plane_git_webhook_deliveries (
 -- Receipt snapshot includes jobs reused from an earlier delivery. Legacy
 -- receipts have NULL here and callers fall back to their single deployment_id.
 alter table plane_git_webhook_deliveries add column if not exists deployment_ids text[];
+create index if not exists plane_git_webhook_deliveries_received
+  on plane_git_webhook_deliveries (received_at, outcome);
 
 -- SKIPPED is the changed-file routing outcome: a complete changed-file set
 -- proved this service had no relevant change, so it is recorded in history
@@ -972,6 +980,8 @@ create table if not exists plane_bundle_objects (
   created_at timestamptz not null default now(),
   last_referenced_at timestamptz not null default now()
 );
+create index if not exists plane_bundle_objects_last_referenced
+  on plane_bundle_objects (last_referenced_at);
 
 create table if not exists plane_vectorize_indexes (
   index_id text primary key,

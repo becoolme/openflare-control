@@ -23,6 +23,14 @@ const minimumMajors = new Map([
   ['crazy-max/ghaction-github-runtime', 4],
 ])
 
+// A commit-SHA pin has no visible major tag. Keep the SHA-to-major mapping
+// next to the minimum list so a pinned action is still checked against the
+// Node24 floor instead of being skipped.
+const pinnedShaMajors = new Map([
+  ['3d3c42e5aac5ba805825da76410c181273ba90b1', 6], // actions/checkout v7
+  ['cf430e030ddbb5b0abf93d22962f4752f3646cd9', 7], // actions/upload-artifact v7.0.2
+])
+
 test('workflow actions stay on Node24-compatible major versions', () => {
   const workflowDir = join(root, '.github', 'workflows')
   const sources = readdirSync(workflowDir)
@@ -42,7 +50,7 @@ test('workflow actions stay on Node24-compatible major versions', () => {
       const minimum = minimumMajors.get(action)
       if (!minimum) continue
       seen.add(action)
-      const major = /^v(\d+)$/.exec(version)?.[1]
+      const major = /^v(\d+)$/.exec(version)?.[1] ?? pinnedShaMajors.get(version)?.toString()
       if (!major || Number(major) < minimum) {
         violations.push(`${name}: ${ref} must be at least v${minimum} for the Node24 runtime`)
       }
