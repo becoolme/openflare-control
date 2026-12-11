@@ -14,12 +14,14 @@ import {
   ARTIFACT_FILE,
   ARTIFACT_JOB_ID,
   artifactName,
+  backupSources,
   checkAgeRecipients,
   checksumSidecarContent,
   checksumSidecarName,
   packEncrypted,
   sweepRetention,
   sweepStale,
+  tarSourceArgs,
 } from '../lib/backup.mjs'
 import { effectiveSettings, loadConfig, parseAgeRecipients, scheduleDue } from '../lib/config.mjs'
 import { deleteFromS3, scrubUrlCredentials, uploadToS3 } from '../lib/s3.mjs'
@@ -28,6 +30,49 @@ import { createServer } from 'node:http'
 const AGE_A = 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p'
 const AGE_B = 'age1lggyhqrw2nlhcxprm67z43rta597azn8gknawjehu9d9dl0jq3yqqvfafg'
 const SSH_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+
+test('backup sources stream into the archive with restore-compatible names', async (t) => {
+  const version = execFileSync('tar', ['--version'], { encoding: 'utf8' })
+  if (!/GNU tar/.test(version)) {
+    t.skip('GNU tar is required for --transform')
+    return
+  }
+  const dir = await mkdtemp(join(tmpdir(), 'backup-stream-'))
+  try {
+    for (const [base, name, file] of [
+      ['bundles-src', 'bundles', 'a/1'],
+      ['assets-src', 'assets', 'b/2'],
+      ['state-src', 'state', '.env'],
+    ]) {
+      await mkdir(join(dir, base, join(...file.split('/').slice(0, -1))), { recursive: true })
+      await writeFile(join(dir, base, file), name)
+    }
+    const sources = [
+      { parent: dir, base: 'bundles-src', name: 'bundles' },
+      { parent: dir, base: 'assets-src', name: 'assets' },
+      { parent: dir, base: 'state-src', name: 'state' },
+    ]
+    const archive = join(dir, 'out.tar.gz')
+    execFileSync('tar', tarSourceArgs(sources, archive), { stdio: 'pipe' })
+    const list = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' })
+    assert.match(list, /^bundles\/a\/1$/m)
+    assert.match(list, /^assets\/b\/2$/m)
+    assert.match(list, /^state\/\.env$/m)
+    assert.doesNotMatch(list, /bundles-src|assets-src|state-src/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('backupSources keeps the archive names stable and maps the state dir', () => {
+  const sources = backupSources({ stateDir: '/var/lib/openflare' })
+  assert.deepEqual(
+    sources.map((source) => source.name),
+    ['bundles', 'assets', 'state']
+  )
+  assert.equal(sources[2].parent, '/var/lib')
+  assert.equal(sources[2].base, 'openflare')
+})
 
 test('artifact names are sortable, flat, and carry kind+job id', () => {
   const name = artifactName(

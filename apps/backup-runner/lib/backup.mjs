@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
 import { mkdir, readdir, rename, stat, writeFile, rm, unlink } from 'node:fs/promises'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 const run = promisify(execFile)
@@ -62,15 +62,56 @@ const ageArgs = (recipients, output) => [
   output,
 ]
 
+/** Escape a literal directory name for GNU tar's `--transform` regex. */
+const tarRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 /**
- * Run `tar -czf - -C dir .` into `age -r … -o out` without a shell: the
- * plaintext archive exists only as a pipe, never as a file on the backup
- * volume. Both exit codes must be zero — a tar failure that still let age
- * seal a truncated stream would otherwise pass as a good backup.
+ * Sources streamed directly from their read-only mounts into the archive.
+ * The staging directory used to `cp -a` all three trees, which required about
+ * 2x the data size in free scratch space and delayed the backup while copying
+ * content-addressed bundles that rarely change.
+ *
+ * The archive names stay `bundles/`, `assets/`, `state/` for restore
+ * compatibility. GNU tar's `--transform` renames each source in place; the
+ * read-only mounts are never copied or mutated.
  */
-export function packEncrypted({ dir, output, recipients, ageBin = 'age' }) {
+export const backupSources = (config) => {
+  const stateParent = dirname(config.stateDir)
+  return [
+    { parent: '/', base: 'bundles-ro', name: 'bundles' },
+    { parent: '/', base: 'assets-ro', name: 'assets' },
+    { parent: stateParent, base: basename(config.stateDir), name: 'state' },
+  ]
+}
+
+/** `tar -czf <output> -C <parent> --transform s,^<base>,<name>, <base>` per
+ * existing source. Missing sources are skipped, matching the old copy loop's
+ * "empty or absent is not a failure" behaviour. */
+export function tarSourceArgs(sources, output = '-') {
+  const args = ['-czf', output]
+  for (const source of sources) {
+    if (!existsSync(join(source.parent, source.base))) continue
+    args.push(
+      '-C',
+      source.parent,
+      '--transform',
+      `s,^${tarRegex(source.base)},${source.name},`,
+      source.base
+    )
+  }
+  return args
+}
+
+/**
+ * Run `tar -czf - …` into `age -r … -o out` without a shell: the plaintext
+ * archive exists only as a pipe, never as a file on the backup volume. Both
+ * exit codes must be zero — a tar failure that still let age seal a truncated
+ * stream would otherwise pass as a good backup.
+ */
+export function packEncrypted({ dir, sources, output, recipients, ageBin = 'age' }) {
   return new Promise((resolve, reject) => {
-    const tar = spawn('tar', ['-czf', '-', '-C', dir, '.'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const tarArgs = sources ? tarSourceArgs(sources) : ['-czf', '-', '-C', dir, '.']
+    const tar = spawn('tar', tarArgs, { stdio: ['ignore', 'pipe', 'pipe'] })
     const age = spawn(ageBin, ageArgs(recipients, output), { stdio: ['pipe', 'ignore', 'pipe'] })
     const stderr = { tar: '', age: '' }
     tar.stderr.on('data', (c) => (stderr.tar += c))
@@ -174,24 +215,21 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
       }
     )
 
-    // 2. copy the data inputs into the staging tree. cp -a preserves the
-    //    content-addressed layout exactly; the sources are read-only mounts
-    //    so a copy (not a move) is the only option anyway.
-    for (const [src, dest] of [
-      ['/bundles-ro', 'bundles'],
-      ['/assets-ro', 'assets'],
-      [config.stateDir, 'state'],
-    ]) {
-      try {
-        await run('cp', ['-a', `${src}/.`, join(work, dest)], { maxBuffer: 1024 * 1024 })
-      } catch (error) {
-        // An empty or missing source dir is not a failure: fresh installs
-        // have no bundles yet, and older layouts lack the asset volume.
-        await mkdir(join(work, dest), { recursive: true })
-        logger.log(
-          `[backup-runner] job ${jobId}: ${src} empty or absent (${error.message.split('\n')[0]})`
-        )
-      }
+    // 2. The data trees are streamed from their read-only mounts at pack
+    //    time, not copied into staging. The only files that need scratch are
+    //    the pg dump and the manifest, so a backup no longer needs roughly
+    //    2x the installation size in free space.
+    const sources = backupSources(config)
+    for (const source of sources) {
+      if (existsSync(join(source.parent, source.base))) continue
+      logger.log(
+        `[backup-runner] job ${jobId}: ${join(source.parent, source.base)} empty or absent`
+      )
+      // Keep the restore contract stable: a fresh install still gets an
+      // empty `bundles/`, `assets/` or `state/` directory in the archive.
+      const empty = join(work, source.name)
+      await mkdir(empty, { recursive: true })
+      sources.push({ parent: work, base: source.name, name: source.name })
     }
 
     // 3. manifest before packing so the archive carries its own description
@@ -201,7 +239,7 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
       kind,
       startedAt: started.toISOString(),
       database: config.pg.database,
-      entries: ['plane.pgdump', 'bundles', 'assets', 'state'],
+      entries: ['plane.pgdump', 'manifest.json', 'bundles', 'assets', 'state'],
     }
     await writeFile(join(work, 'manifest.json'), JSON.stringify(manifest, null, 2))
 
@@ -216,9 +254,14 @@ export async function executeBackup({ config, kind, jobId, logger = console }) {
     const finalPath = join(config.backupDir, file)
     tmpPath = `${finalPath}.tmp`
     if (encrypted) {
-      await packEncrypted({ dir: work, output: tmpPath, recipients, ageBin: config.ageBin })
+      await packEncrypted({
+        sources,
+        output: tmpPath,
+        recipients,
+        ageBin: config.ageBin,
+      })
     } else {
-      await run('tar', ['-czf', tmpPath, '-C', work, '.'], { maxBuffer: 1024 * 1024 })
+      await run('tar', tarSourceArgs(sources, tmpPath), { maxBuffer: 1024 * 1024 })
     }
     const bytes = (await stat(tmpPath)).size
     const sha256 = await sha256File(tmpPath)
