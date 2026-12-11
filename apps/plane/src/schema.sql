@@ -4174,6 +4174,21 @@ create index if not exists plane_workers_cluster
 create index if not exists plane_hostnames_worker
   on plane_hostnames (worker_id);
 
+-- Upgrade the earlier single-row revision shape (id, version). The counters
+-- only identify cached route-index snapshots and the epoch below rotates at
+-- every boot, so dropping the old row and starting the per-table counters
+-- afresh is safe; routers refetch once.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = current_schema()
+                and table_name = 'plane_route_index_state'
+                and column_name = 'id') then
+    drop table plane_route_index_state;
+  end if;
+end
+$$;
+
 -- One counter row per route-input table. Statement-level writers to different
 -- tables (hostnames vs endpoints vs previews) bump different rows, so the
 -- route-index revision no longer funnels every concurrent multi-table write

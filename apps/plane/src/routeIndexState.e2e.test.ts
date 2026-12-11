@@ -166,4 +166,31 @@ maybe('route-index revision state', () => {
     const afterNextBoot = await readRouteIndexVersion(pool)
     expect(routeIndexEtag(afterNextBoot)).not.toBe(routeIndexEtag(afterRestore))
   })
+
+  it('upgrades a database that still has the single-row revision table', async () => {
+    // A database that ran the earlier conditional-poll schema has one
+    // (id, version) row and no epoch-aware counters. Re-applying the schema
+    // must replace it instead of failing the boot migration.
+    await pool.query('drop table plane_route_index_state')
+    await pool.query(
+      `create table plane_route_index_state (
+         id smallint primary key default 1 check (id = 1),
+         version bigint not null check (version >= 0))`
+    )
+    await pool.query('insert into plane_route_index_state (id, version) values (1, 42)')
+
+    await applySchema(pool)
+
+    expect(await counters(pool)).toEqual(allAt(1))
+    await pool.query(
+      `insert into plane_cells (cell_id, cluster_id) values ('ri-upgrade','ri-upgrade')`
+    )
+    expect(await counters(pool)).toEqual({ ...allAt(1), plane_cells: 2 })
+    const { rows } = await pool.query<{ epoch: string }>(
+      'select epoch::text as epoch from plane_route_index_epoch where id=1'
+    )
+    expect(await readRouteIndexVersion(pool)).toBe(
+      formatRouteIndexRevision(rows[0]!.epoch, { ...allAt(1), plane_cells: 2 })
+    )
+  })
 })
