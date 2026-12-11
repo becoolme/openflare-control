@@ -88,6 +88,18 @@ function validateBaseQuery(q: z.infer<typeof baseQuery>): void {
     throw new OfControlError(400, 'status must be a three-digit status or class such as 5xx')
 }
 
+/**
+ * Invocations and stats aggregate every matching row in memory, so an open
+ * ended request would scan the whole retention window. Default to the last
+ * 24 hours when the caller gives no lower bound.
+ */
+const DEFAULT_WINDOW_MS = 24 * 60 * 60 * 1000
+const MAX_STATS_BUCKETS = 10_000
+function boundWindow(q: { since?: number; until?: number }): void {
+  q.until ??= Date.now()
+  q.since ??= q.until - DEFAULT_WINDOW_MS
+}
+
 const OPS = new Set(['=', '!=', '>', '<', 'contains', 'exists'])
 export function parseWhere(input: unknown): LogWhereClause[] {
   return names(input).map((raw) => {
@@ -237,6 +249,7 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     validateBaseQuery(q)
     if (q.cursor && !/^\d+:[^:]{1,128}$/.test(q.cursor))
       throw new OfControlError(400, 'Invalid invocation cursor')
+    boundWindow(q)
     const scope = await scopeFor(c, deps, q)
     try {
       const page = deps.logstore.invocationPage({ ...queryInput(c, scope, q), cursor: q.cursor })
@@ -265,6 +278,12 @@ export function registerObservability(app: Hono, deps: AdminDeps): void {
     const q = parse(statsQuery, c.req.query())
     validateBaseQuery(q)
     if (!/^[A-Za-z0-9_.]{1,128}$/.test(q.groupBy)) throw new OfControlError(400, 'Invalid groupBy')
+    boundWindow(q)
+    if ((q.until! - q.since!) / q.interval > MAX_STATS_BUCKETS)
+      throw new OfControlError(
+        400,
+        `interval too small for the time range (max ${MAX_STATS_BUCKETS} buckets)`
+      )
     const scope = await scopeFor(c, deps, q)
     try {
       const buckets = deps.logstore.stats(queryInput(c, scope, q), {

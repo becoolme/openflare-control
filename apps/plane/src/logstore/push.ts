@@ -20,6 +20,11 @@ const HEADER_ALLOWLIST = new Set([
 const META_BYTES = 16 * 1024
 const FIELDS_BYTES = 16 * 1024
 const RECORD_BYTES = 8 * 1024
+// A cell clock may run slightly ahead, but a timestamp far in the future (or
+// past the JS Date range) would name a bogus day file or throw in
+// toISOString() and fail the whole batch forever; such records are stamped
+// with the ingest time instead.
+const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000
 
 const cleanText = (value: unknown, max: number): string =>
   String(value ?? '')
@@ -138,7 +143,10 @@ export function parsePushRecords(
       teamId,
       bootId: '',
       seq,
-      tsMs: Number.isSafeInteger(tsMs) && tsMs > 0 ? tsMs : Date.now(),
+      tsMs:
+        Number.isSafeInteger(tsMs) && tsMs > 0 && tsMs <= Date.now() + MAX_FUTURE_SKEW_MS
+          ? tsMs
+          : Date.now(),
       level: cleanText(r.level ?? 'info', 16),
       kind: cleanText(r.kind ?? '', 32),
       message,
