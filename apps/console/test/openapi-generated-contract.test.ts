@@ -54,6 +54,8 @@ const consoleOnlyTypes = {
     'VersionInfo',
     'GitBindingInput',
     'GitInstallationInput',
+    // Deployment-configured GitHub App advertisement (references only).
+    'GitHubAppInfo',
     'GitDeploymentCancelOutcome',
     'GitPreviewStatus',
     'GitPreviewInfo',
