@@ -102,7 +102,9 @@ The compare response supplies both sides of a rename. A provider file cap,
 `compare_timeout`, a missing `before` commit, an HTTP error, or any credential
 failure clears the changed-file set and deploys every service. GitHub compare
 needs the App private key that the installation's `privateKeySecretRef` points
-at; without it the plane fails closed to a full deploy.
+at; without it the plane fails closed to a full deploy. The all-in-one compose
+file therefore mounts the `github_app_private_key` secret into both the plane
+and the git-runner.
 
 Gitea and Forgejo push payloads do not carry a forced-push flag. Their commit
 list is already the diff between `before` and `after`, so routing trusts a

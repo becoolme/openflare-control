@@ -91,9 +91,9 @@ export function normalizeGitHubAppDeploymentConfig(
  *   / `PLANE_GITHUB_APP_WEBHOOK_SECRET_REF` wins; otherwise the reference is
  *   `file:<path>` built from the `GITHUB_APP_PRIVATE_KEY_FILE` /
  *   `GITHUB_WEBHOOK_SECRET_FILE` path variables the deployment already sets.
- *   The explicit form exists for deployments (such as all-in-one) where the
- *   plane must advertise the runner-side private-key mount path without
- *   carrying the key file itself.
+ *   The explicit form exists for deployments (such as all-in-one) that
+ *   advertise the shared private-key mount path even while the plane's own
+ *   `GITHUB_APP_PRIVATE_KEY_FILE` is left empty (disabled).
  */
 export function gitHubAppConfigFromEnv(
   env: Record<string, string | undefined> = process.env
