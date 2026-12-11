@@ -227,8 +227,14 @@ BAKEEOF
 # "failed to find target default".
 BAKE_TARGETS="openflare-cell-controller openflare-provider openflare-sql openflare-host openflare-container-agent"
 if [ "$PUSH" -eq 1 ]; then
+  # Attach BuildKit provenance and an SBOM attestation to every pushed image.
+  # The release workflow also writes standalone SPDX files from these images;
+  # this keeps the registry artifact self-describing for admission controllers
+  # and registry scanners that never see the GitHub release assets.
   # shellcheck disable=SC2086
-  docker buildx bake -f "${META_DIR}/bake.json" --push --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
+  docker buildx bake -f "${META_DIR}/bake.json" --push \
+    --provenance=mode=max --sbom=true \
+    --metadata-file "${META_DIR}/bake-meta.json" $BAKE_TARGETS
 else
   # shellcheck disable=SC2086
   docker buildx bake -f "${META_DIR}/bake.json" --load $BAKE_TARGETS
