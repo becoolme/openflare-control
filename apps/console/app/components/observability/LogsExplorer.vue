@@ -285,6 +285,175 @@ const summary = computed(() => {
     contentType: header('content-type'),
   }
 })
+const instanceSettings = ref<{ requestBody?: string; logRetentionDays?: number } | null>(null)
+onMounted(async () => {
+  try {
+    instanceSettings.value = await consoleApi('/api/v1/observability/settings')
+  } catch {
+    instanceSettings.value = null
+  }
+})
+
+interface RequestBodySegment {
+  text: string
+  redacted: boolean
+}
+const segmentize = (text: string): RequestBodySegment[] =>
+  text
+    .split(/(\[REDACTED(?::[a-z_]+)?\])/g)
+    .filter((part) => part !== '')
+    .map((part) => ({ text: part, redacted: /^\[REDACTED(?::[a-z_]+)?\]$/.test(part) }))
+
+const MASK_KIND_LABELS: Record<string, string> = {
+  jwt: 'token',
+  bearer: 'token',
+  aws_key: 'AWS key',
+  github_key: 'GitHub token',
+  stripe_key: 'Stripe key',
+  slack_key: 'Slack token',
+  sk_key: 'API key',
+  card: 'card',
+  pem: 'private key',
+  email: 'email',
+  phone: 'phone',
+  high_entropy: 'token',
+}
+
+function maskedKeyNames(value: unknown, out: string[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) maskedKeyNames(item, out)
+  } else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (typeof child === 'string' && child.startsWith('[REDACTED')) out.push(key)
+      else maskedKeyNames(child, out)
+    }
+  }
+}
+
+interface RequestBodyView {
+  state: 'captured' | 'not-captured' | 'absent'
+  text?: string
+  segments: RequestBodySegment[]
+  formFields?: Array<{ name: string; segments: RequestBodySegment[] }>
+  summaryText?: string
+  truncated?: boolean
+  size?: number | null
+  contentType?: string | null
+  reason?: string
+  message: string
+  settingsUrl?: string
+}
+
+const requestBodyView = computed<RequestBodyView | null>(() => {
+  const rows = drawer.value?.logs ?? []
+  if (!rows.length) return null
+  const row = rows.find(
+    (candidate) =>
+      candidate.meta?.requestBody &&
+      typeof candidate.meta.requestBody === 'object' &&
+      !Array.isArray(candidate.meta.requestBody)
+  )
+  const workerParts = (row?.workerId ?? rows[0]?.workerId ?? '').split(':')
+  const settingsUrl =
+    workerParts.length === 2
+      ? `/workers/${encodeURIComponent(workerParts[1]!)}/settings?team=${encodeURIComponent(workerParts[0]!)}`
+      : undefined
+  const instanceOff = instanceSettings.value?.requestBody === 'off'
+  if (!row) {
+    return {
+      state: 'absent',
+      segments: [],
+      message: instanceOff
+        ? 'Request body capture is turned off for this instance, so no bodies are recorded.'
+        : 'No request body was captured for this invocation.',
+      settingsUrl: instanceOff ? undefined : settingsUrl,
+    }
+  }
+  const rb = row.meta!.requestBody as Record<string, unknown>
+  const contentType = typeof rb.contentType === 'string' ? rb.contentType : null
+  const size = typeof rb.size === 'number' ? rb.size : null
+  if (rb.captured === true && typeof rb.body === 'string') {
+    const body = rb.body
+    const masked =
+      rb.masked && typeof rb.masked === 'object' && !Array.isArray(rb.masked)
+        ? (rb.masked as Record<string, unknown>)
+        : {}
+    const maskedTotal = Object.values(masked).reduce<number>(
+      (sum, count) => sum + (typeof count === 'number' ? count : 0),
+      0
+    )
+    const names: string[] = []
+    let parsed: unknown
+    let isJson = false
+    try {
+      parsed = JSON.parse(body)
+      isJson = true
+    } catch {
+      isJson = false
+    }
+    if (isJson) maskedKeyNames(parsed, names)
+    const formFields =
+      contentType === 'application/x-www-form-urlencoded'
+        ? [...new URLSearchParams(body).entries()].map(([name, value]) => {
+            if (/^\[REDACTED/.test(value)) names.push(name)
+            return { name, segments: segmentize(value) }
+          })
+        : undefined
+    for (const kind of Object.keys(masked)) {
+      const label = MASK_KIND_LABELS[kind]
+      if (label && !names.includes(label)) names.push(label)
+    }
+    const shown = names.slice(0, 4)
+    const summaryText =
+      maskedTotal > 0
+        ? `${maskedTotal} value${maskedTotal === 1 ? '' : 's'} masked (${shown.join(', ')}${
+            names.length > shown.length ? `, +${names.length - shown.length} more` : ''
+          })`
+        : 'No values were masked'
+    return {
+      state: 'captured',
+      text: isJson ? JSON.stringify(parsed, null, 2) : body,
+      segments: segmentize(isJson ? JSON.stringify(parsed, null, 2) : body),
+      formFields,
+      summaryText,
+      truncated: rb.truncated === true,
+      size,
+      contentType,
+      message: '',
+    }
+  }
+  const reason = typeof rb.reason === 'string' ? rb.reason : 'unknown'
+  const messages: Record<string, string> = {
+    disabled: 'Request body capture is disabled for this worker.',
+    too_large: `Request body was too large to capture${size != null ? ` (${size} bytes)` : ''}.`,
+    unsupported_content_type: `Request body was not captured: its content type (${contentType ?? 'unknown'}) is binary or unsupported.`,
+    mask_error: 'Request body was dropped because masking failed.',
+    read_error: 'Request body could not be read for capture.',
+    read_timeout: 'Request body capture timed out while reading.',
+  }
+  return {
+    state: 'not-captured',
+    segments: [],
+    size,
+    contentType,
+    reason,
+    message: messages[reason] ?? 'Request body was not captured.',
+    settingsUrl: instanceOff ? undefined : settingsUrl,
+  }
+})
+
+const bodyCopied = ref(false)
+async function copyRequestBody() {
+  const text = requestBodyView.value?.text
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    bodyCopied.value = true
+  } catch {
+    bodyCopied.value = false
+  }
+}
+
 function requestTarget(url: string | null) {
   if (!url) return '—'
   try {
@@ -620,6 +789,56 @@ const metaOf = (row: LogRow | InvocationRow) =>
           >
         </div>
 
+        <section v-if="requestBodyView" class="rb" aria-label="Request body">
+          <div class="rb-head">
+            <span class="inv-timeline-title" style="margin-top: 0">Request body</span>
+            <span v-if="requestBodyView.state === 'captured'" class="mono dim rb-summary">
+              {{ requestBodyView.summaryText }}
+              <template v-if="requestBodyView.truncated"> · truncated</template>
+              <template v-if="requestBodyView.size != null">
+                · {{ requestBodyView.size }} bytes</template
+              >
+            </span>
+            <UiButton
+              v-if="requestBodyView.state === 'captured'"
+              style="margin-left: auto"
+              size="sm"
+              variant="secondary"
+              @click="copyRequestBody"
+              >{{ bodyCopied ? 'Copied' : 'Copy body' }}</UiButton
+            >
+          </div>
+          <div v-if="requestBodyView.state === 'captured'" class="rb-body">
+            <div v-if="requestBodyView.formFields" class="rb-form">
+              <div v-for="field in requestBodyView.formFields" :key="field.name" class="rb-row">
+                <span class="mono rb-name">{{ field.name }}</span>
+                <span class="mono"
+                  ><template v-for="(seg, i) in field.segments" :key="i"
+                    ><mark v-if="seg.redacted" class="rb-redacted">{{ seg.text }}</mark
+                    ><span v-else>{{ seg.text }}</span></template
+                  ></span
+                >
+              </div>
+            </div>
+            <pre
+              v-else
+              class="mono rb-pre"
+            ><template v-for="(seg, i) in requestBodyView.segments" :key="i"
+                ><mark v-if="seg.redacted" class="rb-redacted">{{ seg.text }}</mark
+                ><span v-else>{{ seg.text }}</span></template
+              ></pre>
+          </div>
+          <p v-else class="muted rb-empty">
+            {{ requestBodyView.message }}
+            <a
+              v-if="requestBodyView.settingsUrl"
+              class="rb-link"
+              :href="requestBodyView.settingsUrl"
+              >Enable it in worker settings</a
+            >
+          </p>
+        </section>
+
         <div v-if="drawerError" style="color: var(--err); margin-top: 12px">{{ drawerError }}</div>
         <template v-else-if="drawer.logs.length">
           <div class="inv-timeline-title">Log timeline</div>
@@ -651,8 +870,9 @@ const metaOf = (row: LogRow | InvocationRow) =>
         </template>
         <UiSkeleton v-else width="100%" height="120px" style="margin-top: 16px" />
         <p class="muted inv-hint"
-          >Request bodies are not captured. URL query values are redacted and request headers are
-          limited to a fixed allowlist before storage.</p
+          >URL query values are redacted and request headers are limited to a fixed allowlist before
+          storage. Request bodies are only stored when the worker enables masked capture; sensitive
+          values are replaced with [REDACTED] before storage.</p
         >
       </aside>
     </div>
@@ -722,5 +942,62 @@ const metaOf = (row: LogRow | InvocationRow) =>
 .inv-hint {
   font-size: 11px;
   margin: 16px 0 0;
+}
+.rb {
+  margin-top: 16px;
+  border: 1px solid var(--b1);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.rb-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.rb-summary {
+  font-size: 12px;
+}
+.rb-body {
+  margin-top: 8px;
+}
+.rb-pre {
+  font-size: 12px;
+  background: var(--s2);
+  padding: 8px;
+  border-radius: 6px;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rb-form {
+  display: grid;
+  gap: 4px;
+}
+.rb-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 220px) 1fr;
+  gap: 10px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.rb-name {
+  color: var(--t2);
+}
+.rb-redacted {
+  background: var(--err, #b42318);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 4px;
+  font-weight: 700;
+}
+.rb-empty {
+  font-size: 12px;
+  margin: 8px 0 0;
+}
+.rb-link {
+  color: var(--accent);
+  text-decoration: underline;
 }
 </style>

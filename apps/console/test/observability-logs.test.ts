@@ -136,7 +136,132 @@ describe('observability logs URL state', () => {
     expect(text).toContain('agent/1.0')
     expect(text).toContain('https://ref.test/')
     expect(text).toContain('v7')
-    expect(text).toContain('Request bodies are not captured')
+    expect(text).toContain('No request body was captured for this invocation')
+    expect(text).toContain('Enable it in worker settings')
+  })
+
+  async function mountDrawer(requestBody: unknown) {
+    const row = {
+      id: 'l1',
+      cursor: 'c1',
+      workerId: 'team-1:shop',
+      teamId: 'team-1',
+      tsMs: 1_700_000_000_000,
+      level: 'info',
+      kind: 'outcome',
+      message: 'done',
+      outcome: 'ok',
+      status: 200,
+      invocationId: 'inv-1',
+      trigger: 'http',
+      method: 'POST',
+      url: 'https://app.example.test/pay',
+      cpuMs: 7,
+      wallMs: 42,
+      scriptVersion: 'v7',
+      clientIp: null,
+      country: null,
+      asn: null,
+      meta: requestBody === undefined ? null : { requestBody },
+      fields: null,
+    }
+    api.mockImplementation((path: string) => {
+      if (path.includes('/logs/stats')) return Promise.resolve({ buckets: [] })
+      if (path.includes('/observability/settings'))
+        return Promise.resolve({ requestBody: 'allow', logRetentionDays: 7 })
+      if (path.includes('/fields')) return Promise.resolve({ fields: [] })
+      if (path.includes('/observability/invocations/inv-1'))
+        return Promise.resolve({ invocationId: 'inv-1', logs: [row] })
+      if (path.includes('/observability/logs?'))
+        return Promise.resolve({ logs: [row], nextCursor: null })
+      return Promise.resolve({ invocations: [], nextCursor: null })
+    })
+    const wrapper = mountExplorer()
+    await flush()
+    await wrapper.find('tbody tr').trigger('click')
+    await flush()
+    return wrapper.find('[aria-label="Invocation detail"]')
+  }
+
+  it('renders a captured JSON body with masked values marked and summarized', async () => {
+    const drawer = await mountDrawer({
+      contentType: 'application/json',
+      size: 64,
+      truncated: false,
+      captured: true,
+      masked: { key: 2, card: 1 },
+      body: JSON.stringify({
+        user: 'amy',
+        password: '[REDACTED]',
+        card: '[REDACTED:card]',
+        token: '[REDACTED]',
+      }),
+    })
+    const text = drawer.text()
+    expect(text).toContain('Request body')
+    expect(text).toContain('3 values masked (password, card, token)')
+    expect(text).toContain('"user": "amy"')
+    const marks = drawer.findAll('mark.rb-redacted')
+    expect(marks).toHaveLength(3)
+    expect(marks[0]!.text()).toBe('[REDACTED]')
+    expect(marks[1]!.text()).toBe('[REDACTED:card]')
+    expect(drawer.text()).toContain('Copy body')
+    const link = drawer.find('a.rb-link')
+    expect(link.exists()).toBe(false)
+  })
+
+  it('renders a captured form body as fields', async () => {
+    const drawer = await mountDrawer({
+      contentType: 'application/x-www-form-urlencoded',
+      size: 30,
+      truncated: true,
+      captured: true,
+      masked: { key: 1 },
+      body: 'user=amy&token=[REDACTED]',
+    })
+    const text = drawer.text()
+    expect(text).toContain('1 value masked (token)')
+    expect(text).toContain('truncated')
+    expect(text).toContain('user')
+    expect(text).toContain('amy')
+    expect(drawer.findAll('mark.rb-redacted')).toHaveLength(1)
+  })
+
+  it('explains each not-captured reason with a worker settings link', async () => {
+    const cases = [
+      [
+        { captured: false, reason: 'disabled' },
+        'Request body capture is disabled for this worker.',
+      ],
+      [
+        { captured: false, reason: 'too_large', size: 99999 },
+        'Request body was too large to capture (99999 bytes).',
+      ],
+      [
+        {
+          captured: false,
+          reason: 'unsupported_content_type',
+          contentType: 'application/octet-stream',
+        },
+        'binary or unsupported',
+      ],
+      [
+        { captured: false, reason: 'mask_error' },
+        'Request body was dropped because masking failed.',
+      ],
+    ] as const
+    for (const [requestBody, message] of cases) {
+      const drawer = await mountDrawer({
+        contentType: 'application/json',
+        size: 10,
+        truncated: false,
+        ...requestBody,
+      })
+      expect(drawer.text()).toContain(message)
+      const link = drawer.find('a.rb-link')
+      expect(link.exists()).toBe(true)
+      expect(link.attributes('href')).toBe('/workers/shop/settings?team=team-1')
+    }
   })
 
   it('closes the drawer on Escape and with the close button', async () => {
