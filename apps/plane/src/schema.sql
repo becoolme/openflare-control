@@ -3940,3 +3940,16 @@ create index if not exists plane_container_execs_container
   on plane_container_execs (container_id, created_at desc);
 create index if not exists plane_container_execs_active_cell
   on plane_container_execs (cluster_id) where status in ('PENDING','RUNNING');
+
+-- Cell snapshot rebuilds (planeCellView) run under the plane_cells row lock
+-- on every publish and renewal. The active-worker projection filters
+-- plane_workers by cluster_id, which no existing key led with, and the
+-- per-cell hostname lookup filters plane_hostnames by worker_id, which only
+-- led the (hostname, worker_id) unique key. These indexes keep both lookups
+-- off sequential scans; the hostname index is deliberately not partial so it
+-- also serves the ON DELETE CASCADE from plane_workers and the other
+-- worker_id lookups, not only the VERIFIED/route_enabled projection.
+create index if not exists plane_workers_cluster
+  on plane_workers (cluster_id) where runtime='OF' and status='ACTIVE';
+create index if not exists plane_hostnames_worker
+  on plane_hostnames (worker_id);
