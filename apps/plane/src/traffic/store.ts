@@ -9,6 +9,7 @@
  */
 import type { Pool, PoolClient } from 'pg'
 import { OfControlError } from 'openflare-control'
+import { logPlaneEvent } from '../observability.js'
 import type { TrafficReport, TrafficWindow } from './schema.js'
 
 const DAY_MS = 86_400_000
@@ -309,40 +310,93 @@ function utcDayStart(ms: number): number {
   return Math.floor(ms / DAY_MS) * DAY_MS
 }
 
+/** Hosts rolled up per transaction. Committing per batch (issue #679) keeps
+ * one host's failure from discarding the whole day and bounds WAL/lock hold
+ * time per transaction instead of one transaction for every host. */
+export const TRAFFIC_ROLLUP_BATCH_SIZE = 100
+/** Rows deleted per prune statement; mirrors the retention delete batch. */
+export const TRAFFIC_PRUNE_BATCH_SIZE = 5_000
+/** Default per-table prune budget when the caller supplies none; mirrors
+ * DEFAULT_RETENTION_BUDGET_MS (kept local so this module needs no import
+ * from retention.ts, which imports this module). */
+export const TRAFFIC_PRUNE_DEFAULT_BUDGET_MS = 30_000
+
+export interface RollupTrafficDayOptions {
+  batchSize?: number
+}
+
+export interface RollupTrafficDayResult {
+  hosts: number
+  paths: number
+  countries: number
+  /** True when another replica/process held the rollup lock; nothing ran. */
+  skipped?: boolean
+}
+
 /**
  * Recompute the previous UTC day's rollups from complete minute buckets.
  * Runs on every maintenance sweep and overwrites the day; running it twice
  * yields identical rows. Only yesterday is touched, so partial days are
  * never rolled up and partially pruned buckets never overwrite a complete
  * rollup.
+ *
+ * Coordination and transaction shape (issue #679): a session advisory
+ * try-lock serializes rollups across replicas without blocking — a loser
+ * skips this pass and the next sweep retries. Hosts commit in batches of
+ * `batchSize`, so a failure mid-day keeps the batches already committed
+ * (each host's delete+insert stays atomic) instead of rolling back the
+ * whole day after one long transaction.
  */
 export async function rollupTrafficDay(
   pool: Pool,
-  now = new Date()
-): Promise<{ hosts: number; paths: number; countries: number }> {
+  now = new Date(),
+  opts: RollupTrafficDayOptions = {}
+): Promise<RollupTrafficDayResult> {
+  const batchSize = opts.batchSize ?? TRAFFIC_ROLLUP_BATCH_SIZE
+  if (!Number.isSafeInteger(batchSize) || batchSize <= 0) {
+    throw new Error('traffic rollup batchSize must be a positive integer')
+  }
   const today = utcDayStart(now.getTime())
   const start = new Date(today - DAY_MS)
   const end = new Date(today)
   const day = start.toISOString().slice(0, 10)
   const client = await pool.connect()
+  let locked: boolean
   try {
-    await client.query('begin')
-    await client.query("select pg_advisory_xact_lock(hashtext('plane-traffic-rollup'))")
+    const res = await client.query<{ locked: boolean }>(
+      "select pg_try_advisory_lock(hashtext('plane-traffic-rollup')) as locked"
+    )
+    locked = res.rows[0]?.locked === true
+  } catch (error) {
+    // The server may have granted the lock before the error surfaced;
+    // destroying the connection guarantees the session lock is dropped.
+    client.release(true)
+    throw error
+  }
+  if (!locked) {
+    client.release()
+    return { hosts: 0, paths: 0, countries: 0, skipped: true }
+  }
+  try {
     const { rows } = await client.query(
       `select distinct cell_id, hostname
          from plane_traffic_minute
         where bucket >= $1 and bucket < $2`,
       [start, end]
     )
+    const hosts = rows as Array<{ cell_id: string; hostname: string }>
     let paths = 0
     let countries = 0
-    for (const row of rows as Array<{ cell_id: string; hostname: string }>) {
-      await client.query(
-        'delete from plane_traffic_day where cell_id=$1 and hostname=$2 and day=$3',
-        [row.cell_id, row.hostname, day]
-      )
-      await client.query(
-        `insert into plane_traffic_day
+    for (let offset = 0; offset < hosts.length; offset += batchSize) {
+      await client.query('begin')
+      try {
+        for (const row of hosts.slice(offset, offset + batchSize)) {
+          await client.query(
+            'delete from plane_traffic_day where cell_id=$1 and hostname=$2 and day=$3',
+            [row.cell_id, row.hostname, day]
+          )
+          await client.query(
+            `insert into plane_traffic_day
            (cell_id, hostname, day, requests, bytes_in, bytes_out,
             status_1xx, status_2xx, status_3xx, status_4xx, status_5xx,
             method_get, method_head, method_post, method_put, method_patch,
@@ -359,76 +413,173 @@ export async function rollupTrafficDay(
                 bool_or(approximate)
            from plane_traffic_minute
           where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5`,
-        [row.cell_id, row.hostname, day, start, end]
-      )
-      await client.query(
-        'delete from plane_traffic_path_day where cell_id=$1 and hostname=$2 and day=$3',
-        [row.cell_id, row.hostname, day]
-      )
-      const pathRows = await client.query(
-        `insert into plane_traffic_path_day
+            [row.cell_id, row.hostname, day, start, end]
+          )
+          await client.query(
+            'delete from plane_traffic_path_day where cell_id=$1 and hostname=$2 and day=$3',
+            [row.cell_id, row.hostname, day]
+          )
+          const pathRows = await client.query(
+            `insert into plane_traffic_path_day
            (cell_id, hostname, day, path, requests, bytes_out)
          select $1,$2,$3::date, path, sum(requests), sum(bytes_out)
            from plane_traffic_path_minute
           where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5
           group by path`,
-        [row.cell_id, row.hostname, day, start, end]
-      )
-      paths += pathRows.rowCount ?? 0
-      await client.query(
-        'delete from plane_traffic_country_day where cell_id=$1 and hostname=$2 and day=$3',
-        [row.cell_id, row.hostname, day]
-      )
-      const countryRows = await client.query(
-        `insert into plane_traffic_country_day (cell_id, hostname, day, country, requests)
+            [row.cell_id, row.hostname, day, start, end]
+          )
+          paths += pathRows.rowCount ?? 0
+          await client.query(
+            'delete from plane_traffic_country_day where cell_id=$1 and hostname=$2 and day=$3',
+            [row.cell_id, row.hostname, day]
+          )
+          const countryRows = await client.query(
+            `insert into plane_traffic_country_day (cell_id, hostname, day, country, requests)
          select $1,$2,$3::date, country, sum(requests)
            from plane_traffic_country_minute
           where cell_id=$1 and hostname=$2 and bucket >= $4 and bucket < $5
           group by country`,
-        [row.cell_id, row.hostname, day, start, end]
-      )
-      countries += countryRows.rowCount ?? 0
+            [row.cell_id, row.hostname, day, start, end]
+          )
+          countries += countryRows.rowCount ?? 0
+        }
+        await client.query('commit')
+      } catch (error) {
+        await client.query('rollback').catch(() => {})
+        throw error
+      }
     }
-    await client.query('commit')
-    return { hosts: rows.length, paths, countries }
-  } catch (error) {
-    await client.query('rollback').catch(() => {})
-    throw error
+    return { hosts: hosts.length, paths, countries }
   } finally {
-    client.release()
+    let destroy = false
+    try {
+      const res = await client.query<{ unlocked: boolean }>(
+        "select pg_advisory_unlock(hashtext('plane-traffic-rollup')) as unlocked"
+      )
+      destroy = res.rows[0]?.unlocked !== true
+    } catch (error) {
+      logPlaneEvent('warn', 'traffic rollup unlock failed', {
+        details: { error: error instanceof Error ? error.message : String(error) },
+      })
+      destroy = true
+    }
+    client.release(destroy ? true : undefined)
   }
 }
 
+export interface TrafficPruneOptions {
+  batchSize?: number
+  /** Per-table wall-clock budget; 0 = unbounded. Default 30s. */
+  budgetMs?: number
+  /** Clock seam for tests; defaults to Date.now. */
+  now?: () => number
+}
+
+export interface TrafficPruneResult {
+  minuteDeleted: number
+  dayDeleted: number
+  /** True when any table stopped on its time budget; more rows may remain. */
+  truncated: boolean
+  /** Tables that stopped on the budget (bounded, fixed table names). */
+  truncatedTables: string[]
+}
+
+interface ResolvedTrafficPruneOptions {
+  batchSize: number
+  budgetMs: number
+  now: () => number
+}
+
+function resolveTrafficPruneOptions(opts: TrafficPruneOptions): ResolvedTrafficPruneOptions {
+  const batchSize = opts.batchSize ?? TRAFFIC_PRUNE_BATCH_SIZE
+  if (!Number.isSafeInteger(batchSize) || batchSize <= 0) {
+    throw new Error('traffic prune batchSize must be a positive integer')
+  }
+  const budgetMs = opts.budgetMs ?? TRAFFIC_PRUNE_DEFAULT_BUDGET_MS
+  if (!Number.isSafeInteger(budgetMs) || budgetMs < 0) {
+    throw new Error('traffic prune budgetMs must be a non-negative integer')
+  }
+  return { batchSize, budgetMs, now: opts.now ?? Date.now }
+}
+
+/** Delete in bounded batches until no rows qualify or this table's time
+ * budget expires. At least one batch always runs so a pass makes progress;
+ * a budget stop reports `truncated` so the caller can surface the backlog
+ * and the next pass can continue (the shape retention.ts uses for its
+ * other tables). */
+async function deleteTrafficBatched(
+  pool: Pool,
+  sql: (limit: number) => { text: string; values: unknown[] },
+  opts: ResolvedTrafficPruneOptions
+): Promise<{ deleted: number; truncated: boolean }> {
+  const deadline = opts.budgetMs > 0 ? opts.now() + opts.budgetMs : Number.POSITIVE_INFINITY
+  let deleted = 0
+  for (;;) {
+    const q = sql(opts.batchSize)
+    const res = await pool.query(q.text, q.values)
+    const count = res.rowCount ?? 0
+    deleted += count
+    if (count < opts.batchSize) break
+    if (opts.now() >= deadline) return { deleted, truncated: true }
+  }
+  return { deleted, truncated: false }
+}
+
+/** Fixed internal table/key list for the daily tables (never user input). */
+const TRAFFIC_DAY_TABLES: Array<{ table: string; keys: string }> = [
+  { table: 'plane_traffic_day', keys: 'cell_id, hostname, day' },
+  { table: 'plane_traffic_path_day', keys: 'cell_id, hostname, day, path' },
+  { table: 'plane_traffic_country_day', keys: 'cell_id, hostname, day, country' },
+]
+
 /** Minute rows are kept for `minuteHours`; daily rollups for `dayDays`. Child
- * dimensions cascade from the minute row. */
+ * dimensions cascade from the minute row. Deletes are batched per table
+ * under a per-table time budget (issue #679) instead of one unbounded
+ * statement, so a large backlog produces bounded transactions/WAL bursts
+ * and a truncated pass is reported rather than silently eating the sweep. */
 export async function pruneTraffic(
   pool: Pool,
   minuteHours: number,
-  dayDays: number
-): Promise<{ minuteDeleted: number; dayDeleted: number }> {
+  dayDays: number,
+  opts: TrafficPruneOptions = {}
+): Promise<TrafficPruneResult> {
+  const resolved = resolveTrafficPruneOptions(opts)
+  const truncatedTables: string[] = []
   let minuteDeleted = 0
   if (minuteHours > 0) {
-    const res = await pool.query(
-      `delete from plane_traffic_minute where bucket < now() - ($1::int * interval '1 hour')`,
-      [minuteHours]
+    const minute = await deleteTrafficBatched(
+      pool,
+      (limit) => ({
+        text: `delete from plane_traffic_minute where (cell_id, hostname, bucket) in (
+           select cell_id, hostname, bucket from plane_traffic_minute
+            where bucket < now() - ($1::int * interval '1 hour')
+            order by bucket limit $2)`,
+        values: [minuteHours, limit],
+      }),
+      resolved
     )
-    minuteDeleted = res.rowCount ?? 0
+    minuteDeleted = minute.deleted
+    if (minute.truncated) truncatedTables.push('plane_traffic_minute')
   }
   let dayDeleted = 0
   if (dayDays > 0) {
-    for (const table of [
-      'plane_traffic_day',
-      'plane_traffic_path_day',
-      'plane_traffic_country_day',
-    ]) {
-      const res = await pool.query(
-        `delete from ${table} where day < (now() - ($1::int * interval '1 day'))::date`,
-        [dayDays]
+    for (const { table, keys } of TRAFFIC_DAY_TABLES) {
+      const day = await deleteTrafficBatched(
+        pool,
+        (limit) => ({
+          text: `delete from ${table} where (${keys}) in (
+             select ${keys} from ${table}
+              where day < (now() - ($1::int * interval '1 day'))::date
+              order by day limit $2)`,
+          values: [dayDays, limit],
+        }),
+        resolved
       )
-      dayDeleted += res.rowCount ?? 0
+      dayDeleted += day.deleted
+      if (day.truncated) truncatedTables.push(table)
     }
   }
-  return { minuteDeleted, dayDeleted }
+  return { minuteDeleted, dayDeleted, truncated: truncatedTables.length > 0, truncatedTables }
 }
 
 export interface TrafficPoint {
