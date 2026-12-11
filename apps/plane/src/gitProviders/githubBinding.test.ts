@@ -51,9 +51,7 @@ describe('GitHub bind-time repository check', () => {
       if (call.url.endsWith('/access_tokens')) return tokenResponse()
       return jsonResponse({})
     })
-    await expect(
-      assertGitHubRepositoryBinding(input, { fetchImpl: fetch })
-    ).resolves.toBeUndefined()
+    await expect(assertGitHubRepositoryBinding(input, { fetchImpl: fetch })).resolves.toBeNull()
     expect(calls.map((call) => [call.method, call.url])).toEqual([
       ['POST', 'https://github.test/app/installations/7/access_tokens'],
       ['GET', 'https://github.test/repos/acme/site'],
@@ -64,6 +62,25 @@ describe('GitHub bind-time repository check', () => {
       expect(call.headers.authorization).toBe('Bearer installation-token')
       expect(call.headers['x-github-api-version']).toBe('2022-11-28')
     }
+  })
+
+  it('returns the branch head commit SHA from the branch payload', async () => {
+    const sha = '0123456789abcdef0123456789abcdef01234567'
+    const { fetch } = fakeFetch((call) => {
+      if (call.url.endsWith('/access_tokens')) return tokenResponse()
+      if (call.url.includes('/branches/')) return jsonResponse({ commit: { sha } })
+      return jsonResponse({})
+    })
+    await expect(assertGitHubRepositoryBinding(input, { fetchImpl: fetch })).resolves.toBe(sha)
+
+    const malformed = fakeFetch((call) => {
+      if (call.url.endsWith('/access_tokens')) return tokenResponse()
+      if (call.url.includes('/branches/')) return jsonResponse({ commit: { sha: 'not-a-sha' } })
+      return jsonResponse({})
+    })
+    await expect(
+      assertGitHubRepositoryBinding(input, { fetchImpl: malformed.fetch })
+    ).resolves.toBeNull()
   })
 
   it('reports a repository outside the installation grant as not found', async () => {

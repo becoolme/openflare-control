@@ -105,3 +105,35 @@ export const gitDetectionPreviewResponse = z.looseObject({
 export const uploadDetectionPreviewResponse = gitDetectionPreviewResponse.omit({
   commitSha: true,
 })
+
+/**
+ * A Dockerfile path inside a build context (repository tree or upload): a
+ * relative POSIX path, never absolute and never escaping the context root.
+ */
+export const containerDockerfilePath = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(
+    (value) =>
+      !value.includes('\u0000') &&
+      !value.startsWith('/') &&
+      !/^[A-Za-z]:/.test(value) &&
+      !value.split('/').includes('..'),
+    'dockerfile must be a relative path inside the build context'
+  )
+
+const buildArgName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+const buildArgValue = z
+  .string()
+  .refine((value) => Buffer.byteLength(value) <= 4096, 'build argument value too large')
+  .refine((value) => !value.includes('\u0000'), 'NUL in build argument value')
+
+/** Public Dockerfile build arguments: bounded, and never secret values. */
+export const containerBuildArgs = z
+  .record(buildArgName, buildArgValue)
+  .refine((value) => Object.keys(value).length <= 32, 'too many build arguments')
+  .refine(
+    (value) => Buffer.byteLength(JSON.stringify(value)) <= 65_536,
+    'build arguments too large'
+  )
